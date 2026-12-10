@@ -75,6 +75,16 @@ export class ElectricSystem extends System {
       electric.cellCharge = new Float64Array(cells);
       electric.cellPotential = new Float64Array(cells);
     }
+    // With no source and no charge anywhere every potential is the earth's, and stays so
+    if (
+      sources.length === 0 &&
+      bodies.every((reactive) => reactive.body.charge === 0) &&
+      electric.cellCharge.every((charge) => charge === 0)
+    ) {
+      electric.gaps.clear();
+      if (electric.arcs.length) electric.arcs = [];
+      return;
+    }
 
     // Nodes: the bodies, then the earth, then the sources, then the surface's cells
     const node = new Map<ReactiveBodyComponent, number>();
