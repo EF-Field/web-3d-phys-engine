@@ -964,3 +964,41 @@ describe('a body in an electric network', () => {
     expect(active(body, 'charged')).toBe(false);
   });
 });
+
+describe('water poured on a hot body', () => {
+  it('quenches it past the boiling point and on toward the water, the books closed', () => {
+    const body = createBody(rules, {
+      parts: [{ substance: 'iron', mass: 0.05 }],
+      temperature: 873.15,
+    });
+    const pour: Source[] = [{ kind: 'pour', substance: 'water', rate: 1e-3, temperature: 293.15 }];
+    const medium = air();
+    const before = body.enthalpy;
+    let below = 0;
+    let elapsed = 0;
+    let boiled = 0;
+    while (elapsed < 60) {
+      stepBody(rules, body, medium, pour, 0.1);
+      elapsed += 0.1;
+      if (below === 0 && body.temperature < 372) below = elapsed;
+      boiled = body.effluent.gas[rules.substance('water').index];
+    }
+    // 50 g of iron from 600 to 100 °C gives 11 kJ: some 4 g of water boiled off, in seconds
+    expect(below).toBeGreaterThan(2);
+    expect(below).toBeLessThan(12);
+    expect(boiled).toBeGreaterThan(2e-3);
+    expect(boiled).toBeLessThan(6e-3);
+    // The stream goes on cooling it once nothing boils: a minute later it is near the water
+    expect(body.temperature).toBeLessThan(293.15 + 5);
+    const { ledger } = body;
+    const received =
+      ledger.source +
+      ledger.convection +
+      ledger.radiation +
+      ledger.phaseExchange +
+      ledger.reaction +
+      ledger.inflow +
+      ledger.outflow;
+    expect(body.enthalpy - before).toBeCloseTo(received, 3);
+  });
+});

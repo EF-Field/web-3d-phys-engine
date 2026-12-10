@@ -52,6 +52,23 @@ function evaporationRate(body: Body, medium: Medium, substance: Substance): numb
   return massTransferCoefficient(medium) * body.area * wetted * (surface - ambient);
 }
 
+/**
+ * A poured stream as a heat exchanger along the body's surface: the share of it that comes to
+ * the body's temperature before it leaves, 1 − exp(−hA / (ṁ·cp)), and the W/K that share
+ * couples the body to the stream's temperature with.
+ */
+function streamExchange(
+  rules: Rules,
+  body: Body,
+  source: Extract<Source, { kind: 'pour' }>,
+): { effectiveness: number; conductance: number } {
+  const substance = rules.substance(source.substance);
+  const capacity = source.rate * substance.cp[substance.liquid];
+  if (!(capacity > 0)) return { effectiveness: 0, conductance: 0 };
+  const effectiveness = -Math.expm1((-rules.content.streamFilm * body.area) / capacity);
+  return { effectiveness, conductance: effectiveness * capacity };
+}
+
 function settledMass(body: Body, substance: number): number {
   let mass = 0;
   for (let phase = 0; phase < 3; phase++) mass += phaseMassOf(body, substance, phase);
@@ -124,9 +141,12 @@ export function stepBody(
     // W/K the body's temperature relaxes through, for the sub-step length
     let coupling = exchange + 4 * body.emissivity * STEFAN_BOLTZMANN * body.area * T ** 3;
     for (const source of sources) {
-      if (source.kind !== 'bath') continue;
-      heat += source.conductance * body.area * (source.temperature - T);
-      coupling += source.conductance * body.area;
+      if (source.kind === 'bath') {
+        heat += source.conductance * body.area * (source.temperature - T);
+        coupling += source.conductance * body.area;
+      } else {
+        coupling += streamExchange(rules, body, source).conductance;
+      }
     }
     // The body's own flame heats the share of its surface it washes over, as a hot grey gas
     // against a wall. This is the feedback that keeps a fire going, and it is a flux through a
@@ -255,22 +275,31 @@ export function stepBody(
       }
     }
 
-    // Liquid offered to the surface: the body takes what its free capacity wets in this time
+    // Liquid poured on the surface. The body holds what its free capacity wets in this time;
+    // the rest runs over it as a stream that exchanges heat on the way: the share of it that
+    // comes to the body's temperature is the body's for this sub-step (it warms, or boils,
+    // and what is not held is shed as the body's liquid), the rest runs off as it came
     let room =
       Math.max(0, body.liquidCapacity - body.liquidVolume) * -Math.expm1(-body.wettingRate * h);
     for (const source of sources) {
-      if (source.kind !== 'pour' || room <= 0) continue;
+      if (source.kind !== 'pour') continue;
       const substance = rules.substance(source.substance);
       const density = substance.def.mechanics.density.liquid;
       if (density === undefined) throw new Error(`pour: ${substance.id} has no liquid phase`);
-      const volume = Math.min(room, (source.rate * h) / density);
-      const mass = volume * density;
-      const carried = mass * stableEnthalpy(substance, source.temperature);
-      room -= volume;
+      const offered = source.rate * h;
+      const held = Math.min(room * density, offered);
+      room -= held / density;
+      const { effectiveness } = streamExchange(rules, body, source);
+      const mass = held + (offered - held) * effectiveness;
+      const enthalpy = stableEnthalpy(substance, source.temperature);
       body.masses[substance.index] += mass;
-      dH += carried;
-      ledger.inflow += carried;
+      dH += mass * enthalpy;
+      ledger.inflow += mass * enthalpy;
       ledger.massIn += mass;
+      const past = offered - mass;
+      body.effluent.liquid[substance.index] += past;
+      body.effluent.liquidEnthalpy += past * enthalpy;
+      runoff += past;
     }
 
     // Reactions, each at the carrier's temperature

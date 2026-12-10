@@ -20,6 +20,8 @@ export interface ReactionContent {
   filmThickness: number;
   // 1/s: how fast that film forms while liquid is supplied
   filmWettingRate: number;
+  // W/(m²·K) between a surface and liquid running over it
+  streamFilm: number;
   // s a gas stays with the carrier that released it before it is gone into the medium
   ventTime: number;
   // kg below which a body is no body: what is left of it disperses. A body's laws are those

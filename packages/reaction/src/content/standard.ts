@@ -8,6 +8,8 @@ import type { ReactionContent } from '../core/rules';
 export const STANDARD_CONTENT: ReactionContent = {
   filmThickness: 1e-4,
   filmWettingRate: 5,
+  // A falling film or a jet on a wall: 1e3 to 1e4
+  streamFilm: 2000,
   ventTime: 0.2,
   traceMass: 1e-9,
   flame: { excessAir: 1.5, absorption: 0.8, convection: 40, feedback: 0.7 },
