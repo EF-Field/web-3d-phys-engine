@@ -11,6 +11,11 @@ export interface SurfaceLedger {
   phaseExchange: number;
   // Enthalpy of the liquid poured on
   inflow: number;
+  // From the bodies standing in the layer: heat conducted, less the enthalpy of the liquid
+  // they soaked up
+  contact: number;
+  // Current through the layer and the ground
+  electric: number;
   massIn: number;
   massOut: number;
   // J the layer took from the ground under it: inside the surface, not across its boundary
@@ -130,6 +135,8 @@ export function createSurface(rules: Rules, props: SurfaceProps): Surface {
       radiation: 0,
       phaseExchange: 0,
       inflow: 0,
+      contact: 0,
+      electric: 0,
       massIn: 0,
       massOut: 0,
       ground: 0,
@@ -263,5 +270,12 @@ export function totalEnergy(surface: Surface): number {
 /** J that crossed the surface's boundary since creation: what `totalEnergy` has grown by. */
 export function energyReceived(surface: Surface): number {
   const { ledger } = surface;
-  return ledger.convection + ledger.radiation + ledger.phaseExchange + ledger.inflow;
+  return (
+    ledger.convection +
+    ledger.radiation +
+    ledger.phaseExchange +
+    ledger.inflow +
+    ledger.contact +
+    ledger.electric
+  );
 }

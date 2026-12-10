@@ -157,7 +157,9 @@ export function stepBody(
     let frontPower = 0;
     if (front && pilotTemperature > front.temperature) {
       const span = Math.min(remaining, LIT_STEP);
-      const lit = body.lit;
+      // Where the body is soaked through, liquid stands at its surface: no front holds there
+      const dry = Math.max(0, 1 - body.saturation);
+      const lit = Math.min(body.lit, dry);
       let reached = 0;
       let reaching = 0;
       if (heat > 0 && hottestSource > front.temperature) {
@@ -182,7 +184,7 @@ export function stepBody(
         next = 1;
       }
       if (next >= reached) body.kindling = 0;
-      body.lit = Math.min(1, next);
+      body.lit = Math.min(dry, next);
     } else {
       body.kindling = 0;
       // With nothing left that burns as a front, nothing is alight

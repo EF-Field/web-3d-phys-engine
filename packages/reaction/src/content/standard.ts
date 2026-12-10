@@ -99,6 +99,14 @@ export const STANDARD_CONTENT: ReactionContent = {
       surface: { emissivity: 0.6 },
       mechanics: { density: { solid: 7870, liquid: 6980 } },
     },
+    // The ground: granite, handbook values
+    {
+      id: 'stone',
+      thermo: { heatCapacity: { solid: 790 } },
+      transport: { conductivity: { solid: 2.8 } },
+      surface: { emissivity: 0.9 },
+      mechanics: { density: { solid: 2700 } },
+    },
   ],
   reactions: [
     {

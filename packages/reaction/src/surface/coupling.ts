@@ -1,82 +1,149 @@
+import { createBody, equilibrate, measure, type Body } from '../core/body';
+import { conduct, wick } from '../core/contact';
+import type { Box } from '../core/geometry';
+import type { Rules } from '../core/rules';
 import type { Surface } from './surface';
 
-/**
- * How a body and the surface under it would exchange, as data: the interface only, nothing
- * here is wired into the body step or the surface step.
- *
- * The body side already keeps what it sheds (`Body.effluent.liquid`) and takes liquid by
- * wetting and heat by contact; the surface side is `pourOnto` and the fields of `Surface`. A
- * coupling step between the two would, for each body resting on the grid: find its footprint;
- * hand its runoff to the cells under it; read those cells back as one contact; let the body's
- * own laws (wetting towards equal saturation, conduction through a contact) decide what
- * crosses; and book the result on the cells. Both directions go through quantities that are
- * conserved on either side, so the two ledgers stay closed.
- */
+// How a body and the ground's layer act on each other. Liquid a body sheds lands on the cells
+// under it; a body standing in the layer touches the part of it under its footprint, and that
+// part is handed to the body's own contact laws as a body of standing liquid: what conducts
+// and what soaks in is decided by the same code as between two bodies, and the layer's part
+// goes back to its cells with what it gained and lost.
 
-/** The cells a body stands on, and how its contact area divides among them. */
+/** Where a surface's grid lies: the corner of cell 0 (m; x and z in the plane, y the ground). */
+export type SurfaceOrigin = readonly [number, number, number];
+
+/** The cells under a body, and the m² of each that the body covers. */
 export interface Footprint {
-  // Cell indices of the surface's grid
-  cells: Int32Array;
-  // Share of the contact area on each cell; they sum to 1
-  shares: Float64Array;
-  // m² of the body that touch the surface
+  cells: number[];
+  areas: number[];
+  // m², the sum of `areas`: the part of the body's underside that is over the grid
   area: number;
 }
 
-/**
- * Liquid a body let go of, on its way to the cells under it: a share of the body's
- * `effluent.liquid` of the surface's substance and of the enthalpy that left with it. Each
- * cell of the footprint receives `mass · share` and `enthalpy · share`.
- */
-export interface Runoff {
-  // kg
-  mass: number;
-  // J
-  enthalpy: number;
+/** The cells under a box's underside. Grid x runs along world x, grid y along world z. */
+export function footprint(surface: Surface, origin: SurfaceOrigin, box: Box): Footprint {
+  const { width, height, cellSize } = surface.grid;
+  const x0 = box.center[0] - box.size[0] / 2 - origin[0];
+  const x1 = x0 + box.size[0];
+  const z0 = box.center[2] - box.size[2] / 2 - origin[2];
+  const z1 = z0 + box.size[2];
+  const found: Footprint = { cells: [], areas: [], area: 0 };
+  const firstX = Math.max(0, Math.floor(x0 / cellSize));
+  const lastX = Math.min(width - 1, Math.floor(x1 / cellSize));
+  const firstZ = Math.max(0, Math.floor(z0 / cellSize));
+  const lastZ = Math.min(height - 1, Math.floor(z1 / cellSize));
+  for (let z = firstZ; z <= lastZ; z++) {
+    const deep = Math.min(z1, (z + 1) * cellSize) - Math.max(z0, z * cellSize);
+    if (!(deep > 0)) continue;
+    for (let x = firstX; x <= lastX; x++) {
+      const wide = Math.min(x1, (x + 1) * cellSize) - Math.max(x0, x * cellSize);
+      if (!(wide > 0)) continue;
+      found.cells.push(x + z * width);
+      found.areas.push(wide * deep);
+      found.area += wide * deep;
+    }
+  }
+  return found;
 }
 
 /**
- * What the cells of a footprint present to the body standing on them, gathered into one
- * contact: the surface seen as a carrier the body touches. A dry footprint has no layer
- * temperature (NaN) and offers the ground alone.
+ * The liquid a body shed, of the layer's substance, falls on the cells under it, with the
+ * enthalpy it left with. Returns the kg that landed. Liquids of other substances stay in the
+ * body's effluent, and so does everything when the body is not over the grid.
  */
-export interface SurfaceContact {
-  // K, of the layer under the footprint (mass-weighted), and of the ground under it
-  temperature: number;
-  groundTemperature: number;
-  // kg of liquid under the footprint the body could take up
-  liquid: number;
-  // m, depth of that liquid: what the body stands in
-  depth: number;
-  // Share of the footprint the layer covers
-  coverage: number;
-  // W/K from the body's contact face into the layer, and into the bare ground beside it
-  conductance: number;
-  groundConductance: number;
+export function shedOnto(surface: Surface, under: Footprint, body: Body): number {
+  const { effluent } = body;
+  const index = surface.substance.index;
+  const mass = effluent.liquid[index];
+  if (!(mass > 0) || !(under.area > 0)) return 0;
+  let shed = 0;
+  for (let i = 0; i < effluent.liquid.length; i++) shed += effluent.liquid[i];
+  const enthalpy = effluent.liquidEnthalpy * (mass / shed);
+  for (let i = 0; i < under.cells.length; i++) {
+    const share = under.areas[i] / under.area;
+    surface.mass[under.cells[i]] += mass * share;
+    surface.enthalpy[under.cells[i]] += enthalpy * share;
+  }
+  surface.ledger.inflow += enthalpy;
+  surface.ledger.massIn += mass;
+  effluent.liquid[index] = 0;
+  effluent.liquidEnthalpy -= enthalpy;
+  return mass;
 }
 
-/**
- * What crossed between a body and its footprint in a step, positive into the body. The body
- * books it in its own ledger; the surface takes the opposite from the cells, by share.
- */
+/** What crossed between a body and the layer it stands in, positive into the body. */
 export interface SurfaceTransfer {
-  // kg of liquid the body soaked up, and the J it carried (the liquid's enthalpy in the cells)
-  liquid: number;
-  liquidEnthalpy: number;
-  // J conducted from the layer, and from the bare ground
+  // J conducted
   heat: number;
-  groundHeat: number;
+  // kg of liquid soaked up
+  liquid: number;
 }
 
 /**
- * The surface's side of the coupling. `deposit` and `withdraw` are the only writers of the
- * cells; `sample` reads the settled state and changes nothing.
+ * A body resting `lift` m above the ground exchanges with the layer under it for `dt` seconds:
+ * heat by conduction through the wetted part of its surface, liquid by wetting. The layer's
+ * part under the footprint stands in for the whole of the layer the body touches, so the body
+ * cannot take more than is under it in one call; flow brings more for the next.
  */
-export interface SurfaceCoupling {
-  // The cells under a body's contact face
-  footprint(surface: Surface, centre: { x: number; y: number }, area: number): Footprint;
-  deposit(surface: Surface, footprint: Footprint, runoff: Runoff): void;
-  sample(surface: Surface, footprint: Footprint): SurfaceContact;
-  // Take `transfer` out of the cells; it must not ask for more liquid than `sample` offered
-  withdraw(surface: Surface, footprint: Footprint, transfer: SurfaceTransfer): void;
+export function standIn(
+  rules: Rules,
+  surface: Surface,
+  under: Footprint,
+  body: Body,
+  box: Box,
+  lift: number,
+  dt: number,
+): SurfaceTransfer {
+  const none = { heat: 0, liquid: 0 };
+  if (!(body.mass > 0) || !(under.area > 0)) return none;
+  const cellArea = surface.grid.cellSize ** 2;
+  const index = surface.substance.index;
+  let mass = 0;
+  let enthalpy = 0;
+  const taken: number[] = [];
+  for (let i = 0; i < under.cells.length; i++) {
+    const part = (under.areas[i] / cellArea) * surface.mass[under.cells[i]];
+    taken.push(part);
+    mass += part;
+    enthalpy += (under.areas[i] / cellArea) * surface.enthalpy[under.cells[i]];
+  }
+  if (!(mass > rules.content.traceMass)) return none;
+  const density = surface.substance.def.mechanics.density;
+  const depth = mass / (density.liquid ?? density.solid ?? 1000) / under.area;
+  if (!(depth > lift)) return none;
+
+  // The layer's part as a body of standing liquid, as deep as it lies
+  const pool = createBody(rules, {
+    parts: [{ substance: surface.substance.id, mass }],
+    temperature: 273.15,
+    thickness: depth,
+    basin: true,
+  });
+  pool.enthalpy = enthalpy;
+  equilibrate(rules, pool);
+  measure(rules, pool);
+
+  // Wetted: the underside over the layer's patches, and the sides as far up as it reaches
+  const patches = Math.min(1, depth / rules.content.filmThickness);
+  const reach = Math.min(depth - lift, box.size[1]);
+  const wetted = under.area * patches + 2 * (box.size[0] + box.size[2]) * reach;
+  const contact = {
+    share: Math.min(1, wetted / Math.min(body.area, pool.area)),
+    conductance: Infinity,
+  };
+  const heat = conduct(rules, body, pool, contact, dt);
+  const liquid = wick(rules, body, pool, contact, dt);
+
+  // What the part gained and lost goes back to its cells, by what each gave
+  const massChange = pool.masses[index] - mass;
+  const enthalpyChange = pool.enthalpy - enthalpy;
+  for (let i = 0; i < under.cells.length; i++) {
+    const share = taken[i] / mass;
+    surface.mass[under.cells[i]] += massChange * share;
+    surface.enthalpy[under.cells[i]] += enthalpyChange * share;
+  }
+  surface.ledger.contact += enthalpyChange;
+  surface.ledger.massOut -= massChange;
+  return { heat, liquid };
 }

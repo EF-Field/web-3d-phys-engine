@@ -17,20 +17,7 @@ import {
   type Surface,
 } from '../surface';
 
-// The standard table has no ground material yet: granite, handbook values
-const rules = compileRules({
-  ...STANDARD_CONTENT,
-  substances: [
-    ...STANDARD_CONTENT.substances,
-    {
-      id: 'stone',
-      thermo: { heatCapacity: { solid: 790 } },
-      transport: { conductivity: { solid: 2.8 } },
-      surface: { emissivity: 0.9 },
-      mechanics: { density: { solid: 2700 } },
-    },
-  ],
-});
+const rules = compileRules(STANDARD_CONTENT);
 const water = rules.substance('water');
 // Water at 20 °C; the bed's roughness is an order of magnitude, not a measured value
 const FLOW = { gravity: 9.81, viscosity: 1e-6, roughness: 0.01 };
