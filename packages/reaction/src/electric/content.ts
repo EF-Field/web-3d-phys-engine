@@ -12,6 +12,8 @@ export const STANDARD_ELECTRIC: ElectricContent = {
     char: { solid: 1 },
     ash: { solid: 1e-6 },
     iron: { solid: 1.0e7, liquid: 7e5 },
+    // Rock and the soil over it: 1e-6 when dry, up to 1e-2 when damp
+    stone: { solid: 1e-4 },
   },
   // Two clean dry surfaces pressed lightly: a few mΩ over a square centimetre
   contactConductance: 1e6,

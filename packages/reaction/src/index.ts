@@ -16,4 +16,5 @@ export * from './core/vapor';
 export * from './core/geometry';
 export * from './electric/conductors';
 export * from './electric/network';
+export * from './electric/layer';
 export { STANDARD_ELECTRIC } from './electric/content';

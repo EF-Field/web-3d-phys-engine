@@ -151,6 +151,7 @@ export function stepNetwork(
   const { charge, capacitance, held, heat, ledger } = network;
   const count = charge.length;
   heat.fill(0);
+  const start = Float64Array.from(charge);
   const result: ElectricStep = {
     current: new Float64Array(edges.length),
     gapCurrent: new Float64Array(gaps.length),
@@ -335,6 +336,7 @@ export function stepNetwork(
     }
   }
 
+  groupCurrents(network, edges, links, crossing, currents, start, find, dt);
   result.current.set(currents.subarray(0, edges.length));
   let arc = edges.length;
   for (let g = 0; g < gaps.length; g++) {
@@ -345,6 +347,71 @@ export function stepNetwork(
     if (Math.abs(current) < content.arcCurrent) gap.burning = false;
   }
   return result;
+}
+
+/**
+ * Currents through the conductors inside the groups. A group's potential is one, so they do not
+ * follow from it: they are what carries the charge each member gained over the step that did
+ * not come in from outside the group. With the group's internal Laplacian L, the potentials
+ * that drive them solve L φ = −(that inflow), relative to one member (the held one, if any).
+ */
+function groupCurrents(
+  network: ElectricNetwork,
+  edges: readonly ElectricEdge[],
+  links: readonly ElectricEdge[],
+  crossing: readonly number[],
+  currents: Float64Array,
+  start: Float64Array,
+  find: (node: number) => number,
+  dt: number,
+): void {
+  const { charge, held } = network;
+  const inner = new Map<number, number[]>();
+  for (let e = 0; e < edges.length; e++) {
+    const { a, b, conductance } = edges[e];
+    const root = find(a);
+    if (!(conductance > 0) || root !== find(b)) continue;
+    const list = inner.get(root);
+    if (list) list.push(e);
+    else inner.set(root, [e]);
+  }
+  if (inner.size === 0) return;
+  // C/s each node took in through the conductors inside its group
+  const inflow = new Float64Array(charge.length);
+  for (let i = 0; i < charge.length; i++) {
+    if (Number.isNaN(held[i])) inflow[i] = (charge[i] - start[i]) / dt;
+  }
+  for (const e of crossing) {
+    inflow[links[e].a] += currents[e];
+    inflow[links[e].b] -= currents[e];
+  }
+  for (const list of inner.values()) {
+    const members = new Set<number>();
+    for (const e of list) members.add(edges[e].a).add(edges[e].b);
+    let reference = -1;
+    for (const node of members) if (!Number.isNaN(held[node])) reference = node;
+    if (reference < 0) reference = members.values().next().value!;
+    const slot = new Map<number, number>();
+    for (const node of members) if (node !== reference) slot.set(node, slot.size);
+    const n = slot.size;
+    const matrix = new Float64Array(n * n);
+    const rhs = new Float64Array(n);
+    for (const [node, k] of slot) rhs[k] = -inflow[node];
+    for (const e of list) {
+      const { a, b, conductance: g } = edges[e];
+      const ka = slot.get(a) ?? -1;
+      const kb = slot.get(b) ?? -1;
+      if (ka >= 0) matrix[ka * n + ka] += g;
+      if (kb >= 0) matrix[kb * n + kb] += g;
+      if (ka >= 0 && kb >= 0) {
+        matrix[ka * n + kb] -= g;
+        matrix[kb * n + ka] -= g;
+      }
+    }
+    solveCholesky(matrix, rhs, n);
+    const at = (node: number) => (node === reference ? 0 : rhs[slot.get(node)!]);
+    for (const e of list) currents[e] = edges[e].conductance * (at(edges[e].a) - at(edges[e].b));
+  }
 }
 
 /** Solves `matrix · x = rhs` in place (x into `rhs`) for a symmetric positive definite matrix. */
