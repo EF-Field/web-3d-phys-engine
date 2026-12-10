@@ -11,7 +11,8 @@ export interface PipeParams {
   gravity: number;
   // m²/s, kinematic viscosity of the liquid
   viscosity: number;
-  // Drag of the bed on a fast flow, as a share of the flow's dynamic pressure
+  // Drag of the bed on a fast flow, as a share of the flow's dynamic pressure: of the order
+  // of 0.01 for a rough floor
   roughness: number;
 }
 
@@ -204,8 +205,19 @@ export function applyPipeFlow(
 }
 
 /**
- * Let the liquid flow for `dt`, in sub-steps no longer than the stability bound of the depth
- * each starts from. `depth` is advanced in place; `scratch` is a field of the same size.
+ * How long the next sub-step of a step with `remaining` seconds left is, under a stability
+ * `bound`: the rest is cut into equal parts. A step that took the bound each time and a short
+ * remainder at the end would modulate the step length periodically, and the exchange of
+ * velocity and depth, which keeps a wave's energy only at a steady step, would pump the
+ * shortest waves.
+ */
+export function evenStep(remaining: number, bound: number): number {
+  return remaining / Math.max(1, Math.ceil(remaining / bound));
+}
+
+/**
+ * Let the liquid flow for `dt`, in even sub-steps within the stability bound of the depth each
+ * starts from. `depth` is advanced in place; `scratch` is a field of the same size.
  */
 export function flowLiquid(
   grid: Grid,
@@ -219,11 +231,12 @@ export function flowLiquid(
   let steps = 0;
   let remaining = dt;
   while (remaining > 0) {
-    const h = Math.min(remaining, SAFETY * pipeStableStep(grid, depth, params.gravity));
+    const h = evenStep(remaining, SAFETY * pipeStableStep(grid, depth, params.gravity));
     pipeStep(grid, bed, depth, flow, params, h);
     applyPipeFlow(grid, depth, flow, scratch);
     depth.set(scratch);
-    remaining -= h;
+    // The last part is the whole of what is left: no remainder of rounding to step again
+    remaining = h < remaining ? remaining - h : 0;
     steps++;
   }
   return steps;

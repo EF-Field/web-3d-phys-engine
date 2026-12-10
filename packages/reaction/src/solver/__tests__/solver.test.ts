@@ -204,6 +204,7 @@ describe('jacobi', () => {
 });
 
 describe('virtual pipes', () => {
+  // Water at 20 °C; the bed's roughness is an order of magnitude, not a measured value
   const params: PipeParams = { gravity: 9.81, viscosity: 1e-6, roughness: 0.01 };
 
   it('levels a mound of water on a flat bed', () => {
@@ -216,9 +217,14 @@ describe('virtual pipes', () => {
     const total = sum(depth);
     const flow = createPipeFlow(grid);
     const scratch = new Float64Array(count);
-    for (let i = 0; i < 600; i++) flowLiquid(grid, bed, depth, flow, params, 1, scratch);
-    expect(sum(depth)).toBeCloseTo(total, 14);
-    expect(spread(depth)).toBeLessThan(1e-5);
+    // A step that is no multiple of the stable sub-step: the sub-steps must stay even, or the
+    // short one at the end of each step pumps the shortest waves and the surface never rests
+    for (let i = 0; i < 1200; i++) {
+      const steps = flowLiquid(grid, bed, depth, flow, params, 1, scratch);
+      expect(steps).toBeGreaterThan(1);
+    }
+    expect(Math.abs(sum(depth) - total) / total).toBeLessThan(1e-12);
+    expect(spread(depth)).toBeLessThan(1e-9);
   });
 
   it('conserves volume and never goes negative while it sloshes', () => {
