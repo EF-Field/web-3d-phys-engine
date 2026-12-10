@@ -1,5 +1,6 @@
 import { createBody, equilibrate, measure, type Body } from '../core/body';
 import { conduct, wick } from '../core/contact';
+import type { GasVolume } from '../core/gas';
 import type { Box } from '../core/geometry';
 import type { Rules } from '../core/rules';
 import { settle } from '../core/step';
@@ -203,4 +204,25 @@ export function restOn(
   surface.ledger.contact -= heat;
   settle(rules, body);
   return heat;
+}
+
+/**
+ * Settle the layer's account with the air over it: a finite gas receives the heat and the
+ * vapour the layer gave and gives up what condensed; the open air is a reservoir, and what it
+ * was given is gone. Returns the kg of vapour the air gained.
+ */
+export function settleWithAir(surface: Surface, gas: GasVolume | undefined): number {
+  const { exchange } = surface;
+  const gained = exchange.vapor - exchange.intake;
+  if (gas) {
+    const index = surface.substance.index;
+    gas.masses[index] = Math.max(0, gas.masses[index] + gained);
+    gas.enthalpy += exchange.vaporEnthalpy + exchange.heat - exchange.intakeEnthalpy;
+  }
+  exchange.heat = 0;
+  exchange.vapor = 0;
+  exchange.vaporEnthalpy = 0;
+  exchange.intake = 0;
+  exchange.intakeEnthalpy = 0;
+  return gained;
 }

@@ -6,7 +6,8 @@ import { createAir } from '../../core/medium';
 import { compileRules } from '../../core/rules';
 import { stepBody } from '../../core/step';
 import { createGrid } from '../../solver/grid';
-import { footprint, restOn, shedOnto, standIn } from '../coupling';
+import { createGasVolume, sampleGas, settleGas } from '../../core/gas';
+import { footprint, restOn, settleWithAir, shedOnto, standIn } from '../coupling';
 import { stepSurface } from '../step';
 import {
   createSurface,
@@ -135,6 +136,33 @@ describe('a body and the ground under it', () => {
     expect(surface.groundTemperature[0]).toBeCloseTo(293.15, 9);
     // Lifted off the ground it conducts nothing
     expect(restOn(rules, surface, under, block, 5e-3, 1)).toBe(0);
+  });
+
+  it('a wet floor dampens the air of a closed box, water and energy kept between the two', () => {
+    const surface = ground(12, 12);
+    flood(surface, 1e-3, 303.15);
+    const gas = createGasVolume(rules, {
+      volume: 0.05,
+      temperature: 303.15,
+      pressure: 101325,
+      composition: { oxygen: 0.21, nitrogen: 0.79 },
+      humidity: { water: 0.1 },
+    });
+    const medium = air();
+    const mass = totalMass(surface) + gas.masses[water];
+    const start = gas.masses[water];
+    // The floor radiates to walls at the box's temperature; only that leaves the two
+    const energy = () => totalEnergy(surface) + gas.enthalpy - surface.ledger.radiation;
+    const before = energy();
+    for (let i = 0; i < 600; i++) {
+      sampleGas(rules, gas, medium);
+      stepSurface(rules, surface, medium, 1);
+      settleWithAir(surface, gas);
+      settleGas(rules, gas);
+    }
+    expect(gas.masses[water]).toBeGreaterThan(2 * start);
+    expect(totalMass(surface) + gas.masses[water] + gas.condensed[water]).toBeCloseTo(mass, 9);
+    expect(energy() + gas.condensedEnthalpy).toBeCloseTo(before, 3);
   });
 
   it('melt water runs downhill and puts out the leaf burning there', () => {

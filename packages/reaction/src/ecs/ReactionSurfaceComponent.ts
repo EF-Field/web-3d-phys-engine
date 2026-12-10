@@ -22,7 +22,7 @@ export class ReactionSurfaceComponent extends Component {
   heat = 0;
   soaked = 0;
   shed = 0;
-  // kg the layer has given the open air since the surface was set, less what condensed on it
+  // kg the layer has given the air since the surface was set, less what condensed on it
   vapor = 0;
 
   constructor(props: ReactionSurfaceProps) {

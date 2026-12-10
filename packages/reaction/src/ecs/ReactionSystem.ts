@@ -11,7 +11,7 @@ import {
   settleGas,
 } from '../core/gas';
 import { stepBody } from '../core/step';
-import { footprint, restOn, shedOnto, standIn } from '../surface/coupling';
+import { footprint, restOn, settleWithAir, shedOnto, standIn } from '../surface/coupling';
 import { stepSurface } from '../surface/step';
 import { ReactionMediumComponent } from './ReactionMediumComponent';
 import { ReactionSurfaceComponent } from './ReactionSurfaceComponent';
@@ -120,15 +120,7 @@ export class ReactionSystem extends System {
           ground.soaked += crossed.liquid / span;
         });
         stepSurface(rules, ground.surface, medium, dt);
-        // The open air is a reservoir: what the layer gave it is gone. A finite gas is not yet
-        // settled with the ground
-        const { exchange } = ground.surface;
-        ground.vapor += exchange.vapor - exchange.intake;
-        exchange.heat = 0;
-        exchange.vapor = 0;
-        exchange.vaporEnthalpy = 0;
-        exchange.intake = 0;
-        exchange.intakeEnthalpy = 0;
+        ground.vapor += settleWithAir(ground.surface, gas);
       }
       if (!gas) continue;
       settleGas(rules, gas);
