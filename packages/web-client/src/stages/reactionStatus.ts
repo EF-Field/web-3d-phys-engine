@@ -1,0 +1,320 @@
+import { phaseMassOf, type Body } from '@reaction/core/body';
+import type { Rules } from '@reaction/core/rules';
+import type { ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
+import type { ReactiveBodyComponent } from '@reaction/ecs/ReactiveBodyComponent';
+
+const ROOT_ID = 'reaction-status-root';
+// Seconds of wall time between redraws: the text has to be readable while it changes
+const REFRESH = 0.25;
+// Below these a flow is not worth a line
+const FAINT_WATTS = 0.005;
+const FAINT_RATE = 1e-9;
+
+const STYLE = `
+#${ROOT_ID} {
+  position: fixed; left: 12px; bottom: 12px; z-index: 20;
+  max-width: calc(100vw - 370px); max-height: 46vh; overflow: auto;
+  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #d6d6d6; background: rgba(18, 19, 22, 0.9);
+  border: 1px solid #33363c; border-radius: 6px; padding: 8px 10px;
+}
+#${ROOT_ID} .cards { display: flex; gap: 10px; align-items: flex-start; }
+#${ROOT_ID} .card { min-width: 175px; flex: 1; border-left: 2px solid #3b3f46; padding-left: 8px; }
+#${ROOT_ID} .card.empty { opacity: 0.45; }
+#${ROOT_ID} h4 { margin: 0 0 2px; font: inherit; font-weight: 700; color: #fff; }
+#${ROOT_ID} h5 { margin: 6px 0 1px; font: inherit; color: #8b919b; text-transform: uppercase; letter-spacing: 0.06em; font-size: 10px; }
+#${ROOT_ID} .row { display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; }
+#${ROOT_ID} .row span:last-child { color: #fff; }
+#${ROOT_ID} .chip { display: inline-block; padding: 0 5px; margin: 0 3px 2px 0; border-radius: 8px; background: #2f4a3a; color: #b9f0cf; }
+#${ROOT_ID} .none { color: #6f757e; }
+#${ROOT_ID} .links { margin-top: 8px; border-top: 1px solid #33363c; padding-top: 4px; }
+#${ROOT_ID} .link { white-space: nowrap; }
+#${ROOT_ID} .link b { color: #fff; font-weight: 700; }
+#${ROOT_ID} .link i { color: #8fd0ff; font-style: normal; }
+#${ROOT_ID} .hot { color: #ffb37a !important; }
+#${ROOT_ID} .cold { color: #8fd0ff !important; }
+`;
+
+export interface StatusBody {
+  name: string;
+  reactive: ReactiveBodyComponent;
+}
+
+interface Link {
+  from: string;
+  to: string;
+  what: string;
+}
+
+/**
+ * What every body of the bench is and does, and what passes between them, as text over the
+ * picture: a card per body (what it holds, its states, the processes running in it, its heat
+ * budget) and one line per flow between two of them or between one and the air.
+ */
+export class ReactionStatusPanel {
+  private readonly root: HTMLElement;
+  private readonly style: HTMLStyleElement;
+  private sinceRefresh = REFRESH;
+  private lastTime = 0;
+  // Solid mass by body and substance at the last redraw, to read melting and freezing off
+  private readonly solids = new Map<Body, Float64Array>();
+  private readonly melting = new Map<Body, Float64Array>();
+
+  constructor(
+    private readonly rules: Rules,
+    private readonly scene: ReactionMediumComponent,
+    private readonly bodies: readonly StatusBody[],
+  ) {
+    this.style = document.createElement('style');
+    this.style.textContent = STYLE;
+    document.head.appendChild(this.style);
+    this.root = document.createElement('div');
+    this.root.id = ROOT_ID;
+    document.body.appendChild(this.root);
+  }
+
+  dispose(): void {
+    this.root.remove();
+    this.style.remove();
+  }
+
+  /** `wallDelta` seconds of real time passed; `time` is the simulated clock. */
+  update(wallDelta: number, time: number): void {
+    this.sinceRefresh += wallDelta;
+    if (this.sinceRefresh < REFRESH) return;
+    this.sinceRefresh = 0;
+    this.measureMelting(time - this.lastTime);
+    this.lastTime = time;
+    const cards = this.bodies.map((entry) => this.card(entry)).join('');
+    const links = this.links();
+    const lines = links.length
+      ? links
+          .map((l) => `<div class="link"><b>${l.from}</b> → <b>${l.to}</b>  <i>${l.what}</i></div>`)
+          .join('')
+      : '<div class="none">nothing is passing between them</div>';
+    this.root.innerHTML = `<div class="cards">${cards}${this.airCard()}</div><div class="links"><h5>what passes (rates in simulated time)</h5>${lines}</div>`;
+  }
+
+  // kg/s of each substance going from solid to liquid since the last redraw (negative: freezing)
+  private measureMelting(elapsed: number): void {
+    const count = this.rules.substances.length;
+    for (const { reactive } of this.bodies) {
+      const { body } = reactive;
+      const now = new Float64Array(count);
+      for (const substance of this.rules.substances) {
+        if (substance.liquid < 0) continue;
+        now[substance.index] = phaseMassOf(body, substance.index, 0);
+      }
+      const before = this.solids.get(body);
+      const rates = new Float64Array(count);
+      if (before && elapsed > 0) {
+        for (let i = 0; i < count; i++) rates[i] = (before[i] - now[i]) / elapsed;
+      }
+      this.solids.set(body, now);
+      this.melting.set(body, rates);
+    }
+  }
+
+  private card({ name, reactive }: StatusBody): string {
+    const { rules } = this;
+    const { body } = reactive;
+    if (!(body.mass > 0)) {
+      return `<div class="card empty"><h4>${name}</h4><div class="none">holds nothing</div></div>`;
+    }
+    const holds: string[] = [];
+    for (const substance of rules.substances) {
+      const parts: string[] = [];
+      for (let phase = 0; phase < substance.phases.length; phase++) {
+        const mass = phaseMassOf(body, substance.index, phase);
+        if (mass > 0) parts.push(`${substance.phases[phase]} ${grams(mass)}`);
+      }
+      if (parts.length) holds.push(row(substance.id, parts.join(' · ')));
+    }
+    const states = rules.states
+      .filter((state) => (body.states & state.bit) !== 0)
+      .map((state) => `<span class="chip">${state.def.id}</span>`)
+      .join('');
+
+    const { flows, flame, plume } = body;
+    const doing: string[] = [];
+    const melting = this.melting.get(body);
+    for (const substance of rules.substances) {
+      const rate = melting?.[substance.index] ?? 0;
+      if (rate > FAINT_RATE) doing.push(row(`${substance.id} melting`, perSecond(rate)));
+      if (rate < -FAINT_RATE) doing.push(row(`${substance.id} freezing`, perSecond(-rate)));
+    }
+    for (const substance of rules.substances) {
+      const rate = flows.emission[substance.index];
+      if (!(rate > FAINT_RATE)) continue;
+      const label =
+        substance.liquid >= 0 ? `${substance.id} → vapour` : `giving off ${substance.id}`;
+      doing.push(row(label, perSecond(rate)));
+    }
+    if (flows.evaporation <= FAINT_RATE && flows.phaseExchange > FAINT_WATTS) {
+      doing.push(row('vapour condensing on it', watts(flows.phaseExchange)));
+    }
+    for (const reaction of rules.reactions) {
+      const rate = flows.reactionRate[reaction.index];
+      if (!(rate > FAINT_RATE)) continue;
+      const power = flows.reactionPower[reaction.index];
+      doing.push(row(reaction.def.id, `${perSecond(rate)}  ${watts(power)}`));
+    }
+    if (flows.runoff > FAINT_RATE) doing.push(row('shedding liquid', perSecond(flows.runoff)));
+    if (flame.power > 0) {
+      doing.push(
+        row(
+          'flame',
+          `${watts(flame.power)} · ${(flame.height * 100).toFixed(0)} cm · ${celsius(flame.temperature)}`,
+        ),
+      );
+    }
+    if (plume.haze + plume.fog > 0) {
+      const across = (plume.haze + plume.fog) * plume.diameter;
+      const kind = plume.fog > plume.haze ? 'steam (fog of droplets)' : 'smoke';
+      doing.push(row(`plume: ${kind}`, `depth ${across.toFixed(2)}`));
+    }
+
+    const heat: string[] = [];
+    const budget: [string, number][] = [
+      ['heat source', flows.source],
+      ['air (convection)', flows.convection],
+      ['radiation', flows.radiation],
+      ['contact', flows.conduction],
+      ["another's flame", flows.flame],
+      ['evaporation / condensation', flows.phaseExchange],
+      ['reactions', flows.reaction],
+    ];
+    let net = 0;
+    for (const [label, value] of budget) {
+      net += value;
+      if (Math.abs(value) > FAINT_WATTS) heat.push(row(label, signedWatts(value)));
+    }
+    if (heat.length) heat.push(row('net', signedWatts(net)));
+
+    return `<div class="card"><h4>${name}</h4><div>${celsius(body.temperature)} · ${grams(body.mass)}</div>
+      <h5>holds</h5>${holds.join('')}
+      <h5>states</h5>${states || '<span class="none">none</span>'}
+      <h5>happening</h5>${doing.join('') || '<div class="none">nothing</div>'}
+      <h5>heat into it</h5>${heat.join('') || '<div class="none">in balance</div>'}</div>`;
+  }
+
+  private airCard(): string {
+    const { medium, gas } = this.scene;
+    const water = this.rules.substance('water');
+    const lines = [
+      row('oxygen', `${(medium.oxygen * 100).toFixed(1)} %`),
+      row('water vapour', `${(medium.vapor[water.index] / 1000).toFixed(2)} kPa`),
+      row('wind', `${medium.speed.toFixed(1)} m/s`),
+    ];
+    const kind = gas ? `closed box, ${gas.volume.toFixed(2)} m³` : 'open, boundless';
+    return `<div class="card"><h4>air · ${celsius(medium.temperature)}</h4><div class="none">${kind}</div>${lines.join('')}</div>`;
+  }
+
+  private links(): Link[] {
+    const { rules, scene } = this;
+    const nameOf = new Map(this.bodies.map((entry) => [entry.reactive, entry.name]));
+    const links: Link[] = [];
+    for (const { name, reactive } of this.bodies) {
+      for (const source of reactive.sources) {
+        if (source.kind === 'bath' && reactive.body.mass > 0) {
+          links.push({
+            from: `heat source (${celsius(source.temperature)})`,
+            to: name,
+            what: `heat ${watts(reactive.body.flows.source)}`,
+          });
+        } else if (source.kind === 'pour') {
+          links.push({
+            from: 'pour',
+            to: name,
+            what: `${source.substance} ${perSecond(source.rate)} at ${celsius(source.temperature)}`,
+          });
+        }
+      }
+    }
+    for (const contact of scene.contacts) {
+      const a = nameOf.get(contact.a);
+      const b = nameOf.get(contact.b);
+      if (!a || !b) continue;
+      const heat = contact.heat ?? 0;
+      if (Math.abs(heat) > FAINT_WATTS) {
+        links.push({
+          from: heat > 0 ? b : a,
+          to: heat > 0 ? a : b,
+          what: `heat ${watts(Math.abs(heat))} by contact`,
+        });
+      }
+      const liquid = contact.liquid ?? 0;
+      if (Math.abs(liquid) > FAINT_RATE) {
+        links.push({
+          from: liquid > 0 ? b : a,
+          to: liquid > 0 ? a : b,
+          what: `liquid ${perSecond(Math.abs(liquid))} soaking across`,
+        });
+      }
+    }
+    for (const exposure of scene.exposures) {
+      const source = nameOf.get(exposure.source);
+      const target = nameOf.get(exposure.target);
+      const heat = exposure.heat ?? 0;
+      if (source && target && heat > FAINT_WATTS) {
+        links.push({ from: `${source}'s flame`, to: target, what: `heat ${watts(heat)}` });
+      }
+    }
+    for (const { name, reactive } of this.bodies) {
+      const { body } = reactive;
+      const { flows } = body;
+      const drain = reactive.drain && nameOf.get(reactive.drain);
+      if (drain && flows.runoff > FAINT_RATE) {
+        links.push({
+          from: name,
+          to: drain,
+          what: `liquid ${perSecond(flows.runoff)} running off`,
+        });
+      }
+      for (const substance of rules.substances) {
+        const rate = flows.emission[substance.index];
+        if (!(rate > FAINT_RATE)) continue;
+        const label = substance.liquid >= 0 ? `${substance.id} vapour` : substance.id;
+        links.push({ from: name, to: 'air', what: `${label} ${perSecond(rate)}` });
+      }
+      const toAir = -(flows.convection + flows.radiation) + flows.released;
+      if (Math.abs(toAir) > FAINT_WATTS && body.mass > 0) {
+        links.push({
+          from: toAir > 0 ? name : 'air',
+          to: toAir > 0 ? 'air' : name,
+          what: `heat ${watts(Math.abs(toAir))}`,
+        });
+      }
+    }
+    return links;
+  }
+}
+
+function row(label: string, value: string): string {
+  return `<div class="row"><span>${label}</span><span>${value}</span></div>`;
+}
+
+function celsius(kelvin: number): string {
+  return Number.isFinite(kelvin) ? `${(kelvin - 273.15).toFixed(1)} °C` : 'no temperature';
+}
+
+function grams(kilograms: number): string {
+  const g = kilograms * 1000;
+  if (g >= 0.1) return `${g.toFixed(2)} g`;
+  return `${(g * 1000).toFixed(2)} mg`;
+}
+
+function perSecond(kilograms: number): string {
+  return `${grams(kilograms)}/s`;
+}
+
+function watts(value: number): string {
+  const size = Math.abs(value);
+  if (size >= 1000) return `${(value / 1000).toFixed(2)} kW`;
+  return `${value.toFixed(size >= 10 ? 0 : 2)} W`;
+}
+
+function signedWatts(value: number): string {
+  const text = `${value > 0 ? '+' : ''}${watts(value)}`;
+  return `<span class="${value > 0 ? 'hot' : 'cold'}">${text}</span>`;
+}

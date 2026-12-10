@@ -32,6 +32,7 @@ import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
 import { Pane } from 'tweakpane';
 import type { CameraConfig } from '../app/boot';
 import { registerDebugTab } from '../ui/debugPanel';
+import { ReactionStatusPanel } from './reactionStatus';
 
 // The reaction engine's test bench (`?stage=reaction`): one body in air over a basin that
 // catches the liquid it sheds, optionally with a second body touching it, and the system's
@@ -293,8 +294,13 @@ export async function createReactionStage(world: World): Promise<void> {
   basin.addComponent(puddle);
   world.addEntity(basin);
 
+  const status = new ReactionStatusPanel(rules, scene, [
+    { name: 'specimen', reactive },
+    { name: 'neighbour', reactive: neighbour },
+    { name: 'puddle', reactive: puddle },
+  ]);
   world.addSystem(new ReactionSystem());
-  world.addSystem(new BenchViewSystem(bench));
+  world.addSystem(new BenchViewSystem(bench, status));
   registerDebugTab({
     id: 'reaction',
     label: 'Reaction',
@@ -423,7 +429,10 @@ function applySettings(bench: Bench): void {
 
 /** The block follows the body: size from volume, color from composition, glow from heat. */
 class BenchViewSystem extends System {
-  constructor(private readonly bench: Bench) {
+  constructor(
+    private readonly bench: Bench,
+    private readonly status: ReactionStatusPanel,
+  ) {
     super('ReactionBenchViewSystem', SystemPriorities.PARTICLES, 'render');
   }
 
@@ -487,6 +496,7 @@ class BenchViewSystem extends System {
       showPlume(bench.plumes[2], bench.rules, puddle, 0, FLOOR + depth, side, 53);
     }
     updateReadout(bench);
+    this.status.update(deltaTime, bench.readout.time);
   }
 }
 
