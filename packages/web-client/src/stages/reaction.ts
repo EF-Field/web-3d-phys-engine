@@ -95,6 +95,8 @@ const NEIGHBOURS: Record<string, { label: string; props: BodyProps; heated?: boo
 };
 // A block resting against another on one face
 const FACE_SHARE = 1 / 6;
+// W/(m²·K) between a body and the puddle it stands in
+const PUDDLE_CONTACT = 2000;
 // How a body stands to the flame of the body beside it, touching and a gap away. Fixed shares
 // for the bench's two layouts; a scene would derive them from where the bodies are
 const FLAME_BESIDE: FlameExposure = { immersed: 0.5, view: 0.25 };
@@ -391,17 +393,23 @@ function applySettings(bench: Bench): void {
     });
   }
   bench.reactive.sources = sources;
-  bench.scene.contacts =
-    settings.touching && settings.neighbour !== 'none'
-      ? [
-          {
-            a: bench.reactive,
-            b: bench.neighbour,
-            share: FACE_SHARE,
-            conductance: settings.contactQuality,
-          },
-        ]
-      : [];
+  // Both bodies stand in the puddle; a wetted joint conducts well
+  const standing = { share: FACE_SHARE, conductance: PUDDLE_CONTACT };
+  const contacts: ReactionMediumComponent['contacts'] = [
+    { a: bench.reactive, b: bench.puddle, ...standing },
+  ];
+  if (settings.neighbour !== 'none') {
+    contacts.push({ a: bench.neighbour, b: bench.puddle, ...standing });
+    if (settings.touching) {
+      contacts.push({
+        a: bench.reactive,
+        b: bench.neighbour,
+        share: FACE_SHARE,
+        conductance: settings.contactQuality,
+      });
+    }
+  }
+  bench.scene.contacts = contacts;
   // Side by side, each stands in the other's flame; apart, only its radiation reaches
   const exposure = settings.touching ? FLAME_BESIDE : FLAME_APART;
   bench.scene.exposures =

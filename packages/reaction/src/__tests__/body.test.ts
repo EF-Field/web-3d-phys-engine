@@ -10,7 +10,7 @@ import {
   settleGas,
   type GasVolume,
 } from '../core/gas';
-import { conduct, exposeToFlame, type Contact } from '../core/contact';
+import { conduct, exposeToFlame, wick, type Contact } from '../core/contact';
 import { blackbodyRadiance } from '../core/radiance';
 import { measureFlame } from '../core/flame';
 import { createAir, type Medium } from '../core/medium';
@@ -731,5 +731,54 @@ describe('a plume', () => {
       if (burning.flame.power > 500) dark = Math.min(dark, burning.plume.hazeAlbedo);
     });
     expect(dark).toBeLessThan(0.6);
+  });
+});
+
+describe('liquid between touching bodies', () => {
+  const touching: Contact = { share: 1 / 6, conductance: 1000 };
+  const liquidOf = (body: Body): number => phaseMassOf(body, water.index, 1);
+
+  it('shares out between a wet leaf and a dry one, losing none', () => {
+    const wet = leaf(2.5e-4);
+    const dry = leaf();
+    const start = liquidOf(wet);
+    expect(dry.saturation).toBe(0);
+    for (let i = 0; i < 600; i++) wick(rules, dry, wet, touching, 0.1);
+    expect(liquidOf(dry) + liquidOf(wet)).toBeCloseTo(start, 12);
+    expect(dry.saturation).toBeCloseTo(wet.saturation, 2);
+    expect(dry.saturation).toBeGreaterThan(0.1);
+  });
+
+  it('soaks what stands in a puddle until it holds all it can', () => {
+    const puddle = createBody(rules, {
+      parts: [{ substance: 'water', mass: 0.05 }],
+      temperature: 293.15,
+      thickness: 3e-3,
+      basin: true,
+    });
+    const twig = createBody(rules, {
+      parts: [{ substance: 'wood', mass: 0.02 }],
+      temperature: 293.15,
+    });
+    for (let i = 0; i < 3000; i++) wick(rules, twig, puddle, touching, 0.1);
+    expect(twig.saturation).toBeCloseTo(1, 2);
+    expect(liquidOf(twig) + liquidOf(puddle)).toBeCloseTo(0.05, 12);
+    // A puddle draws nothing back out of what stands in it
+    const held = liquidOf(twig);
+    for (let i = 0; i < 100; i++) wick(rules, twig, puddle, touching, 0.1);
+    expect(liquidOf(twig)).toBeCloseTo(held, 9);
+  });
+
+  it('wets iron only by the film its surface holds', () => {
+    const wet = leaf(2.5e-4);
+    const nugget = createBody(rules, {
+      parts: [{ substance: 'iron', mass: 0.05 }],
+      temperature: 293.15,
+    });
+    for (let i = 0; i < 600; i++) wick(rules, nugget, wet, touching, 0.1);
+    expect(liquidOf(nugget)).toBeGreaterThan(0);
+    // Iron soaks up nothing: all it can take is a film a tenth of a millimeter thick
+    expect(liquidOf(nugget) / 1000).toBeLessThan(nugget.area * 1.01e-4);
+    expect(nugget.saturation).toBeCloseTo(wet.saturation, 2);
   });
 });

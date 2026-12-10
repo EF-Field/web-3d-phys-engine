@@ -1,7 +1,8 @@
-import type { Body } from './body';
+import { phaseMassOf, type Body } from './body';
 import type { FlameExposure } from './flame';
 import type { Rules } from './rules';
 import { settle } from './step';
+import { phaseEnthalpy } from './substance';
 
 /** Two bodies touching. */
 export interface Contact {
@@ -52,6 +53,53 @@ export function conduct(rules: Rules, a: Body, b: Body, contact: Contact, dt: nu
   settle(rules, a);
   settle(rules, b);
   return heat;
+}
+
+/**
+ * Liquid passing between two touching bodies over `dt` seconds; returns the kg that went into
+ * `a`. What draws liquid is unfilled holding: it goes from the fuller body to the emptier,
+ * toward the same saturation in both, as fast as the receiver takes liquid up through the
+ * share of its surface that touches (its wetting rate is for a surface supplied all over). A
+ * basin's liquid stands free: it gives as if full and draws nothing.
+ */
+export function wick(rules: Rules, a: Body, b: Body, contact: Contact, dt: number): number {
+  if (!(a.mass > 0) || !(b.mass > 0)) return 0;
+  const fullness = (body: Body): number => (body.basin ? 1 : body.saturation);
+  const into = fullness(b) > fullness(a) ? a : b;
+  const from = into === a ? b : a;
+  if (into.basin || !(from.liquidVolume > 0) || !(into.liquidCapacity > 0)) return 0;
+  // Where the two would rest: a basin fills the other, two holders share out what they hold
+  const rest = from.basin
+    ? 1
+    : (from.liquidVolume + into.liquidVolume) / (from.liquidCapacity + into.liquidCapacity);
+  const wanted = (rest - into.saturation) * into.liquidCapacity;
+  if (!(wanted > 0)) return 0;
+  const touching = (contact.share * Math.min(a.area, b.area)) / into.area;
+  const taken = Math.min(
+    wanted * -Math.expm1(-into.wettingRate * touching * dt),
+    from.liquidVolume,
+  );
+  const share = taken / from.liquidVolume;
+  let moved = 0;
+  for (const substance of rules.substances) {
+    if (substance.liquid < 0) continue;
+    const liquid = phaseMassOf(from, substance.index, substance.liquid);
+    if (liquid === 0) continue;
+    const mass = liquid * share;
+    const enthalpy = mass * phaseEnthalpy(substance, substance.liquid, from.temperature);
+    from.masses[substance.index] -= mass;
+    from.enthalpy -= enthalpy;
+    from.ledger.outflow -= enthalpy;
+    into.masses[substance.index] += mass;
+    into.enthalpy += enthalpy;
+    into.ledger.inflow += enthalpy;
+    moved += mass;
+  }
+  from.ledger.massOut += moved;
+  into.ledger.massIn += moved;
+  settle(rules, from);
+  settle(rules, into);
+  return into === a ? moved : -moved;
 }
 
 /**

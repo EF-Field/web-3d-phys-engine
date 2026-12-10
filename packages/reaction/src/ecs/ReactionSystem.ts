@@ -1,7 +1,7 @@
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { System } from '@ecs/core/ecs/System';
 import { drainLiquid } from '../core/body';
-import { conduct, exposeToFlame } from '../core/contact';
+import { conduct, exposeToFlame, wick } from '../core/contact';
 import {
   drainCondensate,
   exchangeWithGas,
@@ -47,6 +47,7 @@ export class ReactionSystem extends System {
       }
       for (const contact of scene.contacts) {
         conduct(rules, contact.a.body, contact.b.body, contact, dt);
+        wick(rules, contact.a.body, contact.b.body, contact, dt);
       }
       for (const exposure of scene.exposures) {
         exposeToFlame(rules, exposure.source.body, exposure.target.body, exposure, dt);
