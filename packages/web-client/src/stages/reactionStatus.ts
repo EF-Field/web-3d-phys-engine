@@ -92,7 +92,7 @@ export class ReactionStatusPanel {
           .map((l) => `<div class="link"><b>${l.from}</b> → <b>${l.to}</b>  <i>${l.what}</i></div>`)
           .join('')
       : '<div class="none">nothing is passing between them</div>';
-    this.root.innerHTML = `<div class="cards">${cards}${this.airCard()}</div><div class="links"><h5>what passes (rates in simulated time)</h5>${lines}</div>`;
+    this.root.innerHTML = `<div class="cards">${cards}${this.airCard()}</div><div class="links"><h5>what passes (rates in simulated time)</h5>${lines}<h5>account</h5><div class="link">${this.account('water')}</div></div>`;
   }
 
   // kg/s of each substance going from solid to liquid since the last redraw (negative: freezing)
@@ -147,7 +147,9 @@ export class ReactionStatusPanel {
       const rate = flows.emission[substance.index];
       if (!(rate > FAINT_RATE)) continue;
       const label =
-        substance.liquid >= 0 ? `${substance.id} → vapour` : `giving off ${substance.id}`;
+        substance.liquid >= 0
+          ? `${substance.id} ${this.vaporizing(body, substance.index)}`
+          : `giving off ${substance.id}`;
       doing.push(row(label, perSecond(rate)));
     }
     if (flows.evaporation <= FAINT_RATE && flows.phaseExchange > FAINT_WATTS) {
@@ -196,6 +198,31 @@ export class ReactionStatusPanel {
       <h5>states</h5>${states || '<span class="none">none</span>'}
       <h5>happening</h5>${doing.join('') || '<div class="none">nothing</div>'}
       <h5>heat into it</h5>${heat.join('') || '<div class="none">in balance</div>'}</div>`;
+  }
+
+  // A liquid leaves as vapour in two ways: boiling, at the boiling point, as fast as heat
+  // arrives; or evaporating off a wet surface below it, as fast as the air carries vapour away
+  private vaporizing(body: Body, substance: number): string {
+    const boil = this.rules.substances[substance].def.thermo.boil;
+    return boil && body.temperature >= boil.temperature - 1 ? 'boiling off' : 'evaporating';
+  }
+
+  // Where one substance is, over every body and what they gave the air: it has to add up
+  private account(id: string): string {
+    const { index } = this.rules.substance(id);
+    const parts: string[] = [];
+    let total = 0;
+    let given = 0;
+    for (const { name, reactive } of this.bodies) {
+      const held = reactive.body.masses[index];
+      total += held;
+      given += reactive.body.effluent.gas[index];
+      if (held > 0) parts.push(`${name} ${grams(held)}`);
+    }
+    const { gas } = this.scene;
+    const inAir = gas ? gas.masses[index] : given;
+    parts.push(`${gas ? 'in the box air' : 'gone into the air'} ${grams(inAir)}`);
+    return `${id}: ${parts.join(' + ')} = ${grams(total + inAir)}`;
   }
 
   private airCard(): string {
@@ -274,7 +301,10 @@ export class ReactionStatusPanel {
       for (const substance of rules.substances) {
         const rate = flows.emission[substance.index];
         if (!(rate > FAINT_RATE)) continue;
-        const label = substance.liquid >= 0 ? `${substance.id} vapour` : substance.id;
+        const label =
+          substance.liquid >= 0
+            ? `${substance.id} vapour (${this.vaporizing(body, substance.index)})`
+            : substance.id;
         links.push({ from: name, to: 'air', what: `${label} ${perSecond(rate)}` });
       }
       const toAir = -(flows.convection + flows.radiation) + flows.released;
