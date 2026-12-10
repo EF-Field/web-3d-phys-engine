@@ -1,3 +1,4 @@
+import { FieldSimulationComponent } from '@ecs/components/rendering/FieldSimulationComponent';
 import { Component } from '@ecs/core/ecs/Component';
 import type { Air } from '../air/air';
 import type { Contact } from '../core/contact';
@@ -6,6 +7,7 @@ import type { GasVolume } from '../core/gas';
 import type { Vec3 } from '../core/geometry';
 import type { Medium } from '../core/medium';
 import type { Rules } from '../core/rules';
+import { AirField } from '../gpu/AirField';
 import type { ReactiveBodyComponent } from './ReactiveBodyComponent';
 
 export interface ReactionMediumProps {
@@ -60,6 +62,10 @@ export class ReactionMediumComponent extends Component {
   exposures: BodyExposure[] = [];
   gas: GasVolume | undefined = undefined;
   air: Air | undefined = undefined;
+  // The GPU takes the air's step (see `airSimulation`)
+  airOnGpu = false;
+  // The air as the GPU steps it, `air` its mirror; the system's, see `simulatedAir`
+  airField?: AirField;
   enclosure: Enclosure = { temperature: 293.15, conductance: 0 };
   // Where the liquid that condenses out of the gas falls
   basin: ReactiveBodyComponent | undefined = undefined;
@@ -69,4 +75,23 @@ export class ReactionMediumComponent extends Component {
     this.rules = props.rules;
     this.medium = props.medium;
   }
+
+  /** The GPU's hold of the air as it is now (a replaced air is taken up anew), if asked for. */
+  simulatedAir(): AirField | undefined {
+    if (!this.airOnGpu || !this.air || this.gas) return undefined;
+    if (this.airField?.air !== this.air) this.airField = new AirField(this.rules, this.air);
+    return this.airField;
+  }
+}
+
+/**
+ * What the scene's entity carries beside it when the GPU steps its air: the frame's steps of
+ * the air, as the reaction system left them owed.
+ */
+export function airSimulation(scene: ReactionMediumComponent): FieldSimulationComponent {
+  return new FieldSimulationComponent((entityId) => {
+    const field = scene.airField;
+    if (!field || field.air !== scene.air || scene.gas) return undefined;
+    return field.frame(entityId);
+  });
 }

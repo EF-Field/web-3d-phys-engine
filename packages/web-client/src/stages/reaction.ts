@@ -22,7 +22,7 @@ import type { Source } from '@reaction/core/step';
 import { vaporPressure } from '@reaction/core/vapor';
 import { createGrid } from '@reaction/solver/grid';
 import { createSurface, type Surface } from '@reaction/surface/surface';
-import { ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
+import { airSimulation, ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
 import {
   ReactionSurfaceComponent,
   surfaceSimulation,
@@ -226,7 +226,9 @@ export async function createReactionStage(
     createView(world, 'puddle', puddle, 5),
     ...pile.map((copy, i) => createView(world, `copy ${i + 1}`, copy, 61 + 7 * i)),
   ];
+  scene.airOnGpu = true;
   views[0].opaque.addComponent(scene);
+  views[0].opaque.addComponent(airSimulation(scene));
   views[0].opaque.addComponent(
     new ReactionElectricComponent({
       content: STANDARD_ELECTRIC,

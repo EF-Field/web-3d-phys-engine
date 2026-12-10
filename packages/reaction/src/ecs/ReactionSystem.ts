@@ -55,6 +55,8 @@ export class ReactionSystem extends System {
     const dt = span / steps;
     const { rules, medium, gas } = scene;
     const air = gas ? undefined : scene.air;
+    const airField = scene.simulatedAir();
+    if (!airField) scene.airField?.release();
     const bodies: ReactiveBodyComponent[] = [];
     for (const entity of this.world.getEntitiesWithComponents([ReactiveBodyComponent])) {
       const reactive = entity.tryGetComponent(ReactiveBodyComponent);
@@ -173,7 +175,9 @@ export class ReactionSystem extends System {
         ground.vapor += settleWithAir(ground.surface, gas);
       }
       if (air) {
-        advanceAir(rules, air, dt);
+        // On the GPU the air's step is owed; the mirror keeps what was written into it
+        if (airField) airField.owed += dt;
+        else advanceAir(rules, air, dt);
         // What fell out of the air lands on the layer; the mirror is settled with the next step
         if (ground) drainFallen(air, ground.surface, ground.origin);
       }
