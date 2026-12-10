@@ -77,9 +77,8 @@ describe('layer', () => {
     const layer = strip([0.01, 0.01]);
     const bar = createBody(rules, { parts: [{ substance: 'iron', mass: 2 }], temperature: 293 });
     const edges = standingEdges(content, bar, bodyConductivity(rules, content, bar), 2, layer, 0, {
-      cells: Int32Array.of(0, 1),
-      shares: Float64Array.of(0.5, 0.5),
-      area: 0.01,
+      cells: [0, 1],
+      areas: [0.005, 0.005],
     });
     expect(edges).toHaveLength(2);
     // Iron's bulk and the interface are far below a water cell's sheet

@@ -4,6 +4,9 @@ import { electrify } from '../core/contact';
 import { bodyBox, type Box } from '../core/geometry';
 import { settle } from '../core/step';
 import { bodyCapacitance, bodyConductivity, electricContact } from '../electric/conductors';
+import { cellCapacitance, layerEdges, standingEdges } from '../electric/layer';
+import { footprint } from '../surface/coupling';
+import { settleSurface } from '../surface/surface';
 import {
   createNetwork,
   hold,
@@ -16,6 +19,7 @@ import { ElectricSourceComponent } from './ElectricSourceComponent';
 import { ReactionElectricComponent } from './ReactionElectricComponent';
 import { ReactionMediumComponent } from './ReactionMediumComponent';
 import { ReactiveBodyComponent } from './ReactiveBodyComponent';
+import { ReactionSurfaceComponent } from './ReactionSurfaceComponent';
 
 /** m between two boxes at their nearest points, 0 when they meet. */
 function boxDistance(a: Box, b: Box): number {
@@ -62,11 +66,22 @@ export class ElectricSystem extends System {
       if (source?.on) sources.push(source);
     }
 
-    // Nodes: the bodies, then the earth, then the sources
+    const ground = this.world
+      .getEntitiesWithComponents([ReactionSurfaceComponent])[0]
+      ?.tryGetComponent(ReactionSurfaceComponent);
+    const layer = ground?.surface;
+    const cells = layer ? layer.mass.length : 0;
+    if (electric.cellCharge.length !== cells) {
+      electric.cellCharge = new Float64Array(cells);
+      electric.cellPotential = new Float64Array(cells);
+    }
+
+    // Nodes: the bodies, then the earth, then the sources, then the surface's cells
     const node = new Map<ReactiveBodyComponent, number>();
     bodies.forEach((reactive, i) => node.set(reactive, i));
     const earth = bodies.length;
-    const network = createNetwork(bodies.length + 1 + sources.length);
+    const firstCell = earth + 1 + sources.length;
+    const network = createNetwork(firstCell + cells);
     const conductivity = new Float64Array(bodies.length);
     const boxes: Box[] = [];
     bodies.forEach((reactive, i) => {
@@ -117,6 +132,32 @@ export class ElectricSystem extends System {
       }
     });
 
+    let layerFrom = edges.length;
+    let layerTo = edges.length;
+    if (ground && layer) {
+      const capacitance = cellCapacitance(layer, layer.ground.depth, electric.groundPermittivity);
+      for (let c = 0; c < cells; c++) {
+        network.capacitance[firstCell + c] = capacitance;
+        network.charge[firstCell + c] = electric.cellCharge[c];
+      }
+      layerFrom = edges.length;
+      edges.push(
+        ...layerEdges(content, layer, firstCell, {
+          node: earth,
+          substance: layer.ground.substance.id,
+          depth: layer.ground.depth,
+        }),
+      );
+      layerTo = edges.length;
+      bodies.forEach((reactive, i) => {
+        if (reactive.base[1] - ground.origin[1] > electric.reach) return;
+        const under = footprint(layer, ground.origin, boxes[i]);
+        edges.push(
+          ...standingEdges(content, reactive.body, conductivity[i], i, layer, firstCell, under),
+        );
+      });
+    }
+
     // Gaps worth stepping: arcs still burning, and pairs whose field now breaks the air down
     const gaps: ElectricGap[] = [];
     const pairs: [ReactiveBodyComponent, ReactiveBodyComponent | undefined][] = [];
@@ -152,7 +193,30 @@ export class ElectricSystem extends System {
       books.bodies += network.heat[i];
       settle(rules, body);
     }
-    books.earth += network.heat[earth];
+    let earthHeat = network.heat[earth];
+    if (layer) {
+      // A cell's own heat warms its layer, or the slab when it holds none; the heat of its way
+      // down through the slab warms the slab under it
+      for (let c = 0; c < cells; c++) {
+        const joules = network.heat[firstCell + c];
+        if (layer.mass[c] > 0) layer.enthalpy[c] += joules;
+        else layer.groundHeat[c] += joules;
+        layer.ledger.electric += joules;
+        books.cells += joules;
+        electric.cellCharge[c] = network.charge[firstCell + c];
+        electric.cellPotential[c] = potential(network, firstCell + c);
+      }
+      for (let e = layerFrom; e < layerTo; e++) {
+        if (edges[e].b !== earth) continue;
+        const joules = step.heat[e];
+        layer.groundHeat[edges[e].a - firstCell] += joules;
+        layer.ledger.electric += joules;
+        books.cells += joules;
+        earthHeat -= joules;
+      }
+      settleSurface(rules, layer);
+    }
+    books.earth += earthHeat;
     for (let k = 0; k < sources.length; k++) books.sources += network.heat[earth + 1 + k];
     books.sourceCharge += network.ledger.sourceCharge;
     books.sourceWork += network.ledger.sourceWork;

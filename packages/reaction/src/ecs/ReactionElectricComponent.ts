@@ -8,8 +8,10 @@ export interface ElectricBooks {
   // Charge the sources and the earth gave, and the work they did giving it
   sourceCharge: number;
   sourceWork: number;
-  // Heat into the bodies, into the sources' own resistance, into the ground, into the air
+  // Heat into the bodies, the ground surface's cells, the sources' own resistance, the earth
+  // below, the air
   bodies: number;
+  cells: number;
   sources: number;
   earth: number;
   air: number;
@@ -38,10 +40,17 @@ export class ReactionElectricComponent extends Component {
   reach = 0.005;
   // S/m of the earth; its spreading resistance under a footprint of radius r is 1/(4σr)
   earthConductivity: number;
+  // Of the ground under the surface's layer, against which a cell holds its charge: moist soil
+  // 10–30, dry 3–5
+  groundPermittivity = 10;
+  // C and V of each cell of the ground surface's layer, when there is one
+  cellCharge = new Float64Array(0);
+  cellPotential = new Float64Array(0);
   books: ElectricBooks = {
     sourceCharge: 0,
     sourceWork: 0,
     bodies: 0,
+    cells: 0,
     sources: 0,
     earth: 0,
     air: 0,

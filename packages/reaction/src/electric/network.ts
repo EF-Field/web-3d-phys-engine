@@ -56,6 +56,9 @@ export interface ElectricNetwork {
 /** What the last step did, edge by edge: A from `a` to `b`, the arcs' heat to the air. */
 export interface ElectricStep {
   current: Float64Array;
+  // J each edge turned into heat; inside an equipotential group the heat is the members' (see
+  // `ElectricNetwork.heat`) and the edge's is 0
+  heat: Float64Array;
   gapCurrent: Float64Array;
   // J
   arcToMedium: number;
@@ -154,6 +157,7 @@ export function stepNetwork(
   const start = Float64Array.from(charge);
   const result: ElectricStep = {
     current: new Float64Array(edges.length),
+    heat: new Float64Array(edges.length),
     gapCurrent: new Float64Array(gaps.length),
     arcToMedium: 0,
   };
@@ -333,6 +337,7 @@ export function stepNetwork(
       result.arcToMedium += share - intoNodes;
     } else {
       ledger.joule += intoNodes;
+      result.heat[e] = intoNodes;
     }
   }
 

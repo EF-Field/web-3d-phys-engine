@@ -16,13 +16,10 @@ export interface ConductingLayer {
   readonly solid: Float64Array;
 }
 
-/** The cells a body stands on and how its contact area divides among them. */
+/** The cells a body stands on, and the m² of each that it covers. */
 export interface LayerFootprint {
-  cells: Int32Array;
-  // They sum to 1
-  shares: Float64Array;
-  // m²
-  area: number;
+  cells: readonly number[];
+  areas: readonly number[];
 }
 
 /**
@@ -101,7 +98,7 @@ export function layerEdges(
       for (let i = 0; i < count; i++) {
         if (!(sheet[i] > 0)) continue;
         // The current crosses the slab and the layer's own depth is nothing beside it: the heat
-        // lands in the ground, which the earth node stands for
+        // lands in the ground (the edge's own heat, `ElectricStep.heat`, says under which cell)
         edges.push({ a: offset + i, b: earth.node, conductance: down, shareA: 0 });
       }
     }
@@ -127,7 +124,7 @@ export function standingEdges(
   if (!(conductivity > 0) || !(body.area > 0)) return edges;
   for (let k = 0; k < footprint.cells.length; k++) {
     const cell = footprint.cells[k];
-    const area = footprint.area * footprint.shares[k];
+    const area = footprint.areas[k];
     if (!(area > 0) || !(sheetConductance(content, layer, cell) > 0)) continue;
     const bulk = body.volume / body.area / conductivity / area;
     const face = 1 / (content.contactConductance * area);
