@@ -167,6 +167,7 @@ export class ReactionStatusPanel {
       doing.push(row(reaction.def.id, `${perSecond(rate)}  ${watts(power)}`));
     }
     if (flows.runoff > FAINT_RATE) doing.push(row('shedding liquid', perSecond(flows.runoff)));
+    if (body.lit > 0) doing.push(row('alight', `${(body.lit * 100).toFixed(0)} % of it`));
     if (flame.power > 0) {
       doing.push(
         row(
