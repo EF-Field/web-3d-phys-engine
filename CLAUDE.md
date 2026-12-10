@@ -178,6 +178,9 @@ Seven source packages plus an asset submodule:
   liquid over a slab; `coupling.ts`: bodies shed onto the cells under them and stand in the
   layer through the body contact laws) and `electric/` the conductor network (charge, Joule
   heat by energy, breakdown arcs).
+  `air/` holds the air as a carrier with a place (a 3D grid of well-mixed cells and the flow
+  between them; set as the scene's `air`, every body and the ground sample the cells they lie in
+  and settle with those: `sampleAir` / `depositIntoAir` / `giveToAir`, then `advanceAir`).
   `ecs/` holds the components and the system (`ReactionSystem`, logic, `SystemPriorities.REACTION`;
   who touches whom and whose flame reaches whom it finds each update from where the bodies
   rest, `core/geometry.ts`)

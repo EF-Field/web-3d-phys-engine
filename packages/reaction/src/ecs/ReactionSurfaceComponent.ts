@@ -1,5 +1,6 @@
 import { FieldSimulationComponent } from '@ecs/components/rendering/FieldSimulationComponent';
 import { Component } from '@ecs/core/ecs/Component';
+import type { Medium } from '../core/medium';
 import type { Rules } from '../core/rules';
 import { SurfaceField } from '../gpu/SurfaceField';
 import type { SurfaceOrigin } from '../surface/coupling';
@@ -31,6 +32,8 @@ export class ReactionSurfaceComponent extends Component {
   // kg the layer has given the air since the surface was set, less what condensed on it
   vapor = 0;
   gpu: boolean;
+  // The air the layer lies under where the scene's air has a place, as the system sampled it
+  medium?: Medium;
   // The surface as the GPU steps it, `surface` its mirror; the system's, see `simulated`
   field?: SurfaceField;
 
@@ -61,6 +64,6 @@ export function surfaceSimulation(
   return new FieldSimulationComponent((entityId) => {
     const { field } = ground;
     if (!field || field.surface !== ground.surface || scene.gas) return undefined;
-    return field.frame(entityId, scene.medium);
+    return field.frame(entityId, ground.medium ?? scene.medium);
   });
 }

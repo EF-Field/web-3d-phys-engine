@@ -1,4 +1,5 @@
 import { Component } from '@ecs/core/ecs/Component';
+import type { Air } from '../air/air';
 import type { Contact } from '../core/contact';
 import type { FlameExposure } from '../core/flame';
 import type { GasVolume } from '../core/gas';
@@ -38,8 +39,10 @@ export interface Enclosure {
 /**
  * The reaction world of a scene, on one entity: the rules every reactive body runs by and the
  * medium they sit in. With `gas` set the medium is that finite volume of gas: the system
- * samples it into `medium` and settles every body's exchange with it. Without, `medium` is a
- * boundless reservoir whose values are whatever was written into it.
+ * samples it into `medium` and settles every body's exchange with it. With `air` set (and no
+ * `gas`) the medium has a place: every body and the ground see the cells they lie in and settle
+ * with those, and `medium` is only what lies beyond radiation (`surroundings`). Without either,
+ * `medium` is a boundless reservoir whose values are whatever was written into it.
  */
 export class ReactionMediumComponent extends Component {
   static componentName = 'ReactionMedium';
@@ -56,6 +59,7 @@ export class ReactionMediumComponent extends Component {
   contacts: BodyContact[] = [];
   exposures: BodyExposure[] = [];
   gas: GasVolume | undefined = undefined;
+  air: Air | undefined = undefined;
   enclosure: Enclosure = { temperature: 293.15, conductance: 0 };
   // Where the liquid that condenses out of the gas falls
   basin: ReactiveBodyComponent | undefined = undefined;

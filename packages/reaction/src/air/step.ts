@@ -408,3 +408,13 @@ export function stepAir(rules: Rules, air: Air, dt: number): void {
   diffuse(rules, air, dt);
   settleAir(rules, air);
 }
+
+/**
+ * Advance the air by `dt` seconds in as many equal steps as its velocities allow, after bodies
+ * and surfaces have written into its cells.
+ */
+export function advanceAir(rules: Rules, air: Air, dt: number): void {
+  settleAir(rules, air);
+  const steps = Math.max(1, Math.ceil(dt / airStableStep(air)));
+  for (let i = 0; i < steps; i++) stepAir(rules, air, dt / steps);
+}

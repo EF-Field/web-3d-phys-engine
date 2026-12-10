@@ -1,8 +1,10 @@
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { System } from '@ecs/core/ecs/System';
+import { depositIntoAir, giveToAir, sampleAir } from '../air/coupling';
+import { advanceAir } from '../air/step';
 import { drainLiquid } from '../core/body';
 import { conduct, exposeToFlame, wick } from '../core/contact';
-import { bodyBox, findContacts, findExposures, type Placed } from '../core/geometry';
+import { type Box, bodyBox, findContacts, findExposures, type Placed } from '../core/geometry';
 import {
   drainCondensate,
   exchangeWithGas,
@@ -10,6 +12,7 @@ import {
   sampleGas,
   settleGas,
 } from '../core/gas';
+import type { Medium } from '../core/medium';
 import { stepBody } from '../core/step';
 import { footprint, restOn, settleWithAir, shedOnto, standIn } from '../surface/coupling';
 import { stepSurface } from '../surface/step';
@@ -22,9 +25,22 @@ import { ReactiveBodyComponent } from './ReactiveBodyComponent';
 // several of them
 const MAX_STEP = 0.25;
 const MAX_STEPS = 64;
+// m: how deep into the air over it the ground's layer reaches
+const GROUND_AIR = 1e-3;
+
+// A medium of the scene's kind to sample a place of the air into; what lies beyond the air
+// (the surroundings it radiates to) stays the scene's
+function placedMedium(scene: Medium, into: Medium | undefined): Medium {
+  const medium = into ?? { ...scene, vapor: new Float64Array(scene.vapor.length) };
+  medium.surroundings = scene.surroundings;
+  return medium;
+}
 
 /** Steps every reactive body through the scene's medium, at the medium's time scale. */
 export class ReactionSystem extends System {
+  // The air around the body being stepped, where the scene's air has a place
+  private around: Medium | undefined = undefined;
+
   constructor() {
     super('ReactionSystem', SystemPriorities.REACTION, 'logic');
   }
@@ -38,6 +54,7 @@ export class ReactionSystem extends System {
     const steps = Math.min(MAX_STEPS, Math.max(1, Math.ceil(span / MAX_STEP)));
     const dt = span / steps;
     const { rules, medium, gas } = scene;
+    const air = gas ? undefined : scene.air;
     const bodies: ReactiveBodyComponent[] = [];
     for (const entity of this.world.getEntitiesWithComponents([ReactiveBodyComponent])) {
       const reactive = entity.tryGetComponent(ReactiveBodyComponent);
@@ -59,11 +76,20 @@ export class ReactionSystem extends System {
     // A closed gas gives the layer no more vapour than it has, cell by cell: the CPU's step
     const field = gas ? undefined : ground?.simulated(rules);
     if (!field) ground?.field?.release();
+    let over: Box | undefined;
     if (ground) {
       ground.heat = 0;
       ground.soaked = 0;
       ground.shed = 0;
+      const { width, height, cellSize } = ground.surface.grid;
+      const [x, y, z] = ground.origin;
+      over = {
+        center: [x + (width * cellSize) / 2, y + GROUND_AIR / 2, z + (height * cellSize) / 2],
+        size: [width * cellSize, GROUND_AIR, height * cellSize],
+      };
+      ground.medium = air ? placedMedium(medium, ground.medium) : undefined;
     }
+    if (air) this.around = placedMedium(medium, this.around);
     const wind = scene.windDirection;
     scene.contacts = findContacts(rules, placed).map((contact) => ({
       share: contact.share,
@@ -89,12 +115,15 @@ export class ReactionSystem extends System {
     for (let i = 0; i < steps; i++) {
       if (gas) sampleGas(rules, gas, medium);
       bodies.forEach((reactive, index) => {
-        stepBody(rules, reactive.body, medium, reactive.sources, dt);
+        const { box } = placed[index];
+        const around = air ? sampleAir(rules, air, box, this.around!) : medium;
+        stepBody(rules, reactive.body, around, reactive.sources, dt);
         if (reactive.drain) drainLiquid(reactive.body, reactive.drain.body);
         else if (ground) {
           ground.shed += shedOnto(ground.surface, under[index], reactive.body) / span;
         }
         if (gas) exchangeWithGas(reactive.body, gas);
+        else if (air) depositIntoAir(air, box, reactive.body);
       });
       for (const contact of scene.contacts) {
         contact.heat += conduct(rules, contact.a.body, contact.b.body, contact, dt) / span;
@@ -123,15 +152,27 @@ export class ReactionSystem extends System {
             span;
           ground.soaked += crossed.liquid / span;
         });
+        const above = air && over ? sampleAir(rules, air, over, ground.medium!) : medium;
         if (field) {
           // The GPU takes the step; the mirror is settled for what was written into it
           settleSurface(rules, ground.surface);
           field.owed += dt;
         } else {
-          stepSurface(rules, ground.surface, medium, dt);
+          stepSurface(rules, ground.surface, above, dt);
+        }
+        if (air && over) {
+          const { exchange, substance } = ground.surface;
+          giveToAir(
+            air,
+            over,
+            substance.index,
+            exchange.vapor - exchange.intake,
+            exchange.vaporEnthalpy + exchange.heat - exchange.intakeEnthalpy,
+          );
         }
         ground.vapor += settleWithAir(ground.surface, gas);
       }
+      if (air) advanceAir(rules, air, dt);
       if (!gas) continue;
       settleGas(rules, gas);
       exchangeWithWalls(gas, scene.enclosure.temperature, scene.enclosure.conductance, dt);

@@ -159,3 +159,48 @@ export function depositIntoAir(air: Air, box: Box, body: Body): void {
   exchange.intakeEnthalpy = 0;
   exchange.heat = 0;
 }
+
+/**
+ * Give the cells a box overlaps kg of one gas and J, by their share of the box: what a surface
+ * under the air evaporated and the heat it gave. A negative mass is taken, from each cell in
+ * proportion to what it holds and no more than they hold together. The part of the box beyond
+ * the grid settles with the atmosphere. Returns the kg the cells gained.
+ */
+export function giveToAir(
+  air: Air,
+  box: Box,
+  substance: number,
+  mass: number,
+  enthalpy: number,
+): number {
+  const { cells, ledger } = air;
+  const overlap = airOverlap(air, box);
+  const total = overlap.inside + overlap.outside;
+  if (overlap.cells.length === 0 || !(total > 0)) return 0;
+  const inside = overlap.inside / total;
+  const carried = air.gases.includes(substance);
+  let gained = 0;
+  if (carried && mass > 0) {
+    gained = mass * inside;
+    overlap.cells.forEach((c, k) => {
+      air.masses[substance * cells + c] += (gained * overlap.volumes[k]) / overlap.inside;
+    });
+  } else if (carried && mass < 0) {
+    let held = 0;
+    for (const c of overlap.cells) held += air.masses[substance * cells + c];
+    const taken = Math.min(-mass * inside, held);
+    ledger.unmet[substance] += -mass * inside - taken;
+    if (held > 0) {
+      for (const c of overlap.cells) {
+        air.masses[substance * cells + c] -= (taken * air.masses[substance * cells + c]) / held;
+      }
+    }
+    gained = -taken;
+  }
+  ledger.deposited[substance] += gained;
+  ledger.depositedEnthalpy += enthalpy * inside;
+  overlap.cells.forEach((c, k) => {
+    air.enthalpy[c] += (enthalpy * inside * overlap.volumes[k]) / overlap.inside;
+  });
+  return gained;
+}

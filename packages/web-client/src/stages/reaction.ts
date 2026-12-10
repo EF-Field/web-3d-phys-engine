@@ -11,6 +11,7 @@ import { rgba } from '@ecs/utils/color';
 import { STANDARD_CONTENT } from '@reaction/content/standard';
 import { createBody, phaseMassOf, type Body, type BodyProps } from '@reaction/core/body';
 import { STANDARD_PRESSURE } from '@reaction/core/constants';
+import { createAirGrid } from '@reaction/air/air';
 import { createGasVolume } from '@reaction/core/gas';
 import { bodyBox, type Vec3 } from '@reaction/core/geometry';
 import { plumeReach } from '@reaction/core/plume';
@@ -84,6 +85,9 @@ const FLOOR_CELL = 0.01;
 const FLOOR_CELLS = [42, 14] as const;
 const FLOOR_ORIGIN = [-0.16, 0, -0.07] as const;
 const FLOOR_SLAB = 0.05;
+// The air over the floor, when it is given a place: cells of 3.5 cm, 28 cm high
+const AIR_CELL = 0.035;
+const AIR_CELLS: [number, number, number] = [12, 8, 4];
 // Water at 20 °C; the bed's roughness is an order of magnitude
 const FLOOR_FLOW = { gravity: 9.81, viscosity: 1e-6, roughness: 0.01 };
 // m of layer below which a cell is drawn dry
@@ -435,6 +439,22 @@ function resetSpecimen(bench: Bench): void {
         humidity: { water: settings.humidity / 100 },
       })
     : undefined;
+  // The air over the floor as cells, open to the same air on every side and above
+  bench.scene.air =
+    settings.placedAir && !settings.closed
+      ? createAirGrid(rules, {
+          size: AIR_CELLS,
+          cellSize: AIR_CELL,
+          origin: [...FLOOR_ORIGIN],
+          open: { sides: true, top: true },
+          atmosphere: {
+            temperature: settings.airCelsius + 273.15,
+            pressure: STANDARD_PRESSURE,
+            composition: { oxygen: settings.oxygen / 100, nitrogen: 1 - settings.oxygen / 100 },
+            humidity: { water: settings.humidity / 100 },
+          },
+        })
+      : undefined;
   applySettings(bench);
   const box = bodyBox(bench.reactive.body, [0, 0, 0]);
   bench.unitsPerMeter = BLOCK_SIZE / Math.max(...box.size);
@@ -458,6 +478,7 @@ function applySettings(bench: Bench): void {
   // The panel's wind has a sign: along +x or against it
   medium.speed = Math.abs(settings.wind);
   bench.scene.windDirection = [settings.wind < 0 ? -1 : 1, 0, 0];
+  if (bench.scene.air) bench.scene.air.wind = [settings.wind, 0, 0];
   // Walls in a box, everything around in the open: both at the ambient temperature
   medium.surroundings = ambient;
   bench.scene.enclosure = { temperature: ambient, conductance: settings.wallLoss };

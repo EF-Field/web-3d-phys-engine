@@ -158,6 +158,7 @@ export const REACTION_SETTINGS = {
   humidity: { type: 'f32', default: 50, min: 0, max: 100, step: 1, label: '相对湿度 (%)' },
   oxygen: { type: 'f32', default: 21, min: 0, max: 100, step: 1, label: '氧气 (%)' },
   closed: { type: 'bool', default: false, label: '封闭箱' },
+  placedAir: { type: 'bool', default: false, label: '空气分格（热气上升）' },
   boxVolume: {
     type: 'f32',
     default: 0.2,
@@ -181,6 +182,7 @@ export const RESTART_FIELDS: ReadonlySet<ReactionSetting> = new Set<ReactionSett
   'neighbour',
   'neighbourCelsius',
   'closed',
+  'placedAir',
   'boxVolume',
   'floor',
 ]);

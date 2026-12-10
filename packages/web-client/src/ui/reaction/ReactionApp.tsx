@@ -408,7 +408,7 @@ const Air = memo(function Air({ controls }: Props) {
         fields={
           values.closed
             ? ['closed', 'boxVolume', 'wallLoss', 'airCelsius', 'humidity', 'oxygen', 'wind']
-            : ['closed', 'airCelsius', 'humidity', 'oxygen', 'wind']
+            : ['closed', 'placedAir', 'airCelsius', 'humidity', 'oxygen', 'wind']
         }
       />
       <p className="reaction-hint">
