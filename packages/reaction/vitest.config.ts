@@ -1,0 +1,20 @@
+import { resolve } from 'path';
+import { defineConfig } from 'vitest/config';
+
+// `core/` and `content/` import no other package and are what the tests here cover; the ECS
+// adapter (`ecs/`) is exercised by the stage that mounts it. Node environment: pure data code.
+export default defineConfig({
+  test: {
+    environment: 'node',
+    globals: true,
+    include: ['src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
+    exclude: ['node_modules', 'dist', '.idea', '.git', '.cache'],
+    testTimeout: 10000,
+  },
+  resolve: {
+    alias: [
+      { find: /^@reaction\/(.*)/, replacement: resolve(import.meta.dirname, 'src/$1') },
+      { find: /^@reaction$/, replacement: resolve(import.meta.dirname, 'src') },
+    ],
+  },
+});

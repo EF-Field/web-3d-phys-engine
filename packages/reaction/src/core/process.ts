@@ -1,0 +1,28 @@
+/**
+ * An irreversible reaction inside one carrier: `reactant` turns into `products` at the
+ * carrier's temperature, first order in the reactant's mass, at an Arrhenius rate. Phase
+ * changes and evaporation are not reactions: they follow from the enthalpy curve and the
+ * vapour pressure.
+ */
+export interface ReactionDef {
+  id: string;
+  reactant: string;
+  // kg per kg of reactant that stay in the carrier; the rest of the mass leaves as exhaust
+  products: { substance: string; yield: number }[];
+  // kg of oxygen taken from the medium per kg of reactant
+  oxygen?: number;
+  // The gas the mass that leaves is counted as (a substance id)
+  exhaust?: string;
+  // What caps the oxygen supply: the carrier's own surface (a solid burning at its surface),
+  // or nothing (a gas flame entrains the air it needs)
+  oxygenSupply?: 'surface' | 'entrained';
+  // J released per kg of reactant with reactant and products at the same temperature;
+  // negative when the reaction absorbs heat
+  heat: number;
+  // Share of `heat` that stays in the carrier; the rest goes to the surroundings
+  retained: number;
+  // rate constant = A·exp(-Ea / RT): A in 1/s, Ea in J/mol
+  kinetics: { A: number; Ea: number };
+  // States (ids) the carrier must / must not be in
+  when?: { all?: string[]; none?: string[] };
+}

@@ -1,0 +1,665 @@
+import { describe, expect, it } from 'vitest';
+import { STANDARD_CONTENT } from '../content/standard';
+import { createBody, drainLiquid, equilibrate, phaseMassOf, type Body } from '../core/body';
+import {
+  createGasVolume,
+  drainCondensate,
+  exchangeWithGas,
+  partialPressure,
+  sampleGas,
+  settleGas,
+  type GasVolume,
+} from '../core/gas';
+import { conduct, exposeToFlame, type Contact } from '../core/contact';
+import { blackbodyRadiance } from '../core/radiance';
+import { measureFlame } from '../core/flame';
+import { createAir, type Medium } from '../core/medium';
+import { compileRules, type Rules } from '../core/rules';
+import { stepBody, vaporPressure, type Source } from '../core/step';
+
+const rules = compileRules(STANDARD_CONTENT);
+const water = rules.substance('water');
+const DT = 1 / 60;
+
+function air(overrides: Partial<Medium> = {}): Medium {
+  return { ...createAir(rules.substances.length), ...overrides };
+}
+
+function active(body: Body, state: string): boolean {
+  return (body.states & rules.state(state).bit) !== 0;
+}
+
+function run(
+  body: Body,
+  medium: Medium,
+  sources: Source[],
+  seconds: number,
+  each?: (time: number) => void,
+  dt = DT,
+  with_: Rules = rules,
+): void {
+  const steps = Math.round(seconds / dt);
+  for (let i = 0; i < steps; i++) {
+    stepBody(with_, body, medium, sources, dt);
+    each?.((i + 1) * dt);
+  }
+}
+
+function ledgerEnergy(body: Body): number {
+  const l = body.ledger;
+  return (
+    l.source +
+    l.convection +
+    l.radiation +
+    l.conduction +
+    l.flame +
+    l.phaseExchange +
+    l.reaction +
+    l.inflow +
+    l.outflow
+  );
+}
+
+function leaf(moisture = 0): Body {
+  return createBody(rules, {
+    parts: [
+      { substance: 'wood', mass: 1e-3 },
+      { substance: 'water', mass: moisture },
+    ],
+    temperature: 293.15,
+    area: 5e-3,
+  });
+}
+
+describe('enthalpy and phase', () => {
+  it('holds the melting point while ice melts, for exactly the latent heat', () => {
+    const body = createBody(rules, {
+      parts: [{ substance: 'water', mass: 1 }],
+      temperature: 263.15,
+    });
+    const heat = (joules: number): number => {
+      body.enthalpy += joules;
+      equilibrate(rules, body);
+      return body.temperature;
+    };
+    // 21 kJ to reach 0 °C, 334 kJ to melt, the remaining 45 kJ warms the water
+    expect(heat(21000)).toBeCloseTo(273.15, 9);
+    expect(heat(100000)).toBe(273.15);
+    expect(phaseMassOf(body, water.index, 1)).toBeCloseTo(100000 / 3.34e5, 9);
+    expect(body.heatCapacity).toBe(Infinity);
+    expect(heat(233999)).toBe(273.15);
+    expect(heat(1 + 45000)).toBeCloseTo(273.15 + 45000 / 4186, 6);
+    expect(phaseMassOf(body, water.index, 0)).toBe(0);
+  });
+
+  it('melts iron by the same law', () => {
+    const body = createBody(rules, { parts: [{ substance: 'iron', mass: 1 }], temperature: 1800 });
+    const iron = rules.substance('iron');
+    // 4.95 kJ to the melting point, then half of the 247 kJ of latent heat
+    body.enthalpy += 4950 + 123500;
+    equilibrate(rules, body);
+    expect(body.temperature).toBe(1811);
+    expect(phaseMassOf(body, iron.index, 1)).toBeCloseTo(0.5, 9);
+  });
+
+  it('shares one temperature between substances, each melting at its own point', () => {
+    const body = createBody(rules, {
+      parts: [
+        { substance: 'wood', mass: 1 },
+        { substance: 'water', mass: 0.1 },
+      ],
+      temperature: 263.15,
+    });
+    body.enthalpy += (1700 + 210) * 10 + 0.1 * 3.34e5 * 0.5;
+    equilibrate(rules, body);
+    expect(body.temperature).toBe(273.15);
+    expect(phaseMassOf(body, water.index, 1)).toBeCloseTo(0.05, 9);
+  });
+
+  it('gives a vapour pressure near the handbook value from boiling point and latent heat', () => {
+    // 2.34 kPa at 20 °C; a constant latent heat overshoots by about a fifth
+    expect(vaporPressure(water, 293.15, 101325)).toBeGreaterThan(2000);
+    expect(vaporPressure(water, 293.15, 101325)).toBeLessThan(3000);
+    expect(vaporPressure(water, 373.15, 101325)).toBeCloseTo(101325, 3);
+  });
+});
+
+describe('a body in air', () => {
+  it('melts an ice block from the warm air and sheds the melt water, down to nothing', () => {
+    const body = createBody(rules, {
+      parts: [{ substance: 'water', mass: 0.05 }],
+      temperature: 268.15,
+    });
+    const medium = air({ temperature: 303.15 });
+    let melting = 0;
+    run(
+      body,
+      medium,
+      [],
+      1800,
+      () => {
+        if (active(body, 'frozen') && body.temperature === 273.15) melting++;
+      },
+      0.5,
+    );
+    // About 3 W of convection and radiation against 16.7 kJ of latent heat: most of an hour
+    expect(melting).toBeGreaterThan(3000);
+    expect(body.mass).toBeLessThan(0.045);
+    expect(body.mass).toBeGreaterThan(0.01);
+    run(body, air({ temperature: 303.15, speed: 2 }), [], 12 * 3600, undefined, 2);
+    expect(body.mass).toBeLessThan(1e-6);
+    expect(active(body, 'frozen')).toBe(false);
+    expect(Number.isFinite(body.enthalpy)).toBe(true);
+  });
+
+  it('never gets hotter than what heats it, however little of it is left', () => {
+    const body = createBody(rules, {
+      parts: [{ substance: 'water', mass: 0.05 }],
+      temperature: 268.15,
+    });
+    const flame: Source[] = [{ kind: 'bath', temperature: 1500, conductance: 200 }];
+    let hottest = 0;
+    run(body, air(), flame, 600, () => {
+      if (body.mass > 0) hottest = Math.max(hottest, body.temperature);
+    });
+    // All of it has melted, run off and boiled away
+    expect(body.mass).toBe(0);
+    expect(body.temperature).toBeNaN();
+    expect(hottest).toBeLessThanOrEqual(1500);
+    expect(body.effluent.liquid[water.index] + body.effluent.gas[water.index]).toBeCloseTo(0.05, 6);
+  });
+
+  it('has no temperature when it holds nothing', () => {
+    const body = createBody(rules, { parts: [], temperature: 293.15 });
+    stepBody(rules, body, air(), [{ kind: 'bath', temperature: 1500, conductance: 200 }], 1);
+    expect(body.temperature).toBeNaN();
+    expect(body.enthalpy).toBe(0);
+    expect(body.mass).toBe(0);
+  });
+
+  it('hands the melt water to a basin, losing nothing on the way', () => {
+    const ice = createBody(rules, {
+      parts: [{ substance: 'water', mass: 0.05 }],
+      temperature: 268.15,
+    });
+    const puddle = createBody(rules, {
+      parts: [],
+      temperature: 293.15,
+      thickness: 3e-3,
+      basin: true,
+    });
+    const medium = air({ temperature: 303.15 });
+    const start = ice.enthalpy;
+    let moved = 0;
+    for (let i = 0; i < 4000; i++) {
+      stepBody(rules, ice, medium, [], 0.5);
+      moved += ice.effluent.liquid[water.index];
+      drainLiquid(ice, puddle);
+      stepBody(rules, puddle, medium, [], 0.5);
+    }
+    expect(puddle.mass).toBeGreaterThan(0.005);
+    expect(puddle.temperature).toBeGreaterThan(273.15);
+    const exchanged = (body: Body): number =>
+      body.ledger.convection + body.ledger.radiation + body.ledger.phaseExchange;
+    // The two bodies' enthalpy changed by what each exchanged with the air, and by nothing else
+    expect(ice.enthalpy + puddle.enthalpy - start).toBeCloseTo(
+      exchanged(ice) + exchanged(puddle),
+      5,
+    );
+    // Water is in the ice, in the puddle or in the air; the air's own vapour condensing on
+    // the cold ice is the only thing that adds to it
+    const vapour = ice.effluent.gas[water.index] + puddle.effluent.gas[water.index];
+    const total = ice.mass + puddle.mass + vapour;
+    expect(total).toBeGreaterThan(0.05 - 1e-9);
+    expect(total - 0.05).toBeCloseTo(ice.ledger.massIn + puddle.ledger.massIn - moved, 9);
+  });
+
+  it('keeps its books: enthalpy and mass change by exactly what crossed the boundary', () => {
+    const body = leaf(2e-4);
+    const startEnthalpy = body.enthalpy;
+    const startMass = body.mass;
+    const medium = air({ speed: 1 });
+    run(
+      body,
+      medium,
+      [
+        { kind: 'bath', temperature: 1300, conductance: 40 },
+        { kind: 'pour', substance: 'water', rate: 1e-5, temperature: 290 },
+      ],
+      20,
+    );
+    run(body, medium, [], 20);
+    // Lit, burnt and wetted along the way: every channel of the ledger has been through use
+    expect(body.ledger.released).toBeGreaterThan(1000);
+    expect(body.ledger.inflow).toBeGreaterThan(0);
+    expect(body.enthalpy - startEnthalpy).toBeCloseTo(ledgerEnergy(body), 6);
+    expect(body.mass - startMass).toBeCloseTo(body.ledger.massIn - body.ledger.massOut, 12);
+  });
+
+  it('does not depend on the step length', () => {
+    const a = createBody(rules, {
+      parts: [{ substance: 'water', mass: 0.05 }],
+      temperature: 268.15,
+    });
+    const b = createBody(rules, {
+      parts: [{ substance: 'water', mass: 0.05 }],
+      temperature: 268.15,
+    });
+    run(a, air({ temperature: 303.15 }), [], 300, undefined, 1 / 60);
+    run(b, air({ temperature: 303.15 }), [], 300, undefined, 1 / 10);
+    expect(b.mass / a.mass).toBeCloseTo(1, 2);
+  });
+});
+
+describe('states', () => {
+  it('becomes wet only after water has had time to soak in, and dries out of it', () => {
+    const body = leaf();
+    const medium = air({ speed: 3 });
+    const pour: Source[] = [{ kind: 'pour', substance: 'water', rate: 1e-3, temperature: 293.15 }];
+    run(body, medium, pour, 0.1);
+    expect(active(body, 'wet')).toBe(false);
+    run(body, medium, pour, 10);
+    expect(active(body, 'wet')).toBe(true);
+    expect(body.saturation).toBeGreaterThan(0.8);
+
+    // Hysteresis: between the two thresholds the state keeps what it was
+    let between = 0;
+    run(body, air({ temperature: 310, speed: 5 }), [], 1800, () => {
+      if (body.saturation > 0.1 && body.saturation < 0.3) {
+        between++;
+        expect(active(body, 'wet')).toBe(true);
+      }
+    });
+    expect(between).toBeGreaterThan(0);
+    expect(active(body, 'wet')).toBe(false);
+  });
+
+  it('gates a reaction on a state', () => {
+    const gated = compileRules({
+      ...STANDARD_CONTENT,
+      reactions: STANDARD_CONTENT.reactions.map((reaction) =>
+        reaction.id === 'pyrolysis' ? { ...reaction, when: { none: ['wet'] } } : reaction,
+      ),
+    });
+    const body = createBody(gated, {
+      parts: [{ substance: 'wood', mass: 1e-3 }],
+      temperature: 800,
+      area: 5e-3,
+    });
+    body.states = gated.state('wet').bit;
+    const before = body.masses[gated.substance('wood').index];
+    stepBody(
+      gated,
+      body,
+      air({ temperature: 800 }),
+      [{ kind: 'pour', substance: 'water', rate: 1, temperature: 300 }],
+      0,
+    );
+    expect(body.masses[gated.substance('wood').index]).toBe(before);
+  });
+});
+
+describe('fire', () => {
+  const heater: Source[] = [{ kind: 'bath', temperature: 1300, conductance: 40 }];
+
+  function ignitionTime(body: Body, medium: Medium, limit: number): number {
+    let ignited = Infinity;
+    run(body, medium, heater, limit, (time) => {
+      if (ignited === Infinity && active(body, 'burning')) ignited = time;
+    });
+    return ignited;
+  }
+
+  it('lights a dry leaf, which then burns on its own until nothing of it is left', () => {
+    const body = leaf();
+    const medium = air();
+    const ignited = ignitionTime(body, medium, 10);
+    expect(ignited).toBeLessThan(10);
+    run(body, medium, [], 120);
+    expect(active(body, 'burning')).toBe(false);
+    expect(body.ledger.released).toBeGreaterThan(5e3);
+    // Burnt out and gone cold, the remains fell to dust: the body holds nothing
+    expect(body.mass).toBe(0);
+    expect(body.temperature).toBeNaN();
+    expect(body.states).toBe(0);
+    const dust = body.effluent.solid;
+    expect(dust[rules.substance('wood').index]).toBeLessThan(1e-12);
+    expect(
+      dust[rules.substance('char').index] + dust[rules.substance('ash').index],
+    ).toBeGreaterThan(1e-5);
+  });
+
+  it('has to dry a wet leaf first', () => {
+    const dry = ignitionTime(leaf(), air(), 60);
+    const wetLeaf = leaf(3e-4);
+    let stalled = 0;
+    let ignited = Infinity;
+    run(wetLeaf, air(), heater, 60, (time) => {
+      if (phaseMassOf(wetLeaf, water.index, 1) > 0 && wetLeaf.temperature > 360) stalled += DT;
+      if (ignited === Infinity && active(wetLeaf, 'burning')) ignited = time;
+    });
+    // 0.3 g of water takes about 0.7 kJ to boil off: seconds of the heater spent near 100 °C
+    expect(stalled).toBeGreaterThan(2);
+    expect(ignited).toBeGreaterThan(dry + stalled);
+    expect(ignited).toBeLessThan(60);
+  });
+
+  it('does not burn without oxygen: the wood chars and its gases leave unburnt', () => {
+    const body = leaf();
+    const medium = air({ oxygen: 0 });
+    let burned = false;
+    let charred = false;
+    run(body, medium, heater, 30, () => {
+      burned ||= active(body, 'burning') || active(body, 'smoldering');
+      charred ||= active(body, 'charred');
+    });
+    expect(burned).toBe(false);
+    expect(charred).toBe(true);
+    expect(body.ledger.released).toBe(0);
+    // All of the wood became char, and char that does not glow falls apart
+    expect(body.effluent.solid[rules.substance('char').index]).toBeCloseTo(2e-4, 6);
+  });
+});
+
+describe('a body in a closed box', () => {
+  const oxygen = rules.oxygen;
+  const DRY_AIR = { oxygen: 0.21, nitrogen: 0.79 };
+
+  function box(volume: number, humidity = 0): GasVolume {
+    return createGasVolume(rules, {
+      volume,
+      temperature: 293.15,
+      pressure: 101325,
+      composition: DRY_AIR,
+      humidity: { water: humidity },
+    });
+  }
+
+  // The box is insulated and its walls are at the gas's own temperature: nothing crosses them
+  function runClosed(
+    gas: GasVolume,
+    bodies: Body[],
+    sources: Source[],
+    seconds: number,
+    dt: number,
+    each?: () => void,
+  ): void {
+    const medium = air();
+    for (let t = 0; t < seconds; t += dt) {
+      sampleGas(rules, gas, medium);
+      medium.surroundings = bodies[0].mass > 0 ? bodies[0].temperature : medium.temperature;
+      for (const body of bodies) {
+        stepBody(rules, body, medium, body === bodies[0] ? sources : [], dt);
+        exchangeWithGas(body, gas);
+      }
+      settleGas(rules, gas);
+      each?.();
+    }
+  }
+
+  it('starts as the air it was filled with', () => {
+    const gas = box(1, 0.5);
+    expect(gas.temperature).toBeCloseTo(293.15, 6);
+    expect(gas.pressure).toBeCloseTo(101325, 3);
+    // About 1.2 kg of air in a cubic meter; some 10 g of it water vapour at half saturation
+    // (a constant latent heat puts the saturation pressure at 20 °C a fifth too high)
+    expect(gas.mass).toBeGreaterThan(1.15);
+    expect(gas.mass).toBeLessThan(1.25);
+    expect(gas.masses[water.index]).toBeGreaterThan(0.007);
+    expect(gas.masses[water.index]).toBeLessThan(0.012);
+  });
+
+  it('is warmed and humidified by what a heated wet body gives it, with nothing lost', () => {
+    const gas = box(0.2);
+    const body = createBody(rules, {
+      parts: [{ substance: 'water', mass: 0.02 }],
+      temperature: 293.15,
+      basin: true,
+    });
+    const startMass = gas.mass + body.mass;
+    const startEnthalpy = gas.enthalpy + body.enthalpy;
+    runClosed(gas, [body], [{ kind: 'bath', temperature: 350, conductance: 50 }], 3600, 0.25);
+
+    expect(gas.temperature).toBeGreaterThan(300);
+    expect(gas.masses[water.index]).toBeGreaterThan(0.002);
+    const dew = gas.condensed[water.index];
+    expect(gas.mass + body.mass + dew).toBeCloseTo(startMass, 9);
+    // Radiation is switched off by the walls following the body, so the source is the only door
+    const total = gas.enthalpy + body.enthalpy + gas.condensedEnthalpy;
+    expect(total - startEnthalpy).toBeCloseTo(body.ledger.source + body.ledger.radiation, 3);
+  });
+
+  it('rains out what the gas cannot hold when it cools', () => {
+    const gas = createGasVolume(rules, {
+      volume: 1,
+      temperature: 313.15,
+      pressure: 101325,
+      composition: DRY_AIR,
+      humidity: { water: 0.9 },
+    });
+    const basin = createBody(rules, {
+      parts: [],
+      temperature: 293.15,
+      basin: true,
+      thickness: 3e-3,
+    });
+    const start = gas.masses[water.index];
+    // Take heat out until the gas is near 10 °C
+    for (let i = 0; i < 400 && gas.temperature > 283.15; i++) {
+      gas.enthalpy -= 200;
+      settleGas(rules, gas);
+      drainCondensate(gas, basin);
+    }
+    expect(basin.masses[water.index]).toBeGreaterThan(0.02);
+    expect(basin.masses[water.index] + gas.masses[water.index]).toBeCloseTo(start, 9);
+    const saturation = vaporPressure(water, gas.temperature, Infinity);
+    expect(partialPressure(rules, gas, water.index)).toBeLessThan(saturation * 1.05);
+  });
+
+  it('lets a fire burn only as long as the box has oxygen', () => {
+    // 20 liters of air hold 5.6 g of oxygen: far less than 5 g of wood needs
+    const gas = box(0.02);
+    const body = createBody(rules, {
+      parts: [{ substance: 'wood', mass: 0.005 }],
+      temperature: 293.15,
+      shape: 40,
+    });
+    const startOxygen = gas.masses[oxygen.index];
+    const startMass = gas.mass + body.mass;
+    let burned = false;
+    runClosed(
+      gas,
+      [body],
+      [{ kind: 'bath', temperature: 1300, conductance: 40 }],
+      600,
+      0.05,
+      () => {
+        burned ||= active(body, 'burning');
+      },
+    );
+    expect(burned).toBe(true);
+    expect(startOxygen).toBeGreaterThan(0.005);
+    expect(gas.masses[oxygen.index]).toBeLessThan(startOxygen * 0.25);
+    expect(gas.masses[rules.substance('smoke').index]).toBeGreaterThan(0.004);
+    // Fuel is left over, in the body or as unburnt gas: the fire ended for want of oxygen
+    const fuel =
+      body.masses[rules.substance('wood').index] +
+      body.masses[rules.substance('char').index] +
+      gas.masses[rules.substance('volatiles').index];
+    expect(fuel).toBeGreaterThan(0.0005);
+    // What still glows is fed by the last of the oxygen reaching the char through thin air
+    expect(body.flows.released).toBeLessThan(5);
+    expect(gas.mass + body.mass).toBeCloseTo(startMass, 9);
+  });
+});
+
+describe('two bodies touching', () => {
+  const iron = rules.substance('iron');
+  const face: Contact = { share: 1 / 6, conductance: 2000 };
+  // Still air at the bodies' own temperature and nothing to radiate to: only the contact acts
+  function alone(a: Body, b: Body, seconds: number, dt: number, each?: () => void): void {
+    for (let t = 0; t < seconds; t += dt) {
+      conduct(rules, a, b, face, dt);
+      each?.();
+    }
+  }
+
+  it('come to the temperature their heat capacities share out', () => {
+    const hot = createBody(rules, { parts: [{ substance: 'iron', mass: 0.2 }], temperature: 600 });
+    const cold = createBody(rules, { parts: [{ substance: 'iron', mass: 0.1 }], temperature: 300 });
+    const start = hot.enthalpy + cold.enthalpy;
+    alone(hot, cold, 600, 0.25);
+    expect(hot.temperature).toBeCloseTo(500, 3);
+    expect(cold.temperature).toBeCloseTo(500, 3);
+    expect(hot.enthalpy + cold.enthalpy).toBeCloseTo(start, 6);
+    expect(hot.ledger.conduction).toBeCloseTo(-cold.ledger.conduction, 9);
+  });
+
+  it('does not depend on how the time is cut', () => {
+    const make = (): [Body, Body] => [
+      createBody(rules, { parts: [{ substance: 'iron', mass: 0.2 }], temperature: 600 }),
+      createBody(rules, { parts: [{ substance: 'wood', mass: 0.05 }], temperature: 300 }),
+    ];
+    const [a, b] = make();
+    const [c, d] = make();
+    alone(a, b, 20, 0.01);
+    alone(c, d, 20, 5);
+    expect(b.temperature).toBeGreaterThan(301);
+    expect(d.temperature).toBeCloseTo(b.temperature, 6);
+    expect(c.temperature).toBeCloseTo(a.temperature, 6);
+  });
+
+  it('melts ice with the heat a hot iron block holds, and no more', () => {
+    const block = createBody(rules, {
+      parts: [{ substance: 'iron', mass: 0.2 }],
+      temperature: 573.15,
+    });
+    const ice = createBody(rules, {
+      parts: [{ substance: 'water', mass: 0.05 }],
+      temperature: 273.15,
+    });
+    equilibrate(rules, ice);
+    alone(block, ice, 3600, 0.25);
+    // 0.2 kg of iron from 300 °C to 0 °C gives 27 kJ: 81 g of ice worth, so all 50 g melt
+    const given = 0.2 * iron.cp[0] * 300;
+    expect(given / 3.34e5).toBeGreaterThan(0.05);
+    const shed = ice.effluent.liquid[water.index];
+    expect(shed + ice.mass).toBeCloseTo(0.05, 9);
+    expect(phaseMassOf(ice, water.index, 0)).toBeLessThan(1e-6);
+    expect(-block.ledger.conduction).toBeLessThanOrEqual(given);
+    expect(-block.ledger.conduction).toBeGreaterThan(0.05 * 3.34e5 * 0.99);
+    // The better conductor does not matter to where the heat ends up, only to how fast
+    expect(block.temperature).toBeLessThan(573.15);
+  });
+
+  it('passes less heat through a poor conductor', () => {
+    const run = (substance: string): number => {
+      const hot = createBody(rules, {
+        parts: [{ substance: 'iron', mass: 0.2 }],
+        temperature: 600,
+      });
+      const other = createBody(rules, { parts: [{ substance, mass: 0.05 }], temperature: 300 });
+      return conduct(rules, other, hot, face, 0.01) / 0.01;
+    };
+    expect(run('iron')).toBeGreaterThan(run('wood') * 20);
+  });
+});
+
+describe('thermal light', () => {
+  it('is red at a red heat and white near daylight', () => {
+    const [r, g, b] = blackbodyRadiance(1000);
+    expect(r).toBeGreaterThan(g * 3);
+    expect(g).toBeGreaterThan(b);
+    const day = blackbodyRadiance(6500);
+    expect(day[1] / day[0]).toBeGreaterThan(0.9);
+    expect(day[1] / day[0]).toBeLessThan(1.1);
+    expect(day[2] / day[0]).toBeGreaterThan(0.85);
+    expect(day[2] / day[0]).toBeLessThan(1.15);
+  });
+
+  it('grows by orders of magnitude with temperature', () => {
+    expect(blackbodyRadiance(1800)[0]).toBeGreaterThan(blackbodyRadiance(900)[0] * 1e4);
+    expect(blackbodyRadiance(0)).toEqual([0, 0, 0]);
+  });
+});
+
+describe('a flame', () => {
+  const lighter: Source[] = [{ kind: 'bath', temperature: 1300, conductance: 40 }];
+  // The lighter is held for a second after a flame stands, then taken away
+  function light(body: Body, seconds: number, each: (held: boolean) => void): void {
+    const medium = air();
+    let flaming = 0;
+    for (let t = 0; t < seconds; t += DT) {
+      if (body.flame.power > 0) flaming += DT;
+      const held = flaming < 1;
+      stepBody(rules, body, medium, held ? lighter : [], DT);
+      each(held);
+    }
+  }
+
+  it('has a size and a temperature that follow from its power, and feeds itself', () => {
+    const body = leaf();
+    let alone = 0;
+    let height = 0;
+    let hottest = 0;
+    let strongest = 0;
+    light(body, 20, (held) => {
+      const { flame } = body;
+      if (!(flame.power > 0)) return;
+      if (!held) alone += DT;
+      height = Math.max(height, flame.height);
+      hottest = Math.max(hottest, flame.temperature);
+      strongest = Math.max(strongest, flame.power);
+    });
+    // A leaf's flame: hand-high, kilowatts, well above a red heat and below the adiabatic 2200 K
+    expect(height).toBeGreaterThan(0.1);
+    expect(height).toBeLessThan(1);
+    expect(strongest).toBeGreaterThan(500);
+    expect(strongest).toBeLessThan(30000);
+    expect(hottest).toBeGreaterThan(1300);
+    expect(hottest).toBeLessThan(2000);
+    // It went on burning with the lighter gone, to the end of the wood
+    expect(alone).toBeGreaterThan(0.5);
+    expect(body.masses[rules.substance('wood').index]).toBeLessThan(1e-5);
+    // Burnt out: no flame, no temperature
+    expect(body.flame.power).toBe(0);
+    expect(body.flame.temperature).toBeNaN();
+  });
+
+  it('is cooler and more transparent when small', () => {
+    const small = leaf();
+    const medium = air();
+    const flame = rules.reactions.find((reaction) => reaction.def.id === 'flame')!;
+    const at = (power: number): Body['flame'] => {
+      small.flows.reactionPower[flame.index] = power;
+      small.flows.reactionRate[flame.index] = power / flame.def.heat;
+      measureFlame(rules, small, medium);
+      return { ...small.flame };
+    };
+    const candle = at(50);
+    const fire = at(5000);
+    expect(fire.height).toBeGreaterThan(candle.height * 3);
+    expect(fire.temperature).toBeGreaterThan(candle.temperature);
+    expect(at(5).power).toBe(0);
+  });
+
+  it('lights the leaf it washes over, and not the one out of its reach', () => {
+    const burn = (immersed: number, view: number): Body => {
+      const first = leaf();
+      const second = leaf();
+      const medium = air();
+      light(first, 40, () => {
+        stepBody(rules, second, medium, [], DT);
+        exposeToFlame(rules, first, second, { immersed, view }, DT);
+      });
+      return second;
+    };
+    const near = burn(0.5, 0.2);
+    const far = burn(0, 0);
+    const wood = rules.substance('wood').index;
+    expect(near.masses[wood]).toBeLessThan(1e-4);
+    expect(near.ledger.flame).toBeGreaterThan(100);
+    expect(far.masses[wood]).toBeCloseTo(1e-3, 9);
+    expect(far.temperature).toBeLessThan(300);
+  });
+});

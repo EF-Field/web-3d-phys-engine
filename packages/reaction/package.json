@@ -1,0 +1,11 @@
+{
+  "name": "@web-3d-phys-engine/reaction",
+  "version": "0.1.0",
+  "description": "Reaction engine for Web 3D Phys Engine: substances, conserved quantities, derived states and the processes between them.",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "license": "MIT"
+}

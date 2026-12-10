@@ -1,0 +1,85 @@
+import type { Body } from './body';
+import type { FlameExposure } from './flame';
+import type { Rules } from './rules';
+import { settle } from './step';
+
+/** Two bodies touching. */
+export interface Contact {
+  // Share of the smaller body's surface that touches the other: a cube resting on a face, 1/6
+  share: number;
+  // W/(m²·K) across the interface itself: how well the two surfaces meet. Infinity for a
+  // perfect joint; a dry rough contact is a few hundred, a wetted or pressed one thousands
+  conductance: number;
+}
+
+/**
+ * W/K between the two bodies' temperatures: each body's own resistance from its bulk to the
+ * touching face, and the interface, in series. A lumped body has one temperature, so the way
+ * from its bulk to a face is taken as its volume over its surface.
+ */
+export function contactConductance(a: Body, b: Body, contact: Contact): number {
+  if (!(a.mass > 0) || !(b.mass > 0)) return 0;
+  if (!(a.conductivity > 0) || !(b.conductivity > 0)) return 0;
+  const area = contact.share * Math.min(a.area, b.area);
+  const resistance =
+    a.volume / a.area / a.conductivity +
+    b.volume / b.area / b.conductivity +
+    1 / contact.conductance;
+  return area / resistance;
+}
+
+/**
+ * Conduct heat between two touching bodies for `dt` seconds; returns the J that went into `a`.
+ * The two relax toward a common temperature, and the step is that relaxation's exact solution:
+ * no time step is too long for it. A body on a phase plateau holds its temperature (its heat
+ * capacity is infinite), which the same formula covers.
+ */
+export function conduct(rules: Rules, a: Body, b: Body, contact: Contact, dt: number): number {
+  const conductance = contactConductance(a, b, contact);
+  if (conductance === 0) return 0;
+  const stiffness = 1 / a.heatCapacity + 1 / b.heatCapacity;
+  const difference = b.temperature - a.temperature;
+  const heat =
+    stiffness > 0
+      ? (difference / stiffness) * -Math.expm1(-conductance * stiffness * dt)
+      : conductance * difference * dt;
+  a.enthalpy += heat;
+  b.enthalpy -= heat;
+  a.ledger.conduction += heat;
+  b.ledger.conduction -= heat;
+  a.flows.conduction += heat / dt;
+  b.flows.conduction -= heat / dt;
+  settle(rules, a);
+  settle(rules, b);
+  return heat;
+}
+
+/**
+ * Heat a body takes from another body's flame over `dt` seconds: from the flame's gases where
+ * they wash over it, and from the flame's radiation where it falls on it. It is heat the flame
+ * would otherwise have given the air, and no more than the flame has. Returns the J taken.
+ */
+export function exposeToFlame(
+  rules: Rules,
+  source: Body,
+  target: Body,
+  exposure: FlameExposure,
+  dt: number,
+): number {
+  const { flame } = source;
+  if (!(flame.power > 0) || !(target.mass > 0)) return 0;
+  const washed = rules.content.flame.convection * exposure.immersed * target.area;
+  const difference = flame.temperature - target.temperature;
+  // The body relaxes toward the flame's temperature; exact, so a thin leaf does not overshoot
+  const convected = Number.isFinite(target.heatCapacity)
+    ? target.heatCapacity * difference * -Math.expm1((-washed * dt) / target.heatCapacity)
+    : washed * difference * dt;
+  const radiated = exposure.view * flame.radiated * target.emissivity * dt;
+  const heat = Math.min(convected + radiated, flame.power * dt);
+  target.enthalpy += heat;
+  target.ledger.flame += heat;
+  target.flows.flame += heat / dt;
+  source.exchange.heat -= heat;
+  settle(rules, target);
+  return heat;
+}

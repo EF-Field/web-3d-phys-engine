@@ -1,0 +1,164 @@
+import type { ReactionContent } from '../core/rules';
+
+/**
+ * The first table: water, wood and what wood turns into, iron. Properties are handbook values
+ * in SI units; the reaction kinetics are single-step fits of the order found in the fire
+ * literature, chosen so a thin dry leaf lights a little under 400 °C.
+ */
+export const STANDARD_CONTENT: ReactionContent = {
+  filmThickness: 1e-4,
+  filmWettingRate: 5,
+  ventTime: 0.2,
+  traceMass: 1e-9,
+  flame: { excessAir: 1.5, absorption: 0.8, convection: 40, feedback: 0.7 },
+  oxygen: 'oxygen',
+  substances: [
+    {
+      id: 'water',
+      thermo: {
+        heatCapacity: { solid: 2100, liquid: 4186, gas: 2010 },
+        melt: { temperature: 273.15, latentHeat: 3.34e5 },
+        boil: { temperature: 373.15, latentHeat: 2.257e6 },
+        molarMass: 0.018015,
+      },
+      transport: { conductivity: { solid: 2.2, liquid: 0.6 } },
+      surface: { emissivity: 0.96 },
+      mechanics: { density: { solid: 917, liquid: 1000 } },
+    },
+    {
+      id: 'wood',
+      thermo: { heatCapacity: { solid: 1700 } },
+      transport: { conductivity: { solid: 0.15 } },
+      surface: { emissivity: 0.9, absorbency: 3e-4, wettingRate: 0.2 },
+      mechanics: { density: { solid: 600 } },
+    },
+    {
+      id: 'char',
+      thermo: { heatCapacity: { solid: 1000 } },
+      transport: { conductivity: { solid: 0.1 } },
+      surface: { emissivity: 0.95, absorbency: 2e-4, wettingRate: 0.5 },
+      mechanics: { density: { solid: 250 } },
+    },
+    {
+      id: 'ash',
+      thermo: { heatCapacity: { solid: 800 } },
+      transport: { conductivity: { solid: 0.1 } },
+      surface: { emissivity: 0.9 },
+      mechanics: { density: { solid: 500 } },
+    },
+    {
+      // The combustible gases wood breaks down into when heated
+      id: 'volatiles',
+      thermo: { heatCapacity: { gas: 1500 }, molarMass: 0.03 },
+      transport: { conductivity: {} },
+      surface: { emissivity: 0 },
+      mechanics: { density: {} },
+    },
+    {
+      id: 'oxygen',
+      thermo: { heatCapacity: { gas: 918 }, molarMass: 0.031998 },
+      transport: { conductivity: {} },
+      surface: { emissivity: 0 },
+      mechanics: { density: {} },
+    },
+    {
+      id: 'nitrogen',
+      thermo: { heatCapacity: { gas: 1040 }, molarMass: 0.028014 },
+      transport: { conductivity: {} },
+      surface: { emissivity: 0 },
+      mechanics: { density: {} },
+    },
+    {
+      // What burning leaves in the air: carbon dioxide and steam, taken as one gas
+      id: 'smoke',
+      thermo: { heatCapacity: { gas: 1100 }, molarMass: 0.035 },
+      transport: { conductivity: {} },
+      surface: { emissivity: 0 },
+      mechanics: { density: {} },
+    },
+    {
+      id: 'iron',
+      thermo: {
+        heatCapacity: { solid: 450, liquid: 820 },
+        melt: { temperature: 1811, latentHeat: 2.47e5 },
+      },
+      transport: { conductivity: { solid: 80, liquid: 40 } },
+      surface: { emissivity: 0.6 },
+      mechanics: { density: { solid: 7870, liquid: 6980 } },
+    },
+  ],
+  reactions: [
+    {
+      id: 'pyrolysis',
+      reactant: 'wood',
+      products: [
+        { substance: 'char', yield: 0.2 },
+        { substance: 'volatiles', yield: 0.8 },
+      ],
+      heat: -3e5,
+      retained: 1,
+      kinetics: { A: 2e9, Ea: 1.25e5 },
+    },
+    {
+      id: 'flame',
+      reactant: 'volatiles',
+      products: [],
+      oxygen: 1.3,
+      oxygenSupply: 'entrained',
+      exhaust: 'smoke',
+      heat: 1.4e7,
+      // A flame stands off the surface: most of its heat rises away with the hot gas
+      // The flame burns in the gas: what the fuel gets of it comes back through its surface
+      retained: 0,
+      kinetics: { A: 1e10, Ea: 1.2e5 },
+    },
+    {
+      id: 'charOxidation',
+      reactant: 'char',
+      products: [{ substance: 'ash', yield: 0.05 }],
+      oxygen: 2.5,
+      oxygenSupply: 'surface',
+      exhaust: 'smoke',
+      heat: 3e7,
+      retained: 0.6,
+      kinetics: { A: 1e7, Ea: 1.2e5 },
+    },
+  ],
+  states: [
+    { id: 'wet', observable: { kind: 'saturation' }, enter: 0.3, exit: 0.1 },
+    {
+      id: 'frozen',
+      observable: { kind: 'massFraction', substance: 'water', phase: 'solid' },
+      enter: 0.02,
+      exit: 0.005,
+    },
+    {
+      id: 'burning',
+      observable: { kind: 'reactionPower', reaction: 'flame' },
+      enter: 2e3,
+      exit: 5e2,
+    },
+    {
+      id: 'smoldering',
+      observable: { kind: 'reactionPower', reaction: 'charOxidation' },
+      enter: 2e3,
+      exit: 5e2,
+    },
+    {
+      id: 'charred',
+      observable: { kind: 'massFraction', substance: 'char' },
+      enter: 0.3,
+      exit: 0.2,
+    },
+    {
+      // Nothing left that burns with a flame. Char and ash do not turn back into wood, so
+      // once in, a body stays in
+      id: 'burnt',
+      observable: { kind: 'massFraction', substance: ['char', 'ash'] },
+      enter: 0.98,
+      exit: 0.9,
+    },
+  ],
+  // Burnt remains have no strength: once they stop glowing they fall to dust
+  scatter: { all: ['burnt'], none: ['burning', 'smoldering'] },
+};

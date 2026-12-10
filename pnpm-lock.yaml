@@ -119,6 +119,8 @@ importers:
         specifier: ^0.3.4
         version: 0.3.4
 
+  packages/reaction: {}
+
   packages/renderer:
     dependencies:
       '@gltf-transform/core':

@@ -32,6 +32,8 @@
       "@animation/*": ["./packages/animation/src/*"],
       "@factory": ["./packages/factory/src"],
       "@factory/*": ["./packages/factory/src/*"],
+      "@reaction": ["./packages/reaction/src"],
+      "@reaction/*": ["./packages/reaction/src/*"],
       "@hgrp": ["./packages/hgrp/src"],
       "@hgrp/*": ["./packages/hgrp/src/*"]
     }

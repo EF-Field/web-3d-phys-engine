@@ -63,6 +63,7 @@ export const SystemPriorities = {
   PICKUP: base(SystemGroup.RESOLUTION) + 30, // Handle pickups
 
   FACTORY: base(SystemGroup.SIMULATION) + 0, // Step the factory simulations by whole ticks
+  REACTION: base(SystemGroup.SIMULATION) + 10, // Step the reactive bodies: heat, phase, reactions, states
 
   DEFERRED_AI: base(SystemGroup.DEFERRED) + 0,
   DEFERRED_WEAPON: base(SystemGroup.DEFERRED) + 10,

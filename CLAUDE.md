@@ -57,6 +57,7 @@ pnpm --filter @web-3d-phys-engine/animation test      # pose graph, humanoid sol
 pnpm --filter @web-3d-phys-engine/web-client test     # hgrp gameplay data resolution
 pnpm --filter @web-3d-phys-engine/hgrp test           # the asset set, formats and readers
 pnpm --filter @web-3d-phys-engine/factory test        # factory simulation: layout, graph, tick
+pnpm --filter @web-3d-phys-engine/reaction test       # reaction core: enthalpy, ledger, states, fire
 pnpm --filter @web-3d-phys-engine/ecs test:gpu        # the GPU factory tick against the CPU reference
 ```
 
@@ -137,7 +138,7 @@ went into carving one working tree into six per-problem commits.
 
 ### Monorepo layout and module resolution (read this first)
 
-Six source packages plus an asset submodule:
+Seven source packages plus an asset submodule:
 
 - `packages/ecs` — ECS core plus all game components/systems (including the render *systems*).
 - `packages/animation` — animation data and evaluation, no GPU and no ECS: the clip model and
@@ -162,6 +163,17 @@ Six source packages plus an asset submodule:
   kernels (`shaders/compute/factory/`); the renderer still never imports factory. `state` is
   its read-back mirror: ecs's `factoryJob` stops the GPU, reads back, syncs and re-uploads on an
   edit. Content comes in as `FactoryRules`; the package imports no other package.
+- `packages/reaction` — the reaction engine (heat, phase, burning; the design is the kb's
+  `design/reaction/reaction-engine.md`). `core/` is pure and imports no package: the substance
+  table (`substance.ts`: bulk properties grouped thermo / surface / mechanics, compiled into an
+  enthalpy curve per substance), a lumped carrier of conserved quantities (`body.ts`: a mass per
+  substance and one enthalpy; temperature and the phase split are derived by `equilibrate`, so
+  melting and boiling are plateaus of the curve and not rules), the medium a body sits in and its
+  contact laws (`medium.ts`), irreversible reactions as table rows (`process.ts`), states derived
+  from the quantities with enter / exit thresholds (`state.ts`) and the step (`step.ts`:
+  sub-stepped, every flow booked in the body's ledger). `content/standard.ts` is the first table.
+  `ecs/` holds the components and the system (`ReactionSystem`, logic, `SystemPriorities.REACTION`)
+  and imports `@ecs`; ecs never imports reaction. Its bench is the `reaction` stage.
 - `packages/renderer` — WebGPU renderer, shared canvas-layer base (`src/base/`), and the legacy
   CPU rayTracing subsystem. Material families the engine does not define plug in through
   `MaterialFamily` (`webGPU/core/materialFamily.ts`), handed to the renderer at creation
@@ -195,7 +207,7 @@ Six source packages plus an asset submodule:
   live there too.
 
 **Nothing is ever built as a package.** All cross-package imports go through the `@ecs/*` /
-`@renderer/*` / `@animation/*` / `@factory/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
+`@renderer/*` / `@animation/*` / `@factory/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
 across directories. Package-name imports (`@web-3d-phys-engine/*`) do not appear in source, and
 ecs/renderer deliberately declare no workspace dependency on each other (doing so created a pnpm
 cyclic-dependency warning). `packages/renderer`'s `main: dist` + `tsc -b` build script is
@@ -203,7 +215,7 @@ vestigial — nothing consumes `dist`.
 
 Aliases are declared in **places that must stay in sync**: root `tsconfig.json` `paths`,
 `packages/web-client/vite.config.ts` `resolve.alias`, and the vitest configs of ecs, renderer,
-animation, factory, hgrp and web-client (a package's config lists the aliases of what it may import).
+animation, factory, reaction, hgrp and web-client (a package's config lists the aliases of what it may import).
 
 TypeScript uses `module: ESNext` + `moduleResolution: bundler`. Why (and why NodeNext doesn't
 work here, and how to handle a dependency whose `exports` map blocks deep type imports) is
@@ -433,7 +445,7 @@ models or extending glTF rendering.
 Current state that is easy to misread as bugs or dead code — check here before "fixing":
 
 - **The PMX stages are dormant.** `main.ts` defaults to the geometry stage and switches with
-  `?stage=` (`gltfModel`, `hgrp`); the PMX/zzz stage branches and imports are commented out
+  `?stage=` (`gltfModel`, `hgrp`, `particles`, `factory`, `reaction`); the PMX/zzz stage branches and imports are commented out
   (intentional, commits `305753b`, `07028f8`). Touching PMX paths requires re-enabling a stage
   first.
 - **Per-frame compute is `ComputePass`** (`webGPU/renderer/compute/`): one compute pass ahead of
