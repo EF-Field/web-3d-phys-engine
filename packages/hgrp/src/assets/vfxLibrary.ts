@@ -230,6 +230,9 @@ async function resolveResources(
     if (system.renderer.mode === 'mesh' && system.renderer.mesh) meshes.add(system.renderer.mesh);
     if (system.shape?.type === 'mesh' && system.shape.mesh) shapeMeshes.add(system.shape.mesh);
   }
+  for (const trail of effect.trailRenderers ?? []) {
+    if (trail.material) used.add(trail.material);
+  }
 
   const resources: ParticleEffectResources = { materials: {}, meshes: {}, shapeMeshes: {} };
   const report: VfxMaterialReport = {
