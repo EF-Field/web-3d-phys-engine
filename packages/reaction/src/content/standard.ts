@@ -111,6 +111,8 @@ export const STANDARD_CONTENT: ReactionContent = {
       heat: -3e5,
       retained: 1,
       kinetics: { A: 2e9, Ea: 1.25e5 },
+      // Wood under a flame chars at its surface at about 380 °C
+      front: 650,
     },
     {
       id: 'flame',
@@ -147,7 +149,7 @@ export const STANDARD_CONTENT: ReactionContent = {
     },
     {
       id: 'burning',
-      observable: { kind: 'reactionPower', reaction: 'flame' },
+      observable: { kind: 'flamePower' },
       enter: 2e3,
       exit: 5e2,
     },

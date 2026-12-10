@@ -35,6 +35,8 @@ export type Source =
 // K a sub-step may move the temperature, and how many sub-steps a step may take
 const MAX_TEMPERATURE_STEP = 5;
 const MAX_SUBSTEPS = 256;
+// s the alight share of a body is advanced over at most
+const LIT_STEP = 0.05;
 
 /** kg/s leaving the body's liquid of one substance as vapour; negative when vapour condenses. */
 function evaporationRate(body: Body, medium: Medium, substance: Substance): number {
@@ -93,6 +95,19 @@ export function stepBody(
   flows.reactionPower.fill(0);
   flows.emission.fill(0);
 
+  // What can set the body's gases alight, and what lights its surface: its own flame, another
+  // body's flame it stands in, a source hotter than the front
+  const exposed = body.pilot;
+  let hottestSource = 0;
+  for (const source of sources) {
+    if (source.kind === 'bath') hottestSource = Math.max(hottestSource, source.temperature);
+  }
+  const pilotTemperature = Math.max(
+    body.flame.power > 0 ? body.flame.temperature : 0,
+    exposed.temperature,
+    hottestSource,
+  );
+
   let remaining = dt;
   for (let i = 0; i < MAX_SUBSTEPS && remaining > 0; i++) {
     runoff += settle(rules, body);
@@ -131,6 +146,48 @@ export function stepBody(
       coupling += washed * settings.convection;
     }
 
+    // Fire takes hold of a body part by part. What a source or another's flame reaches is
+    // heated evenly, and hotter than the body's one temperature says when it is only a part:
+    // it catches all at once, when it has been given what brings it to the front's
+    // temperature; from there the body's own flame creeps over the rest, as fast as
+    // its heat brings the fuel ahead of it up to that temperature. The alight part burns as a
+    // front, fed by the heat that falls on it
+    const front = frontOf(rules, body);
+    let frontPower = 0;
+    if (front && pilotTemperature > front.temperature) {
+      const span = Math.min(remaining, LIT_STEP);
+      const lit = body.lit;
+      let reached = 0;
+      let reaching = 0;
+      if (heat > 0 && hottestSource > front.temperature) {
+        reached = 1;
+        reaching += heat;
+      }
+      if (exposed.share > 0) {
+        reached = Math.max(reached, exposed.share);
+        reaching += exposed.power;
+      }
+      const alight = reached > 0 ? Math.min(1, lit / reached) : 1;
+      frontPower = lit * feedback + alight * reaching;
+      let next = lit;
+      if (front.cost > 0) {
+        next += ((1 - lit) * feedback * span) / front.cost;
+        if (reached > lit) {
+          const part = reached - lit;
+          body.kindling += (1 - alight) * reaching * span * (1 - part);
+          if (body.kindling >= part * front.cost) next = Math.max(next, reached);
+        }
+      } else {
+        next = 1;
+      }
+      if (next >= reached) body.kindling = 0;
+      body.lit = Math.min(1, next);
+    } else {
+      body.kindling = 0;
+      // With nothing left that burns as a front, nothing is alight
+      if (!front) body.lit = 0;
+    }
+
     // Sub-step length from the power the state implies now
     let power = convection + radiation + heat + feedback;
     for (const reaction of rules.reactions) {
@@ -153,6 +210,8 @@ export function stepBody(
       // An explicit step of a relaxation overshoots past half its time constant
       if (coupling > 0) h = Math.min(h, (0.5 * body.heatCapacity) / coupling);
     }
+    // The alight share is advanced over no more than this at a time
+    if (frontPower > 0 || body.lit > 0 || body.kindling > 0) h = Math.min(h, LIT_STEP);
     h = Math.min(remaining, Math.max(h, dt / MAX_SUBSTEPS));
 
     let dH = (convection + radiation + heat + feedback) * h;
@@ -224,7 +283,15 @@ export function stepBody(
       // What was there when the sub-step began: a reaction does not feed on what another
       // made within the same sub-step, which has no temperature or phase of its own yet
       const held = settledMass(body, reaction.reactant);
-      let mass = held * -Math.expm1(-rateConstant(def.kinetics, T) * h);
+      // A gas burns at the temperature of what lights it; a solid at the carrier's, and in
+      // the alight part as fast as the heat arriving feeds its front
+      const gasPhase = def.oxygenSupply === 'entrained';
+      const at = gasPhase ? Math.max(T, pilotTemperature) : T;
+      let mass = held * -Math.expm1(-rateConstant(def.kinetics, at) * h);
+      if (front && reaction === front.reaction && frontPower > 0) {
+        const perKg = front.cost / body.masses[reaction.reactant] - def.heat * def.retained;
+        if (perKg > 0) mass = Math.min(held, mass + (frontPower * h) / perKg);
+      }
       if (reaction.oxygen > 0) {
         if (def.oxygenSupply !== 'entrained') mass = Math.min(mass, oxygenSupply / reaction.oxygen);
         if (medium.supply) {
@@ -304,6 +371,11 @@ export function stepBody(
   }
   for (let i = 0; i < flows.emission.length; i++) flows.emission[i] *= per;
   measureFlame(rules, body, medium);
+  // Nothing stays alight without a flame of its own or another's to keep it so
+  if (!(body.flame.power > 0) && !(pilotTemperature > 0)) body.lit = 0;
+  exposed.temperature = 0;
+  exposed.power = 0;
+  exposed.share = 0;
   measurePlume(rules, body, medium);
   deriveStates(rules, body);
   if (
@@ -315,6 +387,33 @@ export function stepBody(
     scatter(rules, body);
     body.states = 0;
   }
+}
+
+interface Front {
+  reaction: Rules['reactions'][number];
+  // K
+  temperature: number;
+  // J to bring everything the body holds from where it is to the front's temperature: its
+  // moisture has to boil off on the way
+  cost: number;
+}
+
+/** The reaction that burns as a front in this body, if it holds any of its reactant. */
+function frontOf(rules: Rules, body: Body): Front | undefined {
+  for (const reaction of rules.reactions) {
+    const temperature = reaction.def.front;
+    if (temperature === undefined || !(body.masses[reaction.reactant] > 0)) continue;
+    let cost = 0;
+    for (const substance of rules.substances) {
+      const mass = settledMass(body, substance.index);
+      if (mass === 0) continue;
+      cost +=
+        mass *
+        (stableEnthalpy(substance, temperature) - heldEnthalpy(rules, body, substance.index));
+    }
+    return { reaction, temperature, cost: Math.max(0, cost) };
+  }
+  return undefined;
 }
 
 function reactionAllowed(
@@ -361,5 +460,7 @@ function observe(
     }
     case 'reactionPower':
       return body.mass > 0 ? body.flows.reactionPower[observable.reaction] / body.mass : 0;
+    case 'flamePower':
+      return body.mass > 0 ? body.flame.power / body.mass : 0;
   }
 }

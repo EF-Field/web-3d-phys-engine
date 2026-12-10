@@ -27,6 +27,23 @@ export function noFlame(): Flame {
   return { power: 0, diameter: 0, height: 0, temperature: NaN, emissivity: 0, radiated: 0 };
 }
 
+/**
+ * Something that may be hot enough to set alight what a body gives off, at part of its
+ * surface: another body's flame, or a hotter body touching it, since the body's last step.
+ */
+export interface Pilot {
+  // K; 0 when there is none
+  temperature: number;
+  // W it gives the body
+  power: number;
+  // Share of the body's surface it reaches
+  share: number;
+}
+
+export function noPilot(): Pilot {
+  return { temperature: 0, power: 0, share: 0 };
+}
+
 /** How a body stands to another body's flame. */
 export interface FlameExposure {
   // Share of the body's surface the flame's gases wash over

@@ -867,12 +867,17 @@ describe('bodies in space', () => {
     };
   }
 
-  function burn(leaves: Body[], placed: () => Placed[], seconds: number): void {
+  function burn(
+    leaves: Body[],
+    placed: () => Placed[],
+    seconds: number,
+    lighter: Source[] = [{ kind: 'bath', temperature: 1300, conductance: 40 }],
+    held = 5,
+  ): void {
     const medium = air();
-    const lighter: Source[] = [{ kind: 'bath', temperature: 1300, conductance: 40 }];
     const steps = Math.round(seconds / DT);
     for (let i = 0; i < steps; i++) {
-      const lit = i * DT < 5 ? lighter : [];
+      const lit = i * DT < held ? lighter : [];
       leaves.forEach((body, n) => stepBody(rules, body, medium, n === 0 ? lit : [], DT));
       const where = placed();
       for (const contact of findContacts(rules, where)) {
@@ -884,18 +889,58 @@ describe('bodies in space', () => {
     }
   }
 
+  it('catches where a flame reaches it and burns from there', () => {
+    const flame = {
+      power: 2000,
+      diameter: 0.04,
+      height: 0.3,
+      temperature: 1600,
+      emissivity: 0.03,
+      radiated: 60,
+    };
+    const fire = createBody(rules, {
+      parts: [{ substance: 'wood', mass: 1e-3 }],
+      temperature: 293.15,
+      area: 5e-3,
+    });
+    Object.assign(fire.flame, flame);
+    const body = leaf();
+    const medium = air();
+    let caught = Infinity;
+    for (let i = 0; i < 4 / DT && caught === Infinity; i++) {
+      stepBody(rules, body, medium, [], DT);
+      exposeToFlame(rules, fire, body, { immersed: 0.3, view: 0 }, DT);
+      if (body.flame.power > 0) caught = i * DT;
+    }
+    // A third of it in the flame: that third is alight long before the leaf as a whole is
+    // hot enough to burn, and its own flame takes it from there
+    expect(caught).toBeLessThan(3);
+    expect(body.lit).toBeGreaterThanOrEqual(0.3);
+    expect(body.temperature).toBeLessThan(550);
+    run(body, medium, [], 30);
+    expect(body.mass).toBe(0);
+  });
+
   it('carries fire along a row of overlapping leaves, and not across a gap', () => {
-    // A lumped leaf has one temperature: it catches when most of it is in the flame
-    const close = row(4, 0.012);
-    burn(close.leaves, close.placed, 60);
-    // Every leaf burnt out and fell to dust
-    for (const body of close.leaves) expect(body.mass).toBe(0);
+    const wood = rules.substance('wood').index;
+    // Lying mostly on each other, or by less than half
+    for (const pitch of [0.012, 0.03]) {
+      const close = row(4, pitch);
+      burn(close.leaves, close.placed, 60);
+      // Every leaf burnt out and fell to dust
+      for (const body of close.leaves) expect(body.mass).toBe(0);
+    }
+    // A strong flame held on the first leaf burns it out in a moment: the rest still catch
+    const torched = row(4, 0.012);
+    const torch: Source[] = [{ kind: 'bath', temperature: 1473, conductance: 60 }];
+    burn(torched.leaves, torched.placed, 60, torch, 60);
+    for (const body of torched.leaves) expect(body.masses[wood]).toBeLessThan(1e-6);
 
     const apart = row(4, 0.15);
     burn(apart.leaves, apart.placed, 60);
     expect(apart.leaves[0].mass).toBe(0);
     for (const body of apart.leaves.slice(1)) {
-      expect(body.masses[rules.substance('wood').index]).toBeGreaterThan(0.9e-3);
+      expect(body.masses[wood]).toBeGreaterThan(0.9e-3);
     }
   });
 });

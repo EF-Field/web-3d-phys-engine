@@ -8,7 +8,10 @@ export type Observable =
   // Mass of a substance, or of several together, (in one phase, or all) over the carrier's mass
   | { kind: 'massFraction'; substance: string | string[]; phase?: Phase }
   // W released by a reaction per kg of the carrier
-  | { kind: 'reactionPower'; reaction: string };
+  | { kind: 'reactionPower'; reaction: string }
+  // W of the carrier's own flame per kg of the carrier: burning strong enough to stand as a
+  // flame over it
+  | { kind: 'flamePower' };
 
 /**
  * A state is a snapshot derived from the conserved quantities, with separate thresholds for

@@ -50,6 +50,18 @@ export function conduct(rules: Rules, a: Body, b: Body, contact: Contact, dt: nu
   b.ledger.conduction -= heat;
   a.flows.conduction += heat / dt;
   b.flows.conduction -= heat / dt;
+  // A hotter body is a pilot to the part of the other it touches: embers light what lies on
+  // them
+  const [hot, cold] = heat > 0 ? [b, a] : [a, b];
+  if (heat !== 0 && cold.area > 0) {
+    const { pilot } = cold;
+    pilot.temperature = Math.max(pilot.temperature, hot.temperature);
+    pilot.power += Math.abs(heat) / dt;
+    pilot.share = Math.max(
+      pilot.share,
+      Math.min(1, (contact.share * Math.min(a.area, b.area)) / cold.area),
+    );
+  }
   settle(rules, a);
   settle(rules, b);
   return heat;
@@ -127,6 +139,12 @@ export function exposeToFlame(
   target.enthalpy += heat;
   target.ledger.flame += heat;
   target.flows.flame += heat / dt;
+  if (exposure.immersed > 0) {
+    const { pilot } = target;
+    pilot.temperature = Math.max(pilot.temperature, flame.temperature);
+    pilot.power += heat / dt;
+    pilot.share = Math.max(pilot.share, exposure.immersed);
+  }
   source.exchange.heat -= heat;
   settle(rules, target);
   return heat;

@@ -23,6 +23,11 @@ export interface ReactionDef {
   retained: number;
   // rate constant = A·exp(-Ea / RT): A in 1/s, Ea in J/mol
   kinetics: { A: number; Ea: number };
+  // K at which the reaction runs in the part of a carrier that is alight. A burning solid is
+  // not at one temperature: under a flame a thin layer sits at about this while the rest is
+  // cooler, and the reaction goes there as fast as the heat arriving can bring reactant up to
+  // it. Set on the reaction that turns a solid fuel into what burns
+  front?: number;
   // States (ids) the carrier must / must not be in
   when?: { all?: string[]; none?: string[] };
 }

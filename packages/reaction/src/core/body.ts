@@ -1,4 +1,4 @@
-import { noFlame, type Flame } from './flame';
+import { noFlame, noPilot, type Flame, type Pilot } from './flame';
 import { noPlume, type Plume } from './plume';
 import type { Rules } from './rules';
 import { phaseEnthalpy, stableEnthalpy } from './substance';
@@ -112,6 +112,13 @@ export interface Body {
   flows: Flows;
   ledger: Ledger;
   flame: Flame;
+  // Share of the body that is alight, 0..1. Fire takes hold of a part and spreads over the
+  // rest; the alight part burns as a front (see `ReactionDef.front`)
+  lit: number;
+  // J the part a pilot reaches has been given beyond its share of what the whole body got:
+  // how much hotter than the body's one temperature that part is
+  kindling: number;
+  pilot: Pilot;
   plume: Plume;
   effluent: Effluent;
   exchange: MediumExchange;
@@ -188,6 +195,9 @@ export function createBody(rules: Rules, props: BodyProps): Body {
       solid: new Float64Array(count),
     },
     flame: noFlame(),
+    lit: 0,
+    kindling: 0,
+    pilot: noPilot(),
     plume: noPlume(),
     exchange: { heat: 0, intake: new Float64Array(count), intakeEnthalpy: 0 },
   };
