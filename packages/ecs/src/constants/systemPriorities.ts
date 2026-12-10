@@ -64,6 +64,7 @@ export const SystemPriorities = {
 
   FACTORY: base(SystemGroup.SIMULATION) + 0, // Step the factory simulations by whole ticks
   REACTION: base(SystemGroup.SIMULATION) + 10, // Step the reactive bodies: heat, phase, reactions, states
+  REACTION_ELECTRIC: base(SystemGroup.SIMULATION) + 20, // Move charge between the stepped bodies
 
   DEFERRED_AI: base(SystemGroup.DEFERRED) + 0,
   DEFERRED_WEAPON: base(SystemGroup.DEFERRED) + 10,
