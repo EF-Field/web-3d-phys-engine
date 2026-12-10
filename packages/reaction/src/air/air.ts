@@ -3,6 +3,8 @@ import type { Vec3 } from '../core/geometry';
 import type { Rules } from '../core/rules';
 
 /** kg and J that crossed the air's boundary since creation; positive into the air. */
+const SETTLE_PASSES = 10;
+
 export interface AirLedger {
   // Net in through the open faces, by substance index, and the enthalpy that came with it
   boundary: Float64Array;
@@ -14,6 +16,9 @@ export interface AirLedger {
   depositedEnthalpy: number;
   // What a body asked for that the cells did not hold
   unmet: Float64Array;
+  // Droplets that fell out of the air onto the ground, and their enthalpy
+  fallen: Float64Array;
+  fallenEnthalpy: number;
 }
 
 /**
@@ -44,6 +49,9 @@ export interface Air {
   wind: Vec3;
   // m²/s, the mixing the grid is too coarse to resolve
   diffusivity: number;
+  // m/s the droplets that condense out fall at: a fog's 10 µm droplets settle at about 1 cm/s
+  // (Stokes), drizzle at a few dm/s
+  settlingSpeed: number;
 
   // Conserved
   masses: Float64Array;
@@ -62,9 +70,14 @@ export interface Air {
   // kg/m³, J/K
   density: Float64Array;
   heatCapacity: Float64Array;
-  // Liquid condensed out of each cell and not yet handed on, and its J
+  // Droplets of liquid suspended in each cell: a fog. They ride the flow, fall at
+  // `settlingSpeed` and evaporate again into air that is not saturated
   condensed: Float64Array;
   condensedEnthalpy: Float64Array;
+  // What fell onto the ground under each column (x + nx·z; substance s at s·nx·nz + column),
+  // and its J, waiting for the ground or a body there to take it
+  fallen: Float64Array;
+  fallenEnthalpy: Float64Array;
 
   ledger: AirLedger;
   // A gas volume of one cell, the laws of `core/gas` run on
@@ -80,6 +93,7 @@ export interface AirProps {
   atmosphere: Omit<GasVolumeProps, 'volume'>;
   wind?: Vec3;
   diffusivity?: number;
+  settlingSpeed?: number;
 }
 
 export function createAirGrid(rules: Rules, props: AirProps): Air {
@@ -107,6 +121,7 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
     reservoir,
     wind: props.wind ?? [0, 0, 0],
     diffusivity: props.diffusivity ?? 1e-3,
+    settlingSpeed: props.settlingSpeed ?? 0.01,
     masses: new Float64Array(count * cells),
     enthalpy: new Float64Array(cells),
     u: new Float64Array((nx + 1) * ny * nz),
@@ -119,6 +134,8 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
     heatCapacity: new Float64Array(cells),
     condensed: new Float64Array(count * cells),
     condensedEnthalpy: new Float64Array(cells),
+    fallen: new Float64Array(count * nx * nz),
+    fallenEnthalpy: new Float64Array(nx * nz),
     ledger: {
       boundary: new Float64Array(count),
       boundaryEnthalpy: 0,
@@ -126,6 +143,8 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
       deposited: new Float64Array(count),
       depositedEnthalpy: 0,
       unmet: new Float64Array(count),
+      fallen: new Float64Array(count),
+      fallenEnthalpy: 0,
     },
     scratch,
   };
@@ -150,19 +169,25 @@ export function settleAir(rules: Rules, air: Air): void {
   const { scratch, cells, gases } = air;
   const volume = air.cellSize ** 3;
   for (let c = 0; c < cells; c++) {
+    // The cell's droplets join its gas, and the gas laws give back what saturation leaves
+    // liquid: droplets in air under saturation evaporate, and the latent heat they take cools it
     scratch.volume = volume;
     scratch.masses.fill(0);
     scratch.condensed.fill(0);
     scratch.condensedEnthalpy = 0;
-    for (const s of gases) scratch.masses[s] = air.masses[s * cells + c];
-    scratch.enthalpy = air.enthalpy[c];
-    settleGas(rules, scratch);
+    for (const s of gases) {
+      scratch.masses[s] = air.masses[s * cells + c] + air.condensed[s * cells + c];
+    }
+    scratch.enthalpy = air.enthalpy[c] + air.condensedEnthalpy[c];
+    // settleGas condenses half of the excess each call (its latent heat moves the saturation
+    // point); repeated, the excess left is 2^-SETTLE_PASSES of it
+    for (let pass = 0; pass < SETTLE_PASSES; pass++) settleGas(rules, scratch);
     for (const s of gases) {
       air.masses[s * cells + c] = scratch.masses[s];
-      air.condensed[s * cells + c] += scratch.condensed[s];
+      air.condensed[s * cells + c] = scratch.condensed[s];
     }
     air.enthalpy[c] = scratch.enthalpy;
-    air.condensedEnthalpy[c] += scratch.condensedEnthalpy;
+    air.condensedEnthalpy[c] = scratch.condensedEnthalpy;
     air.temperature[c] = scratch.temperature;
     air.cellPressure[c] = scratch.pressure;
     air.density[c] = scratch.mass / volume;

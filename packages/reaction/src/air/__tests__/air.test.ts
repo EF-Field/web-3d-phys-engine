@@ -5,7 +5,9 @@ import { createAir as createMedium } from '../../core/medium';
 import { compileRules } from '../../core/rules';
 import { phaseEnthalpy } from '../../core/substance';
 import { airTotals, cellOf, createAirGrid, settleAir, type Air, type AirProps } from '../air';
-import { depositIntoAir, sampleAir } from '../coupling';
+import { depositIntoAir, drainFallen, sampleAir } from '../coupling';
+import { createGrid } from '../../solver/grid';
+import { createSurface } from '../../surface/surface';
 import { stepAir } from '../step';
 
 const rules = compileRules(STANDARD_CONTENT);
@@ -43,7 +45,13 @@ function imbalance(air: Air, start: ReturnType<typeof airTotals>) {
   for (let s = 0; s < now.masses.length; s++) {
     mass = Math.max(
       mass,
-      Math.abs(now.masses[s] - start.masses[s] - ledger.boundary[s] - ledger.deposited[s]),
+      Math.abs(
+        now.masses[s] -
+          start.masses[s] -
+          ledger.boundary[s] -
+          ledger.deposited[s] +
+          ledger.fallen[s],
+      ),
     );
   }
   const energy =
@@ -51,7 +59,8 @@ function imbalance(air: Air, start: ReturnType<typeof airTotals>) {
     start.enthalpy -
     ledger.boundaryEnthalpy -
     ledger.heat -
-    ledger.depositedEnthalpy;
+    ledger.depositedEnthalpy +
+    ledger.fallenEnthalpy;
   return { mass, energy };
 }
 
@@ -153,6 +162,68 @@ describe('air grid', () => {
     air.ledger.depositedEnthalpy += mass * phaseEnthalpy(water, water.gas, 293.15);
     settleAir(rules, air);
     expect(air.condensed[water.index * air.cells + cell]).toBeGreaterThan(0);
+    const { mass: dm, energy } = imbalance(air, start);
+    expect(dm).toBeLessThan(1e-12);
+    expect(Math.abs(energy)).toBeLessThan(1e-6);
+  });
+});
+
+describe('fog', () => {
+  it('steam into cold air fogs, the fog drifts, falls and dries off in unsaturated air', () => {
+    const air = room({ settlingSpeed: 0.05 });
+    const start = airTotals(air);
+    const cell = cellOf(air, 3, 4, 3);
+    const mass = 0.01;
+    air.masses[water.index * air.cells + cell] += mass;
+    const steam = mass * phaseEnthalpy(water, water.gas, 373.15);
+    air.enthalpy[cell] += steam;
+    air.ledger.deposited[water.index] += mass;
+    air.ledger.depositedEnthalpy += steam;
+    settleAir(rules, air);
+    const fog = () => {
+      let sum = 0;
+      for (let c = 0; c < air.cells; c++) sum += air.condensed[water.index * air.cells + c];
+      return sum;
+    };
+    const formed = fog();
+    expect(formed).toBeGreaterThan(0.002);
+    // The cell sits near saturation; what it gave up is what saturation could not hold
+    for (let i = 0; i < 300; i++) stepAir(rules, air, DT);
+    // Mixing into the half-saturated air around dries most of it
+    expect(fog()).toBeLessThan(0.5 * formed);
+    const { mass: dm, energy } = imbalance(air, start);
+    expect(dm).toBeLessThan(1e-12);
+    expect(Math.abs(energy)).toBeLessThan(1e-6);
+  });
+
+  it('droplets in saturated still air fall to the ground', () => {
+    const air = room({ open: { sides: false, top: false }, settlingSpeed: 0.5, diffusivity: 0 });
+    const start = airTotals(air);
+    const cell = cellOf(air, 2, 6, 2);
+    // Droplets at the air's temperature in air already saturated around them
+    for (let c = 0; c < air.cells; c++) {
+      air.masses[water.index * air.cells + c] *= 2;
+    }
+    settleAir(rules, air);
+    air.ledger.deposited[water.index] +=
+      airTotals(air).masses[water.index] - start.masses[water.index];
+    air.ledger.depositedEnthalpy += airTotals(air).enthalpy - start.enthalpy;
+    expect(air.condensed[water.index * air.cells + cell]).toBeGreaterThan(0);
+    for (let i = 0; i < 120; i++) stepAir(rules, air, DT);
+    expect(air.ledger.fallen[water.index]).toBeGreaterThan(0);
+    // The ground under the room takes what fell
+    const ground = createSurface(rules, {
+      grid: createGrid(air.nx, air.nz, air.cellSize),
+      substance: 'water',
+      ground: { substance: 'stone', depth: 0.1, temperature: 293.15 },
+      flow: { gravity: 9.81, viscosity: 1e-6, roughness: 0.01 },
+    });
+    const fallen = air.ledger.fallen[water.index];
+    const fallenEnthalpy = air.ledger.fallenEnthalpy;
+    expect(drainFallen(air, ground, [0, 0, 0])).toBeCloseTo(fallen, 12);
+    expect(ground.ledger.massIn).toBeCloseTo(fallen, 12);
+    expect(ground.ledger.inflow).toBeCloseTo(fallenEnthalpy, 6);
+    expect(air.condensed[water.index * air.cells + cell]).toBeLessThan(1e-6);
     const { mass: dm, energy } = imbalance(air, start);
     expect(dm).toBeLessThan(1e-12);
     expect(Math.abs(energy)).toBeLessThan(1e-6);

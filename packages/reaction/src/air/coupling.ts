@@ -3,6 +3,8 @@ import { sampleGas, settleGas } from '../core/gas';
 import type { Box } from '../core/geometry';
 import type { Medium } from '../core/medium';
 import type { Rules } from '../core/rules';
+import type { SurfaceOrigin } from '../surface/coupling';
+import type { Surface } from '../surface/surface';
 import type { Air } from './air';
 
 /** The cells a box overlaps and the m³ of each it covers; `outside` is the m³ beyond the grid. */
@@ -203,4 +205,46 @@ export function giveToAir(
     air.enthalpy[c] += (enthalpy * inside * overlap.volumes[k]) / overlap.inside;
   });
   return gained;
+}
+
+/**
+ * Hand what fell out of the air to the ground surface under it: each column's droplets of the
+ * surface's substance land on the surface cell under the column's middle, with their enthalpy.
+ * Returns the kg handed over. What falls beyond the surface, or is of another substance, stays
+ * in `fallen`.
+ */
+export function drainFallen(air: Air, surface: Surface, origin: SurfaceOrigin): number {
+  const { nx, nz, cellSize, gases } = air;
+  const columns = nx * nz;
+  const s = surface.substance.index;
+  if (!gases.includes(s)) return 0;
+  const { width, height } = surface.grid;
+  let handed = 0;
+  for (let z = 0; z < nz; z++) {
+    for (let x = 0; x < nx; x++) {
+      const column = x + nx * z;
+      const mass = air.fallen[s * columns + column];
+      if (!(mass > 0)) continue;
+      const gx = Math.floor(
+        (air.origin[0] + (x + 0.5) * cellSize - origin[0]) / surface.grid.cellSize,
+      );
+      const gz = Math.floor(
+        (air.origin[2] + (z + 0.5) * cellSize - origin[2]) / surface.grid.cellSize,
+      );
+      if (gx < 0 || gz < 0 || gx >= width || gz >= height) continue;
+      // The column's enthalpy belongs to all it holds; the surface's substance takes its share
+      let held = 0;
+      for (const g of gases) held += air.fallen[g * columns + column];
+      const enthalpy = (air.fallenEnthalpy[column] * mass) / held;
+      const cell = gx + gz * width;
+      surface.mass[cell] += mass;
+      surface.enthalpy[cell] += enthalpy;
+      surface.ledger.inflow += enthalpy;
+      surface.ledger.massIn += mass;
+      air.fallen[s * columns + column] = 0;
+      air.fallenEnthalpy[column] -= enthalpy;
+      handed += mass;
+    }
+  }
+  return handed;
 }

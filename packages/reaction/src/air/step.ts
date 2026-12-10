@@ -303,9 +303,13 @@ function transport(air: Air, dt: number): void {
   const h = dt / steps;
   const masses = new Float64Array(air.masses.length);
   const enthalpy = new Float64Array(cells);
+  const droplets = new Float64Array(air.condensed.length);
+  const dropletEnthalpy = new Float64Array(cells);
   for (let step = 0; step < steps; step++) {
     masses.set(air.masses);
     enthalpy.set(air.enthalpy);
+    droplets.set(air.condensed);
+    dropletEnthalpy.set(air.condensedEnthalpy);
     forEachFace(air, (a, b, field, face) => {
       const swept = field[face] * area * h;
       if (swept === 0) return;
@@ -325,7 +329,56 @@ function transport(air: Air, dt: number): void {
       else ledger.boundaryEnthalpy += carried;
       if (to >= 0) air.enthalpy[to] += carried;
       else ledger.boundaryEnthalpy -= carried;
+      // The droplets of a fog ride the flow; the atmosphere brings none
+      if (from < 0) return;
+      for (const s of gases) {
+        const mass = (droplets[s * cells + from] * share) / volume;
+        if (mass === 0) continue;
+        air.condensed[s * cells + from] -= mass;
+        if (to >= 0) air.condensed[s * cells + to] += mass;
+        else ledger.boundary[s] -= mass;
+      }
+      const wet = (dropletEnthalpy[from] * share) / volume;
+      air.condensedEnthalpy[from] -= wet;
+      if (to >= 0) air.condensedEnthalpy[to] += wet;
+      else ledger.boundaryEnthalpy -= wet;
     });
+  }
+}
+
+/**
+ * Droplets fall through the air at `settlingSpeed`: each cell gives the cell below the share
+ * of its droplets that falls out of it over the step; the lowest cells give theirs to the
+ * ground, into `fallen`, for whatever lies there to take.
+ */
+function rain(air: Air, dt: number): void {
+  const { nx, ny, nz, cells, gases, ledger } = air;
+  const share = Math.min(1, (air.settlingSpeed * dt) / air.cellSize);
+  if (!(share > 0)) return;
+  for (let y = 0; y < ny; y++) {
+    for (let z = 0; z < nz; z++) {
+      for (let x = 0; x < nx; x++) {
+        const c = x + nx * (y + ny * z);
+        const column = x + nx * z;
+        const enthalpy = air.condensedEnthalpy[c] * share;
+        air.condensedEnthalpy[c] -= enthalpy;
+        if (y > 0) air.condensedEnthalpy[c - nx] += enthalpy;
+        else {
+          air.fallenEnthalpy[column] += enthalpy;
+          ledger.fallenEnthalpy += enthalpy;
+        }
+        for (const s of gases) {
+          const mass = air.condensed[s * cells + c] * share;
+          if (mass === 0) continue;
+          air.condensed[s * cells + c] -= mass;
+          if (y > 0) air.condensed[s * cells + c - nx] += mass;
+          else {
+            air.fallen[s * nx * nz + column] += mass;
+            ledger.fallen[s] += mass;
+          }
+        }
+      }
+    }
   }
 }
 
@@ -404,6 +457,7 @@ export function stepAir(rules: Rules, air: Air, dt: number): void {
   setWalls(air);
   project(air, dt);
   transport(air, dt);
+  rain(air, dt);
   settleAir(rules, air);
   diffuse(rules, air, dt);
   settleAir(rules, air);
