@@ -15,12 +15,17 @@ export interface ReactionMediumProps {
 export interface BodyContact extends Contact {
   a: ReactiveBodyComponent;
   b: ReactiveBodyComponent;
+  // What crossed in the system's last update, as rates into `a`: W of heat, kg/s of liquid
+  heat?: number;
+  liquid?: number;
 }
 
 /** A body standing in or near another body's flame. */
 export interface BodyExposure extends FlameExposure {
   source: ReactiveBodyComponent;
   target: ReactiveBodyComponent;
+  // W the target took from the flame in the system's last update
+  heat?: number;
 }
 
 /** The walls around an enclosed gas: their temperature (K) and W/K through them. */

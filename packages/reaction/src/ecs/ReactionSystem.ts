@@ -34,6 +34,11 @@ export class ReactionSystem extends System {
     const dt = span / steps;
     const { rules, medium, gas } = scene;
     const entities = this.world.getEntitiesWithComponents([ReactiveBodyComponent]);
+    for (const contact of scene.contacts) {
+      contact.heat = 0;
+      contact.liquid = 0;
+    }
+    for (const exposure of scene.exposures) exposure.heat = 0;
     // Bodies in a finite gas act on each other through it, so the gas is brought up to date
     // between steps rather than between bodies' whole spans
     for (let i = 0; i < steps; i++) {
@@ -46,11 +51,12 @@ export class ReactionSystem extends System {
         if (gas) exchangeWithGas(reactive.body, gas);
       }
       for (const contact of scene.contacts) {
-        conduct(rules, contact.a.body, contact.b.body, contact, dt);
-        wick(rules, contact.a.body, contact.b.body, contact, dt);
+        contact.heat! += conduct(rules, contact.a.body, contact.b.body, contact, dt) / span;
+        contact.liquid! += wick(rules, contact.a.body, contact.b.body, contact, dt) / span;
       }
       for (const exposure of scene.exposures) {
-        exposeToFlame(rules, exposure.source.body, exposure.target.body, exposure, dt);
+        exposure.heat! +=
+          exposeToFlame(rules, exposure.source.body, exposure.target.body, exposure, dt) / span;
       }
       if (!gas) continue;
       settleGas(rules, gas);

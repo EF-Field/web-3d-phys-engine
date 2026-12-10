@@ -711,6 +711,22 @@ describe('a plume', () => {
     expect(reach).toBeLessThan(40 * boiling.plume.diameter);
   });
 
+  it('steams off water poured on iron far above the boiling point', () => {
+    const iron = createBody(rules, {
+      parts: [{ substance: 'iron', mass: 0.2 }],
+      temperature: 850,
+    });
+    const pour: Source[] = [{ kind: 'pour', substance: 'water', rate: 5e-4, temperature: 293.15 }];
+    let fog = 0;
+    run(iron, humid(20, 0.5), pour, 3, () => {
+      fog = Math.max(fog, iron.plume.fog);
+    });
+    // The vapour is born at the water's surface, at the boiling point: it fogs like a
+    // kettle's, though the iron under it is hundreds of degrees hotter
+    expect(iron.temperature).toBeGreaterThan(600);
+    expect(fog).toBeGreaterThan(0);
+  });
+
   it('is pale smoke off wood that chars without burning, darker over a flame', () => {
     const heater: Source[] = [{ kind: 'bath', temperature: 1300, conductance: 40 }];
     const starved = leaf();

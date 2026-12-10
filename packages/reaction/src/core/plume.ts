@@ -101,7 +101,10 @@ export function measurePlume(rules: Rules, body: Body, medium: Medium): void {
     const optics = settings.optics[substance.id];
     if (!(rate > 0) || !optics) continue;
     if (optics.condenses) {
-      const droplets = condensation(substance, body.temperature, medium);
+      // Vapour is born at the liquid's surface, which is never above the boiling point
+      // however hot the body under it is
+      const born = Math.min(body.temperature, substance.def.thermo.boil!.temperature);
+      const droplets = condensation(substance, born, medium);
       fog += rate * droplets.share * optics.extinction;
       fogScattered += rate * droplets.share * optics.extinction * optics.albedo;
       clears = Math.max(clears, droplets.clears);
