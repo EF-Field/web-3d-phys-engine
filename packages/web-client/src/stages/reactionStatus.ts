@@ -1,7 +1,9 @@
 import { phaseMassOf, type Body } from '@reaction/core/body';
 import type { Rules } from '@reaction/core/rules';
 import type { ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
+import type { ReactionSurfaceComponent } from '@reaction/ecs/ReactionSurfaceComponent';
 import type { ReactiveBodyComponent } from '@reaction/ecs/ReactiveBodyComponent';
+import { totalMass } from '@reaction/surface/surface';
 
 const ROOT_ID = 'reaction-status-root';
 // Seconds of wall time between redraws: the text has to be readable while it changes
@@ -64,6 +66,7 @@ export class ReactionStatusPanel {
   constructor(
     private readonly rules: Rules,
     private readonly scene: ReactionMediumComponent,
+    private readonly ground: ReactionSurfaceComponent,
   ) {
     this.style = document.createElement('style');
     this.style.textContent = STYLE;
@@ -97,7 +100,7 @@ export class ReactionStatusPanel {
           .map((l) => `<div class="link"><b>${l.from}</b> → <b>${l.to}</b>  <i>${l.what}</i></div>`)
           .join('')
       : '<div class="none">nothing is passing between them</div>';
-    this.root.innerHTML = `<div class="cards">${cards}${this.airCard()}</div><div class="links"><h5>what passes (rates in simulated time)</h5>${lines}<h5>account</h5><div class="link">${this.account('water')}</div></div>`;
+    this.root.innerHTML = `<div class="cards">${cards}${this.groundCard()}${this.airCard()}</div><div class="links"><h5>what passes (rates in simulated time)</h5>${lines}<h5>account</h5><div class="link">${this.account('water')}</div></div>`;
   }
 
   // kg/s of each substance going from solid to liquid since the last redraw (negative: freezing)
@@ -226,10 +229,49 @@ export class ReactionStatusPanel {
       given += reactive.body.effluent.gas[index];
       if (held > 0) parts.push(`${name} ${grams(held)}`);
     }
+    const { surface } = this.ground;
+    if (surface.substance.index === index) {
+      const onFloor = totalMass(surface);
+      total += onFloor;
+      given += this.ground.vapor;
+      if (onFloor > 0) parts.push(`floor ${grams(onFloor)}`);
+    }
     const { gas } = this.scene;
     const inAir = gas ? gas.masses[index] : given;
     parts.push(`${gas ? 'in the box air' : 'gone into the air'} ${grams(inAir)}`);
     return `${id}: ${parts.join(' + ')} = ${grams(total + inAir)}`;
+  }
+
+  // The floor's layer as one card: how much lies on it, how warm, and what it passes the bodies
+  private groundCard(): string {
+    const { surface, heat, soaked, shed } = this.ground;
+    let liquid = 0;
+    let solid = 0;
+    let wet = 0;
+    let coldest = Infinity;
+    let warmest = -Infinity;
+    for (let i = 0; i < surface.mass.length; i++) {
+      if (!(surface.mass[i] > 0)) continue;
+      liquid += surface.liquid[i];
+      solid += surface.solid[i];
+      wet++;
+      coldest = Math.min(coldest, surface.temperature[i]);
+      warmest = Math.max(warmest, surface.temperature[i]);
+    }
+    if (wet === 0) return '';
+    const cell = surface.grid.cellSize ** 2;
+    const lines = [
+      row('water', `liquid ${grams(liquid)} · ice ${grams(solid)}`),
+      row(
+        'lies on',
+        `${(wet * cell * 1e4).toFixed(0)} cm² of ${(surface.mass.length * cell * 1e4).toFixed(0)}`,
+      ),
+      row('its T', `${celsius(coldest)} … ${celsius(warmest)}`),
+    ];
+    if (shed > 0) lines.push(row('bodies shed onto it', `${perSecond(shed)}`));
+    if (soaked > 0) lines.push(row('bodies soak up', `${perSecond(soaked)}`));
+    if (Math.abs(heat) > 0.01) lines.push(row('heat to the bodies', `${signedWatts(heat)}`));
+    return `<div class="card"><h4>floor</h4>${lines.join('')}</div>`;
   }
 
   private airCard(): string {
@@ -291,7 +333,7 @@ export class ReactionStatusPanel {
       const target = nameOf.get(exposure.target);
       const heat = exposure.heat ?? 0;
       if (source && target && heat > FAINT_WATTS) {
-        links.push({ from: `${source}'s flame`, to: target, what: `heat ${watts(heat)}` });
+        links.push({ from: `${source}'s flame`, to: target, what: `heat ${signedWatts(heat)}` });
       }
     }
     for (const { name, reactive } of this.bodies) {

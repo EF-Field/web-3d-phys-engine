@@ -11,7 +11,10 @@ import {
   settleGas,
 } from '../core/gas';
 import { stepBody } from '../core/step';
+import { footprint, shedOnto, standIn } from '../surface/coupling';
+import { stepSurface } from '../surface/step';
 import { ReactionMediumComponent } from './ReactionMediumComponent';
+import { ReactionSurfaceComponent } from './ReactionSurfaceComponent';
 import { ReactiveBodyComponent } from './ReactiveBodyComponent';
 
 // The longest stretch of simulated time one update hands a body; a higher time scale takes
@@ -45,6 +48,18 @@ export class ReactionSystem extends System {
       box: bodyBox(reactive.body, reactive.base),
       gap: reactive.gap,
     }));
+    const ground = this.world
+      .getEntitiesWithComponents([ReactionSurfaceComponent])[0]
+      ?.tryGetComponent(ReactionSurfaceComponent);
+    // The cells under each body, for the ground's layer
+    const under = ground
+      ? placed.map((item) => footprint(ground.surface, ground.origin, item.box))
+      : [];
+    if (ground) {
+      ground.heat = 0;
+      ground.soaked = 0;
+      ground.shed = 0;
+    }
     const wind = scene.windDirection;
     scene.contacts = findContacts(rules, placed).map((contact) => ({
       share: contact.share,
@@ -69,11 +84,14 @@ export class ReactionSystem extends System {
     // between steps rather than between bodies' whole spans
     for (let i = 0; i < steps; i++) {
       if (gas) sampleGas(rules, gas, medium);
-      for (const reactive of bodies) {
+      bodies.forEach((reactive, index) => {
         stepBody(rules, reactive.body, medium, reactive.sources, dt);
         if (reactive.drain) drainLiquid(reactive.body, reactive.drain.body);
+        else if (ground) {
+          ground.shed += shedOnto(ground.surface, under[index], reactive.body) / span;
+        }
         if (gas) exchangeWithGas(reactive.body, gas);
-      }
+      });
       for (const contact of scene.contacts) {
         contact.heat += conduct(rules, contact.a.body, contact.b.body, contact, dt) / span;
         contact.liquid += wick(rules, contact.a.body, contact.b.body, contact, dt) / span;
@@ -81,6 +99,33 @@ export class ReactionSystem extends System {
       for (const exposure of scene.exposures) {
         exposure.heat +=
           exposeToFlame(rules, exposure.source.body, exposure.target.body, exposure, dt) / span;
+      }
+      if (ground) {
+        bodies.forEach((reactive, index) => {
+          const { box } = placed[index];
+          const lift = box.center[1] - box.size[1] / 2 - ground.origin[1];
+          const crossed = standIn(
+            rules,
+            ground.surface,
+            under[index],
+            reactive.body,
+            box,
+            lift,
+            dt,
+          );
+          ground.heat += crossed.heat / span;
+          ground.soaked += crossed.liquid / span;
+        });
+        stepSurface(rules, ground.surface, medium, dt);
+        // The open air is a reservoir: what the layer gave it is gone. A finite gas is not yet
+        // settled with the ground
+        const { exchange } = ground.surface;
+        ground.vapor += exchange.vapor - exchange.intake;
+        exchange.heat = 0;
+        exchange.vapor = 0;
+        exchange.vaporEnthalpy = 0;
+        exchange.intake = 0;
+        exchange.intakeEnthalpy = 0;
       }
       if (!gas) continue;
       settleGas(rules, gas);

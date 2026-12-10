@@ -19,7 +19,10 @@ import { createAir } from '@reaction/core/medium';
 import { compileRules, type Rules } from '@reaction/core/rules';
 import type { Source } from '@reaction/core/step';
 import { vaporPressure } from '@reaction/core/vapor';
+import { createGrid } from '@reaction/solver/grid';
+import { createSurface, totalMass, type Surface } from '@reaction/surface/surface';
 import { ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
+import { ReactionSurfaceComponent } from '@reaction/ecs/ReactionSurfaceComponent';
 import { ReactionSystem } from '@reaction/ecs/ReactionSystem';
 import { ReactiveBodyComponent } from '@reaction/ecs/ReactiveBodyComponent';
 import {
@@ -35,6 +38,8 @@ import {
   MESH_INSTANCE,
   MESH_INSTANCE_FLOATS,
 } from '@renderer/frame/types';
+import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
+import { createGltfBox } from '@renderer/geometry/gltfBox';
 import { createGltfGrid } from '@renderer/geometry/gltfGrid';
 import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
 import { Pane } from 'tweakpane';
@@ -104,7 +109,22 @@ const NEIGHBOURS: Record<string, { label: string; props: BodyProps; heated?: boo
     label: 'twig, 20 g',
     props: { parts: [{ substance: 'wood', mass: 0.02 }], temperature: 293.15 },
   },
+  brand: {
+    label: 'twig, 20 g, heated (alight from 400 °C)',
+    props: { parts: [{ substance: 'wood', mass: 0.02 }], temperature: 293.15, area: 1.2e-2 },
+    heated: true,
+  },
 };
+// The floor: a grid of cells that hold the water shed on them, over a slab of stone. Meters;
+// the specimen stands a third of the way along it
+const FLOOR_CELL = 0.01;
+const FLOOR_CELLS = [42, 14] as const;
+const FLOOR_ORIGIN = [-0.16, 0, -0.07] as const;
+const FLOOR_SLAB = 0.05;
+// Water at 20 °C; the bed's roughness is an order of magnitude
+const FLOOR_FLOW = { gravity: 9.81, viscosity: 1e-6, roughness: 0.01 };
+// m of layer below which a cell is drawn dry
+const FLOOR_DRAWN = 2e-5;
 // m between the specimen and a neighbour that does not touch it
 const APART = 0.05;
 // The most copies of the specimen that can lie on it
@@ -187,6 +207,10 @@ interface Bench {
   views: View[];
   // The specimen and its copies drawn as leaves, while the specimen is one
   leaves: InstanceBatch;
+  // The floor's cells and the two batches its layer is drawn in: liquid, and what froze
+  floor: ReactionSurfaceComponent;
+  floorWater: InstanceBatch;
+  floorIce: InstanceBatch;
   status: ReactionStatusPanel;
   // World units per meter, and how thick the specimen was: both from its start
   unitsPerMeter: number;
@@ -200,6 +224,7 @@ interface Bench {
     neighbour: string;
     neighbourCelsius: number;
     touching: boolean;
+    floor: boolean;
     pile: number;
     pileSpacing: number;
     closed: boolean;
@@ -260,7 +285,12 @@ export async function createReactionStage(world: World): Promise<void> {
   ];
   views[0].opaque.addComponent(scene);
   const leaves = createLeaves(world, 1 + PILE_MOST);
-  const status = new ReactionStatusPanel(rules, scene);
+  const floor = new ReactionSurfaceComponent({
+    surface: createFloor(rules, 293.15),
+    origin: FLOOR_ORIGIN,
+  });
+  const [floorWater, floorIce] = createFloorLayers(world, floor);
+  const status = new ReactionStatusPanel(rules, scene, floor);
   const bench: Bench = {
     rules,
     scene,
@@ -270,6 +300,9 @@ export async function createReactionStage(world: World): Promise<void> {
     pile,
     views,
     leaves,
+    floor,
+    floorWater,
+    floorIce,
     status,
     unitsPerMeter: 1,
     startHeight: 0,
@@ -282,6 +315,7 @@ export async function createReactionStage(world: World): Promise<void> {
       neighbour: 'none',
       neighbourCelsius: 600,
       touching: true,
+      floor: true,
       pile: 0,
       pileSpacing: 0.9,
       closed: false,
@@ -340,6 +374,52 @@ function createView(
   return view;
 }
 
+function createFloor(rules: Rules, temperature: number): Surface {
+  return createSurface(rules, {
+    grid: createGrid(FLOOR_CELLS[0], FLOOR_CELLS[1], FLOOR_CELL),
+    substance: 'water',
+    ground: { substance: 'stone', depth: FLOOR_SLAB, temperature },
+    flow: FLOOR_FLOW,
+  });
+}
+
+// The floor's layer, a unit box a cell: one batch for the liquid and one for the ice
+function createFloorLayers(
+  world: World,
+  floor: ReactionSurfaceComponent,
+): [InstanceBatch, InstanceBatch] {
+  const entity = world.createEntity('object');
+  entity.setLabel('floor layer');
+  const capacity = FLOOR_CELLS[0] * FLOOR_CELLS[1];
+  const batch = (name: string, color: Rgb, roughness: number): InstanceBatch => ({
+    batchKey: `reaction-bench:floor:${name}:${entity.numericId}`,
+    entityId: entity.numericId,
+    geometryId: 'reaction-bench:box:unit',
+    geometryData: createGltfBox([0.5, 0.5, 0.5]),
+    materialKey: `reaction-bench:floor:${name}`,
+    material: {
+      ...GLTF_DEFAULT_MATERIAL,
+      baseColorFactor: [color[0], color[1], color[2], 1],
+      metallicFactor: 0,
+      roughnessFactor: roughness,
+      materialKey: `reaction-bench:floor:${name}`,
+    },
+    records: {
+      kind: 'upload',
+      count: 0,
+      data: new Float32Array(capacity * MESH_INSTANCE_FLOATS),
+    },
+  });
+  const batches: [InstanceBatch, InstanceBatch] = [
+    batch('water', [0.05, 0.22, 0.4], 0.08),
+    batch('ice', [0.75, 0.85, 0.9], 0.35),
+  ];
+  entity.addComponent(floor);
+  entity.addComponent(world.createComponent(InstanceRenderComponent, { batches }));
+  world.addEntity(entity);
+  return batches;
+}
+
 // One batch of procedural leaves, none drawn until the view system counts them in
 function createLeaves(world: World, capacity: number): InstanceBatch {
   const entity = world.createEntity('object');
@@ -395,6 +475,13 @@ function resetSpecimen(bench: Bench): void {
   bench.reactive.body = createBody(rules, specimen.props);
   bench.reactive.gap = specimen.gap;
   bench.puddle.body = createBody(rules, PUDDLE);
+  // On the floor a body sheds onto the cells under it; in the closed box, into the puddle
+  const drain = settings.floor && !settings.closed ? undefined : bench.puddle;
+  bench.reactive.drain = drain;
+  bench.neighbour.drain = drain;
+  for (const copy of bench.pile) copy.drain = drain;
+  bench.floor.surface = createFloor(rules, settings.airCelsius + 273.15);
+  bench.floor.vapor = 0;
   bench.pile.forEach((copy, i) => {
     copy.body = createBody(rules, i < settings.pile ? specimen.props : NEIGHBOURS.none.props);
     copy.gap = specimen.gap;
@@ -422,7 +509,10 @@ function resetSpecimen(bench: Bench): void {
   bench.startHeight = box.size[1];
   arrange(bench);
   bench.status.show(
-    bench.views.filter((view) => view.reactive.body.mass > 0 || view.reactive === bench.puddle),
+    bench.views.filter(
+      (view) =>
+        view.reactive.body.mass > 0 || (view.reactive === bench.puddle && drain !== undefined),
+    ),
   );
   bench.readout.time = 0;
 }
@@ -526,6 +616,7 @@ class BenchViewSystem extends System {
       showPlume(view.plume, rules, body, x, top, body.plume.diameter * scale, wind, view.seed + 24);
     }
     if (records.kind === 'upload') records.count = leaves;
+    showFloor(bench);
     updateReadout(bench);
     bench.status.update(deltaTime, bench.readout.time);
   }
@@ -719,6 +810,38 @@ function showPlume(
   };
 }
 
+// The floor's layer, cell by cell: the ice on the ground and the liquid over it, to scale
+function showFloor(bench: Bench): void {
+  const { surface, origin } = bench.floor;
+  const { width, cellSize } = surface.grid;
+  const scale = bench.unitsPerMeter;
+  const density = surface.substance.def.mechanics.density;
+  const cell = cellSize * scale;
+  const write = (batch: InstanceBatch, slot: number, i: number, from: number, depth: number) => {
+    if (batch.records.kind !== 'upload') return;
+    const { data } = batch.records;
+    const at = slot * MESH_INSTANCE_FLOATS;
+    const x = (origin[0] + ((i % width) + 0.5) * cellSize) * scale;
+    const z = (origin[2] + (Math.floor(i / width) + 0.5) * cellSize) * scale;
+    const y = FLOOR + (origin[1] + surface.terrain[i] + from + depth / 2) * scale;
+    data.set([cell, 0, 0, x], at + MESH_INSTANCE.row0);
+    data.set([0, depth * scale, 0, y], at + MESH_INSTANCE.row1);
+    data.set([0, 0, cell, z], at + MESH_INSTANCE.row2);
+    data.set([-1, 0, 0, 0], at + MESH_INSTANCE.params);
+  };
+  let wet = 0;
+  let frozen = 0;
+  for (let i = 0; i < surface.mass.length; i++) {
+    const area = cellSize ** 2;
+    const ice = surface.solid[i] / (density.solid ?? 917) / area;
+    const liquid = surface.liquid[i] / (density.liquid ?? 1000) / area;
+    if (ice > FLOOR_DRAWN) write(bench.floorIce, frozen++, i, 0, ice);
+    if (liquid > FLOOR_DRAWN) write(bench.floorWater, wet++, i, ice, liquid);
+  }
+  if (bench.floorWater.records.kind === 'upload') bench.floorWater.records.count = wet;
+  if (bench.floorIce.records.kind === 'upload') bench.floorIce.records.count = frozen;
+}
+
 // A leaf lying in the footprint of the box of `size` at (x, y): its outline from `seed`, its
 // tint how far what it holds has turned from fresh wood (to char, to ash)
 function writeLeaf(
@@ -867,8 +990,13 @@ function updateReadout(bench: Bench): void {
   } else {
     readout.air = 'open air: a boundless reservoir\nat the temperature set above';
   }
+  const onFloor = totalMass(bench.floor.surface);
   readout.puddle =
-    puddle.mass > 0 ? `${compositionText(rules, puddle)}\n${celsius(puddle.temperature)}` : 'empty';
+    puddle.mass > 0
+      ? `${compositionText(rules, puddle)}\n${celsius(puddle.temperature)}`
+      : onFloor > 0
+        ? `water ${grams(onFloor)} on the floor`
+        : 'empty';
   const other = bench.neighbour.body;
   readout.neighbour =
     other.mass > 0 ? `${compositionText(rules, other)}\n${celsius(other.temperature)}` : 'none';
@@ -941,6 +1069,7 @@ function mountTab(
     })
     .on('change', reset);
   contact.addBinding(settings, 'touching').on('change', apply);
+  contact.addBinding(settings, 'floor', { label: 'floor holds water' }).on('change', reset);
   contact.addBinding(readout, 'neighbour', {
     label: 'holds',
     readonly: true,
