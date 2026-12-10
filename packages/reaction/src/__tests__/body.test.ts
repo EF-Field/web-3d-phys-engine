@@ -840,12 +840,13 @@ describe('bodies in space', () => {
     const beside = flameExposure(flame, fire, leafAt(0.02, 0), still);
     expect(beside.immersed).toBeGreaterThan(0);
     expect(beside.immersed).toBeLessThan(0.5);
-    // Radiation thins with the square of the distance
-    const near = flameExposure(flame, fire, leafAt(0.2, 0.15), still);
-    const far = flameExposure(flame, fire, leafAt(0.4, 0.15), still);
-    expect(near.immersed).toBe(0);
-    expect(near.view / far.view).toBeGreaterThan(3);
-    expect(near.view / far.view).toBeLessThan(5);
+    // From far enough that the flame is a point, radiation thins with the square of the
+    // distance, and a flat leaf turns edge-on to it besides
+    const near = flameExposure(flame, fire, leafAt(1, 0.15), still);
+    const far = flameExposure(flame, fire, leafAt(2, 0.15), still);
+    expect(flameExposure(flame, fire, leafAt(0.2, 0.15), still).immersed).toBe(0);
+    expect(near.view / far.view).toBeGreaterThan(4);
+    expect(near.view / far.view).toBeLessThan(8);
     // Wind leans the flame over what is downwind of it
     const downwind = leafAt(0.12, 0.1);
     expect(flameExposure(flame, fire, downwind, still).immersed).toBe(0);

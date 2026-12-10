@@ -97,11 +97,14 @@ function distanceToSegment(p: Vec3, a: Vec3, b: Vec3): number {
   return Math.hypot(ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t);
 }
 
+// Points of a flame's axis its radiation is taken to leave from
+const AXIS_SAMPLES = 8;
+
 /**
  * How a body stands to another body's flame, from where the two are. The flame is a column
  * as wide as the burning body around its axis: the share of the body inside it is washed by its gases.
- * Its radiation leaves the middle of the column in all directions, and the body takes the
- * share its outline covers of the sphere around that point.
+ * Its radiation leaves the column's axis in all directions, and the body takes the share its
+ * outline covers of the spheres around the points of the axis.
  */
 export function flameExposure(flame: Flame, source: Box, target: Box, wind: Vec3): FlameExposure {
   const { base, tip } = flameAxis(flame, source, wind);
@@ -120,22 +123,28 @@ export function flameExposure(flame: Flame, source: Box, target: Box, wind: Vec3
       }
     }
   }
-  const middle: Vec3 = [(base[0] + tip[0]) / 2, (base[1] + tip[1]) / 2, (base[2] + tip[2]) / 2];
-  const to: Vec3 = [
-    target.center[0] - middle[0],
-    target.center[1] - middle[1],
-    target.center[2] - middle[2],
-  ];
-  const distance = Math.max(Math.hypot(to[0], to[1], to[2]), radius);
+  // The column radiates along its whole length: near it, what is low sees the foot of the
+  // flame and not its middle. Each stretch of the axis sends its share in all directions
   const [sx, sy, sz] = target.size;
-  // The box's outline seen along `to`: each pair of faces by how squarely it is seen
-  const outline =
-    (Math.abs(to[0]) * sy * sz + Math.abs(to[1]) * sx * sz + Math.abs(to[2]) * sx * sy) /
-    Math.max(Math.hypot(to[0], to[1], to[2]), 1e-9);
+  let view = 0;
+  for (let i = 0; i < AXIS_SAMPLES; i++) {
+    const t = (i + 0.5) / AXIS_SAMPLES;
+    const to: Vec3 = [
+      target.center[0] - (base[0] + (tip[0] - base[0]) * t),
+      target.center[1] - (base[1] + (tip[1] - base[1]) * t),
+      target.center[2] - (base[2] + (tip[2] - base[2]) * t),
+    ];
+    const away = Math.max(Math.hypot(to[0], to[1], to[2]), 1e-9);
+    const distance = Math.max(away, radius);
+    // The box's outline seen along `to`: each pair of faces by how squarely it is seen
+    const outline =
+      (Math.abs(to[0]) * sy * sz + Math.abs(to[1]) * sx * sz + Math.abs(to[2]) * sx * sy) / away;
+    view += outline / (4 * Math.PI * distance * distance) / AXIS_SAMPLES;
+  }
   return {
     immersed: inside / SAMPLES ** 3,
     // A body can cover no more than the half of the sphere it is on
-    view: Math.min(0.5, outline / (4 * Math.PI * distance * distance)),
+    view: Math.min(0.5, view),
   };
 }
 
