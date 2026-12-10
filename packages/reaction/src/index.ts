@@ -13,3 +13,4 @@ export * from './core/radiance';
 export * from './core/flame';
 export * from './core/plume';
 export * from './core/vapor';
+export * from './core/geometry';

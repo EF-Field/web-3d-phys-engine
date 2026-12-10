@@ -37,6 +37,14 @@ export interface ReactionContent {
     // Share of a burning body's own surface its flame washes over
     feedback: number;
   };
+  contact: {
+    // m: bodies no further apart than this touch
+    reach: number;
+    // m between two surfaces that lie against each other, unless a body says otherwise
+    gap: number;
+    // W/(m·K) of the air that fills a dry joint
+    air: number;
+  };
   plume: {
     // Growth of a plume's radius per meter of rise, as it draws in the air around it
     entrainment: number;

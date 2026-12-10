@@ -2,6 +2,7 @@ import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { System } from '@ecs/core/ecs/System';
 import { drainLiquid } from '../core/body';
 import { conduct, exposeToFlame, wick } from '../core/contact';
+import { bodyBox, findContacts, findExposures, type Placed } from '../core/geometry';
 import {
   drainCondensate,
   exchangeWithGas,
@@ -33,29 +34,52 @@ export class ReactionSystem extends System {
     const steps = Math.min(MAX_STEPS, Math.max(1, Math.ceil(span / MAX_STEP)));
     const dt = span / steps;
     const { rules, medium, gas } = scene;
-    const entities = this.world.getEntitiesWithComponents([ReactiveBodyComponent]);
-    for (const contact of scene.contacts) {
-      contact.heat = 0;
-      contact.liquid = 0;
+    const bodies: ReactiveBodyComponent[] = [];
+    for (const entity of this.world.getEntitiesWithComponents([ReactiveBodyComponent])) {
+      const reactive = entity.tryGetComponent(ReactiveBodyComponent);
+      if (reactive) bodies.push(reactive);
     }
-    for (const exposure of scene.exposures) exposure.heat = 0;
+    // Bodies move and change size slowly beside a step: who touches whom is found once
+    const placed: Placed[] = bodies.map((reactive) => ({
+      body: reactive.body,
+      box: bodyBox(reactive.body, reactive.base),
+      gap: reactive.gap,
+    }));
+    const wind = scene.windDirection;
+    scene.contacts = findContacts(rules, placed).map((contact) => ({
+      share: contact.share,
+      conductance: contact.conductance,
+      a: bodies[contact.a],
+      b: bodies[contact.b],
+      heat: 0,
+      liquid: 0,
+    }));
+    scene.exposures = findExposures(placed, [
+      wind[0] * medium.speed,
+      wind[1] * medium.speed,
+      wind[2] * medium.speed,
+    ]).map((exposure) => ({
+      immersed: exposure.immersed,
+      view: exposure.view,
+      source: bodies[exposure.source],
+      target: bodies[exposure.target],
+      heat: 0,
+    }));
     // Bodies in a finite gas act on each other through it, so the gas is brought up to date
     // between steps rather than between bodies' whole spans
     for (let i = 0; i < steps; i++) {
       if (gas) sampleGas(rules, gas, medium);
-      for (const entity of entities) {
-        const reactive = entity.tryGetComponent(ReactiveBodyComponent);
-        if (!reactive) continue;
+      for (const reactive of bodies) {
         stepBody(rules, reactive.body, medium, reactive.sources, dt);
         if (reactive.drain) drainLiquid(reactive.body, reactive.drain.body);
         if (gas) exchangeWithGas(reactive.body, gas);
       }
       for (const contact of scene.contacts) {
-        contact.heat! += conduct(rules, contact.a.body, contact.b.body, contact, dt) / span;
-        contact.liquid! += wick(rules, contact.a.body, contact.b.body, contact, dt) / span;
+        contact.heat += conduct(rules, contact.a.body, contact.b.body, contact, dt) / span;
+        contact.liquid += wick(rules, contact.a.body, contact.b.body, contact, dt) / span;
       }
       for (const exposure of scene.exposures) {
-        exposure.heat! +=
+        exposure.heat +=
           exposeToFlame(rules, exposure.source.body, exposure.target.body, exposure, dt) / span;
       }
       if (!gas) continue;

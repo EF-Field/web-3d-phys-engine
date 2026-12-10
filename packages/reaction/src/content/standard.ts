@@ -11,6 +11,7 @@ export const STANDARD_CONTENT: ReactionContent = {
   ventTime: 0.2,
   traceMass: 1e-9,
   flame: { excessAir: 1.5, absorption: 0.8, convection: 40, feedback: 0.7 },
+  contact: { reach: 1e-3, gap: 5e-5, air: 0.026 },
   plume: {
     entrainment: 0.12,
     drift: 0.15,

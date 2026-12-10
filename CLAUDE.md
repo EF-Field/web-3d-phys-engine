@@ -172,7 +172,9 @@ Seven source packages plus an asset submodule:
   contact laws (`medium.ts`), irreversible reactions as table rows (`process.ts`), states derived
   from the quantities with enter / exit thresholds (`state.ts`) and the step (`step.ts`:
   sub-stepped, every flow booked in the body's ledger). `content/standard.ts` is the first table.
-  `ecs/` holds the components and the system (`ReactionSystem`, logic, `SystemPriorities.REACTION`)
+  `ecs/` holds the components and the system (`ReactionSystem`, logic, `SystemPriorities.REACTION`;
+  who touches whom and whose flame reaches whom it finds each update from where the bodies
+  rest, `core/geometry.ts`)
   and imports `@ecs`; ecs never imports reaction. `render/` holds what reacting matter is drawn
   with: the package's own WGSL (`render/shaders/`, include paths `reaction/<file>`), the
   parameter schemas and the shader modules, handed to the renderer as a `ShaderLibrary`

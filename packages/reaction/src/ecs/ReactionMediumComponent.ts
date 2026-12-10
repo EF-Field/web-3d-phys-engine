@@ -2,6 +2,7 @@ import { Component } from '@ecs/core/ecs/Component';
 import type { Contact } from '../core/contact';
 import type { FlameExposure } from '../core/flame';
 import type { GasVolume } from '../core/gas';
+import type { Vec3 } from '../core/geometry';
 import type { Medium } from '../core/medium';
 import type { Rules } from '../core/rules';
 import type { ReactiveBodyComponent } from './ReactiveBodyComponent';
@@ -16,8 +17,8 @@ export interface BodyContact extends Contact {
   a: ReactiveBodyComponent;
   b: ReactiveBodyComponent;
   // What crossed in the system's last update, as rates into `a`: W of heat, kg/s of liquid
-  heat?: number;
-  liquid?: number;
+  heat: number;
+  liquid: number;
 }
 
 /** A body standing in or near another body's flame. */
@@ -25,7 +26,7 @@ export interface BodyExposure extends FlameExposure {
   source: ReactiveBodyComponent;
   target: ReactiveBodyComponent;
   // W the target took from the flame in the system's last update
-  heat?: number;
+  heat: number;
 }
 
 /** The walls around an enclosed gas: their temperature (K) and W/K through them. */
@@ -48,6 +49,10 @@ export class ReactionMediumComponent extends Component {
   // Simulated seconds per second: heat moves slowly at human scale
   timeScale = 1;
   paused = false;
+  // Which way the medium's speed carries, a unit vector along the ground
+  windDirection: Vec3 = [1, 0, 0];
+  // Who touches whom and whose flame reaches whom, as the system found them in its last
+  // update from where the bodies are
   contacts: BodyContact[] = [];
   exposures: BodyExposure[] = [];
   gas: GasVolume | undefined = undefined;

@@ -13,6 +13,16 @@ import {
 import { conduct, exposeToFlame, wick, type Contact } from '../core/contact';
 import { blackbodyRadiance } from '../core/radiance';
 import { measureFlame } from '../core/flame';
+import {
+  bodyBox,
+  findContacts,
+  findExposures,
+  flameExposure,
+  touchingArea,
+  type Box,
+  type Placed,
+  type Vec3,
+} from '../core/geometry';
 import { createAir, type Medium } from '../core/medium';
 import { compileRules, type Rules } from '../core/rules';
 import { condensation, plumeReach } from '../core/plume';
@@ -796,5 +806,96 @@ describe('liquid between touching bodies', () => {
     // Iron soaks up nothing: all it can take is a film a tenth of a millimeter thick
     expect(liquidOf(nugget) / 1000).toBeLessThan(nugget.area * 1.01e-4);
     expect(nugget.saturation).toBeCloseTo(wet.saturation, 2);
+  });
+});
+
+describe('bodies in space', () => {
+  const box = (center: Vec3, size: Vec3): Box => ({ center, size });
+
+  it('measures where two boxes touch', () => {
+    const cube = box([0, 0.5, 0], [1, 1, 1]);
+    // Flush against one face
+    expect(touchingArea(cube, box([1, 0.5, 0], [1, 1, 1]), 1e-3)).toBeCloseTo(1, 9);
+    // Half a face, and a smaller box on top
+    expect(touchingArea(cube, box([1, 1, 0], [1, 1, 1]), 1e-3)).toBeCloseTo(0.5, 9);
+    expect(touchingArea(cube, box([0, 1.1, 0], [0.2, 0.2, 0.2]), 1e-3)).toBeCloseTo(0.04, 9);
+    // A gap, however small past the reach, is no contact
+    expect(touchingArea(cube, box([1.01, 0.5, 0], [1, 1, 1]), 1e-3)).toBe(0);
+  });
+
+  it('puts a body in a flame by where it is, and wind moves the flame', () => {
+    const flame = {
+      power: 2000,
+      diameter: 0.04,
+      height: 0.3,
+      temperature: 1600,
+      emissivity: 0.03,
+      radiated: 60,
+    };
+    const fire = box([0, 0, 0], [0.03, 0.002, 0.03]);
+    const leafAt = (x: number, y: number): Box => box([x, y, 0], [0.03, 0.002, 0.03]);
+    const still: Vec3 = [0, 0, 0];
+    // Held over the fire it is in the flame; beside it only the near edge is
+    expect(flameExposure(flame, fire, leafAt(0, 0.1), still).immersed).toBeGreaterThan(0.3);
+    const beside = flameExposure(flame, fire, leafAt(0.02, 0), still);
+    expect(beside.immersed).toBeGreaterThan(0);
+    expect(beside.immersed).toBeLessThan(0.5);
+    // Radiation thins with the square of the distance
+    const near = flameExposure(flame, fire, leafAt(0.2, 0.15), still);
+    const far = flameExposure(flame, fire, leafAt(0.4, 0.15), still);
+    expect(near.immersed).toBe(0);
+    expect(near.view / far.view).toBeGreaterThan(3);
+    expect(near.view / far.view).toBeLessThan(5);
+    // Wind leans the flame over what is downwind of it
+    const downwind = leafAt(0.12, 0.1);
+    expect(flameExposure(flame, fire, downwind, still).immersed).toBe(0);
+    expect(flameExposure(flame, fire, downwind, [2, 0, 0]).immersed).toBeGreaterThan(0.3);
+  });
+
+  // Leaves lying in a row, each overlapping the next: lit at one end
+  function row(count: number, pitch: number): { leaves: Body[]; placed: () => Placed[] } {
+    const leaves = Array.from({ length: count }, () => leaf());
+    return {
+      leaves,
+      placed: () =>
+        leaves.map((body, i) => ({
+          body,
+          // Each lies on the one before, loosely: a curled leaf rests on a few points
+          box: bodyBox(body, [i * pitch, i * 7e-4, 0]),
+          gap: 1e-3,
+        })),
+    };
+  }
+
+  function burn(leaves: Body[], placed: () => Placed[], seconds: number): void {
+    const medium = air();
+    const lighter: Source[] = [{ kind: 'bath', temperature: 1300, conductance: 40 }];
+    const steps = Math.round(seconds / DT);
+    for (let i = 0; i < steps; i++) {
+      const lit = i * DT < 5 ? lighter : [];
+      leaves.forEach((body, n) => stepBody(rules, body, medium, n === 0 ? lit : [], DT));
+      const where = placed();
+      for (const contact of findContacts(rules, where)) {
+        conduct(rules, leaves[contact.a], leaves[contact.b], contact, DT);
+      }
+      for (const exposure of findExposures(where, [0, 0, 0])) {
+        exposeToFlame(rules, leaves[exposure.source], leaves[exposure.target], exposure, DT);
+      }
+    }
+  }
+
+  it('carries fire along a row of overlapping leaves, and not across a gap', () => {
+    // A lumped leaf has one temperature: it catches when most of it is in the flame
+    const close = row(4, 0.012);
+    burn(close.leaves, close.placed, 60);
+    // Every leaf burnt out and fell to dust
+    for (const body of close.leaves) expect(body.mass).toBe(0);
+
+    const apart = row(4, 0.15);
+    burn(apart.leaves, apart.placed, 60);
+    expect(apart.leaves[0].mass).toBe(0);
+    for (const body of apart.leaves.slice(1)) {
+      expect(body.masses[rules.substance('wood').index]).toBeGreaterThan(0.9e-3);
+    }
   });
 });
