@@ -5,6 +5,7 @@ import { createGeometryStage } from './stages/geometry';
 import { createGLTFStage } from './stages/gltf';
 import { createHGRPStage, HGRP_CAMERA, hgrpRendererExtensions } from './stages/hgrp';
 import { createParticlesStage, PARTICLES_CAMERA } from './stages/particles';
+import { createReactionStage, REACTION_CAMERA } from './stages/reaction';
 import { mountCameraPanel } from './ui/cameraPanel';
 import { registerDebugTab } from './ui/debugPanel';
 import { createEntityTab } from './ui/entityTab';
@@ -48,7 +49,8 @@ type Stage =
   | 'gltfModel'
   | 'hgrp'
   | 'particles'
-  | 'factory';
+  | 'factory'
+  | 'reaction';
 
 const stages: Stage[] = [
   'geometry',
@@ -60,6 +62,7 @@ const stages: Stage[] = [
   'hgrp',
   'particles',
   'factory',
+  'reaction',
 ];
 
 function resolveStage(): Stage {
@@ -86,6 +89,7 @@ const stageCameraConfig: Partial<Record<Stage, CameraConfig>> = {
   hgrp: HGRP_CAMERA,
   particles: PARTICLES_CAMERA,
   factory: FACTORY_CAMERA,
+  reaction: REACTION_CAMERA,
 };
 
 // For the stages without UI of their own
@@ -123,6 +127,9 @@ async function createStage(world: World): Promise<StageSetup | undefined> {
       break;
     case 'particles':
       await createParticlesStage(world);
+      break;
+    case 'reaction':
+      await createReactionStage(world);
       break;
     case 'factory':
       return createFactoryStage(world, mountFactoryUI);
