@@ -1,3 +1,4 @@
+import { InstanceRenderComponent } from '@ecs/components/rendering/InstanceRenderComponent';
 import { Mesh3DComponent } from '@ecs/components/physics/mesh/Mesh3DComponent';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import { MaterialComponent } from '@ecs/components/rendering/render/MaterialComponent';
@@ -28,17 +29,26 @@ import {
   PLUME_VOLUME_SHADER_ID,
   STATE_COLOR_SHADER_ID,
 } from '@reaction/render/library';
+import {
+  encodeInstanceEmission,
+  type InstanceBatch,
+  MESH_INSTANCE,
+  MESH_INSTANCE_FLOATS,
+} from '@renderer/frame/types';
+import { createGltfGrid } from '@renderer/geometry/gltfGrid';
 import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
 import { Pane } from 'tweakpane';
 import type { CameraConfig } from '../app/boot';
 import { registerDebugTab } from '../ui/debugPanel';
+import { hgrpLeafLook, leafPaletteColors } from './hgrp/proceduralLooks';
 import { ReactionStatusPanel } from './reactionStatus';
 
 // The reaction engine's test bench (`?stage=reaction`): one body in air over a basin that
 // catches the liquid it sheds, optionally with a second body beside it or a heap of copies
 // lying on it, and the system's sources and sinks on a panel. Every body is drawn as the box
 // the engine takes it for, where the engine takes it to be: its color what the body is made
-// of right now, its glow the temperature; the numbers are on the panel.
+// of right now, its glow the temperature; the numbers are on the panel A leaf is drawn as
+// a procedural leaf lying in that box's footprint.
 
 export const REACTION_CAMERA: CameraConfig = {
   target: [0, 0.6, 0],
@@ -53,6 +63,8 @@ interface Specimen {
   props: BodyProps;
   // m its surface stays from what it lies against, where that is not a close joint
   gap?: number;
+  // Drawn as a procedural leaf over the engine's box instead of as the box
+  leaf?: boolean;
 }
 
 const SPECIMENS: Record<string, Specimen> = {
@@ -64,6 +76,7 @@ const SPECIMENS: Record<string, Specimen> = {
     label: 'dry leaf, 1 g',
     props: { parts: [{ substance: 'wood', mass: 1e-3 }], temperature: 293.15, area: 5e-3 },
     gap: 1e-3,
+    leaf: true,
   },
   twig: {
     label: 'twig, 20 g',
@@ -128,6 +141,13 @@ const CLEAR_LOOKS: Record<string, Partial<Record<'solid' | 'liquid', ClearLook>>
   },
 };
 // A surface with no liquid on it is frosted; a film of this share of the volume makes it wet
+// The bench's leaf: flat enough to lie in a heap a leaf's thickness apart
+const LEAF_LOOK = {
+  palette: leafPaletteColors('autumn'),
+  curl: 0.12,
+  dryness: 0.5,
+  transmission: 0.3,
+};
 const DRY_GLOSS = 0.3;
 const FILM_SHARE = 0.02;
 
@@ -165,6 +185,8 @@ interface Bench {
   // Copies of the specimen lying on it, each shifted along x; the unused ones hold nothing
   pile: ReactiveBodyComponent[];
   views: View[];
+  // The specimen and its copies drawn as leaves, while the specimen is one
+  leaves: InstanceBatch;
   status: ReactionStatusPanel;
   // World units per meter, and how thick the specimen was: both from its start
   unitsPerMeter: number;
@@ -237,6 +259,7 @@ export async function createReactionStage(world: World): Promise<void> {
     ...pile.map((copy, i) => createView(world, `copy ${i + 1}`, copy, 61 + 7 * i)),
   ];
   views[0].opaque.addComponent(scene);
+  const leaves = createLeaves(world, 1 + PILE_MOST);
   const status = new ReactionStatusPanel(rules, scene);
   const bench: Bench = {
     rules,
@@ -246,6 +269,7 @@ export async function createReactionStage(world: World): Promise<void> {
     neighbour,
     pile,
     views,
+    leaves,
     status,
     unitsPerMeter: 1,
     startHeight: 0,
@@ -314,6 +338,29 @@ function createView(
   view.opaque.addComponent(reactive);
   for (const entity of [view.opaque, view.clear, view.flame, view.plume]) world.addEntity(entity);
   return view;
+}
+
+// One batch of procedural leaves, none drawn until the view system counts them in
+function createLeaves(world: World, capacity: number): InstanceBatch {
+  const entity = world.createEntity('object');
+  entity.setLabel('leaves');
+  const materialKey = 'reaction-bench:leaf';
+  const batch: InstanceBatch = {
+    batchKey: `reaction-bench:leaves:${entity.numericId}`,
+    entityId: entity.numericId,
+    geometryId: 'reaction-bench:grid:6x6',
+    geometryData: createGltfGrid(6, 6),
+    materialKey,
+    material: { ...hgrpLeafLook(materialKey, 'autumn'), params: LEAF_LOOK },
+    records: {
+      kind: 'upload',
+      count: 0,
+      data: new Float32Array(capacity * MESH_INSTANCE_FLOATS),
+    },
+  };
+  entity.addComponent(world.createComponent(InstanceRenderComponent, { batches: [batch] }));
+  world.addEntity(entity);
+  return batch;
 }
 
 function createBlock(world: World, label: string, kind: BlockKind = 'opaque'): Entity {
@@ -454,6 +501,9 @@ class BenchViewSystem extends System {
     const wind = bench.scene.windDirection[0] * bench.scene.medium.speed;
     // Bodies shrink and grow: the neighbour stays against the specimen's side
     arrange(bench);
+    const leafy = SPECIMENS[bench.settings.specimen].leaf === true;
+    const { records } = bench.leaves;
+    let leaves = 0;
     for (const view of bench.views) {
       const { body, base } = view.reactive;
       const box = bodyBox(body, base);
@@ -461,10 +511,21 @@ class BenchViewSystem extends System {
       const x = box.center[0] * scale;
       const middle = FLOOR + box.center[1] * scale;
       const top = FLOOR + (base[1] + box.size[1]) * scale;
-      show(view.opaque, view.clear, rules, body, size, x, middle, scale, view.seed);
+      const leaf =
+        leafy && (view.reactive === bench.reactive || bench.pile.includes(view.reactive));
+      if (leaf && records.kind === 'upload') {
+        place(view.opaque, [0, 0, 0], x, middle);
+        place(view.clear, [0, 0, 0], x, middle);
+        if (body.mass > 0) {
+          writeLeaf(records.data, leaves++, rules, body, size, x, middle, view.seed);
+        }
+      } else {
+        show(view.opaque, view.clear, rules, body, size, x, middle, scale, view.seed);
+      }
       showFlame(view.flame, body, x, middle, body.flame.diameter * scale, wind, view.seed + 14);
       showPlume(view.plume, rules, body, x, top, body.plume.diameter * scale, wind, view.seed + 24);
     }
+    if (records.kind === 'upload') records.count = leaves;
     updateReadout(bench);
     bench.status.update(deltaTime, bench.readout.time);
   }
@@ -656,6 +717,34 @@ function showPlume(
     slim: across / top,
     seed,
   };
+}
+
+// A leaf lying in the footprint of the box of `size` at (x, y): its outline from `seed`, its
+// tint how far what it holds has turned from fresh wood (to char, to ash)
+function writeLeaf(
+  data: Float32Array,
+  slot: number,
+  rules: Rules,
+  body: Body,
+  size: Vec3,
+  x: number,
+  y: number,
+  seed: number,
+): void {
+  const at = slot * MESH_INSTANCE_FLOATS;
+  data.set([size[0], 0, 0, x], at + MESH_INSTANCE.row0);
+  // The blade's curl is in units of its length
+  data.set([0, size[0], 0, y], at + MESH_INSTANCE.row1);
+  data.set([0, 0, size[2], 0], at + MESH_INSTANCE.row2);
+  const color = compositionColor(rules, body);
+  const fresh = LOOKS.wood.solid ?? [1, 1, 1];
+  const glow = incandescence(body.temperature);
+  const [hue, peak] = encodeInstanceEmission(
+    Math.max(color[0] / fresh[0] + glow[0], 0.02),
+    Math.max(color[1] / fresh[1] + glow[1], 0.02),
+    Math.max(color[2] / fresh[2] + glow[2], 0.02),
+  );
+  data.set([seed, 0, hue, peak], at + MESH_INSTANCE.params);
 }
 
 function paint(entity: Entity, rules: Rules, body: Body): void {
