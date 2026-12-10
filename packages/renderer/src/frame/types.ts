@@ -3,6 +3,7 @@ import { mat4 } from 'gl-matrix';
 import { GLTFMaterial } from '../assets/GltfModel';
 import { VfxVertexStream } from '../assets/vfx/types';
 import type { FactoryJob, InstanceStream } from './factory';
+import type { FieldJob } from './fields';
 import { GeometryData } from '../geometry/GeometryFactory';
 import type { FlowMaterial } from '../material/flow';
 import type { IconMaterial } from '../material/icon';
@@ -586,6 +587,8 @@ export interface FrameData {
   cloth: ClothJob[];
   // Factory simulations ticked on the GPU (webGPU/renderer/compute/factory)
   factories: FactoryJob[];
+  // The field simulations the GPU steps this frame
+  fields: FieldJob[];
   config: RenderConfig;
   globalUniforms: GlobalUniforms;
 }

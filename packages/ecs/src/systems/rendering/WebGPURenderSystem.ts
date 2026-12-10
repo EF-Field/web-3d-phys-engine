@@ -11,8 +11,10 @@ import { WeatherExposureComponent } from '../../components/environment/WeatherEx
 import { EntityRenderVfxComponent } from '../../components/rendering/EntityRenderVfxComponent';
 import { ParticleEffectComponent } from '../../components/rendering/ParticleEffectComponent';
 import { FactoryComponent } from '../../components/factory/FactoryComponent';
+import { FieldSimulationComponent } from '../../components/rendering/FieldSimulationComponent';
 import { InstanceRenderComponent } from '../../components/rendering/InstanceRenderComponent';
 import type { FactoryJob } from '@renderer/frame/factory';
+import type { FieldJob } from '@renderer/frame/fields';
 import { ParticleRenderComponent } from '../../components/rendering/ParticleRenderComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
@@ -342,6 +344,7 @@ export class WebGPURenderSystem extends System {
       this.gatherCloth(),
       this.gatherInstances(),
       this.gatherFactories(),
+      this.gatherFields(),
     );
 
     // call renderer update, passing the new RenderContext
@@ -386,6 +389,7 @@ export class WebGPURenderSystem extends System {
     cloth: ClothJob[] = [],
     instances: InstanceBatch[] = [],
     factories: FactoryJob[] = [],
+    fields: FieldJob[] = [],
   ): FrameData {
     const viewportData: ViewportData = {
       x: this.viewport[0],
@@ -409,6 +413,7 @@ export class WebGPURenderSystem extends System {
       instances,
       cloth,
       factories,
+      fields,
       config: {
         viewport: viewportData,
         renderMode: this.renderMode,
@@ -476,6 +481,16 @@ export class WebGPURenderSystem extends System {
     const jobs: FactoryJob[] = [];
     for (const entity of this.world.getEntitiesWithComponents([FactoryComponent])) {
       const job = entity.tryGetComponent(FactoryComponent)?.job;
+      if (job) jobs.push(job);
+    }
+    return jobs;
+  }
+
+  // Every field simulation runs, whether or not its entity is on screen
+  private gatherFields(): FieldJob[] {
+    const jobs: FieldJob[] = [];
+    for (const entity of this.world.getEntitiesWithComponents([FieldSimulationComponent])) {
+      const job = entity.tryGetComponent(FieldSimulationComponent)?.frame(entity.numericId);
       if (job) jobs.push(job);
     }
     return jobs;

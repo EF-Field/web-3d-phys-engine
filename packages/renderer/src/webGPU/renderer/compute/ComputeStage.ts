@@ -7,7 +7,7 @@ import type { CullView } from './cull/InstanceCullStage';
  */
 export type ComputeFrame = Pick<
   FrameData,
-  'cloth' | 'factories' | 'globalUniforms' | 'instances'
+  'cloth' | 'factories' | 'fields' | 'globalUniforms' | 'instances'
 > & {
   cullViews: readonly CullView[];
 };

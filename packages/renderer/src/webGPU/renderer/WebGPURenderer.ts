@@ -56,6 +56,7 @@ import { SceneShadowPass } from './passes/SceneShadowPass';
 import { ClothStage } from './compute/cloth/ClothStage';
 import { CullView, InstanceCullStage } from './compute/cull/InstanceCullStage';
 import { FactoryStage } from './compute/factory/FactoryStage';
+import { FieldStage } from './compute/fields/FieldStage';
 import { ComputePass } from './compute/ComputePass';
 import { EnvironmentBakePass } from './passes/EnvironmentBakePass';
 import { SharpenPass, sharpenSettings } from './passes/SharpenPass';
@@ -493,7 +494,12 @@ export class WebGPURenderer implements IWebGPURenderer {
 
     return {
       // In dependency order: a stage reading another's output comes after it
-      computePass: new ComputePass([new ClothStage(), new FactoryStage(), new InstanceCullStage()]),
+      computePass: new ComputePass([
+        new ClothStage(),
+        new FactoryStage(),
+        new FieldStage(),
+        new InstanceCullStage(),
+      ]),
       environmentBakePass,
       sharpenPass: new SharpenPass(),
       characterShadowPass,
