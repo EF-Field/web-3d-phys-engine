@@ -30,9 +30,9 @@ function heapVolume(pile: PropPile): number {
   return pile.size * pile.volumeOf(LAYER);
 }
 
-// Runs the pile's flights until nothing flies
+// Runs the pile's flights until nothing flies or settles
 function land(pile: PropPile): void {
-  for (let step = 0; step < 600 && pile.airborne > 0; step++) {
+  for (let step = 0; step < 600 && pile.airborne + pile.settling > 0; step++) {
     pile.advance(1 / 60, 9.8, 1, () => {});
   }
 }
@@ -83,7 +83,7 @@ describe('PropCluster', () => {
     const { pile, cluster } = clustered(3000);
     const volume = cluster.volume;
     cluster.position[1] = cluster.radius;
-    pile.collapse(cluster, 0.2, 1);
+    pile.collapse(cluster, 0.2, 9.8);
     expect(pile.clusters).toHaveLength(0);
     land(pile);
     expect(pile.size).toBe(3000);
@@ -93,6 +93,33 @@ describe('PropCluster', () => {
     const peak = pile.topAt(0.05, 0.05) ?? pile.topAt(-0.05, -0.05)!;
     expect(peak).toBeGreaterThan(cone * 0.5);
     expect(peak).toBeLessThan(cone * 1.6);
+  });
+
+  it('falls apart from where its members are, each settling into its place over its fall', () => {
+    const { pile, cluster } = clustered(500);
+    cluster.position[1] = cluster.radius;
+    const before = new Map<number, number[]>();
+    pile.carry(cluster, (index) =>
+      before.set(index, [...pile.pose.subarray(index * 7, index * 7 + 3)]),
+    );
+    pile.collapse(cluster, 0.2, 9.8);
+    // Counted in the heaps at once, but drawn where each was in the ball
+    expect(pile.size).toBe(500);
+    for (const [index, p] of before) {
+      expect([...pile.pose.subarray(index * 7, index * 7 + 3)]).toEqual(p);
+    }
+    const top = [...before].reduce((a, b) => (b[1][1] > a[1][1] ? b : a))[0];
+    const heights: number[] = [];
+    for (let step = 0; step < 600 && pile.settling > 0; step++) {
+      pile.advance(1 / 60, 9.8, 1, () => {});
+      heights.push(pile.pose[top * 7 + 1]);
+    }
+    expect(pile.settling).toBe(0);
+    // The topmost member comes down over frames, never back up, and no faster than a fall
+    expect(heights.length).toBeGreaterThan(5);
+    for (let k = 1; k < heights.length; k++) expect(heights[k]).toBeLessThanOrEqual(heights[k - 1]);
+    const drop = before.get(top)![1] - heights[heights.length - 1];
+    expect(heights.length / 60).toBeGreaterThanOrEqual(Math.sqrt((2 * drop) / 9.8) - 1 / 60);
   });
 
   it('merges into the bigger one, keeping every member and the volume', () => {
@@ -141,14 +168,14 @@ describe('PropCluster', () => {
 });
 
 describe('PropCluster gathering again', () => {
-  it('catches the props of a cluster falling apart, mid-air, into the next one', () => {
+  it('catches the props of a cluster falling apart, on their way down, into the next one', () => {
     const pile = new PropPile(50, CELL);
     const first = pile.gather([0, 0, 0], 0, 0);
     for (let i = 0; i < 50; i++) pile.join(first, i, [0.01 * (i % 5), 0, 0], FLAT, LAYER);
     first.position[1] = 2;
-    pile.collapse(first, 0.2, 1);
+    pile.collapse(first, 0.2, 9.8);
     pile.advance(1 / 60, 9.8, 1, () => {});
-    expect(pile.airborne).toBe(50);
+    expect(pile.settling).toBe(50);
     const next = pile.gather([0, 0, 0], 0, 0.3);
     expect(pile.countIn([0, 0, 0], 1)).toBe(50);
     pile.lift(

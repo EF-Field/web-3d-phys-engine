@@ -10,6 +10,7 @@ import { InstanceRenderComponent } from '@ecs/components/rendering/InstanceRende
 import type { Entity } from '@ecs/core/ecs/Entity';
 import { createRigidProps, dropProps, retireProps } from '@ecs/entities/rigidProps';
 import { CollisionWorldSystem } from '@ecs/systems/physics/CollisionWorldSystem';
+import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import type { Vec3 } from '@ecs/types/types';
 import { GLTF_DEFAULT_MATERIAL, type GLTFMaterial } from '@renderer/assets/GltfModel';
@@ -175,13 +176,13 @@ export function setHGRPCube<K extends keyof CubeSettings>(
  * is controlled); returns how many dropped: fewer once every cube is out.
  */
 export function addHGRPCubes(world: World, count: number): number {
-  const collision = collisionOf(world);
-  if (!collision) return 0;
+  const props = propWorldOf(world);
+  if (!props) return 0;
   const entity = cubesOf(world) ?? buildCubes(world);
   const emitter = entity.getComponent<PropEmitterComponent>(PropEmitterComponent.componentName);
   const unit = hgrpStage.globalScale;
   return dropProps(
-    collision,
+    props,
     entity,
     count,
     {
@@ -197,11 +198,15 @@ export function addHGRPCubes(world: World, count: number): number {
 
 /** Takes `count` cubes, picked at random, away (every cube without a count). */
 export function removeHGRPCubes(world: World, count = Infinity): number {
-  const collision = collisionOf(world);
+  const props = propWorldOf(world);
   const entity = cubesOf(world);
-  if (!collision || !entity) return 0;
+  if (!props || !entity) return 0;
   const emitter = entity.getComponent<PropEmitterComponent>(PropEmitterComponent.componentName);
-  return retireProps(collision, entity, count, emitter.generator);
+  return retireProps(props, entity, count, emitter.generator);
+}
+
+function propWorldOf(world: World): PropWorldSystem | null {
+  return world.getSystem<PropWorldSystem>(PropWorldSystem.systemName, SystemPriorities.RENDER);
 }
 
 function collisionOf(world: World): CollisionWorldSystem | null {

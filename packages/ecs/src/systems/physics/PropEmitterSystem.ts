@@ -11,13 +11,13 @@ import { InstanceRenderComponent } from '../../components/rendering/InstanceRend
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
 import type { Vec3 } from '../../types/types';
-import { CollisionWorldSystem } from './CollisionWorldSystem';
+import { PropWorldSystem } from './props/PropWorldSystem';
 
 /**
  * Lets the props of every emitter's field fall at its rate while the weather asks for them
  * (PropEmitterComponent), about the controlled character, or the camera's target without one:
  * each at a random place over the disc, a random turn and a size from the emitter's range, at
- * rest, handed to the collision world to fall from there.
+ * rest, handed to the prop simulation to fall from there.
  */
 export class PropEmitterSystem extends System {
   private readonly rotation = quat.create();
@@ -27,11 +27,8 @@ export class PropEmitterSystem extends System {
   }
 
   update(deltaTime: number): void {
-    const collision = this.world.getSystem<CollisionWorldSystem>(
-      CollisionWorldSystem.systemName,
-      this.priority,
-    );
-    if (!collision || deltaTime <= 0) return;
+    const props = this.world.getSystem<PropWorldSystem>(PropWorldSystem.systemName, this.priority);
+    if (!props || deltaTime <= 0) return;
     const weather = this.world
       .getEntitiesWithComponents([WeatherComponent])[0]
       ?.tryGetComponent(WeatherComponent);
@@ -48,7 +45,7 @@ export class PropEmitterSystem extends System {
         emitter.owed = 0;
         continue;
       }
-      emitter.owed += emitter.rate * collision.stepped;
+      emitter.owed += emitter.rate * props.stepped;
       const next = () => uniformFloat64(emitter.generator);
       const batches = entity.getComponent<InstanceRenderComponent>(
         InstanceRenderComponent.componentName,
@@ -58,7 +55,7 @@ export class PropEmitterSystem extends System {
         const r = emitter.radius * Math.sqrt(next());
         const a = 2 * Math.PI * next();
         quat.fromEuler(this.rotation, 360 * next(), 360 * next(), 360 * next());
-        const placed = collision.placeProp(
+        props.placeProp(
           field,
           emitter.next,
           [
@@ -69,7 +66,6 @@ export class PropEmitterSystem extends System {
           [this.rotation[0], this.rotation[1], this.rotation[2], this.rotation[3]],
           emitter.size[0] + (emitter.size[1] - emitter.size[0]) * next(),
         );
-        if (!placed) break;
         emitter.owed -= 1;
         emitter.next = (emitter.next + 1) % field.props.length;
       }

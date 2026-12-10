@@ -11,7 +11,7 @@ import { isKTX2 } from '../../assets/ktx2/file';
 import type { GLTFDocumentEdits } from '../../assets/gltfEdits';
 import { modelNodePaths } from '../../assets/gltfAnimations';
 import type { ParsedGLTFMaterial, ParsedGLTFModel } from '../../assets/gltfParse';
-import { AssetWorkerPool } from '../../assets/worker/pool';
+import { AssetWorkers } from '../../assets/worker/pool';
 import { ownedBuffer } from '../../assets/worker/transfer';
 import {
   GLTFMaterial,
@@ -286,13 +286,18 @@ export class AssetLoader {
     );
   }
 
-  private static workers: AssetWorkerPool | undefined;
+  private static workers: AssetWorkers | undefined;
 
-  // Started on the first asset that needs one: decoding a glTF or a KTX2 file
-  private static assetWorkers(): AssetWorkerPool {
-    this.workers ??= new AssetWorkerPool(
-      Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency ?? 4) / 2))),
-    );
+  /**
+   * The workers assets are decoded on (glTF, clips, KTX2): the app's worker pool, handed in at
+   * boot and taken back (undefined) when the pool is disposed.
+   */
+  static useWorkers(workers: AssetWorkers | undefined): void {
+    this.workers = workers;
+  }
+
+  private static assetWorkers(): AssetWorkers {
+    if (!this.workers) throw new Error('AssetLoader has no workers: call AssetLoader.useWorkers');
     return this.workers;
   }
 

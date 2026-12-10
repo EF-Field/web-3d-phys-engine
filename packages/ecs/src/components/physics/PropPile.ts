@@ -81,11 +81,6 @@ export class PropPile {
   // The height a prop adds to its heap, in its thickness: a heap of leaves is loose, not a stack
   // of sheets
   bulk = 3;
-  // Draw each prop tinted by where it is: in a heap, moving, or asleep out of one
-  highlight = false;
-  // The field's props in the world at the last frame: moving, and asleep
-  moving = 0;
-  sleeping = 0;
   // Per prop: its pose while out of the world, piled or flying (x, y, z, then the quaternion
   // x, y, z, w)
   readonly pose: Float32Array;
@@ -97,6 +92,12 @@ export class PropPile {
   private readonly floor: Float32Array;
   private readonly ballistic: Uint8Array;
   private flying: number[] = [];
+  // Props settling into a heap they are already counted in: each moves from where it was (`start`,
+  // since `born`) to its place there (`rest`) over `settle` seconds (-1: not settling), drawn on
+  // its way (`pose`)
+  private readonly rest: Float32Array;
+  private readonly settle: Float32Array;
+  private settlingList: number[] = [];
   // Flying props bound for a cluster, and the pile time each arrives
   private readonly bound: (PropCluster | undefined)[];
   private readonly arrive: Float32Array;
@@ -131,6 +132,8 @@ export class PropPile {
     this.born = new Float32Array(count);
     this.floor = new Float32Array(count);
     this.ballistic = new Uint8Array(count);
+    this.rest = new Float32Array(count * 7);
+    this.settle = new Float32Array(count).fill(-1);
     this.bound = new Array(count).fill(undefined);
     this.arrive = new Float32Array(count);
     this.owner = new Array(count).fill(undefined);
@@ -191,6 +194,13 @@ export class PropPile {
     return this.flying.length;
   }
 
+  /** Props on their way to their place in a heap (a cluster falling apart). */
+  get settling(): number {
+    return this.settlingList.filter(
+      (index) => this.state[index] === PILED && this.settle[index] >= 0,
+    ).length;
+  }
+
   /** Whether a prop flies out of a heap without a body. */
   flies(index: number): boolean {
     return this.state[index] === FLYING;
@@ -213,6 +223,7 @@ export class PropPile {
    */
   add(index: number, position: Vec3, rotation: ArrayLike<number>, layer: number): void {
     if (this.state[index] !== NONE) this.remove(index);
+    this.settle[index] = -1;
     position = this.slide(position, layer);
     this.pose.set(position, index * 7);
     this.pose.set(rotation, index * 7 + 3);
@@ -273,10 +284,10 @@ export class PropPile {
     return [x, bottom + layer / 2, z];
   }
 
-  // The ground a cell's heap stands on: under its lowest prop
+  // The ground a cell's heap stands on: under its lowest prop, where it lies (or will, settling)
   private baseOf(cell: Cell): number {
     const bottom = cell.stack[0];
-    return this.pose[bottom * 7 + 1] - this.layer[bottom] / 2;
+    return this.crown[bottom] - this.layer[bottom];
   }
 
   /** Forgets a prop the field puts elsewhere: out of its heap, or no longer leaving it or flying. */
@@ -335,7 +346,7 @@ export class PropPile {
       let count = Math.min(stack.length, layers(top, below));
       if (count <= 0) return;
       // Where the column stands: the ground its props come down to unless a heap is in the way
-      const ground = this.pose[stack[0] * 7 + 1] - this.layer[stack[0]] / 2;
+      const ground = this.baseOf(cell);
       while (count-- > 0) {
         const index = cell.stack.pop()!;
         at[0] = this.pose[index * 7];
@@ -588,42 +599,90 @@ export class PropPile {
   }
 
   /**
-   * Lets a cluster fall apart where it lies: each member drops from its place in the ball under
-   * gravity, spreading outward at up to `slump` world units a second the farther out it sits,
-   * and lands in the heaps (as a lift's props do), which then hold the same volume.
+   * Lets a cluster fall apart where it lies: its members go into the heaps under it at once, the
+   * lowest first so each lies on what went before, which then hold the same volume in a cone at
+   * the angle of repose. Each is drawn on its way there from its place in the ball: falling
+   * under `gravity` to its height, and moving across at `flow` (world units a second², a second)
+   * as far as the heap's slope took it. Infinite ones put it there at once.
    */
-  collapse(cluster: PropCluster, slump: number, unit: number): void {
-    const radius = cluster.radius;
+  collapse(cluster: PropCluster, flow: number, gravity: number): void {
     const turn = quat.create();
     const at = vec3.create();
-    // The lowest members first, so each lands on what fell before it
+    const lean = quat.create();
+    const normal = vec3.create();
+    const axis = vec3.create();
     const members = [...cluster.members];
     for (const index of members) this.place(cluster, index, at, turn);
     members.sort((a, b) => this.pose[a * 7 + 1] - this.pose[b * 7 + 1]);
     for (const index of members) {
       const s = index * 7;
-      const dx = this.pose[s] - cluster.position[0];
-      const dz = this.pose[s + 2] - cluster.position[2];
-      const across = Math.hypot(dx, dz);
-      const out = across > 1e-9 ? (slump * Math.min(1, across / radius)) / across : 0;
-      const v = index * 3;
-      this.velocity[v] = dx * out + cluster.velocity[0];
-      this.velocity[v + 1] = 0;
-      this.velocity[v + 2] = dz * out + cluster.velocity[2];
-      this.state[index] = NONE;
+      this.start.set(this.pose.subarray(s, s + 7), s);
       this.owner[index] = undefined;
-      this.fly(index, cluster.floor, true, unit);
+      this.state[index] = NONE;
+      // Laid down flat but for a lean, on the ground under it or the heap there
+      const q = this.pose.subarray(s + 3, s + 7) as unknown as quat;
+      vec3.transformQuat(normal, UP, q);
+      quat.rotationTo(lean, normal, normal[1] >= 0 ? UP : DOWN);
+      quat.multiply(turn, lean, q);
+      vec3.set(axis, this.random() - 0.5, 0, this.random() - 0.5);
+      quat.setAxisAngle(lean, vec3.normalize(axis, axis), LANDING_TILT * this.random());
+      quat.multiply(turn, lean, turn);
+      const layer = this.layer[index];
+      this.add(index, [this.pose[s], cluster.floor + layer / 2, this.pose[s + 2]], turn, layer);
+      // `add` posed it in its place: that is where it settles to, from where it was
+      this.rest.set(this.pose.subarray(s, s + 7), s);
+      this.pose.set(this.start.subarray(s, s + 7), s);
+      const drop = Math.max(0, this.start[s + 1] - this.rest[s + 1]);
+      const across = Math.hypot(this.rest[s] - this.start[s], this.rest[s + 2] - this.start[s + 2]);
+      this.settle[index] = Math.sqrt((2 * drop) / gravity) + across / flow || 0;
+      this.born[index] = this.time;
+      this.settlingList.push(index);
     }
     cluster.members.length = 0;
     cluster.volume = 0;
     this.dissolve(cluster);
   }
 
+  // Moves the settling props on to the pile's time: down as a fall goes (the square of the share
+  // of its time gone), across easing in and out, turning to how it lies; one there is done. A prop
+  // that left its heap meanwhile (lifted, taken into a cluster) is no longer settling
+  private settleOn(moved: (index: number) => void): void {
+    const turn = quat.create();
+    let kept = 0;
+    for (const index of this.settlingList) {
+      if (this.state[index] !== PILED || this.settle[index] < 0) continue;
+      const s = index * 7;
+      const share =
+        this.settle[index] > 0 ? (this.time - this.born[index]) / this.settle[index] : 1;
+      if (share >= 1) {
+        this.pose.set(this.rest.subarray(s, s + 7), s);
+        this.settle[index] = -1;
+        moved(index);
+        continue;
+      }
+      const across = share * share * (3 - 2 * share);
+      const down = share * share;
+      this.pose[s] = this.start[s] + (this.rest[s] - this.start[s]) * across;
+      this.pose[s + 1] = this.start[s + 1] + (this.rest[s + 1] - this.start[s + 1]) * down;
+      this.pose[s + 2] = this.start[s + 2] + (this.rest[s + 2] - this.start[s + 2]) * across;
+      quat.slerp(
+        turn,
+        this.start.subarray(s + 3, s + 7) as unknown as quat,
+        this.rest.subarray(s + 3, s + 7) as unknown as quat,
+        across,
+      );
+      this.pose.set(turn, s + 3);
+      moved(index);
+      this.settlingList[kept++] = index;
+    }
+    this.settlingList.length = kept;
+  }
+
   /** Ends a cluster: its members (if any are left) drop where they are. */
   dissolve(cluster: PropCluster): void {
     if (!cluster.alive) return;
     if (cluster.members.length > 0) {
-      this.collapse(cluster, 0, 1);
+      this.collapse(cluster, Infinity, Infinity);
       return;
     }
     cluster.alive = false;
@@ -660,6 +719,7 @@ export class PropPile {
    */
   advance(deltaTime: number, gravity: number, fall: number, moved: (index: number) => void): void {
     this.time += deltaTime;
+    this.settleOn(moved);
     const q = quat.create();
     const lean = quat.create();
     const normal = vec3.create();

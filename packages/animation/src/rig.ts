@@ -3,6 +3,7 @@ import type { AnimationClip } from './clip/types';
 import type { ClothRig } from './cloth/cloth';
 import type { FacialRig } from './facial/facial';
 import type { HumanoidModelBinding } from './humanoid/binding';
+import type { PoseProxy } from './retarget/transfer';
 
 /**
  * A model as animation sees it: the node hierarchy it poses, the clips that play on it, the
@@ -24,6 +25,10 @@ export interface AnimatedModel {
   // The character's bone cloth bound to this hierarchy (attachClothRig): the chains a solver
   // moves over the animated pose, and the colliders they keep out of.
   cloth?: ClothRig;
+  // Another model this one is posed through (a model of another build standing in for a
+  // character): its clips play on `proxy.source`, whose pose the transfer carries onto this
+  // hierarchy every frame
+  proxy?: PoseProxy;
   // Nodes outside the hierarchy whose model-space matrix is a blend of two hierarchy nodes'
   // (composeDerivedNodes), after the hierarchy is composed: bones a rig adds between the
   // authored ones, which skins bind like any joint
@@ -100,6 +105,11 @@ export function composeDerivedNodes(model: AnimatedModel, world: Float32Array): 
     mat4.copy(s.mb, world.subarray(d.b * 16, d.b * 16 + 16));
     world.set(blendMatrices(s.ma, s.ma, s.mb, d.t), d.node * 16);
   }
+}
+
+/** The model a model's clips play on: the one it is posed through, else itself. */
+export function posingModelOf(model: AnimatedModel): AnimatedModel {
+  return model.proxy?.source ?? model;
 }
 
 /** Every node's model-space matrix in the model's rest pose (its nodes' own TRS), 16 per node. */

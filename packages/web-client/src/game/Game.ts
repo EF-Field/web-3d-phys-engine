@@ -1,8 +1,12 @@
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
+import { createEngineWorkers, type EngineServices } from '@ecs/core/worker/engineWorkers';
 import { World } from '@ecs/core/ecs/World';
 import { SoundManager } from '@ecs/core/resources/SoundManager';
 import { GameStore } from '@ecs/core/store/GameStore';
 import { PerformanceSystem } from '@ecs/systems/core/PerformanceSystem';
+import { AssetWorkers } from '@renderer/assets/worker/pool';
+import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
+import type { WorkerPool } from '@renderer/workers/pool';
 import { GameLoop } from './GameLoop';
 
 /**
@@ -14,6 +18,8 @@ export class Game {
   private world: World;
   private gameLoop: GameLoop;
   private store: GameStore;
+  /** The engine's workers: asset decoding, the prop simulation. Ended in destroy. */
+  readonly workers: WorkerPool<EngineServices>;
 
   private initialized: boolean = false;
   private initializationPromise: Promise<void> | null = null;
@@ -30,6 +36,8 @@ export class Game {
   constructor() {
     this.world = new World();
     this.gameLoop = new GameLoop(this.world);
+    this.workers = createEngineWorkers();
+    AssetLoader.useWorkers(new AssetWorkers(this.workers));
     this.store = GameStore.getInstance();
 
     Game.instance = this;
@@ -180,6 +188,8 @@ export class Game {
   destroy(): void {
     this.gameLoop.stop();
     this.world.destroy();
+    AssetLoader.useWorkers(undefined);
+    this.workers.dispose();
     this.initialized = false;
     this.initializationPromise = null;
   }

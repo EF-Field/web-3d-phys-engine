@@ -1,52 +1,51 @@
-// The asset workers: a fixed set started on the first job, each job sent to the worker with the
-// fewest in flight. Inputs are transferred in, results transferred back (comlink carries the
-// calls).
+// The asset jobs on the engine's worker pool (workers/pool): each job sent to the least busy
+// worker's asset service. Inputs are transferred in, results transferred back.
 
-import { transfer, wrap, type Remote } from 'comlink';
-import AssetWorker from './asset.worker.ts?worker';
-import type { AssetWorkerApi } from './asset.worker';
+import { transfer, type Remote } from 'comlink';
+import type { ServicePool } from '../../workers/pool';
 import type { AssetJobKind, AssetJobs } from './protocol';
+import type { AssetService } from './service';
 import { transferablesOf } from './transfer';
 
-export class AssetWorkerPool {
-  private readonly workers: Remote<AssetWorkerApi>[];
-  private readonly inFlight: number[];
-  private basis: Promise<void> | undefined;
+/** The services a pool must offer for asset loading. */
+export interface AssetServices {
+  assets: AssetService;
+}
 
-  constructor(size: number) {
-    this.workers = Array.from({ length: size }, () => wrap<AssetWorkerApi>(new AssetWorker()));
-    this.inFlight = this.workers.map(() => 0);
-  }
+export class AssetWorkers {
+  // The transcoder's wasm, fetched once; each worker is handed a copy the first time it needs it
+  private basisWasm: Promise<{ script: string; wasm: ArrayBuffer }> | undefined;
+  private readonly basisReady = new Map<number, Promise<void>>();
 
-  async run<K extends AssetJobKind>(
+  constructor(private readonly pool: ServicePool<AssetServices>) {}
+
+  run<K extends AssetJobKind>(
     kind: K,
     input: AssetJobs[K]['input'],
   ): Promise<AssetJobs[K]['output']> {
-    if (kind === 'ktx2') await this.ensureBasis();
-    const worker = this.inFlight.indexOf(Math.min(...this.inFlight));
-    this.inFlight[worker]++;
-    try {
-      return (await this.workers[worker].run(
+    return this.pool.use('assets', async (api, worker) => {
+      if (kind === 'ktx2') await this.ensureBasis(api, worker);
+      return (await api.run(
         kind,
         transfer(input, transferablesOf(input)),
       )) as AssetJobs[K]['output'];
-    } finally {
-      this.inFlight[worker]--;
-    }
+    });
   }
 
-  // Every worker gets the transcoder, the first time any of them needs it
-  private ensureBasis(): Promise<void> {
-    this.basis ??= (async () => {
-      const { basisScript, basisWasmUrl } = await import('../ktx2/basisAssets');
-      const wasm = await fetch(basisWasmUrl).then((response) => response.arrayBuffer());
-      await Promise.all(
-        this.workers.map((worker) => {
-          const copy = wasm.slice(0);
-          return worker.initBasis(basisScript, transfer(copy, [copy]));
-        }),
-      );
-    })();
-    return this.basis;
+  private ensureBasis(api: Remote<AssetService>, worker: number): Promise<void> {
+    let ready = this.basisReady.get(worker);
+    if (!ready) {
+      this.basisWasm ??= (async () => {
+        const { basisScript, basisWasmUrl } = await import('../ktx2/basisAssets');
+        const wasm = await fetch(basisWasmUrl).then((response) => response.arrayBuffer());
+        return { script: basisScript, wasm };
+      })();
+      ready = this.basisWasm.then(({ script, wasm }) => {
+        const copy = wasm.slice(0);
+        return api.initBasis(script, transfer(copy, [copy]));
+      });
+      this.basisReady.set(worker, ready);
+    }
+    return ready;
   }
 }

@@ -123,12 +123,39 @@ describe('CollisionWorldSystem', () => {
   });
 
   it('removes the colliders of removed entities', async () => {
-    // Three static shapes, the body's capsule and its pusher
-    expect(collision.colliderCount).toBe(5);
+    // Three static shapes and the body's capsule
+    expect(collision.colliderCount).toBe(4);
     world.removeEntity(floor);
     world.removeEntity(body);
     await world.updateRender(1 / 60);
     expect(collision.colliderCount).toBe(2);
     expect(collision.castGround([-20, 5, 0], [0, -1, 0], 10)).toBeUndefined();
+  });
+
+  it('lists its static colliders for a mirror, then what changes', async () => {
+    const first = collision.staticChanges();
+    expect(first.map((change) => change.kind)).toEqual(['add', 'add', 'add']);
+    const floorId = first.find(
+      (change) => change.kind === 'add' && change.shape.kind === 'box',
+    )!.id;
+    expect(collision.staticChanges()).toEqual([]);
+    floor.getComponent<ColliderComponent>(ColliderComponent.componentName).enabled = false;
+    await world.updateRender(1 / 60);
+    world.removeEntity(floor);
+    add({ kind: 'plane' });
+    await world.updateRender(1 / 60);
+    expect(collision.staticChanges()).toEqual([
+      { kind: 'enable', id: floorId, enabled: false },
+      { kind: 'remove', id: floorId },
+      expect.objectContaining({ kind: 'add', shape: { kind: 'plane' } }),
+    ]);
+  });
+
+  it('lists the character bodies where they were last moved to', () => {
+    expect(collision.pushers()).toEqual([]);
+    collision.moveCharacter(body, [-20, 0, 0], [0.1, 0, 0], true);
+    const [pusher] = collision.pushers();
+    expect(pusher.center[0]).toBeCloseTo(-19.9, 5);
+    expect(pusher.halfHeight + pusher.radius).toBeCloseTo(0.85, 5);
   });
 });

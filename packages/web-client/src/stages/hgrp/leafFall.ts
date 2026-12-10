@@ -1,11 +1,10 @@
 import { PropEmitterComponent } from '@ecs/components/physics/PropEmitterComponent';
-import { PropPile } from '@ecs/components/physics/PropPile';
 import { RigidPropsComponent } from '@ecs/components/physics/RigidPropsComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createRigidProps } from '@ecs/entities/rigidProps';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
-import { CollisionWorldSystem } from '@ecs/systems/physics/CollisionWorldSystem';
+import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
 import type { ProceduralMaterial, ProceduralParams } from '@renderer/material/procedural';
 import type { ParamSchema, ParamValues } from '@renderer/params/schema';
 import { hgrpStage } from './characters';
@@ -103,10 +102,11 @@ function build(
   if (pile) {
     // A cell about a leaf of the middle size long
     const length = 2 * kind.halfExtents[0] * unit * ((size[0] + size[1]) / 2);
-    entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).pile = new PropPile(
-      capacity,
-      length,
-    );
+    entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).pile = {
+      cellSize: length,
+      bulk: LEAF_FALL_PARAMS.bulk.default,
+      highlight: false,
+    };
   }
 }
 
@@ -208,19 +208,19 @@ export interface LeafFallStats {
 export function hgrpLeafFallStats(world: World): LeafFallStats | undefined {
   const entity = leafFallOf(world);
   if (!entity) return undefined;
-  const pile = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).pile;
-  const collision = world.getSystem<CollisionWorldSystem>(
-    CollisionWorldSystem.systemName,
-    SystemPriorities.COLLISION_WORLD,
+  const stats = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).stats;
+  const props = world.getSystem<PropWorldSystem>(
+    PropWorldSystem.systemName,
+    SystemPriorities.RENDER,
   );
   return {
-    piled: pile?.size ?? 0,
-    flying: pile?.airborne ?? 0,
-    clustered: pile?.clustered ?? 0,
-    clusters: pile?.clusters.length ?? 0,
-    moving: pile?.moving ?? 0,
-    sleeping: pile?.sleeping ?? 0,
-    physicsMs: collision?.stepTime ?? 0,
+    piled: stats?.piled ?? 0,
+    flying: stats?.flying ?? 0,
+    clustered: stats?.clustered ?? 0,
+    clusters: stats?.clusters ?? 0,
+    moving: stats?.moving ?? 0,
+    sleeping: stats?.sleeping ?? 0,
+    physicsMs: props?.stepMs ?? 0,
   };
 }
 

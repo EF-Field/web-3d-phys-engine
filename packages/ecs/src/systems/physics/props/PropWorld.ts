@@ -1,0 +1,484 @@
+import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import { mat3 } from 'gl-matrix';
+import { PropPile } from '../../../components/physics/PropPile';
+import type { Vec3 } from '../../../types/types';
+import {
+  type FieldChange,
+  type FieldKind,
+  type FieldProp,
+  type FieldOutput,
+  fieldOutput,
+  type Pose,
+  type PusherState,
+  ROW_FLOATS,
+  type StaticChange,
+  type StaticShape,
+} from './protocol';
+import { writeRows } from './rows';
+
+type Rapier = typeof RAPIER;
+
+// Collision groups (rapier InteractionGroups: membership in the high 16 bits, filter in the low).
+// A character's pusher shoves the props it walks into; props never push back.
+const STATIC = 1 << 0;
+const CHARACTER = 1 << 1;
+const PROP = 1 << 2;
+const groups = (membership: number, filter: number) => (membership << 16) | filter;
+const STATIC_GROUPS = groups(STATIC, 0xffff);
+const PUSHER_GROUPS = groups(CHARACTER, PROP);
+const PROP_GROUPS = groups(PROP, STATIC | CHARACTER | PROP);
+const PROP_QUERY = groups(0xffff, PROP);
+const GROUND_QUERY = groups(0xffff, STATIC);
+
+// The longest step, and the most steps one call runs: a longer frame is cut into steps no longer
+// than STEP, and time beyond MAX_STEPS of them is dropped, so a slow frame slows the props down
+// rather than owing ever more steps to the next
+export const STEP = 1 / 60;
+export const MAX_STEPS = 4;
+export const GRAVITY = 9.81;
+// The air's resistance to a plate (a leaf) spinning, a second⁻¹; its drag along the flow is
+// PropBodies'
+const PLATE_SPIN_DAMPING = 2;
+// A clump of props is mostly air: it loses its motion to it, and rolls reluctantly
+const BALL_DAMPING = 1.5;
+// Metres a body looks ahead for what it is about to hit (soft CCD): a thin, fast plate reaches
+// the surface it would step through before the step that passes it
+const CCD_PREDICTION = 0.05;
+
+/** A field of props in the simulation: their bodies, heaps and output. */
+export class PropField {
+  readonly bodies: RAPIER.RigidBody[] = [];
+  readonly pile: PropPile | undefined;
+  // The props' instance rows as last written: a heaped prop is written when it moves only
+  readonly rows: Float32Array;
+  readonly states: Uint8Array;
+  private readonly output: FieldOutput;
+
+  constructor(
+    readonly id: number,
+    readonly unit: number,
+    readonly kinds: FieldKind[],
+    readonly props: FieldProp[],
+    output: SharedArrayBuffer,
+    pile: { cellSize: number; bulk: number } | undefined,
+  ) {
+    const count = props.length;
+    this.rows = new Float32Array(count * ROW_FLOATS);
+    this.states = new Uint8Array(count);
+    this.output = fieldOutput(output, count);
+    if (pile) {
+      this.pile = new PropPile(count, pile.cellSize);
+      this.pile.bulk = pile.bulk;
+    }
+  }
+
+  /** What a prop's pose is scaled by when drawn. */
+  drawScale(index: number): number {
+    const prop = this.props[index];
+    return this.kinds[prop.kind].drawUnit * prop.scale;
+  }
+
+  /** Copies the rows and states into the shared output. */
+  publish(): void {
+    this.output.rows.set(this.rows);
+    this.output.states.set(this.states);
+  }
+}
+
+/** The prop a body is: its field and its index there. */
+export interface PropOwner {
+  field: PropField;
+  index: number;
+}
+
+interface Pusher {
+  body: RAPIER.RigidBody;
+  // Where the last step left it, and where it is carried to over this call's steps
+  from: Vec3 | undefined;
+  to: Vec3;
+  halfHeight: number;
+  radius: number;
+}
+
+/**
+ * The props' rapier world: a mirror of the static colliders, a kinematic pusher a character
+ * body, a dynamic body a prop and the clusters' balls. Each call steps it on by the frame's time,
+ * carrying the pushers along, and the props are drawn where the steps left them.
+ */
+export class PropWorld {
+  private readonly statics = new Map<number, RAPIER.Collider>();
+  private readonly pushers = new Map<number, Pusher>();
+  readonly fields = new Map<number, PropField>();
+  // Each prop body's field and index, by the body's handle
+  private readonly owners = new Map<number, PropOwner>();
+  private readonly matrix = mat3.create();
+  private readonly pose = new Float32Array(7);
+
+  private constructor(
+    readonly rapier: Rapier,
+    private readonly physics: RAPIER.World,
+  ) {}
+
+  static async create(): Promise<PropWorld> {
+    const rapier = (await import('@dimforge/rapier3d-simd-compat')).default;
+    await rapier.init();
+    // Gravity in metres; each body scales it by its field's units per metre
+    return new PropWorld(rapier, new rapier.World({ x: 0, y: -GRAVITY, z: 0 }));
+  }
+
+  applyStatics(changes: readonly StaticChange[]): void {
+    for (const change of changes) {
+      const known = this.statics.get(change.id);
+      switch (change.kind) {
+        case 'add': {
+          const collider = this.physics.createCollider(
+            this.staticDesc(change.shape).setCollisionGroups(STATIC_GROUPS),
+          );
+          placeCollider(collider, change.pose);
+          collider.setEnabled(change.enabled);
+          this.statics.set(change.id, collider);
+          break;
+        }
+        case 'pose':
+          if (known) placeCollider(known, change.pose);
+          break;
+        case 'enable':
+          known?.setEnabled(change.enabled);
+          break;
+        case 'remove':
+          if (known) this.physics.removeCollider(known, false);
+          this.statics.delete(change.id);
+          break;
+      }
+    }
+  }
+
+  /** Brings the pushers to the character bodies there are now, each to be carried to its center. */
+  applyPushers(states: readonly PusherState[]): void {
+    const seen = new Set<number>();
+    for (const state of states) {
+      seen.add(state.id);
+      let pusher = this.pushers.get(state.id);
+      if (pusher && (pusher.halfHeight !== state.halfHeight || pusher.radius !== state.radius)) {
+        this.physics.removeRigidBody(pusher.body);
+        pusher = undefined;
+      }
+      if (!pusher) {
+        const body = this.physics.createRigidBody(
+          this.rapier.RigidBodyDesc.kinematicPositionBased(),
+        );
+        this.physics.createCollider(
+          this.rapier.ColliderDesc.capsule(state.halfHeight, state.radius).setCollisionGroups(
+            PUSHER_GROUPS,
+          ),
+          body,
+        );
+        pusher = { body, from: undefined, to: state.center, ...state };
+        this.pushers.set(state.id, pusher);
+      }
+      pusher.to = state.center;
+      if (pusher.body.isEnabled() !== state.enabled) pusher.body.setEnabled(state.enabled);
+    }
+    for (const [id, pusher] of this.pushers) {
+      if (seen.has(id)) continue;
+      this.physics.removeRigidBody(pusher.body);
+      this.pushers.delete(id);
+    }
+  }
+
+  applyField(change: FieldChange): void {
+    switch (change.kind) {
+      case 'add': {
+        const field = new PropField(
+          change.id,
+          change.unit,
+          change.kinds,
+          change.props,
+          change.output,
+          change.pile,
+        );
+        this.createBodies(field);
+        this.fields.set(field.id, field);
+        break;
+      }
+      case 'remove': {
+        const field = this.fields.get(change.id);
+        if (!field) break;
+        for (const body of field.bodies) {
+          this.owners.delete(body.handle);
+          this.physics.removeRigidBody(body);
+        }
+        this.fields.delete(change.id);
+        break;
+      }
+      case 'bulk': {
+        const pile = this.fields.get(change.id)?.pile;
+        if (pile) pile.bulk = change.bulk;
+        break;
+      }
+    }
+  }
+
+  /**
+   * Puts a prop at `position` / `rotation`, at rest, `scale` times its kind's size (and its mass
+   * the kind's times scale³), into the world if it was dormant.
+   */
+  placeProp(
+    field: PropField,
+    index: number,
+    position: Vec3,
+    rotation: [number, number, number, number],
+    scale: number,
+  ): void {
+    const body = field.bodies[index];
+    field.pile?.remove(index);
+    const prop = field.props[index];
+    const kind = field.kinds[prop.kind];
+    const [hx, hy, hz] = kind.halfExtents;
+    const size = field.unit * scale;
+    const collider = body.collider(0);
+    collider.setHalfExtents({ x: hx * size, y: hy * size, z: hz * size });
+    collider.setMass(kind.mass * scale ** 3);
+    prop.scale = scale;
+    prop.dormant = false;
+    const [x, y, z, w] = rotation;
+    body.setEnabled(true);
+    body.setTranslation({ x: position[0], y: position[1], z: position[2] }, true);
+    body.setRotation({ x, y, z, w }, true);
+    body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  }
+
+  /** Takes a prop out of the world: its body off, the prop dormant. */
+  retireProp(field: PropField, index: number): void {
+    field.pile?.remove(index);
+    field.bodies[index].setEnabled(false);
+    field.props[index].dormant = true;
+    // Its slot may be drawn before the main thread knows: drawn degenerate, it does not show
+    field.rows.fill(0, index * ROW_FLOATS, (index + 1) * ROW_FLOATS);
+  }
+
+  /**
+   * Steps the world on by `dt` in equal steps no longer than STEP (at most MAX_STEPS of them),
+   * each carrying every pusher its share of the way to its center; returns the seconds stepped.
+   */
+  step(dt: number): number {
+    if (dt <= 0) return 0;
+    const physics = this.physics;
+    const steps = Math.min(MAX_STEPS, Math.ceil(dt / STEP - 1e-6));
+    physics.timestep = Math.min(dt / steps, STEP);
+    for (let i = 1; i <= steps; i++) {
+      for (const pusher of this.pushers.values()) {
+        const to = pusher.to;
+        const from = pusher.from;
+        // A pusher's first place is set, not travelled to from the origin
+        if (!from) {
+          pusher.body.setTranslation({ x: to[0], y: to[1], z: to[2] }, true);
+          pusher.from = to;
+          continue;
+        }
+        const t = i / steps;
+        pusher.body.setNextKinematicTranslation({
+          x: from[0] + (to[0] - from[0]) * t,
+          y: from[1] + (to[1] - from[1]) * t,
+          z: from[2] + (to[2] - from[2]) * t,
+        });
+      }
+      physics.step();
+    }
+    for (const pusher of this.pushers.values()) pusher.from = pusher.to;
+    return steps * physics.timestep;
+  }
+
+  /** Writes the rows of a field's moving bodies, where the last step left them. */
+  writeBodies(field: PropField): void {
+    const pose = this.pose;
+    for (let i = 0; i < field.bodies.length; i++) {
+      const body = field.bodies[i];
+      if (!body.isEnabled()) continue;
+      const t = body.translation();
+      const r = body.rotation();
+      pose[0] = t.x;
+      pose[1] = t.y;
+      pose[2] = t.z;
+      pose[3] = r.x;
+      pose[4] = r.y;
+      pose[5] = r.z;
+      pose[6] = r.w;
+      writeRows(field.rows, i * ROW_FLOATS, pose, 0, field.drawScale(i), this.matrix);
+    }
+  }
+
+  /**
+   * A dynamic ball among the props (a clump of them) at `position`, `radius` world units and
+   * `mass` kilograms, under gravity in a world of `unit` units a metre. The caller frees it
+   * (`freeBall`).
+   */
+  createBall(position: Vec3, radius: number, mass: number, unit: number): RAPIER.RigidBody {
+    const rapier = this.rapier;
+    const body = this.physics.createRigidBody(
+      rapier.RigidBodyDesc.dynamic()
+        .setTranslation(position[0], position[1], position[2])
+        .setGravityScale(unit)
+        .setLinearDamping(BALL_DAMPING)
+        .setAngularDamping(BALL_DAMPING),
+    );
+    this.physics.createCollider(
+      rapier.ColliderDesc.ball(radius)
+        .setMass(mass)
+        .setFriction(0.9)
+        .setCollisionGroups(PROP_GROUPS),
+      body,
+    );
+    return body;
+  }
+
+  /** Grows or shrinks a ball made by `createBall`. */
+  resizeBall(body: RAPIER.RigidBody, radius: number, mass: number): void {
+    const collider = body.collider(0);
+    collider.setRadius(radius);
+    collider.setMass(mass);
+    body.wakeUp();
+  }
+
+  freeBall(body: RAPIER.RigidBody): void {
+    this.physics.removeRigidBody(body);
+  }
+
+  /** Whether a body's collider touches another (a contact with points, not a near miss). */
+  touching(body: RAPIER.RigidBody): boolean {
+    const physics = this.physics;
+    const collider = body.collider(0);
+    let touched = false;
+    physics.contactPairsWith(collider, (other) => {
+      if (touched) return;
+      physics.contactPair(collider, other, (manifold) => {
+        if (manifold.numContacts() > 0) touched = true;
+      });
+    });
+    return touched;
+  }
+
+  /** The prop a body is; undefined for any other body (a clump's ball). */
+  propOf(body: RAPIER.RigidBody): PropOwner | undefined {
+    return this.owners.get(body.handle);
+  }
+
+  /**
+   * The prop bodies whose colliders meet `shape` placed at `position` / `rotation`, into `out`.
+   * They are collected first because a body cannot be changed while the query runs: rapier holds
+   * the world borrowed then, and the error a change raises inside its callback is lost.
+   */
+  propsIn(
+    position: ArrayLike<number>,
+    rotation: { x: number; y: number; z: number; w: number },
+    shape: RAPIER.Shape,
+    out: RAPIER.RigidBody[],
+  ): RAPIER.RigidBody[] {
+    out.length = 0;
+    this.physics.intersectionsWithShape(
+      { x: position[0], y: position[1], z: position[2] },
+      rotation,
+      shape,
+      (collider) => {
+        const body = collider.parent();
+        if (body) out.push(body);
+        return true;
+      },
+      undefined,
+      PROP_QUERY,
+    );
+    return out;
+  }
+
+  /**
+   * The first static surface along the ray from `origin` in the unit direction `direction`,
+   * within `maxDistance` world units: where, and its normal.
+   */
+  castGround(
+    origin: ArrayLike<number>,
+    direction: Vec3,
+    maxDistance: number,
+  ): { point: Vec3; normal: Vec3 } | undefined {
+    const ray = new this.rapier.Ray(
+      { x: origin[0], y: origin[1], z: origin[2] },
+      { x: direction[0], y: direction[1], z: direction[2] },
+    );
+    const hit = this.physics.castRayAndGetNormal(ray, maxDistance, true, undefined, GROUND_QUERY);
+    if (!hit) return undefined;
+    const t = hit.timeOfImpact;
+    return {
+      point: [
+        origin[0] + direction[0] * t,
+        origin[1] + direction[1] * t,
+        origin[2] + direction[2] * t,
+      ],
+      normal: [hit.normal.x, hit.normal.y, hit.normal.z],
+    };
+  }
+
+  // The number of colliders in the world
+  get colliderCount(): number {
+    return this.physics.colliders.len();
+  }
+
+  free(): void {
+    this.physics.free();
+    this.statics.clear();
+    this.pushers.clear();
+    this.fields.clear();
+    this.owners.clear();
+  }
+
+  private createBodies(field: PropField): void {
+    const rapier = this.rapier;
+    const physics = this.physics;
+    const unit = field.unit;
+    physics.lengthUnit = unit;
+    field.props.forEach((prop, index) => {
+      const kind = field.kinds[prop.kind];
+      const [x, y, z, w] = prop.rotation;
+      const body = physics.createRigidBody(
+        rapier.RigidBodyDesc.dynamic()
+          .setTranslation(prop.position[0], prop.position[1], prop.position[2])
+          .setRotation({ x, y, z, w })
+          .setGravityScale(unit)
+          .setAngularDamping(kind.air === 'plate' ? PLATE_SPIN_DAMPING : 0)
+          .setSoftCcdPrediction(CCD_PREDICTION * unit)
+          .setEnabled(!prop.dormant),
+      );
+      const [hx, hy, hz] = kind.halfExtents;
+      const size = unit * prop.scale;
+      physics.createCollider(
+        rapier.ColliderDesc.cuboid(hx * size, hy * size, hz * size)
+          .setMass(kind.mass * prop.scale ** 3)
+          .setFriction(0.8)
+          .setCollisionGroups(PROP_GROUPS),
+        body,
+      );
+      this.owners.set(body.handle, { field, index });
+      field.bodies.push(body);
+    });
+  }
+
+  private staticDesc(shape: StaticShape): RAPIER.ColliderDesc {
+    const rapier = this.rapier;
+    switch (shape.kind) {
+      case 'mesh':
+        return rapier.ColliderDesc.trimesh(shape.positions, shape.indices);
+      case 'box':
+        return rapier.ColliderDesc.cuboid(
+          shape.halfExtents[0],
+          shape.halfExtents[1],
+          shape.halfExtents[2],
+        );
+      case 'plane':
+        return new rapier.ColliderDesc(new rapier.HalfSpace({ x: 0, y: 1, z: 0 }));
+    }
+  }
+}
+
+function placeCollider(collider: RAPIER.Collider, pose: Pose): void {
+  collider.setTranslation({ x: pose[0], y: pose[1], z: pose[2] });
+  collider.setRotation({ x: pose[3], y: pose[4], z: pose[5], w: pose[6] });
+}

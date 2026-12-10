@@ -89,8 +89,9 @@ export const SystemPriorities = {
   SKILL_EFFECTS: base(SystemGroup.SKILLS) + 30, // Spawn and place what the cast skill's timeline brings
   ANIMATION_DRIVEN: base(SystemGroup.SKILLS) + 40, // Decide state from what the clips wrote this frame (parameters): visibility, toggles
   SOCKETS: base(SystemGroup.SKILLS) + 50, // Place carried entities on their host's composed pose
-  PROP_EMITTERS: base(SystemGroup.SKILLS) + 55, // Let the weather's props fall (leaves) into the collision world, before they are simulated
-  PROP_DYNAMICS: base(SystemGroup.SKILLS) + 60, // Simulate the loose props against the frame's final poses (sockets placed)
+  PROP_ACTIONS: base(SystemGroup.SKILLS) + 56, // Gather what acts on the loose props from the frame's final poses: the wakes' air, strikes, blades
+  PROP_WORLD: base(SystemGroup.SKILLS) + 58, // Send the frame's prop changes and actions to the prop simulation; draw its latest result
+  PROP_EMITTERS: base(SystemGroup.SKILLS) + 60, // Let the weather's props fall (leaves) at the rate the prop simulation just moved on
 
   PARTICLES: base(SystemGroup.EFFECTS) + 0, // Simulate particle effects on the frame's final transforms (sockets placed)
   EFFECT_MESH: base(SystemGroup.EFFECTS) + 10, // Place and show effect mesh renderers from the frame's simulated effects

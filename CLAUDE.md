@@ -275,9 +275,17 @@ which extracts per-entity render data, assembles `FrameData`, and calls
   back is the cycle described under Domain Notes.
 - Specialized managers under `webGPU/core/`: Buffer/BindGroup/Texture/Geometry/Material/
   MVPUniform/Time managers, `ResourceManager` (registry + metadata), `GPUResourceCoordinator`
-  (cross-cutting cache/lifecycle), `AssetLoader` (static; PMX, and glTF read on the asset worker
-  pool `assets/worker/` — glb and clip parsing, KTX2 transcoding — so `@gltf-transform` stays off the main thread)
-  vs `AssetRegistry` (CPU-side registry, deliberately separate from GPU resource creation).
+  (cross-cutting cache/lifecycle), `AssetLoader` (static; PMX, and glTF read by the asset service
+  `assets/worker/` on the engine's worker pool — glb and clip parsing, KTX2 transcoding — so
+  `@gltf-transform` stays off the main thread) vs `AssetRegistry` (CPU-side registry, deliberately
+  separate from GPU resource creation).
+- **One worker pool for the engine** (`renderer/src/workers/`: `WorkerPool` + `serve`): every
+  worker serves every service, each loaded on first open. Shared work (`use`: the asset jobs)
+  goes to the least busy unleased worker; a stateful service that answers every frame (the prop
+  simulation) `lease`s a worker for itself. The entry and the service table are ecs's
+  (`core/worker/engine.worker.ts`, `engineWorkers.ts`); `Game` creates the pool, hands it to
+  `AssetLoader.useWorkers` and `PooledPropBackend`, and disposes it. A new off-thread service is a
+  factory row there, never another `?worker`. The 2D-era `WorkerPoolManager` is separate (dormant).
 - **Pipelines are cached by a semantic key** (`generateSemanticPipelineKey`: renderPass,
   alphaMode, doubleSided, textures, primitive, vertexFormat, customShaderId) in
   `PipelineManager`; `PipelineFactory.createAutoPipeline(material, geometryData)` is the one used

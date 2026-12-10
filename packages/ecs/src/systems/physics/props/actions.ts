@@ -1,0 +1,190 @@
+import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import { quat, vec3 } from 'gl-matrix';
+import { createNoise4D } from 'simplex-noise';
+import type { Vec3 } from '../../../types/types';
+import { ParticleRandom } from '../../rendering/particles/random';
+import { type AirSource, airAt, type BlastWave, type Turbulence } from '../propAir';
+import type { PropInput, PullInput, SweepInput } from './protocol';
+
+// The size of the air's eddies (metres) and how fast they turn over (a second)
+const EDDY_SIZE = 0.3;
+const EDDY_RATE = 2;
+const UP: Vec3 = [0, 1, 0];
+const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
+// The blade's swept quad below this area, as a share of its length squared, is a line: the
+// blade stood still or moved along itself
+const FLAT_SWEEP = 1e-4;
+
+/** A blast wave running: its air speed at the start, how fast its front runs and how far. */
+export type RunningWave = BlastWave & { start: number; speed: number; reach: number };
+
+/** A pull dealt this call: the props within `radius` of `center` are thrown toward it. */
+export interface PropPull {
+  center: vec3;
+  radius: number;
+  share: number;
+  flight: number;
+}
+
+/**
+ * A blade's sweep under one of its wielder's sweep strikes: the shape it swept between its ends
+ * a frame ago and now, placed at `at` / `rotation`.
+ */
+export interface PropSweep {
+  // The strike's id, and the prop bodies it has hit
+  strike: number;
+  hits: Set<number>;
+  transfer: number;
+  lift: number;
+  shape: RAPIER.Shape;
+  at: Vec3;
+  rotation: { x: number; y: number; z: number; w: number };
+  // The blade's thickness, world units
+  radius: number;
+  // A sphere about the swept quad's corners (the blade's thickness not in it)
+  center: Vec3;
+  bound: number;
+  inside(point: Vec3): boolean;
+  /** Where along the blade `point` was met: its point there into `target`, velocity there into `velocity`. */
+  bladeAt(point: vec3, target: vec3, velocity: vec3): void;
+}
+
+/**
+ * What acts on the loose props in a call, for PropPiles and PropBodies: the moving air — every
+ * wake point at its velocity, and the blast waves running — the pulls dealt and the blades
+ * sweeping. The waves run on in simulated time; what each sweep strike has hit is kept while
+ * the strike goes on.
+ */
+export class PropActions {
+  sources: AirSource[] = [];
+  waves: RunningWave[] = [];
+  readonly pulls: PropPull[] = [];
+  readonly sweeps: PropSweep[] = [];
+  time = 0;
+  private readonly hits = new Map<number, Set<number>>();
+  private readonly random = new ParticleRandom(0xa1e);
+  private readonly noise = createNoise4D(() => this.random.next());
+
+  constructor(private readonly rapier: typeof RAPIER) {}
+
+  /** Takes a call's input in: its air, new blasts, pulls and sweeps, `dt` seconds on. */
+  take(input: PropInput): void {
+    const dt = input.dt;
+    this.time += dt;
+    this.sources = input.air;
+    for (const wave of this.waves) {
+      wave.front += wave.speed * dt;
+      wave.peak = wave.start * Math.min(1, wave.width / wave.front);
+    }
+    this.waves = this.waves.filter((wave) => wave.front - wave.width < wave.reach);
+    for (const blast of input.blasts) {
+      this.waves.push({
+        center: vec3.clone(blast.center),
+        front: 0,
+        width: blast.width,
+        peak: blast.peak,
+        start: blast.peak,
+        speed: blast.speed,
+        reach: blast.reach,
+      });
+    }
+    this.pulls.length = 0;
+    for (const pull of input.pulls) this.pulls.push(pullOf(pull));
+    const live = new Set(input.strikes);
+    for (const id of this.hits.keys()) if (!live.has(id)) this.hits.delete(id);
+    this.sweeps.length = 0;
+    for (const sweep of input.sweeps) {
+      let hits = this.hits.get(sweep.strike);
+      if (!hits) this.hits.set(sweep.strike, (hits = new Set()));
+      this.sweeps.push(sweptBy(this.rapier, sweep, hits));
+    }
+  }
+
+  /** The air's velocity at `point` (airAt over the sources and waves). */
+  air(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Turbulence, swirl: vec3): vec3 {
+    return airAt(out, point as Vec3, this.sources, this.waves, turbulence, eddies, swirl);
+  }
+
+  /** The turbulent field of eddies EDDY_SIZE metres across, turning over at EDDY_RATE. */
+  eddies(unit: number): Turbulence {
+    const size = EDDY_SIZE * unit;
+    const s = this.time * EDDY_RATE;
+    const noise = this.noise;
+    return (out, p) =>
+      vec3.set(
+        out,
+        noise(p[0] / size, p[1] / size, p[2] / size, s),
+        noise(p[0] / size + 31.4, p[1] / size, p[2] / size, s),
+        noise(p[0] / size, p[1] / size + 47.2, p[2] / size, s),
+      );
+  }
+}
+
+function pullOf(pull: PullInput): PropPull {
+  return { ...pull, center: vec3.clone(pull.center) };
+}
+
+// The shape a blade swept from its ends a frame ago to now: a capsule when the quad between them
+// is flat, else the quad rounded by the blade's thickness
+function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): PropSweep {
+  const { before, radius, dt } = sweep;
+  const from = vec3.clone(sweep.from);
+  const to = vec3.clone(sweep.to);
+  const length = vec3.distance(from, to);
+  // The quad's diagonals cross at a right angle to it; no cross, no quad
+  const one = vec3.fromValues(to[0] - before[0], to[1] - before[1], to[2] - before[2]);
+  const other = vec3.fromValues(from[0] - before[3], from[1] - before[4], from[2] - before[5]);
+  const flat = vec3.length(vec3.cross(vec3.create(), one, other)) < FLAT_SWEEP * length * length;
+  let shape: RAPIER.Shape;
+  let at: Vec3 = [0, 0, 0];
+  let rotation = IDENTITY;
+  if (flat) {
+    const middle = vec3.lerp(vec3.create(), from, to, 0.5);
+    at = [middle[0], middle[1], middle[2]];
+    const along = vec3.normalize(vec3.create(), vec3.subtract(vec3.create(), to, from));
+    const [x, y, z, w] = quat.rotationTo(quat.create(), UP, along);
+    rotation = { x, y, z, w };
+    shape = new rapier.Capsule(length / 2, radius);
+  } else {
+    const hull = new Float32Array(12);
+    hull.set(before);
+    hull.set(from, 6);
+    hull.set(to, 9);
+    shape = new rapier.RoundConvexPolyhedron(hull, null, radius);
+  }
+  const middle = vec3.create();
+  const corners = [before.slice(0, 3), before.slice(3, 6), from, to];
+  for (const corner of corners) vec3.scaleAndAdd(middle, middle, corner as vec3, 0.25);
+  let bound = 0;
+  for (const corner of corners) bound = Math.max(bound, vec3.distance(middle, corner as vec3));
+  const axis = vec3.subtract(vec3.create(), to, from);
+  const offset = vec3.create();
+  return {
+    strike: sweep.strike,
+    hits,
+    transfer: sweep.transfer,
+    lift: sweep.lift,
+    shape,
+    at,
+    rotation,
+    radius,
+    center: [middle[0], middle[1], middle[2]],
+    bound,
+    inside: (p) =>
+      shape.containsPoint({ x: at[0], y: at[1], z: at[2] }, rotation, {
+        x: p[0],
+        y: p[1],
+        z: p[2],
+      }),
+    bladeAt: (point, target, velocity) => {
+      vec3.subtract(offset, point, from);
+      const along = Math.min(1, Math.max(0, vec3.dot(offset, axis) / (length * length)));
+      for (let k = 0; k < 3; k++) {
+        const end = before[k] + (before[k + 3] - before[k]) * along;
+        const now = from[k] + (to[k] - from[k]) * along;
+        velocity[k] = (now - end) / dt;
+        target[k] = now;
+      }
+    },
+  };
+}

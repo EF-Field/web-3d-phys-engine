@@ -334,7 +334,7 @@ describe('CombatModeSystem', () => {
     expect(strikes.active).toEqual([]);
     // A hit of no length is on for the frame that reaches it
     await frame(0.3);
-    expect(strikes.active).toEqual([{ effect, dealt: false, hits: new Set() }]);
+    expect(strikes.active).toEqual([{ effect, dealt: false }]);
     await frame(0.1);
     expect(strikes.active).toEqual([]);
   });

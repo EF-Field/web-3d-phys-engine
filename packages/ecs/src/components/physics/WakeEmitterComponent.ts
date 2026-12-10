@@ -18,7 +18,7 @@ export interface WakeEmitterProps {
 }
 
 /**
- * The points of an entity whose motion drags the air around them along (PropDynamicsSystem):
+ * The points of an entity whose motion drags the air around them along (PropActionSystem):
  * feet and hips walking, a blade swinging. Each frame a point's air moves at the point's own
  * velocity, fading out to its radius, and turbulent in proportion.
  */

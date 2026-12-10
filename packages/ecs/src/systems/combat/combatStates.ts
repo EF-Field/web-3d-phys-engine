@@ -163,7 +163,7 @@ function run(at: Combatant, action: CombatAction, source: CombatState): void {
       const strikes = at.entity.tryGetComponent(PropStrikesComponent);
       if (!strikes) return;
       open(at, 'strike', action.effect.kind, action.lifetime, source, (state) => {
-        const strike = { effect: action.effect, dealt: false, hits: new Set<number>() };
+        const strike = { effect: action.effect, dealt: false };
         strikes.active.push(strike);
         state.undo.push(() => {
           strikes.active = strikes.active.filter((other) => other !== strike);

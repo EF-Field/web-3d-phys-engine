@@ -1,0 +1,265 @@
+import { encodeInstanceEmission, MESH_INSTANCE, MESH_INSTANCE_FLOATS } from '@renderer/frame/types';
+import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
+import { InstanceRenderComponent } from '../../../components/rendering/InstanceRenderComponent';
+import { SystemPriorities } from '../../../constants/systemPriorities';
+import { System } from '../../../core/ecs/System';
+import type { Vec3 } from '../../../types/types';
+import { CollisionWorldSystem } from '../CollisionWorldSystem';
+import { PropActionSystem } from '../PropActionSystem';
+import type { PropBackend } from './backend';
+import {
+  emptyInput,
+  type FieldOutput,
+  fieldOutput,
+  outputBytes,
+  type PropInput,
+  type PropOutput,
+  PropState,
+  ROW_FLOATS,
+} from './protocol';
+
+// A pile's highlight (PropPileSettings.highlight): a prop's tint by its state
+const TINTS: Record<number, [number, number]> = {
+  [PropState.DORMANT]: encodeInstanceEmission(0, 0, 0),
+  [PropState.MOVING]: encodeInstanceEmission(2.5, 0.25, 0.25),
+  [PropState.ASLEEP]: encodeInstanceEmission(2.5, 2.2, 0.2),
+  [PropState.PILED]: encodeInstanceEmission(0.2, 0.6, 2.5),
+  [PropState.FLYING]: encodeInstanceEmission(1.6, 0.3, 2.5),
+  [PropState.CLUSTERED]: encodeInstanceEmission(0.3, 2.4, 0.5),
+};
+const UNTINTED = encodeInstanceEmission(0, 0, 0);
+
+interface Registered {
+  id: number;
+  // The props the field was registered with: a pooled component handed out again holds others
+  source: readonly unknown[];
+  output: FieldOutput;
+  bulk: number | undefined;
+}
+
+/**
+ * The main thread's side of the loose props' simulation, which runs elsewhere (PropBackend: a
+ * worker). Each frame it gathers what changed — the static colliders and character bodies
+ * (CollisionWorldSystem), the prop fields, props placed and retired, and what acts on them
+ * (PropActionSystem) — into the next input, and sends it once the simulation is free; it never
+ * waits for it. The props are drawn from the latest result: each field's instance records take
+ * its props' poses as the simulation last wrote them, a frame behind. The simulation writes the
+ * output only during a call, and the result is taken before the next call is sent.
+ *
+ * The backend is made in init and disposed in destroy.
+ */
+export class PropWorldSystem extends System {
+  static readonly systemName = 'PropWorldSystem';
+
+  private backend: PropBackend | undefined;
+  private readonly fields = new Map<RigidPropsComponent, Registered>();
+  private readonly seen = new Set<RigidPropsComponent>();
+  private nextField = 0;
+  private pending: PropInput = emptyInput();
+  private running: Promise<void> | undefined;
+  private result: PropOutput | undefined;
+  /**
+   * Simulated seconds the props moved on by in the result taken this frame: a long call is
+   * stepped only so far, so whatever feeds props in at a rate goes by it.
+   */
+  stepped = 0;
+  // Milliseconds the simulation's last steps took
+  stepMs = 0;
+
+  constructor(private readonly make: () => PropBackend) {
+    super(PropWorldSystem.systemName, SystemPriorities.PROP_WORLD, 'render');
+  }
+
+  async init(): Promise<void> {
+    const backend = this.make();
+    await backend.init();
+    this.backend = backend;
+  }
+
+  /** The backend the simulation runs on; undefined until init. */
+  get simulation(): PropBackend | undefined {
+    return this.backend;
+  }
+
+  update(deltaTime: number): void {
+    this.take();
+    const collision = this.world.getSystem<CollisionWorldSystem>(
+      CollisionWorldSystem.systemName,
+      this.priority,
+    );
+    const actions = this.world.getSystem<PropActionSystem>(
+      PropActionSystem.systemName,
+      this.priority,
+    )?.actions;
+    const input = this.pending;
+    input.dt += deltaTime;
+    this.syncFields();
+    if (collision) {
+      input.statics.push(...collision.staticChanges());
+      input.pushers = collision.pushers();
+    }
+    if (actions) {
+      input.air = actions.sources;
+      input.blasts.push(...actions.blasts);
+      input.pulls.push(...actions.pulls);
+      input.sweeps.push(...actions.sweeps);
+      input.strikes = [...actions.strikes];
+    }
+    this.send();
+  }
+
+  /** A field's id in the simulation; undefined until it is registered. */
+  fieldId(component: RigidPropsComponent): number | undefined {
+    return this.fields.get(component)?.id;
+  }
+
+  /**
+   * Puts a prop of a field at `position` / `rotation` (world units), at rest, `scale` times its
+   * kind's size, into the world if it was dormant.
+   */
+  placeProp(
+    component: RigidPropsComponent,
+    index: number,
+    position: Vec3,
+    rotation: [number, number, number, number],
+    scale = 1,
+  ): void {
+    const prop = component.props[index];
+    prop.scale = scale;
+    prop.dormant = false;
+    this.pending.commands.push({
+      kind: 'place',
+      field: this.register(component).id,
+      index,
+      position,
+      rotation,
+      scale,
+    });
+  }
+
+  /** Takes a prop of a field out of the world: its body off, the prop dormant. */
+  retireProp(component: RigidPropsComponent, index: number): void {
+    component.props[index].dormant = true;
+    this.pending.commands.push({ kind: 'retire', field: this.register(component).id, index });
+  }
+
+  destroy(): void {
+    this.backend?.dispose();
+    this.backend = undefined;
+    this.fields.clear();
+  }
+
+  // Registers new fields with the simulation, unregisters the gone, passes on a heap's looseness
+  private syncFields(): void {
+    this.seen.clear();
+    for (const entity of this.world.getEntitiesWithComponents([RigidPropsComponent])) {
+      const component = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+      this.seen.add(component);
+      const field = this.register(component);
+      const bulk = component.pile?.bulk;
+      if (bulk !== undefined && bulk !== field.bulk) {
+        field.bulk = bulk;
+        this.pending.fields.push({ kind: 'bulk', id: field.id, bulk });
+      }
+    }
+    for (const [component, field] of this.fields) {
+      if (this.seen.has(component)) continue;
+      this.pending.fields.push({ kind: 'remove', id: field.id });
+      this.fields.delete(component);
+    }
+  }
+
+  // A field as registered with the simulation, registered now when it is new
+  private register(component: RigidPropsComponent): Registered {
+    const known = this.fields.get(component);
+    if (known?.source === component.props) return known;
+    if (known) this.pending.fields.push({ kind: 'remove', id: known.id });
+    const count = component.props.length;
+    const output = new SharedArrayBuffer(outputBytes(count));
+    const unit = component.unit;
+    const field: Registered = {
+      id: this.nextField++,
+      source: component.props,
+      output: fieldOutput(output, count),
+      bulk: component.pile?.bulk,
+    };
+    this.pending.fields.push({
+      kind: 'add',
+      id: field.id,
+      unit,
+      kinds: component.kinds.map((kind) => ({
+        halfExtents: kind.halfExtents,
+        mass: kind.mass,
+        air: kind.air,
+        drawUnit: kind.material.materialType === 'procedural' ? 2 * kind.halfExtents[0] * unit : 1,
+      })),
+      props: component.props.map((prop) => ({
+        kind: prop.kind,
+        position: prop.position,
+        rotation: prop.rotation,
+        scale: prop.scale ?? 1,
+        dormant: prop.dormant ?? false,
+      })),
+      pile: component.pile && { cellSize: component.pile.cellSize, bulk: component.pile.bulk },
+      output,
+    });
+    this.fields.set(component, field);
+    return field;
+  }
+
+  // Sends what has gathered when the simulation is free
+  private send(): void {
+    const backend = this.backend;
+    if (!backend || this.running) return;
+    const input = this.pending;
+    this.pending = emptyInput();
+    this.running = this.call(backend, input);
+  }
+
+  private async call(backend: PropBackend, input: PropInput): Promise<void> {
+    try {
+      this.result = await backend.run(input);
+    } catch (error) {
+      console.error('[PropWorldSystem] simulation failed', error);
+    } finally {
+      this.running = undefined;
+    }
+  }
+
+  // Draws the props from the result that came in since the last frame
+  private take(): void {
+    const result = this.result;
+    this.result = undefined;
+    this.stepped = result?.stepped ?? 0;
+    if (!result) return;
+    this.stepMs = result.stepMs;
+    const stats = new Map(result.stats.map((entry) => [entry.id, entry.stats]));
+    for (const entity of this.world.getEntitiesWithComponents([
+      RigidPropsComponent,
+      InstanceRenderComponent,
+    ])) {
+      const component = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+      const field = this.fields.get(component);
+      const fieldStats = field && stats.get(field.id);
+      if (!field || !fieldStats) continue;
+      component.stats = fieldStats;
+      const { rows, states } = field.output;
+      const batches = entity.getComponent<InstanceRenderComponent>(
+        InstanceRenderComponent.componentName,
+      ).batches;
+      const pile = component.pile;
+      for (let i = 0; i < component.props.length; i++) {
+        const prop = component.props[i];
+        if (prop.dormant) continue;
+        const records = batches[prop.kind].records;
+        if (records.kind !== 'upload') continue;
+        const at = component.slots[i] * MESH_INSTANCE_FLOATS;
+        const data = records.data;
+        const from = i * ROW_FLOATS;
+        for (let k = 0; k < ROW_FLOATS; k++) data[at + MESH_INSTANCE.row0 + k] = rows[from + k];
+        if (pile)
+          data.set(pile.highlight ? TINTS[states[i]] : UNTINTED, at + MESH_INSTANCE.params + 2);
+      }
+    }
+  }
+}

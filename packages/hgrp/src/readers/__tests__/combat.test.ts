@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { SkillSlotChange } from '@ecs/components/combat/SkillSlotsComponent';
 import type { HGRPBattle, HGRPMontage, HGRPSkill, HGRPSkillAction } from '../../formats/battle';
 import { hgrpClipCasts, hgrpCombat, hgrpCombatCasts, hgrpCombatPlan } from '../combat';
-import { HGRP_ATTACK_SWEEP, HGRP_LANDING_BLAST } from '../propStrikes';
+import {
+  HGRP_ATTACK_SWEEP,
+  HGRP_IMPACT_PEAK,
+  HGRP_LANDING_BLAST,
+  hgrpImpactBlast,
+} from '../propStrikes';
 
 const montage = (clip: string, length: number, loop = false): HGRPMontage => ({
   kind: 'clip',
@@ -353,7 +358,8 @@ describe('hgrpCombatPlan', () => {
     const casts = hgrpCombatCasts(ULT_BATTLE);
     // Without the table entry, no jump: the template is not one the table knows
     expect(casts['ult_3@jump']).toBeUndefined();
-    expect(casts.ult_3).toEqual({ skill: 'ult', cast: 'ult', offset: 8 });
+    // Frame 240 is 8 s; the part's state is entered 1 s into its clip, its clock reading 1 there
+    expect(casts.ult_3).toEqual({ skill: 'ult', cast: 'ult', offset: 7 });
   });
 
   it('opens no mode whose length is unknown', () => {
@@ -768,6 +774,79 @@ describe('prop strikes', () => {
         },
       },
     ]);
+  });
+
+  it('blasts at each impact as hard as it shakes the camera, out to the skill’s reach, where it lands', () => {
+    const impulse = (start: number, amplitude: number): HGRPSkillAction => ({
+      kind: 'cameraImpulse',
+      start,
+      end: start,
+      amplitude,
+      frequency: 1,
+      duration: 0.2,
+      signal: 'shake',
+      radius: 100,
+      mountPoint: 0,
+      offset: { x: 0, y: 0, z: 0 },
+    });
+    // The slam's hit searches around the point the cast keeps as `triggerpos`
+    const selector = {
+      kind: 'findTarget',
+      start: 60,
+      end: 61,
+      data: { center: 4, centerContextKey: 'triggerpos' },
+    };
+    const shaking = {
+      ...battle,
+      templateId: 'chr_test',
+      enums: { ...battle.enums, ActionTargetType: { ActionSource: 0, ContextTarget: 4 } },
+      skills: {
+        ...battle.skills,
+        // An attack's hit that shakes lightly, a skill's slam that shakes hard
+        a1: skill(30, 10, [animation(0, 30, 'Attack01'), impulse(6, -0.04)]),
+        sk: {
+          ...battle.skills.sk,
+          // Its aftershock two frames on lands where the hit does
+          actions: [
+            ...battle.skills.sk.actions,
+            { kind: 'damage', start: 60, end: 61 },
+            selector,
+            impulse(60, 0.4),
+            impulse(61, 0.1),
+          ],
+        },
+      },
+    } as unknown as HGRPBattle;
+    const blasts = hgrpCombatPlan(shaking, {}).hooks.filter(
+      ({ action }) => action.kind === 'strike' && action.effect.kind === 'blast',
+    );
+    expect(blasts).toEqual([
+      {
+        on: { kind: 'marker', skill: 'a1', at: 0.2 },
+        action: {
+          kind: 'strike',
+          effect: hgrpImpactBlast(-0.04, HGRP_LANDING_BLAST.reach),
+          lifetime: { kind: 'window', until: 0.2 },
+        },
+      },
+      {
+        on: { kind: 'marker', skill: 'sk', at: 2 },
+        action: {
+          kind: 'strike',
+          effect: hgrpImpactBlast(0.4, 5, { context: 'triggerpos' }),
+          lifetime: { kind: 'window', until: 2 },
+        },
+      },
+      {
+        on: { kind: 'marker', skill: 'sk', at: 61 / 30 },
+        action: {
+          kind: 'strike',
+          effect: hgrpImpactBlast(0.1, 5, { context: 'triggerpos' }),
+          lifetime: { kind: 'window', until: 61 / 30 },
+        },
+      },
+    ]);
+    expect(hgrpImpactBlast(-0.04, 1)).toMatchObject({ peak: HGRP_IMPACT_PEAK * 0.04 });
   });
 
   it('pulls nothing for a character the table does not list', () => {

@@ -422,7 +422,9 @@ describe('HGRP derived shader modules', () => {
         createShaderModules().find((module) => module.id === 'gltf_instanced_shader')!,
         createShaderModules().find((module) => module.id === FLOW_INSTANCED_SHADER_ID)!,
         createShaderModules().find((module) => module.id === ICON_INSTANCED_SHADER_ID)!,
-        ...createShaderModules().filter((module) => /^(procedural_instanced|scene_shadow_procedural)\+/.test(module.id)),
+        ...createShaderModules().filter((module) =>
+          /^(procedural_instanced|scene_shadow_procedural)\+/.test(module.id),
+        ),
       ];
       for (const module of modules) {
         // As the compiler composes it: generated param blocks included

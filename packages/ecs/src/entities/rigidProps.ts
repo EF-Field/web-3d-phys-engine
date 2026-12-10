@@ -15,7 +15,7 @@ import { InstanceRenderComponent } from '../components/rendering/InstanceRenderC
 import type { Component } from '../core/ecs/Component';
 import type { Entity } from '../core/ecs/Entity';
 import type { World } from '../core/ecs/World';
-import type { CollisionWorldSystem } from '../systems/physics/CollisionWorldSystem';
+import type { PropWorldSystem } from '../systems/physics/props/PropWorldSystem';
 import type { Vec3 } from '../types/types';
 
 export interface RigidPropsFieldProps {
@@ -133,10 +133,10 @@ export interface PropDrop {
 /**
  * Lets up to `count` of a field's dormant props of `drop.kind` fall: each at a random place over
  * the disc, a quarter of the height either way, a random turn and size, at rest. Returns how
- * many fell: fewer when the kind runs out of dormant props or the bodies do not exist yet.
+ * many fell: fewer when the kind runs out of dormant props.
  */
 export function dropProps(
-  collision: CollisionWorldSystem,
+  props: PropWorldSystem,
   entity: Entity,
   count: number,
   drop: PropDrop,
@@ -153,7 +153,7 @@ export function dropProps(
     const r = drop.radius * Math.sqrt(next());
     const a = 2 * Math.PI * next();
     quat.fromEuler(rotation, 360 * next(), 360 * next(), 360 * next());
-    const placed = collision.placeProp(
+    props.placeProp(
       field,
       owners[live],
       [
@@ -164,7 +164,6 @@ export function dropProps(
       [rotation[0], rotation[1], rotation[2], rotation[3]],
       drop.size[0] + (drop.size[1] - drop.size[0]) * next(),
     );
-    if (!placed) break;
     live++;
     dropped++;
   }
@@ -178,7 +177,7 @@ export function dropProps(
  * Returns how many were taken.
  */
 export function retireProps(
-  collision: CollisionWorldSystem,
+  props: PropWorldSystem,
   entity: Entity,
   count: number,
   generator: RandomGenerator,
@@ -217,7 +216,7 @@ export function retireProps(
       records.data[a] = records.data[b];
       records.data[b] = param;
     }
-    collision.retireProp(field, index);
+    props.retireProp(field, index);
   }
   showLive(entity);
   return retired;

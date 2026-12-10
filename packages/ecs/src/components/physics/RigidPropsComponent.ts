@@ -2,7 +2,6 @@ import type { GLTFMaterial } from '@renderer/assets/GltfModel';
 import type { ProceduralMaterial } from '@renderer/material/procedural';
 import { Component } from '../../core/ecs/Component';
 import type { Vec3 } from '../../types/types';
-import type { PropPile } from './PropPile';
 
 /**
  * How moving air acts on a prop: on a flat `plate` (a leaf) the air presses on its face, so a
@@ -35,8 +34,29 @@ export interface RigidProp {
   // Times the kind's size, collider and look (1 when absent)
   scale?: number;
   // Not in the world yet: its body is off and it is not drawn until placed
-  // (CollisionWorldSystem.placeProp). A kind's dormant props come after its live ones
+  // (PropWorldSystem.placeProp). A kind's dormant props come after its live ones
   dormant?: boolean;
+}
+
+/**
+ * How a field heaps its plates (the simulation's PropPile): cells `cellSize` world units across,
+ * a plate adding its thickness times `bulk` to its heap; `highlight` tints each prop by where it
+ * is (in a heap, a cluster, flying, moving, asleep).
+ */
+export interface PropPileSettings {
+  cellSize: number;
+  bulk: number;
+  highlight: boolean;
+}
+
+/** Where a field's props were at the simulation's last result. */
+export interface RigidPropsStats {
+  piled: number;
+  flying: number;
+  clustered: number;
+  clusters: number;
+  moving: number;
+  sleeping: number;
 }
 
 export interface RigidPropsProps {
@@ -47,9 +67,8 @@ export interface RigidPropsProps {
 }
 
 /**
- * A field of loose props, each a dynamic rigid body in the collision world
- * (CollisionWorldSystem), simulated by PropDynamicsSystem and drawn as one instance batch a
- * kind (the entity's InstanceRenderComponent, batch i drawing kind i). One entity holds them all:
+ * A field of loose props, each a dynamic rigid body in the prop simulation (PropWorldSystem) and
+ * drawn as one instance batch a kind (the entity's InstanceRenderComponent, batch i drawing kind i). One entity holds them all:
  * a prop has no transform, components or identity of its own beyond its index.
  */
 export class RigidPropsComponent extends Component {
@@ -60,8 +79,9 @@ export class RigidPropsComponent extends Component {
   props: RigidProp[] = [];
   // Each prop's place in its kind's batch
   slots = new Int32Array(0);
-  // Where the field's plates come to rest in heaps, out of the world (PropDynamicsSystem)
-  pile?: PropPile;
+  // Whether and how the field's plates come to rest in heaps, out of the world
+  pile?: PropPileSettings;
+  stats: RigidPropsStats | undefined;
 
   constructor(props: RigidPropsProps) {
     super(RigidPropsComponent.componentName);
@@ -105,6 +125,7 @@ export class RigidPropsComponent extends Component {
     this.props = [];
     this.slots = new Int32Array(0);
     this.pile = undefined;
+    this.stats = undefined;
   }
 
   private assign({ unit, kinds, props }: RigidPropsProps): void {

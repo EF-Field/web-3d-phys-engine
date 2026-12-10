@@ -1,0 +1,199 @@
+import type { RigidPropAir } from '../../../components/physics/RigidPropsComponent';
+import type { Vec3 } from '../../../types/types';
+import type { AirSource } from '../propAir';
+
+/**
+ * What passes between the main thread and the prop simulation (PropSimulation, run in a worker):
+ * one PropInput a call, everything that happened since the last call, and one PropOutput back.
+ * Props are drawn from each field's shared output buffer, which the simulation writes during a
+ * call and the main thread reads once the call has returned.
+ */
+
+/** A position and a quaternion: x, y, z, then qx, qy, qz, qw. */
+export type Pose = [number, number, number, number, number, number, number];
+
+export type StaticShape =
+  | { kind: 'mesh'; positions: Float32Array; indices: Uint32Array }
+  | { kind: 'box'; halfExtents: Vec3 }
+  | { kind: 'plane' };
+
+/** A change to the static colliders, mirrored from the main thread's collision world. */
+export type StaticChange =
+  | { kind: 'add'; id: number; shape: StaticShape; pose: Pose; enabled: boolean }
+  | { kind: 'pose'; id: number; pose: Pose }
+  | { kind: 'enable'; id: number; enabled: boolean }
+  | { kind: 'remove'; id: number };
+
+/** A character's body as it pushes props: a capsule standing at `center`. */
+export interface PusherState {
+  id: number;
+  center: Vec3;
+  halfHeight: number;
+  radius: number;
+  enabled: boolean;
+}
+
+/** A prop kind as the simulation sees it: its size and weight, and the unit its look is drawn at. */
+export interface FieldKind {
+  // Metres
+  halfExtents: Vec3;
+  // Kilograms
+  mass: number;
+  air: RigidPropAir;
+  // What a prop's own scale is times when drawn (RigidPropsComponent.drawScale)
+  drawUnit: number;
+}
+
+export interface FieldProp {
+  kind: number;
+  position: Vec3;
+  rotation: [number, number, number, number];
+  scale: number;
+  dormant: boolean;
+}
+
+/** How a field heaps its plates (PropPile): its cells' size, world units, and how loose a heap is. */
+export interface PileSettings {
+  cellSize: number;
+  bulk: number;
+}
+
+export type FieldChange =
+  | {
+      kind: 'add';
+      id: number;
+      unit: number;
+      kinds: FieldKind[];
+      props: FieldProp[];
+      pile?: PileSettings;
+      output: SharedArrayBuffer;
+    }
+  | { kind: 'remove'; id: number }
+  | { kind: 'bulk'; id: number; bulk: number };
+
+export type PropCommand =
+  | {
+      kind: 'place';
+      field: number;
+      index: number;
+      position: Vec3;
+      rotation: [number, number, number, number];
+      scale: number;
+    }
+  | { kind: 'retire'; field: number; index: number };
+
+/** A pull: the props within `radius` of `center` thrown `share` of the way to it. */
+export interface PullInput {
+  center: Vec3;
+  radius: number;
+  share: number;
+  flight: number;
+}
+
+/** A blast set off at `center` (PropStrike `blast`, in world units). */
+export interface BlastInput {
+  center: Vec3;
+  width: number;
+  peak: number;
+  speed: number;
+  reach: number;
+}
+
+/**
+ * A blade's sweep under one of its wielder's sweep strikes: its ends a frame ago (`before`:
+ * from, then to) and now, `radius` thick, over `dt` seconds.
+ */
+export interface SweepInput {
+  strike: number;
+  transfer: number;
+  lift: number;
+  before: [number, number, number, number, number, number];
+  from: Vec3;
+  to: Vec3;
+  radius: number;
+  dt: number;
+}
+
+export interface PropInput {
+  // Seconds since the last call
+  dt: number;
+  statics: StaticChange[];
+  // Every character body there is now; one not listed is gone
+  pushers: PusherState[];
+  fields: FieldChange[];
+  commands: PropCommand[];
+  // The moving air now
+  air: AirSource[];
+  blasts: BlastInput[];
+  pulls: PullInput[];
+  sweeps: SweepInput[];
+  // The sweep strikes going on: what one has hit is forgotten once it ends
+  strikes: number[];
+}
+
+/** Where a field's props are, for the inspector. */
+export interface FieldStats {
+  piled: number;
+  flying: number;
+  clustered: number;
+  clusters: number;
+  moving: number;
+  sleeping: number;
+}
+
+export interface PropOutput {
+  // Simulated seconds this call stepped through: `dt`, up to the most steps a call runs
+  stepped: number;
+  // Milliseconds the call's steps took
+  stepMs: number;
+  stats: { id: number; stats: FieldStats }[];
+}
+
+/** Where a prop is (its state byte in the output). */
+export const PropState = {
+  DORMANT: 0,
+  MOVING: 1,
+  ASLEEP: 2,
+  PILED: 3,
+  FLYING: 4,
+  CLUSTERED: 5,
+} as const;
+
+/**
+ * The floats a prop's pose takes in the output: the three rows of an instance record (its
+ * rotation scaled, and its translation; the renderer's MESH_INSTANCE row0..row2).
+ */
+export const ROW_FLOATS = 12;
+
+/** A field's output buffer: `count` props' rows and then a state byte each. */
+export function outputBytes(count: number): number {
+  // Rows first: the byte states after them start aligned
+  return count * ROW_FLOATS * 4 + Math.ceil(count / 4) * 4;
+}
+
+export interface FieldOutput {
+  rows: Float32Array;
+  states: Uint8Array;
+}
+
+export function fieldOutput(buffer: SharedArrayBuffer, count: number): FieldOutput {
+  return {
+    rows: new Float32Array(buffer, 0, count * ROW_FLOATS),
+    states: new Uint8Array(buffer, count * ROW_FLOATS * 4, count),
+  };
+}
+
+export function emptyInput(): PropInput {
+  return {
+    dt: 0,
+    statics: [],
+    pushers: [],
+    fields: [],
+    commands: [],
+    air: [],
+    blasts: [],
+    pulls: [],
+    sweeps: [],
+    strikes: [],
+  };
+}

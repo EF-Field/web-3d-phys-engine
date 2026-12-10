@@ -1,6 +1,9 @@
 import { quat, vec3, type ReadonlyQuat, type ReadonlyVec3 } from 'gl-matrix';
 import type { RigidPropKind } from '../../components/physics/RigidPropsComponent';
 
+/** What the air acts on: a prop kind's size, weight and shape. */
+export type AirShape = Pick<RigidPropKind, 'halfExtents' | 'mass' | 'air'>;
+
 // Air density, kg/m³
 const AIR_DENSITY = 1.2;
 // Force coefficients: a flat plate across the flow (pressure on its face), along it (skin
@@ -95,7 +98,7 @@ export function airAt(
  * overshooting the flow.
  */
 export function aeroForce(
-  kind: RigidPropKind,
+  kind: AirShape,
   rotation: ReadonlyQuat,
   velocity: ReadonlyVec3,
   air: ReadonlyVec3,

@@ -8,11 +8,12 @@ import { RigidPropsComponent } from '../../../components/physics/RigidPropsCompo
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { InstanceRenderComponent } from '../../../components/rendering/InstanceRenderComponent';
 import type { Entity } from '../../../core/ecs/Entity';
-import { World } from '../../../core/ecs/World';
+import type { World } from '../../../core/ecs/World';
 import { createRigidProps } from '../../../entities/rigidProps';
 import { attachWeaponBlade, weaponBladeOf } from '../../../entities/weaponBlade';
-import { CollisionWorldSystem } from '../CollisionWorldSystem';
-import { PropDynamicsSystem } from '../PropDynamicsSystem';
+import type { CollisionWorldSystem } from '../CollisionWorldSystem';
+import type { LocalPropBackend } from '../props/backend';
+import { type PropTestWorld, propTestWorld } from './propTestWorld';
 
 const UNIT = 4;
 const CUBE: RigidPropKind = {
@@ -23,28 +24,19 @@ const CUBE: RigidPropKind = {
   material: GLTF_DEFAULT_MATERIAL,
 };
 
-describe('PropDynamicsSystem', () => {
+describe('prop bodies', () => {
+  let t: PropTestWorld;
   let world: World;
   let collision: CollisionWorldSystem;
 
-  const run = async (seconds: number) => {
-    for (let t = 0; t < seconds; t += 1 / 60) await world.updateRender(1 / 60);
-  };
+  const run = (seconds: number) => t.run(seconds);
+  const bodiesOf = (entity: Entity) =>
+    t.bodies(entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName));
 
   beforeEach(async () => {
-    (World as unknown as { instance: World | null }).instance = null;
-    world = new World();
-    collision = new CollisionWorldSystem();
-    world.addSystem(collision);
-    world.addSystem(new PropDynamicsSystem());
-    await world.initSystems();
-    const floor = world.createEntity('object');
-    floor.addComponent(
-      world.createComponent(ColliderComponent, {
-        shape3D: { kind: 'box', center: [0, -0.5, 0], halfExtents: [50, 0.5, 50] },
-      }),
-    );
-    world.addEntity(floor);
+    t = await propTestWorld();
+    world = t.world;
+    collision = t.collision;
   });
 
   const field = (positions: [number, number, number][]): Entity =>
@@ -58,9 +50,7 @@ describe('PropDynamicsSystem', () => {
   it('drops props onto the floor, at the gravity of the world’s scale, and writes their poses', async () => {
     const entity = field([[0, 10, 0]]);
     await world.updateRender(1 / 60);
-    const body = collision.propBodies(
-      entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName),
-    )![0];
+    const body = bodiesOf(entity)[0];
     // Half a second of free fall: g t² / 2 metres, in world units
     await run(0.5 - 1 / 60);
     expect(10 - body.translation().y).toBeCloseTo((9.81 * UNIT * 0.25) / 2, 0);
@@ -84,9 +74,7 @@ describe('PropDynamicsSystem', () => {
     );
     world.addEntity(character);
     await run(0.5);
-    const body = collision.propBodies(
-      entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName),
-    )![0];
+    const body = bodiesOf(entity)[0];
     // Walk the body through where the cube rests
     let feet: [number, number, number] = [-6, 0, 0];
     for (let i = 0; i < 60; i++) {
@@ -104,11 +92,12 @@ describe('PropDynamicsSystem', () => {
       [0, 1, 0],
       [1, 1, 0],
     ]);
-    await world.updateRender(1 / 60);
-    expect(collision.colliderCount).toBe(3);
+    await run(2 / 60);
+    const simulation = (t.props.simulation as LocalPropBackend).simulation.world;
+    expect(simulation.colliderCount).toBe(3);
     world.removeEntity(entity);
-    await world.updateRender(1 / 60);
-    expect(collision.colliderCount).toBe(1);
+    await run(2 / 60);
+    expect(simulation.colliderCount).toBe(1);
   });
 
   it('throws the props within a pull’s reach toward its center, once', async () => {
@@ -129,9 +118,7 @@ describe('PropDynamicsSystem', () => {
     caster.addComponent(strikes);
     world.addEntity(caster);
     await run(0.3);
-    const bodies = collision.propBodies(
-      entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName),
-    )!;
+    const bodies = bodiesOf(entity);
     const distance = (i: number) =>
       Math.hypot(bodies[i].translation().x, bodies[i].translation().z);
     const before = bodies.map((_, i) => distance(i));
@@ -139,7 +126,6 @@ describe('PropDynamicsSystem', () => {
     strikes.active.push({
       effect: { kind: 'pull', radius: 3, share: 0.8, flight: 0.4, center: 'caster' },
       dealt: false,
-      hits: new Set(),
     });
     await run(1.5);
     expect(strikes.active[0].dealt).toBe(true);
@@ -167,13 +153,10 @@ describe('PropDynamicsSystem', () => {
     });
     world.addEntity(weapon);
     await run(0.3);
-    const body = collision.propBodies(
-      entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName),
-    )![0];
+    const body = bodiesOf(entity)[0];
     const strike = {
       effect: { kind: 'sweep', transfer: 0.7, lift: 2 } as const,
       dealt: false,
-      hits: new Set<number>(),
     };
     strikes.active.push(strike);
     // 0.5 units a frame: 30 units a second
@@ -181,16 +164,17 @@ describe('PropDynamicsSystem', () => {
       transform.position[0] += 0.5;
       await world.updateRender(1 / 60);
     }
-    expect(strike.hits.size).toBe(1);
+    await run(2 / 60);
     const at = body.translation();
     expect(at.x).toBeGreaterThan(0.5);
     expect(at.y).toBeGreaterThan(0.1 * UNIT + 0.1);
-    // Back through it: the strike hit it already
+    // Back through it: the strike hit it already, and it flies on
     for (let i = 0; i < 4; i++) {
       transform.position[0] -= 2;
       await world.updateRender(1 / 60);
     }
-    expect(strike.hits.size).toBe(1);
+    await run(2 / 60);
+    expect(body.linvel().x).toBeGreaterThan(0);
   });
 });
 

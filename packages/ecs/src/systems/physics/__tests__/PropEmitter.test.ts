@@ -1,43 +1,29 @@
 import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { WeatherComponent } from '../../../components/environment/WeatherComponent';
-import { ColliderComponent } from '../../../components/physics/ColliderComponent';
 import { PropEmitterComponent } from '../../../components/physics/PropEmitterComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
 import { ActiveCameraTag } from '../../../components/rendering/camera/ActiveCameraTag';
 import { Camera3DComponent } from '../../../components/rendering/camera/Camera3DComponent';
 import { InstanceRenderComponent } from '../../../components/rendering/InstanceRenderComponent';
 import type { Entity } from '../../../core/ecs/Entity';
-import { World } from '../../../core/ecs/World';
+import type { World } from '../../../core/ecs/World';
 import { createRigidProps } from '../../../entities/rigidProps';
-import { CollisionWorldSystem } from '../CollisionWorldSystem';
-import { PropDynamicsSystem } from '../PropDynamicsSystem';
 import { PropEmitterSystem } from '../PropEmitterSystem';
+import { type PropTestWorld, propTestWorld } from './propTestWorld';
 
 const CAPACITY = 8;
 
 describe('PropEmitterSystem', () => {
+  let t: PropTestWorld;
   let world: World;
-  let collision: CollisionWorldSystem;
   let weather: WeatherComponent;
   let field: Entity;
   let emitter: PropEmitterComponent;
 
   beforeEach(async () => {
-    (World as unknown as { instance: World | null }).instance = null;
-    world = new World();
-    collision = new CollisionWorldSystem();
-    world.addSystem(collision);
-    world.addSystem(new PropEmitterSystem());
-    world.addSystem(new PropDynamicsSystem());
-    await world.initSystems();
-    const floor = world.createEntity('object');
-    floor.addComponent(
-      world.createComponent(ColliderComponent, {
-        shape3D: { kind: 'box', center: [0, -0.5, 0], halfExtents: [50, 0.5, 50] },
-      }),
-    );
-    world.addEntity(floor);
+    t = await propTestWorld([new PropEmitterSystem()]);
+    world = t.world;
     const sky = world.createEntity('object');
     weather = world.createComponent(WeatherComponent, {}) as WeatherComponent;
     sky.addComponent(weather);
@@ -88,9 +74,7 @@ describe('PropEmitterSystem', () => {
     return records;
   };
   const bodies = () =>
-    collision.propBodies(
-      field.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName),
-    )!;
+    t.bodies(field.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName));
 
   it('keeps the field out of the world while the weather asks for none', async () => {
     for (let i = 0; i < 30; i++) await world.updateRender(1 / 30);

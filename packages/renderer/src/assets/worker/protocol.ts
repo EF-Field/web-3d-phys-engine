@@ -1,4 +1,4 @@
-// The jobs an asset worker (asset.worker.ts) runs for the pool (pool.ts): each one's input and
+// The jobs the asset service (service.ts) runs for AssetWorkers (pool.ts): each one's input and
 // result, the one place both sides take their types from.
 
 import type { AnimationClip } from '@animation/clip/types';

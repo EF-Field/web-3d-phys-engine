@@ -1,3 +1,4 @@
+import { posingModelOf } from '@animation/rig';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import type { EffectEmitterSegment } from '../../components/rendering/ParticleEffectComponent';
@@ -253,7 +254,7 @@ export class ClipEffectSystem extends System {
 function segmentOf(model: GLTFModel, playing: AnimPlayback, from: number): EffectEmitterSegment {
   return {
     from,
-    clip: model.animations!.indexOf(playing.clip),
+    clip: posingModelOf(model).animations!.indexOf(playing.clip),
     played: playing.elapsed,
     loop: playing.loop,
     speed: playing.speed,

@@ -96,6 +96,21 @@ export type HGRPSkillAction =
       end: number;
     }
   | {
+      // CameraImpulseAction: a camera shake an impact sets off. `amplitude` is its gain (its sign
+      // the first swing's way), `frequency` its rate's, `signal` the shake curve's asset name,
+      // `radius` metres within which it reaches the camera; it starts at a mount point offset
+      kind: 'cameraImpulse';
+      start: number;
+      end: number;
+      amplitude: number;
+      frequency: number;
+      duration: number;
+      signal: string;
+      radius: number;
+      mountPoint: number;
+      offset: { x: number; y: number; z: number };
+    }
+  | {
       // SpawnAbilityEntity: an ability entity (`HGRPBattle.abilityEntities`) is born, casting
       // `skill` ('' casts none)
       kind: 'spawn';
