@@ -10,7 +10,7 @@ import {
   settleGas,
   type GasVolume,
 } from '../core/gas';
-import { conduct, exposeToFlame, wick, type Contact } from '../core/contact';
+import { conduct, electrify, exposeToFlame, wick, type Contact } from '../core/contact';
 import { blackbodyRadiance } from '../core/radiance';
 import { measureFlame } from '../core/flame';
 import {
@@ -942,5 +942,24 @@ describe('bodies in space', () => {
     for (const body of apart.leaves.slice(1)) {
       expect(body.masses[wood]).toBeGreaterThan(0.9e-3);
     }
+  });
+});
+
+describe('a body in an electric network', () => {
+  it('takes the heat its current left in it, and is charged while it stands at a potential', () => {
+    const body = createBody(rules, {
+      parts: [{ substance: 'iron', mass: 0.05 }],
+      temperature: 293.15,
+    });
+    const before = body.enthalpy;
+    electrify(body, 500, 2e-9, 5e3, 0.1);
+    stepBody(rules, body, air(), [], 1e-3);
+    expect(body.ledger.electric).toBe(500);
+    expect(body.enthalpy - before).toBeGreaterThan(499);
+    expect(body.temperature).toBeGreaterThan(293.15 + 15);
+    expect(active(body, 'charged')).toBe(true);
+    electrify(body, 0, 0, 0, 0.1);
+    stepBody(rules, body, air(), [], 1e-3);
+    expect(active(body, 'charged')).toBe(false);
   });
 });

@@ -30,6 +30,24 @@ export function contactConductance(a: Body, b: Body, contact: Contact): number {
 }
 
 /**
+ * What an electric network's step left with a body: the J its current and arcs turned to heat
+ * in it over `dt` seconds, and the charge and potential it ends at.
+ */
+export function electrify(
+  body: Body,
+  heat: number,
+  charge: number,
+  potential: number,
+  dt: number,
+): void {
+  body.enthalpy += heat;
+  body.ledger.electric += heat;
+  body.flows.electric += heat / dt;
+  body.charge = charge;
+  body.potential = potential;
+}
+
+/**
  * Conduct heat between two touching bodies for `dt` seconds; returns the J that went into `a`.
  * The two relax toward a common temperature, and the step is that relaxation's exact solution:
  * no time step is too long for it. A body on a phase plateau holds its temperature (its heat

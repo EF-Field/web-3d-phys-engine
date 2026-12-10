@@ -189,6 +189,7 @@ export class ReactionStatusPanel {
       ['radiation', flows.radiation],
       ['contact', flows.conduction],
       ["another's flame", flows.flame],
+      ['current', flows.electric],
       ['evaporation / condensation', flows.phaseExchange],
       ['reactions', flows.reaction],
     ];

@@ -14,6 +14,8 @@ export interface Ledger {
   conduction: number;
   // From other bodies' flames
   flame: number;
+  // Current through the body, and arcs that end on it
+  electric: number;
   // Evaporation and condensation
   phaseExchange: number;
   reaction: number;
@@ -57,6 +59,7 @@ export interface Flows {
   radiation: number;
   conduction: number;
   flame: number;
+  electric: number;
   phaseExchange: number;
   reaction: number;
   released: number;
@@ -109,6 +112,9 @@ export interface Body {
 
   // Bit mask over the rules' states
   states: number;
+  // C the body carries and V it stands at, as the electric network left them
+  charge: number;
+  potential: number;
   flows: Flows;
   ledger: Ledger;
   flame: Flame;
@@ -157,11 +163,14 @@ export function createBody(rules: Rules, props: BodyProps): Body {
     emissivity: 0,
     wettingRate: 0,
     states: 0,
+    charge: 0,
+    potential: 0,
     flows: {
       source: 0,
       convection: 0,
       conduction: 0,
       flame: 0,
+      electric: 0,
       radiation: 0,
       phaseExchange: 0,
       reaction: 0,
@@ -178,6 +187,7 @@ export function createBody(rules: Rules, props: BodyProps): Body {
       convection: 0,
       conduction: 0,
       flame: 0,
+      electric: 0,
       radiation: 0,
       phaseExchange: 0,
       reaction: 0,

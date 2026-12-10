@@ -11,7 +11,9 @@ export type Observable =
   | { kind: 'reactionPower'; reaction: string }
   // W of the carrier's own flame per kg of the carrier: burning strong enough to stand as a
   // flame over it
-  | { kind: 'flamePower' };
+  | { kind: 'flamePower' }
+  // V the carrier stands at against the earth, either sign
+  | { kind: 'potential' };
 
 /**
  * A state is a snapshot derived from the conserved quantities, with separate thresholds for

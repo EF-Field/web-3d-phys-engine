@@ -87,7 +87,8 @@ export type StateObservable =
   // By substance index, with the index of the wanted phase in each (-1: all phases)
   | { kind: 'massFraction'; substances: number[]; phases: number[] }
   | { kind: 'reactionPower'; reaction: number }
-  | { kind: 'flamePower' };
+  | { kind: 'flamePower' }
+  | { kind: 'potential' };
 
 export interface State {
   readonly def: StateDef;

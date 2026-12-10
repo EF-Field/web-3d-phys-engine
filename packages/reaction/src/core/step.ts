@@ -91,6 +91,7 @@ export function stepBody(
   let evaporated = 0;
   flows.conduction = 0;
   flows.flame = 0;
+  flows.electric = 0;
   flows.reactionRate.fill(0);
   flows.reactionPower.fill(0);
   flows.emission.fill(0);
@@ -462,5 +463,7 @@ function observe(
       return body.mass > 0 ? body.flows.reactionPower[observable.reaction] / body.mass : 0;
     case 'flamePower':
       return body.mass > 0 ? body.flame.power / body.mass : 0;
+    case 'potential':
+      return Math.abs(body.potential);
   }
 }

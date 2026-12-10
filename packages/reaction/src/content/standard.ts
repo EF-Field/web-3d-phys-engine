@@ -173,6 +173,8 @@ export const STANDARD_CONTENT: ReactionContent = {
       enter: 0.98,
       exit: 0.9,
     },
+    // A kilovolt is what the hand feels; far below what jumps a gap
+    { id: 'charged', observable: { kind: 'potential' }, enter: 1e3, exit: 1e2 },
   ],
   // Burnt remains have no strength: once they stop glowing they fall to dust
   scatter: { all: ['burnt'], none: ['burning', 'smoldering'] },
