@@ -1,0 +1,635 @@
+// The air grid's step (air/step.ts and settleAir in air/air.ts are the reference, law for law)
+// as kernels over its cells. Every enthalpy is counted from each gas at the reference
+// temperature `p.reference` (the condensing gas's droplets too, from its gas): against totals
+// counted from 0 K an f32 would lose a step's flows. The constants of the content's gases come
+// from the generated `gases.wgsl`.
+//
+// A cell owns the faces on its east, top and north side; the cells on the west and south
+// boundary also hold the boundary face there (`west`, `south`). The floor carries nothing and
+// is not stored. Neighbours are read from the `old_*` copies the `keep` kernels take, so a
+// kernel writes only its own cell and reads at other cells only what no kernel of its
+// dispatch writes.
+
+const GRAVITY: f32 = 9.81;
+const GAS_CONSTANT: f32 = 8.314462618;
+const STANDARD_PRESSURE: f32 = 101325.0;
+// Halvings of the bracket around a cell's droplet mass: an f32 holds no more
+const SETTLE_BISECTIONS: u32 = 32u;
+const NONE: i32 = -1;
+const OUTSIDE: i32 = -2;
+
+fn size() -> vec3<u32> {
+    return vec3<u32>(u32(p.nx), u32(p.ny), u32(p.nz));
+}
+
+fn coords(i: u32) -> vec3<u32> {
+    let n = size();
+    return vec3<u32>(i % n.x, (i / n.x) % n.y, i / (n.x * n.y));
+}
+
+fn cell_at(x: u32, y: u32, z: u32) -> u32 {
+    let n = size();
+    return x + n.x * (y + n.y * z);
+}
+
+fn volume() -> f32 {
+    return p.cell_size * p.cell_size * p.cell_size;
+}
+
+fn sides_open() -> bool {
+    return p.open_sides != 0;
+}
+
+fn top_open() -> bool {
+    return p.open_top != 0;
+}
+
+fn closed() -> bool {
+    return !sides_open() && !top_open();
+}
+
+// The wind on an open side face, nothing on a closed one
+fn side(wind: f32) -> f32 {
+    return select(0.0, wind, sides_open());
+}
+
+// kg of the condensing gas a cell's volume holds saturated at a temperature
+fn saturated(temperature: f32) -> f32 {
+    let pressure = STANDARD_PRESSURE * exp(-SAT_SLOPE * (1.0 / temperature - 1.0 / BOIL));
+    return pressure * VAPOUR_MOLAR * volume() / (GAS_CONSTANT * temperature);
+}
+
+// ---- The six faces of a cell -------------------------------------------------------------
+
+struct Face {
+    // m/s along the axis
+    velocity: f32,
+    // The cell across, OUTSIDE past an open boundary, NONE where nothing crosses
+    across: i32,
+    // +1 where the face is on the cell's positive side
+    sign: f32,
+}
+
+fn face(i: u32, which: u32) -> Face {
+    let c = coords(i);
+    let n = size();
+    let row = i32(n.x);
+    let layer = i32(n.x * n.y);
+    let at = i32(i);
+    let open_side = select(NONE, OUTSIDE, sides_open());
+    switch which {
+        case 0u: {
+            return Face(field(F_EAST, i), select(open_side, at + 1, c.x + 1u < n.x), 1.0);
+        }
+        case 1u: {
+            if (c.x == 0u) {
+                return Face(field(F_WEST, i), open_side, -1.0);
+            }
+            return Face(field(F_EAST, i - 1u), at - 1, -1.0);
+        }
+        case 2u: {
+            let open_up = select(NONE, OUTSIDE, top_open());
+            return Face(field(F_TOP, i), select(open_up, at + row, c.y + 1u < n.y), 1.0);
+        }
+        case 3u: {
+            if (c.y == 0u) {
+                return Face(0.0, NONE, -1.0);
+            }
+            return Face(field(F_TOP, i - n.x), at - row, -1.0);
+        }
+        case 4u: {
+            return Face(field(F_NORTH, i), select(open_side, at + layer, c.z + 1u < n.z), 1.0);
+        }
+        default: {
+            if (c.z == 0u) {
+                return Face(field(F_SOUTH, i), open_side, -1.0);
+            }
+            return Face(field(F_NORTH, i - n.x * n.y), at - layer, -1.0);
+        }
+    }
+}
+
+// ---- The gas laws -------------------------------------------------------------------------
+
+@compute @workgroup_size(64)
+fn deposit(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    for (var s = 0u; s < GASES; s++) {
+        var mass = field(F_MASS0 + s, i) + field(F_ADD0 + s, i);
+        // A taking deposit finds the droplets of the condensing gas after its vapour; the
+        // energy is the cell's as a whole, which `settle` splits again
+        if (HAS_VAPOUR && s == VAPOUR && mass < 0.0) {
+            let drops = field(F_DROPS, i);
+            let taken = min(drops, -mass);
+            set_field(F_DROPS, i, drops - taken);
+            mass += taken;
+        }
+        if (mass < 0.0) {
+            add_field(F_SHORT0 + s, i, -mass);
+            mass = 0.0;
+        }
+        set_field(F_MASS0 + s, i, mass);
+        set_field(F_ADD0 + s, i, 0.0);
+    }
+    add_field(F_HEAT, i, field(F_ADD_HEAT, i));
+    set_field(F_ADD_HEAT, i, 0.0);
+}
+
+// The cell's vapour and droplets in equilibrium, and its temperature, pressure, density and
+// heat capacity (settleAir): the droplet mass d is the root of (w − d) = m_sat(T(d)), bracketed
+// and halved to, with T(d) − T_ref = (E + d·L_ref) / (C − d·Δcp)
+@compute @workgroup_size(64)
+fn settle(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    var capacity = 0.0;
+    var total = 0.0;
+    var moles = 0.0;
+    for (var s = 0u; s < GASES; s++) {
+        var mass = field(F_MASS0 + s, i);
+        if (HAS_VAPOUR && s == VAPOUR) {
+            mass += field(F_DROPS, i);
+        }
+        capacity += mass * GAS_CP[s];
+        total += mass;
+        moles += mass / GAS_MOLAR[s];
+    }
+    let energy = field(F_HEAT, i) + field(F_DROP_HEAT, i);
+    let latent = LATENT_BASE + CP_STEP * p.reference;
+    var drops = 0.0;
+    if (HAS_VAPOUR && capacity > 0.0) {
+        let v = VAPOUR;
+        let water = field(F_MASS0 + v, i) + field(F_DROPS, i);
+        if (water - saturated(p.reference + energy / capacity) > 0.0) {
+            var low = 0.0;
+            var high = water;
+            for (var k = 0u; k < SETTLE_BISECTIONS; k++) {
+                let mid = 0.5 * (low + high);
+                let rise = (energy + mid * latent) / (capacity - mid * CP_STEP);
+                if (water - mid - saturated(p.reference + rise) > 0.0) {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            drops = 0.5 * (low + high);
+        }
+        set_field(F_MASS0 + v, i, water - drops);
+        set_field(F_DROPS, i, drops);
+    }
+    if (!(capacity > 0.0)) {
+        // An empty cell: no temperature, which the mixing skips
+        set_field(F_DROP_HEAT, i, 0.0);
+        set_field(F_HEAT, i, energy);
+        set_field(F_TEMPERATURE, i, 0.0);
+        set_field(F_PRESSURE, i, 0.0);
+        set_field(F_DENSITY, i, 0.0);
+        set_field(F_CAPACITY, i, 0.0);
+        return;
+    }
+    let rise = (energy + drops * latent) / (capacity - drops * CP_STEP);
+    let temperature = p.reference + rise;
+    let wet = drops * (CP_LIQUID * rise - latent);
+    set_field(F_DROP_HEAT, i, wet);
+    set_field(F_HEAT, i, energy - wet);
+    set_field(F_TEMPERATURE, i, temperature);
+    var gas_moles = moles;
+    var gas_capacity = capacity;
+    if (HAS_VAPOUR) {
+        gas_moles -= drops / VAPOUR_MOLAR;
+        gas_capacity -= drops * GAS_CP[VAPOUR];
+    }
+    set_field(F_PRESSURE, i, gas_moles * GAS_CONSTANT * temperature / volume());
+    set_field(F_DENSITY, i, (total - drops) / volume());
+    set_field(F_CAPACITY, i, gas_capacity);
+}
+
+// ---- The flow -----------------------------------------------------------------------------
+
+// 1/s: the expansion a cell's pressure above the atmosphere's asks of it over the step
+fn expansion(i: u32) -> f32 {
+    let pressure = field(F_PRESSURE, i);
+    return select(0.0, (pressure / p.reservoir_pressure - 1.0) / p.dt, pressure > 0.0);
+}
+
+var<workgroup> sums: array<vec2<f32>, 64>;
+
+// A closed grid's mean density and mean expansion, into `reduce` at cells 0 and 1: what lifts
+// in a closed box is the departure from its mean, and only the departure from the mean
+// expansion can move its air
+@compute @workgroup_size(64)
+fn means(
+    @builtin(local_invocation_index) local: u32,
+    @builtin(workgroup_id) group: vec3<u32>,
+) {
+    if (group.x != 0u) {
+        return;
+    }
+    let cells = u32(p.cells);
+    var sum = vec2<f32>(0.0);
+    if (closed()) {
+        for (var i = local; i < cells; i += 64u) {
+            sum += vec2<f32>(field(F_DENSITY, i), expansion(i));
+        }
+    }
+    sums[local] = sum;
+    workgroupBarrier();
+    for (var width = 32u; width > 0u; width >>= 1u) {
+        if (local < width) {
+            sums[local] += sums[local + width];
+        }
+        workgroupBarrier();
+    }
+    if (local == 0u) {
+        set_field(F_REDUCE, 0u, sums[0].x / f32(cells));
+        set_field(F_REDUCE, 1u, sums[0].y / f32(cells));
+    }
+}
+
+@compute @workgroup_size(64)
+fn buoy(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let c = coords(i);
+    let n = size();
+    let top = c.y + 1u == n.y;
+    if (top && !top_open()) {
+        return;
+    }
+    let around = select(p.around, field(F_REDUCE, 0u), closed());
+    let below = field(F_DENSITY, i);
+    let density = select(0.5 * (below + field(F_DENSITY, i + n.x)), below, top);
+    if (density > 0.0) {
+        add_field(F_TOP, i, p.dt * GRAVITY * (around - density) / density);
+    }
+}
+
+@compute @workgroup_size(64)
+fn keep_velocity(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    set_field(F_OLD_EAST, i, field(F_EAST, i));
+    set_field(F_OLD_TOP, i, field(F_TOP, i));
+    set_field(F_OLD_NORTH, i, field(F_NORTH, i));
+    set_field(F_OLD_WEST, i, field(F_WEST, i));
+    set_field(F_OLD_SOUTH, i, field(F_SOUTH, i));
+}
+
+// A face velocity of the kept copy, by axis and by its index in that axis's staggered grid
+fn kept(axis: u32, x: u32, y: u32, z: u32) -> f32 {
+    switch axis {
+        case 0u: {
+            if (x == 0u) {
+                return field(F_OLD_WEST, cell_at(0u, y, z));
+            }
+            return field(F_OLD_EAST, cell_at(x - 1u, y, z));
+        }
+        case 1u: {
+            if (y == 0u) {
+                return 0.0;
+            }
+            return field(F_OLD_TOP, cell_at(x, y - 1u, z));
+        }
+        default: {
+            if (z == 0u) {
+                return field(F_OLD_SOUTH, cell_at(x, y, 0u));
+            }
+            return field(F_OLD_NORTH, cell_at(x, y, z - 1u));
+        }
+    }
+}
+
+// The staggered grid of an axis's faces
+fn extent(axis: u32) -> vec3<u32> {
+    var n = size();
+    n[axis] += 1u;
+    return n;
+}
+
+// Trilinear sample of an axis's kept faces at a point of its own index space, clamped to it
+fn sample(axis: u32, at: vec3<f32>) -> f32 {
+    let n = extent(axis);
+    let last = vec3<f32>(n) - 1.0;
+    let q = clamp(at, vec3<f32>(0.0), last);
+    let low = vec3<u32>(min(floor(q), max(last - 1.0, vec3<f32>(0.0))));
+    let high = min(low + 1u, n - 1u);
+    let f = select(vec3<f32>(0.0), q - vec3<f32>(low), n > vec3<u32>(1u));
+    let a = mix(kept(axis, low.x, low.y, low.z), kept(axis, high.x, low.y, low.z), f.x);
+    let b = mix(kept(axis, low.x, high.y, low.z), kept(axis, high.x, high.y, low.z), f.x);
+    let c = mix(kept(axis, low.x, low.y, high.z), kept(axis, high.x, low.y, high.z), f.x);
+    let d = mix(kept(axis, low.x, high.y, high.z), kept(axis, high.x, high.y, high.z), f.x);
+    return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
+}
+
+// m/s at a point in cell units (cell (x, y, z) spans [x, x + 1) …)
+fn velocity_at(at: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        sample(0u, at - vec3<f32>(0.0, 0.5, 0.5)),
+        sample(1u, at - vec3<f32>(0.5, 0.0, 0.5)),
+        sample(2u, at - vec3<f32>(0.5, 0.5, 0.0)),
+    );
+}
+
+// The face of an axis at an index of its staggered grid, carried along: the velocity found
+// where the flow through it came from
+fn trace(axis: u32, index: vec3<u32>) -> f32 {
+    var position = vec3<f32>(index) + 0.5;
+    position[axis] -= 0.5;
+    let moved = velocity_at(position) * (p.dt / p.cell_size);
+    return sample(axis, vec3<f32>(index) - moved);
+}
+
+// The velocity carried along by itself, and the faces nothing crosses set: the floor, closed
+// boundaries; an open side face carries the wind outside, which the projection corrects
+@compute @workgroup_size(64)
+fn advect(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let c = coords(i);
+    let n = size();
+    if (c.x + 1u == n.x) {
+        set_field(F_EAST, i, side(p.wind_x));
+    } else {
+        set_field(F_EAST, i, trace(0u, c + vec3<u32>(1u, 0u, 0u)));
+    }
+    if (c.y + 1u == n.y && !top_open()) {
+        set_field(F_TOP, i, 0.0);
+    } else {
+        set_field(F_TOP, i, trace(1u, c + vec3<u32>(0u, 1u, 0u)));
+    }
+    if (c.z + 1u == n.z) {
+        set_field(F_NORTH, i, side(p.wind_z));
+    } else {
+        set_field(F_NORTH, i, trace(2u, c + vec3<u32>(0u, 0u, 1u)));
+    }
+    if (c.x == 0u) {
+        set_field(F_WEST, i, side(p.wind_x));
+    }
+    if (c.z == 0u) {
+        set_field(F_SOUTH, i, side(p.wind_z));
+    }
+}
+
+// The right side of the pressure equation: ∇·u* less the expansion the cell asks for
+@compute @workgroup_size(64)
+fn divergence(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    var div = 0.0;
+    for (var k = 0u; k < 6u; k++) {
+        let f = face(i, k);
+        div += f.sign * f.velocity;
+    }
+    var rhs = div / p.cell_size - expansion(i);
+    if (closed()) {
+        rhs += field(F_REDUCE, 1u);
+    }
+    set_field(F_RHS, i, rhs);
+}
+
+// A red or black half-sweep of successive over-relaxation: the cells of one colour read only
+// the other colour's φ, so the half-sweep's threads never read what another writes
+fn relax(i: u32, colour: u32) {
+    let c = coords(i);
+    if (((c.x + c.y + c.z) & 1u) != colour) {
+        return;
+    }
+    var sum = 0.0;
+    var diagonal = 0.0;
+    for (var k = 0u; k < 6u; k++) {
+        let f = face(i, k);
+        if (f.across == NONE) {
+            continue;
+        }
+        diagonal += 1.0;
+        if (f.across >= 0) {
+            sum += field(F_PHI, u32(f.across));
+        }
+    }
+    if (diagonal == 0.0) {
+        return;
+    }
+    let phi = field(F_PHI, i);
+    let solved = (sum - p.cell_size * p.cell_size * field(F_RHS, i)) / diagonal;
+    set_field(F_PHI, i, phi + SOR * (solved - phi));
+}
+
+@compute @workgroup_size(64)
+fn relax_red(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x < u32(p.cells)) {
+        relax(id.x, 0u);
+    }
+}
+
+@compute @workgroup_size(64)
+fn relax_black(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x < u32(p.cells)) {
+        relax(id.x, 1u);
+    }
+}
+
+fn phi_across(across: i32) -> f32 {
+    return select(0.0, field(F_PHI, u32(max(across, 0))), across >= 0);
+}
+
+// u = u* − ∇φ on the faces the cell holds; the atmosphere beyond an open face is at φ = 0
+@compute @workgroup_size(64)
+fn gradient(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let c = coords(i);
+    let phi = field(F_PHI, i);
+    let h = p.cell_size;
+    let east = face(i, 0u);
+    if (east.across != NONE) {
+        add_field(F_EAST, i, -(phi_across(east.across) - phi) / h);
+    }
+    let top = face(i, 2u);
+    if (top.across != NONE) {
+        add_field(F_TOP, i, -(phi_across(top.across) - phi) / h);
+    }
+    let north = face(i, 4u);
+    if (north.across != NONE) {
+        add_field(F_NORTH, i, -(phi_across(north.across) - phi) / h);
+    }
+    if (c.x == 0u && sides_open()) {
+        add_field(F_WEST, i, -phi / h);
+    }
+    if (c.z == 0u && sides_open()) {
+        add_field(F_SOUTH, i, -phi / h);
+    }
+}
+
+// ---- What the flow carries ----------------------------------------------------------------
+
+@compute @workgroup_size(64)
+fn keep(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    for (var s = 0u; s < GASES; s++) {
+        set_field(F_OLD0 + s, i, field(F_MASS0 + s, i));
+    }
+    set_field(F_OLD_HEAT, i, field(F_HEAT, i));
+    set_field(F_OLD_DROPS, i, field(F_DROPS, i));
+    set_field(F_OLD_DROP_HEAT, i, field(F_DROP_HEAT, i));
+}
+
+// A transport sub-step: each face carries the volume its velocity sweeps, at the content of
+// the cell it comes from (the atmosphere's through an open face, which brings no droplets);
+// what crosses the boundary is summed into the `edge` fields
+@compute @workgroup_size(64)
+fn transport(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let area = p.cell_size * p.cell_size;
+    let step = p.dt / f32(TRANSPORT_STEPS);
+    let v = volume();
+    for (var k = 0u; k < 6u; k++) {
+        let f = face(i, k);
+        if (f.across == NONE || f.velocity == 0.0) {
+            continue;
+        }
+        let share = abs(f.velocity) * area * step;
+        if (f.velocity * f.sign > 0.0) {
+            let part = share / v;
+            for (var s = 0u; s < GASES; s++) {
+                let mass = field(F_OLD0 + s, i) * part;
+                add_field(F_MASS0 + s, i, -mass);
+                if (f.across == OUTSIDE) {
+                    add_field(F_EDGE0 + s, i, -mass);
+                }
+            }
+            let heat = field(F_OLD_HEAT, i) * part;
+            let drops = field(F_OLD_DROPS, i) * part;
+            let wet = field(F_OLD_DROP_HEAT, i) * part;
+            add_field(F_HEAT, i, -heat);
+            add_field(F_DROPS, i, -drops);
+            add_field(F_DROP_HEAT, i, -wet);
+            if (f.across == OUTSIDE) {
+                add_field(F_EDGE_HEAT, i, -heat - wet);
+                if (HAS_VAPOUR) {
+                    add_field(F_EDGE0 + VAPOUR, i, -drops);
+                }
+            }
+        } else if (f.across == OUTSIDE) {
+            for (var s = 0u; s < GASES; s++) {
+                let mass = reservoir(s) * share;
+                add_field(F_MASS0 + s, i, mass);
+                add_field(F_EDGE0 + s, i, mass);
+            }
+            add_field(F_HEAT, i, p.reservoir_heat * share);
+            add_field(F_EDGE_HEAT, i, p.reservoir_heat * share);
+        } else {
+            let donor = u32(f.across);
+            let part = share / v;
+            for (var s = 0u; s < GASES; s++) {
+                add_field(F_MASS0 + s, i, field(F_OLD0 + s, donor) * part);
+            }
+            add_field(F_HEAT, i, field(F_OLD_HEAT, donor) * part);
+            add_field(F_DROPS, i, field(F_OLD_DROPS, donor) * part);
+            add_field(F_DROP_HEAT, i, field(F_OLD_DROP_HEAT, donor) * part);
+        }
+    }
+}
+
+// Droplets fall at the settling speed: each cell gives the one below the share that falls out
+// of it over the step; the lowest give theirs to the ground, summed into `fallen`
+@compute @workgroup_size(64)
+fn rain(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let share = min(1.0, p.settling * p.dt / p.cell_size);
+    if (!(share > 0.0)) {
+        return;
+    }
+    let c = coords(i);
+    let n = size();
+    var drops = field(F_OLD_DROPS, i) * share;
+    var wet = field(F_OLD_DROP_HEAT, i) * share;
+    add_field(F_DROPS, i, -drops);
+    add_field(F_DROP_HEAT, i, -wet);
+    if (c.y == 0u) {
+        add_field(F_FALLEN, i, drops);
+        add_field(F_FALLEN_HEAT, i, wet);
+    }
+    if (c.y + 1u < n.y) {
+        add_field(F_DROPS, i, field(F_OLD_DROPS, i + n.x) * share);
+        add_field(F_DROP_HEAT, i, field(F_OLD_DROP_HEAT, i + n.x) * share);
+    }
+}
+
+// The mixing below the grid's scale: each gas down its own concentration, carrying its
+// enthalpy at the temperature of the side it leaves, and heat down the temperature, with one
+// diffusivity; an open face mixes with the atmosphere
+@compute @workgroup_size(64)
+fn diffuse(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    if (!(p.diffusivity > 0.0)) {
+        return;
+    }
+    let temperature = field(F_TEMPERATURE, i);
+    if (!(temperature > 0.0)) {
+        return;
+    }
+    let v = volume();
+    let reach = p.diffusivity * p.dt * p.cell_size;
+    let capacity = field(F_CAPACITY, i) / v;
+    for (var k = 0u; k < 6u; k++) {
+        let f = face(i, k);
+        if (f.across == NONE) {
+            continue;
+        }
+        let outside = f.across == OUTSIDE;
+        let other = u32(max(f.across, 0));
+        let across = select(field(F_TEMPERATURE, other), p.reservoir_temperature, outside);
+        if (!(across > 0.0)) {
+            continue;
+        }
+        // Out of this cell into the other side
+        var moved = 0.0;
+        for (var s = 0u; s < GASES; s++) {
+            let here = field(F_OLD0 + s, i) / v;
+            let there = select(field(F_OLD0 + s, other) / v, reservoir(s), outside);
+            let mass = reach * (here - there);
+            if (mass == 0.0) {
+                continue;
+            }
+            let source = select(across, temperature, mass > 0.0);
+            moved += mass * GAS_CP[s] * (source - p.reference);
+            add_field(F_MASS0 + s, i, -mass);
+            if (outside) {
+                add_field(F_EDGE0 + s, i, -mass);
+            }
+        }
+        let capacity_across = select(field(F_CAPACITY, other) / v, p.reservoir_capacity, outside);
+        moved += reach * 0.5 * (capacity + capacity_across) * (temperature - across);
+        add_field(F_HEAT, i, -moved);
+        if (outside) {
+            add_field(F_EDGE_HEAT, i, -moved);
+        }
+    }
+}

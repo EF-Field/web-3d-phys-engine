@@ -1,0 +1,307 @@
+import { fieldOf, type FieldJob, type FieldProgram } from '@renderer/frame/fields';
+import type { Rules } from '../core/rules';
+import { settleAir, type Air } from '../air/air';
+import { airStableStep } from '../air/step';
+import { evenStep } from '../solver/pipes';
+import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
+
+// The step the mirror's velocities allow, taken at this share: the GPU's velocities are some
+// frames ahead of the mirror's, and it cannot shorten a step it was handed
+const SAFETY = 0.5;
+// Steps a frame asks of the GPU at most; time owed past them waits for the next frame
+const MAX_STEPS = 64;
+
+/** What the air conserves, per cell: kg of each gas (its droplets too) and J. */
+interface Conserved {
+  masses: Float64Array;
+  energy: Float64Array;
+}
+
+/**
+ * An air grid whose step the GPU takes. The GPU's state is the air; the `Air` here is its
+ * mirror, some frames old, which the bodies and the ground sample and deposit into as they
+ * would the air itself (`sampleAir`, `depositIntoAir`, `giveToAir`, `drainFallen`).
+ *
+ * What they do to it goes to the GPU as what it is, a change of each gas's mass and of the
+ * energy, found by comparing the mirror with what the GPU was last told. A copy read back was
+ * taken before the changes of the frames since, so those are put on top of it again before it
+ * replaces the mirror (the scheme of `SurfaceField`).
+ */
+export class AirField {
+  // s of the air's time the GPU has not been asked for
+  owed = 0;
+
+  readonly program: FieldProgram;
+  // K the kernels count enthalpy from, and each gas's J/kg there
+  private readonly reference: number;
+  private readonly references: number[];
+  private sent?: Conserved;
+  private pending: { frame: number; change: Conserved }[] = [];
+  private frames = 0;
+  private worked = 0;
+  private seen = 0;
+  private epoch = 0;
+
+  constructor(
+    private readonly rules: Rules,
+    readonly air: Air,
+  ) {
+    if (air.cells < 2) throw new Error('air field: a grid of one cell has no flow to step');
+    this.program = airProgram(rules, air);
+    this.reference = air.reservoir.temperature;
+    this.references = gasReference(rules, air, this.reference);
+  }
+
+  /** The mirror was stepped on its own: the GPU's state is void and is sent anew. */
+  release(): void {
+    this.sent = undefined;
+    this.pending = [];
+    this.owed = 0;
+    this.epoch++;
+  }
+
+  /** The frame's job: the mirror's changes and the time owed. */
+  frame(entityId: number): FieldJob | undefined {
+    const { air, program } = this;
+    const { cells } = air;
+    const frame = ++this.frames;
+    const write = new Map<string, Float32Array>();
+    const count = air.gases.length;
+
+    const upload = !this.sent;
+    if (!this.sent) {
+      for (const name of program.fields) write.set(name, new Float32Array(cells));
+      this.upload(write);
+      this.sent = this.conserved();
+    } else {
+      const change = this.changeSince(this.sent);
+      if (change) {
+        for (let k = 0; k < count; k++) {
+          write.set(
+            gasField('add', k),
+            Float32Array.from(change.masses.subarray(k * cells, (k + 1) * cells)),
+          );
+        }
+        const heat = new Float32Array(cells);
+        for (let c = 0; c < cells; c++) {
+          let relative = change.energy[c];
+          for (let k = 0; k < count; k++) {
+            relative -= change.masses[k * cells + c] * this.references[k];
+          }
+          heat[c] = relative;
+        }
+        write.set('addHeat', heat);
+        this.pending.push({ frame, change });
+        this.sent = this.conserved();
+      }
+    }
+
+    let steps = 0;
+    let dt = 0;
+    if (this.owed > 0) {
+      dt = evenStep(this.owed, SAFETY * airStableStep(air));
+      steps = dt > 0 ? Math.min(MAX_STEPS, Math.round(this.owed / dt)) : 0;
+      this.owed = Math.max(0, this.owed - steps * dt);
+    }
+    if (steps > 0 || write.size > 0) this.worked = frame;
+    else if (this.seen > this.worked) return undefined;
+
+    const { epoch } = this;
+    const clear = [
+      ...Array.from({ length: count }, (_, k) => gasField('edge', k)),
+      ...Array.from({ length: count }, (_, k) => gasField('short', k)),
+      ...AIR_TOTALS,
+    ];
+    return {
+      entityId,
+      key: 'air',
+      program,
+      cells,
+      params: airParams(air, dt, this.reference, this.references),
+      write,
+      steps,
+      readback: upload
+        ? undefined
+        : {
+            clear,
+            done: (state) => {
+              if (epoch === this.epoch) this.receive(state, frame);
+            },
+          },
+    };
+  }
+
+  // The mirror's conserved quantities
+  private conserved(): Conserved {
+    const { air } = this;
+    const { cells } = air;
+    const masses = new Float64Array(air.gases.length * cells);
+    const energy = new Float64Array(cells);
+    air.gases.forEach((s, k) => {
+      for (let c = 0; c < cells; c++) {
+        masses[k * cells + c] = air.masses[s * cells + c] + air.condensed[s * cells + c];
+      }
+    });
+    for (let c = 0; c < cells; c++) energy[c] = air.enthalpy[c] + air.condensedEnthalpy[c];
+    return { masses, energy };
+  }
+
+  private changeSince(base: Conserved): Conserved | undefined {
+    const now = this.conserved();
+    let any = false;
+    for (const part of ['masses', 'energy'] as const) {
+      for (let i = 0; i < now[part].length; i++) {
+        now[part][i] -= base[part][i];
+        any ||= now[part][i] !== 0;
+      }
+    }
+    return any ? now : undefined;
+  }
+
+  // The whole state into the kernels' fields
+  private upload(write: Map<string, Float32Array>): void {
+    const { air, references } = this;
+    const { nx, ny, nz, cells } = air;
+    const water = air.gases.indexOf(air.vapour);
+    const heat = write.get('heat')!;
+    const dropHeat = write.get('dropHeat')!;
+    const drops = write.get('drops')!;
+    air.gases.forEach((s, k) => {
+      write.get(gasField('mass', k))!.set(air.masses.subarray(s * cells, (s + 1) * cells));
+      if (k !== water) return;
+      for (let c = 0; c < cells; c++) {
+        drops[c] = air.condensed[s * cells + c];
+        dropHeat[c] = air.condensedEnthalpy[c] - air.condensed[s * cells + c] * references[k];
+      }
+    });
+    // Counted from the reference in f64, rounded once
+    for (let c = 0; c < cells; c++) {
+      let relative = air.enthalpy[c];
+      air.gases.forEach((s, k) => (relative -= air.masses[s * cells + c] * references[k]));
+      heat[c] = relative;
+    }
+    const east = write.get('east')!;
+    const top = write.get('top')!;
+    const north = write.get('north')!;
+    const west = write.get('west')!;
+    const south = write.get('south')!;
+    for (let z = 0; z < nz; z++) {
+      for (let y = 0; y < ny; y++) {
+        for (let x = 0; x < nx; x++) {
+          const c = x + nx * (y + ny * z);
+          east[c] = air.u[x + 1 + (nx + 1) * (y + ny * z)];
+          top[c] = air.v[x + nx * (y + 1 + (ny + 1) * z)];
+          north[c] = air.w[x + nx * (y + ny * (z + 1))];
+          west[c] = x === 0 ? air.u[(nx + 1) * (y + ny * z)] : 0;
+          south[c] = z === 0 ? air.w[x + nx * y] : 0;
+        }
+      }
+    }
+    write.get('phi')!.set(air.pressure);
+  }
+
+  // A copy of the GPU's state, taken ahead of frame `frame`'s deposits and steps
+  private receive(state: Float32Array, frame: number): void {
+    const { air, program, references, sent } = this;
+    if (!sent || frame <= this.seen) return;
+    this.seen = frame;
+    const { nx, ny, nz, cells, gases, ledger } = air;
+    const read = (name: string) => fieldOf(program, cells, state, name);
+    const unsent = this.changeSince(sent);
+    const water = gases.indexOf(air.vapour);
+
+    // The mirror becomes the copy, its gases all vapour until it is settled again
+    const heat = read('heat');
+    const dropHeat = read('dropHeat');
+    const drops = read('drops');
+    for (let c = 0; c < cells; c++) {
+      air.enthalpy[c] = heat[c] + dropHeat[c];
+      air.condensedEnthalpy[c] = 0;
+    }
+    gases.forEach((s, k) => {
+      const mass = read(gasField('mass', k));
+      for (let c = 0; c < cells; c++) {
+        const total = mass[c] + (k === water ? drops[c] : 0);
+        air.masses[s * cells + c] = total;
+        air.condensed[s * cells + c] = 0;
+        air.enthalpy[c] += total * references[k];
+      }
+    });
+    // Then the changes the copy does not hold yet: those sent since, and those not yet sent
+    this.pending = this.pending.filter((deposit) => deposit.frame >= frame);
+    const later = [...this.pending.map((deposit) => deposit.change), ...(unsent ? [unsent] : [])];
+    for (const change of later) {
+      gases.forEach((s, k) => {
+        for (let c = 0; c < cells; c++) air.masses[s * cells + c] += change.masses[k * cells + c];
+      });
+      for (let c = 0; c < cells; c++) air.enthalpy[c] += change.energy[c];
+    }
+
+    const east = read('east');
+    const top = read('top');
+    const north = read('north');
+    const west = read('west');
+    const south = read('south');
+    for (let z = 0; z < nz; z++) {
+      for (let y = 0; y < ny; y++) {
+        for (let x = 0; x < nx; x++) {
+          const c = x + nx * (y + ny * z);
+          air.u[x + 1 + (nx + 1) * (y + ny * z)] = east[c];
+          air.v[x + nx * (y + 1 + (ny + 1) * z)] = top[c];
+          air.w[x + nx * (y + ny * (z + 1))] = north[c];
+          if (x === 0) air.u[(nx + 1) * (y + ny * z)] = west[c];
+          if (z === 0) air.w[x + nx * y] = south[c];
+        }
+      }
+    }
+    air.pressure.set(read('phi'));
+
+    const total = (name: string): number => {
+      const values = read(name);
+      let sum = 0;
+      for (let c = 0; c < cells; c++) sum += values[c];
+      return sum;
+    };
+    let edgeEnthalpy = total('edgeHeat');
+    gases.forEach((s, k) => {
+      const edge = total(gasField('edge', k));
+      ledger.boundary[s] += edge;
+      edgeEnthalpy += edge * references[k];
+      // A deposit took more than the cell held: the kernel left the cell at none, so the air
+      // holds that much more than the books, at the reference
+      const short = total(gasField('short', k));
+      ledger.deposited[s] += short;
+      ledger.depositedEnthalpy += short * references[k];
+    });
+    ledger.boundaryEnthalpy += edgeEnthalpy;
+    if (water >= 0) {
+      const s = gases[water];
+      const fallen = read('fallen');
+      const fallenHeat = read('fallenHeat');
+      const columns = nx * nz;
+      let mass = 0;
+      let enthalpy = 0;
+      for (let z = 0; z < nz; z++) {
+        for (let x = 0; x < nx; x++) {
+          const c = x + nx * ny * z;
+          const column = x + nx * z;
+          const heatOf = fallenHeat[c] + fallen[c] * references[water];
+          air.fallen[s * columns + column] += fallen[c];
+          air.fallenEnthalpy[column] += heatOf;
+          mass += fallen[c];
+          enthalpy += heatOf;
+        }
+      }
+      ledger.fallen[s] += mass;
+      ledger.fallenEnthalpy += enthalpy;
+    }
+
+    settleAir(this.rules, air);
+    // What the mirror now holds is what the GPU holds plus the later changes
+    this.sent = this.conserved();
+    if (unsent) {
+      for (let i = 0; i < unsent.masses.length; i++) this.sent.masses[i] -= unsent.masses[i];
+      for (let i = 0; i < unsent.energy.length; i++) this.sent.energy[i] -= unsent.energy[i];
+    }
+  }
+}

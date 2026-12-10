@@ -8,8 +8,12 @@ const GRAVITY = 9.81;
 const MAX_OUTFLOW = 0.5;
 // Explicit diffusion holds up to D·dt/h² = 1/6 on a cubic grid; mass and heat diffuse together
 const MAX_DIFFUSION = 1 / 12;
-const SOR = 1.7;
-const PRESSURE_SWEEPS = 60;
+export const AIR_SOR = 1.7;
+// Red-black sweeps of the pressure solve per step, from the last step's solution
+export const AIR_PRESSURE_SWEEPS = 24;
+// Transport sub-steps a step takes at least: the step `airStableStep` allows keeps each of them
+// under `MAX_OUTFLOW`, so the GPU, which cannot choose its count, takes exactly these
+export const AIR_TRANSPORT_STEPS = 4;
 const MAX_SUBSTEPS = 64;
 
 /** A face: the cells on its negative and positive side (-1 outside the grid), and its velocity. */
@@ -248,7 +252,7 @@ function project(air: Air, dt: number): void {
     for (let c = 0; c < cells; c++) rhs[c] += mean;
   }
   if (!closed || cells > 1) {
-    for (let sweep = 0; sweep < PRESSURE_SWEEPS; sweep++) {
+    for (let sweep = 0; sweep < AIR_PRESSURE_SWEEPS; sweep++) {
       for (let colour = 0; colour < 2; colour++) {
         for (let z = 0; z < nz; z++) {
           for (let y = 0; y < ny; y++) {
@@ -263,7 +267,7 @@ function project(air: Air, dt: number): void {
               if (z > 0) sum += phi[c - nx * ny];
               if (z < nz - 1) sum += phi[c + nx * ny];
               const solved = (sum - h * h * rhs[c]) / diag[c];
-              phi[c] += SOR * (solved - phi[c]);
+              phi[c] += AIR_SOR * (solved - phi[c]);
             }
           }
         }
@@ -299,7 +303,10 @@ function transport(air: Air, dt: number): void {
   });
   let most = 0;
   for (let c = 0; c < cells; c++) most = Math.max(most, outflow[c] / volume);
-  const steps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(most / MAX_OUTFLOW)));
+  const steps = Math.min(
+    MAX_SUBSTEPS,
+    Math.max(AIR_TRANSPORT_STEPS, Math.ceil(most / MAX_OUTFLOW)),
+  );
   const h = dt / steps;
   const masses = new Float64Array(air.masses.length);
   const enthalpy = new Float64Array(cells);
@@ -437,13 +444,39 @@ function diffuse(rules: Rules, air: Air, dt: number): void {
   }
 }
 
-/** s: the step the velocity field allows the semi-Lagrangian trace and the flux sub-steps. */
+/**
+ * s: the step the velocity field allows the semi-Lagrangian trace, the flux sub-steps (no cell
+ * giving more than `MAX_OUTFLOW` of itself in each of `AIR_TRANSPORT_STEPS`) and the explicit
+ * mixing.
+ */
 export function airStableStep(air: Air): number {
+  const { nx, ny, nz, cellSize } = air;
   let fastest = 0;
   for (const field of [air.u, air.v, air.w]) {
     for (let i = 0; i < field.length; i++) fastest = Math.max(fastest, Math.abs(field[i]));
   }
-  return fastest > 0 ? (2 * air.cellSize) / fastest : Infinity;
+  // Each cell's outflow rate, bounded by the speeds of all six of its faces
+  let draining = 0;
+  for (let z = 0; z < nz; z++) {
+    for (let y = 0; y < ny; y++) {
+      for (let x = 0; x < nx; x++) {
+        const sum =
+          Math.abs(air.u[x + (nx + 1) * (y + ny * z)]) +
+          Math.abs(air.u[x + 1 + (nx + 1) * (y + ny * z)]) +
+          Math.abs(air.v[x + nx * (y + (ny + 1) * z)]) +
+          Math.abs(air.v[x + nx * (y + 1 + (ny + 1) * z)]) +
+          Math.abs(air.w[x + nx * (y + ny * z)]) +
+          Math.abs(air.w[x + nx * (y + ny * (z + 1))]);
+        draining = Math.max(draining, sum / cellSize);
+      }
+    }
+  }
+  const limits = [
+    fastest > 0 ? (2 * cellSize) / fastest : Infinity,
+    draining > 0 ? (AIR_TRANSPORT_STEPS * MAX_OUTFLOW) / draining : Infinity,
+    air.diffusivity > 0 ? (MAX_DIFFUSION * cellSize * cellSize) / air.diffusivity : Infinity,
+  ];
+  return Math.min(...limits);
 }
 
 /**

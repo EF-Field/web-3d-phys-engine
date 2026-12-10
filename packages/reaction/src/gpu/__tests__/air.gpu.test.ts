@@ -1,0 +1,231 @@
+import type { FieldJob } from '@renderer/frame/fields';
+import { FieldStage } from '@renderer/webGPU/renderer/compute/fields/FieldStage';
+import { HeadlessCompute } from '@renderer/webGPU/renderer/compute/HeadlessCompute';
+import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  type Air,
+  type AirProps,
+  airTotals,
+  cellOf,
+  createAirGrid,
+  settleAir,
+} from '../../air/air';
+import { stepAir } from '../../air/step';
+import { STANDARD_CONTENT } from '../../content/standard';
+import { compileRules } from '../../core/rules';
+import { AirField } from '../AirField';
+
+// The air grid's kernels (run by the renderer's FieldStage as the renderer runs it) against
+// the CPU reference step: the same air taken the same steps must come out the same, to what an
+// f32 holds.
+
+const rules = compileRules(STANDARD_CONTENT);
+const water = rules.substance('water');
+
+let compute: HeadlessCompute;
+let entity = 0;
+
+beforeAll(async () => {
+  compute = await HeadlessCompute.create(() => [new FieldStage()]);
+});
+
+function room(overrides: Partial<AirProps> = {}): Air {
+  const air = createAirGrid(rules, {
+    size: [6, 8, 6],
+    cellSize: 0.25,
+    atmosphere: {
+      temperature: 293.15,
+      pressure: 101325,
+      composition: { nitrogen: 0.79, oxygen: 0.21 },
+      humidity: { water: 0.5 },
+    },
+    ...overrides,
+  });
+  settleAir(rules, air);
+  return air;
+}
+
+function heat(air: Air, cell: number, joules: number): void {
+  air.enthalpy[cell] += joules;
+  air.ledger.heat += joules;
+}
+
+/** Runs the frame the field asks for, and the reference through the same steps. */
+async function frame(field: AirField, id: number, reference: Air): Promise<FieldJob> {
+  const job = field.frame(id)!;
+  await compute.run({ fields: [job] });
+  settleAir(rules, reference);
+  for (let s = 0; s < job.steps; s++) stepAir(rules, reference, job.params.dt as number);
+  return job;
+}
+
+/** Frames with no work until the mirror is the state the last work left. */
+async function bringBack(field: AirField, id: number): Promise<void> {
+  for (let job = field.frame(id); job; job = field.frame(id)) {
+    await compute.run({ fields: [job] });
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
+function books(air: Air) {
+  const now = airTotals(air);
+  const { ledger } = air;
+  let mass = 0;
+  for (const s of air.gases) {
+    mass += now.masses[s] - ledger.boundary[s] - ledger.deposited[s] + ledger.fallen[s];
+  }
+  const energy =
+    now.enthalpy -
+    ledger.boundaryEnthalpy -
+    ledger.heat -
+    ledger.depositedEnthalpy +
+    ledger.fallenEnthalpy;
+  return { mass, energy };
+}
+
+function expectSame(mirror: Air, reference: Air): void {
+  let fastest = 0;
+  for (const field of [reference.u, reference.v, reference.w]) {
+    for (const value of field) fastest = Math.max(fastest, Math.abs(value));
+  }
+  for (let c = 0; c < mirror.cells; c++) {
+    expect(Math.abs(mirror.temperature[c] - reference.temperature[c])).toBeLessThan(0.02);
+    expect(mirror.cellPressure[c] / reference.cellPressure[c]).toBeCloseTo(1, 5);
+    const s = water.index * mirror.cells + c;
+    expect(Math.abs(mirror.condensed[s] - reference.condensed[s])).toBeLessThan(1e-7);
+  }
+  for (const axis of ['u', 'v', 'w'] as const) {
+    for (let i = 0; i < reference[axis].length; i++) {
+      expect(Math.abs(mirror[axis][i] - reference[axis][i])).toBeLessThan(2e-3 * fastest + 1e-5);
+    }
+  }
+  for (const s of mirror.gases) {
+    const out = Math.abs(reference.ledger.boundary[s]) + 1e-9;
+    expect(Math.abs(mirror.ledger.boundary[s] - reference.ledger.boundary[s]) / out).toBeLessThan(
+      2e-3,
+    );
+  }
+}
+
+describe('the air on the GPU', () => {
+  it('lifts a plume out of an open room as the reference does', async () => {
+    const id = ++entity;
+    const reference = room();
+    const mirror = room();
+    const cell = cellOf(mirror, 3, 0, 3);
+    heat(reference, cell, 4000);
+    heat(mirror, cell, 4000);
+    settleAir(rules, reference);
+    settleAir(rules, mirror);
+    const field = new AirField(rules, mirror);
+
+    let steps = 0;
+    for (let i = 0; i < 12; i++) {
+      field.owed = 0.1;
+      steps += (await frame(field, id, reference)).steps;
+    }
+    await bringBack(field, id);
+
+    expect(steps).toBeGreaterThan(10);
+    // The air over the heated cell rises
+    expect(mirror.v[3 + 6 * (2 + 9 * 3)]).toBeGreaterThan(0.1);
+    expectSame(mirror, reference);
+    const { mass, energy } = books(mirror);
+    const start = books(room());
+    expect(Math.abs(mass - start.mass)).toBeLessThan(1e-6);
+    expect(Math.abs(energy - start.energy)).toBeLessThan(2);
+  });
+
+  it('raises a heated closed box as a whole and keeps its books', async () => {
+    const id = ++entity;
+    const closed = { open: { sides: false, top: false } };
+    const reference = room(closed);
+    const mirror = room(closed);
+    const start = books(mirror);
+    const field = new AirField(rules, mirror);
+    await frame(field, id, reference);
+
+    const cell = cellOf(mirror, 1, 0, 4);
+    for (let i = 0; i < 10; i++) {
+      heat(mirror, cell, 300);
+      heat(reference, cell, 300);
+      field.owed = 0.1;
+      await frame(field, id, reference);
+    }
+    await bringBack(field, id);
+
+    expectSame(mirror, reference);
+    const { mass, energy } = books(mirror);
+    expect(Math.abs(mass - start.mass)).toBeLessThan(1e-6);
+    expect(Math.abs(energy - start.energy)).toBeLessThan(2);
+    let pressure = 0;
+    for (let c = 0; c < mirror.cells; c++) pressure += mirror.cellPressure[c] / mirror.cells;
+    expect(pressure).toBeGreaterThan(101325 + 50);
+  });
+
+  it('lets a fog fall to the floor as the reference does', async () => {
+    const id = ++entity;
+    const still = { open: { sides: false, top: false }, settlingSpeed: 0.5, diffusivity: 0 };
+    const reference = room(still);
+    const mirror = room(still);
+    for (const air of [reference, mirror]) {
+      const added = airTotals(air);
+      for (let c = 0; c < air.cells; c++) air.masses[water.index * air.cells + c] *= 2;
+      settleAir(rules, air);
+      air.ledger.deposited[water.index] +=
+        airTotals(air).masses[water.index] - added.masses[water.index];
+      air.ledger.depositedEnthalpy += airTotals(air).enthalpy - added.enthalpy;
+    }
+    const start = books(mirror);
+    const field = new AirField(rules, mirror);
+    for (let i = 0; i < 10; i++) {
+      field.owed = 0.2;
+      await frame(field, id, reference);
+    }
+    await bringBack(field, id);
+
+    expect(reference.ledger.fallen[water.index]).toBeGreaterThan(0);
+    expect(mirror.ledger.fallen[water.index] / reference.ledger.fallen[water.index]).toBeCloseTo(
+      1,
+      4,
+    );
+    expectSame(mirror, reference);
+    const { mass, energy } = books(mirror);
+    expect(Math.abs(mass - start.mass)).toBeLessThan(1e-6);
+    expect(Math.abs(energy - start.energy)).toBeLessThan(2);
+  });
+
+  it('takes what a body gives and takes through its mirror, through stale copies', async () => {
+    const id = ++entity;
+    const mirror = room();
+    const start = books(mirror);
+    const field = new AirField(rules, mirror);
+    await compute.run({ fields: [field.frame(id)!] });
+
+    // A fire off whatever the mirror shows: burning oxygen into smoke and heat each frame
+    const oxygen = rules.substance('oxygen').index;
+    const smoke = rules.substance('smoke').index;
+    const cell = cellOf(mirror, 2, 0, 3);
+    let burnt = 0;
+    for (let i = 0; i < 15; i++) {
+      const taken = Math.min(2e-5, mirror.masses[oxygen * mirror.cells + cell]);
+      mirror.masses[oxygen * mirror.cells + cell] -= taken;
+      mirror.masses[smoke * mirror.cells + cell] += 2 * taken;
+      mirror.ledger.deposited[oxygen] -= taken;
+      mirror.ledger.deposited[smoke] += 2 * taken;
+      heat(mirror, cell, 200);
+      burnt += taken;
+      field.owed = 0.05;
+      await compute.run({ fields: [field.frame(id)!] });
+    }
+    await bringBack(field, id);
+
+    expect(burnt).toBeGreaterThan(1e-4);
+    let smokeHeld = 0;
+    for (let c = 0; c < mirror.cells; c++) smokeHeld += mirror.masses[smoke * mirror.cells + c];
+    expect(smokeHeld - mirror.ledger.boundary[smoke]).toBeCloseTo(2 * burnt, 8);
+    const { mass, energy } = books(mirror);
+    expect(Math.abs(mass - start.mass)).toBeLessThan(1e-6);
+    expect(Math.abs(energy - start.energy)).toBeLessThan(2);
+  });
+});

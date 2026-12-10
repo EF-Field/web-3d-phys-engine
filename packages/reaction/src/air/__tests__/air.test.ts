@@ -186,7 +186,9 @@ describe('fog', () => {
       return sum;
     };
     const formed = fog();
-    expect(formed).toBeGreaterThan(0.002);
+    // The cell's 19 J/K of air heats to about 94 °C, where 9.3 g of the 10 stay vapour
+    expect(formed).toBeGreaterThan(5e-4);
+    expect(formed).toBeLessThan(1e-3);
     // The cell sits near saturation; what it gave up is what saturation could not hold
     for (let i = 0; i < 300; i++) stepAir(rules, air, DT);
     // Mixing into the half-saturated air around dries most of it

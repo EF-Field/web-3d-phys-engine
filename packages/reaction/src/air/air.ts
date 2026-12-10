@@ -1,10 +1,14 @@
-import { createGasVolume, settleGas, type GasVolume, type GasVolumeProps } from '../core/gas';
+import { GAS_CONSTANT } from '../core/constants';
+import { createGasVolume, type GasVolume, type GasVolumeProps } from '../core/gas';
 import type { Vec3 } from '../core/geometry';
 import type { Rules } from '../core/rules';
+import { phaseEnthalpy } from '../core/substance';
+import { vaporPressure } from '../core/vapor';
+
+// Halvings of the bracket around a cell's droplet mass: past 2^-48 of it nothing changes
+const SETTLE_BISECTIONS = 48;
 
 /** kg and J that crossed the air's boundary since creation; positive into the air. */
-const SETTLE_PASSES = 10;
-
 export interface AirLedger {
   // Net in through the open faces, by substance index, and the enthalpy that came with it
   boundary: Float64Array;
@@ -42,6 +46,8 @@ export interface Air {
   readonly cells: number;
   // Indices of the substances the air carries: those with a gas phase and a molar mass
   readonly gases: readonly number[];
+  // The one gas that condenses (its index), -1 when none does
+  readonly vapour: number;
   readonly open: { readonly sides: boolean; readonly top: boolean };
   // The atmosphere outside, per m³: what flows in through an open face
   readonly reservoir: GasVolume;
@@ -109,6 +115,10 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
   const gases = rules.substances
     .filter((s) => s.gas >= 0 && s.def.thermo.molarMass !== undefined)
     .map((s) => s.index);
+  const condensing = gases.filter((s) => rules.substances[s].liquid >= 0);
+  if (condensing.length > 1) {
+    throw new Error('air: one condensing gas is modelled, the content has several');
+  }
   const air: Air = {
     nx,
     ny,
@@ -117,6 +127,7 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
     origin: props.origin ?? [0, 0, 0],
     cells,
     gases,
+    vapour: condensing.length > 0 ? condensing[0] : -1,
     open: props.open ?? { sides: true, top: true },
     reservoir,
     wind: props.wind ?? [0, 0, 0],
@@ -163,35 +174,70 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
 
 /**
  * Temperature, pressure, density and heat capacity of every cell from its masses and enthalpy,
- * by the gas laws of `core/gas`; a vapour past its saturation condenses out into `condensed`.
+ * with its vapour and its droplets in equilibrium: the droplets are what the vapour holds past
+ * saturation at the temperature the cell comes to, which their latent heat moves. That makes the
+ * droplet mass d the root of (w − d) = m_sat(T(d)), w the cell's water in both phases:
+ *
+ *   T(d) = (H − Σ m·base_gas + d·L₀) / (Σ m·cp_gas − d·Δcp)
+ *
+ * (every gas on its gas line, the water as all vapour; L(T) = L₀ + Δcp·T the latent heat), with
+ * m_sat from the vapour pressure law of `core/vapor`. The left side falls and the right rises as d
+ * grows, so the root is bracketed and halved to.
  */
 export function settleAir(rules: Rules, air: Air): void {
-  const { scratch, cells, gases } = air;
+  const { cells, gases, vapour } = air;
   const volume = air.cellSize ** 3;
+  const water = vapour >= 0 ? rules.substances[vapour] : undefined;
+  const latentBase = water ? water.base[water.gas] - water.base[water.liquid] : 0;
+  const latentSlope = water ? water.cp[water.gas] - water.cp[water.liquid] : 0;
+  const saturated = (temperature: number): number =>
+    water
+      ? (vaporPressure(water, temperature, Infinity) * water.def.thermo.molarMass! * volume) /
+        (GAS_CONSTANT * temperature)
+      : 0;
   for (let c = 0; c < cells; c++) {
-    // The cell's droplets join its gas, and the gas laws give back what saturation leaves
-    // liquid: droplets in air under saturation evaporate, and the latent heat they take cools it
-    scratch.volume = volume;
-    scratch.masses.fill(0);
-    scratch.condensed.fill(0);
-    scratch.condensedEnthalpy = 0;
+    let offset = 0;
+    let capacity = 0;
+    let total = 0;
+    let moles = 0;
     for (const s of gases) {
-      scratch.masses[s] = air.masses[s * cells + c] + air.condensed[s * cells + c];
+      const substance = rules.substances[s];
+      let mass = air.masses[s * cells + c];
+      if (s === vapour) mass += air.condensed[s * cells + c];
+      offset += mass * substance.base[substance.gas];
+      capacity += mass * substance.cp[substance.gas];
+      total += mass;
+      moles += mass / substance.def.thermo.molarMass!;
     }
-    scratch.enthalpy = air.enthalpy[c] + air.condensedEnthalpy[c];
-    // settleGas condenses half of the excess each call (its latent heat moves the saturation
-    // point); repeated, the excess left is 2^-SETTLE_PASSES of it
-    for (let pass = 0; pass < SETTLE_PASSES; pass++) settleGas(rules, scratch);
-    for (const s of gases) {
-      air.masses[s * cells + c] = scratch.masses[s];
-      air.condensed[s * cells + c] = scratch.condensed[s];
+    const enthalpy = air.enthalpy[c] + air.condensedEnthalpy[c];
+    const at = (drops: number) =>
+      (enthalpy - offset + drops * latentBase) / (capacity - drops * latentSlope);
+    let drops = 0;
+    if (water && capacity > 0) {
+      const w = air.masses[vapour * cells + c] + air.condensed[vapour * cells + c];
+      if (w - saturated(at(0)) > 0) {
+        let low = 0;
+        let high = w;
+        for (let i = 0; i < SETTLE_BISECTIONS; i++) {
+          const mid = 0.5 * (low + high);
+          if (w - mid - saturated(at(mid)) > 0) low = mid;
+          else high = mid;
+        }
+        drops = 0.5 * (low + high);
+      }
+      air.masses[vapour * cells + c] = w - drops;
+      air.condensed[vapour * cells + c] = drops;
     }
-    air.enthalpy[c] = scratch.enthalpy;
-    air.condensedEnthalpy[c] = scratch.condensedEnthalpy;
-    air.temperature[c] = scratch.temperature;
-    air.cellPressure[c] = scratch.pressure;
-    air.density[c] = scratch.mass / volume;
-    air.heatCapacity[c] = scratch.heatCapacity;
+    const temperature = capacity > 0 ? at(drops) : NaN;
+    const wet = water && drops > 0 ? drops * phaseEnthalpy(water, water.liquid, temperature) : 0;
+    air.condensedEnthalpy[c] = wet;
+    air.enthalpy[c] = enthalpy - wet;
+    air.temperature[c] = temperature;
+    const gasMoles = water ? moles - drops / water.def.thermo.molarMass! : moles;
+    const gasMass = total - drops;
+    air.cellPressure[c] = capacity > 0 ? (gasMoles * GAS_CONSTANT * temperature) / volume : 0;
+    air.density[c] = gasMass / volume;
+    air.heatCapacity[c] = water ? capacity - drops * water.cp[water.gas] : capacity;
   }
 }
 
