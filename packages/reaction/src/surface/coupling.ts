@@ -2,6 +2,7 @@ import { createBody, equilibrate, measure, type Body } from '../core/body';
 import { conduct, wick } from '../core/contact';
 import type { Box } from '../core/geometry';
 import type { Rules } from '../core/rules';
+import { settle } from '../core/step';
 import type { Surface } from './surface';
 
 // How a body and the ground's layer act on each other. Liquid a body sheds lands on the cells
@@ -146,4 +147,60 @@ export function standIn(
   surface.ledger.contact += enthalpyChange;
   surface.ledger.massOut -= massChange;
   return { heat, liquid };
+}
+
+/**
+ * A body lying on the ground (`lift` within the rules' contact reach) conducts to the slab
+ * under the dry part of its footprint for `dt` seconds; returns the J that went into the body.
+ * Three resistances in series: the body's own from its bulk to its underside, the joint
+ * (`gap` m of air, the rules' joint when unset) and half the slab. The two relax toward a
+ * common temperature, and the step is that relaxation's exact solution.
+ */
+export function restOn(
+  rules: Rules,
+  surface: Surface,
+  under: Footprint,
+  body: Body,
+  lift: number,
+  dt: number,
+  gap = rules.content.contact.gap,
+): number {
+  const { contact, filmThickness } = rules.content;
+  if (!(body.mass > 0) || !(under.area > 0) || lift > contact.reach) return 0;
+  if (!(body.conductivity > 0)) return 0;
+  const { ground } = surface;
+  const cellArea = surface.grid.cellSize ** 2;
+  const density = surface.substance.def.mechanics.density.liquid ?? 1000;
+  // Where the layer lies, it is the layer the body touches
+  let dry = 0;
+  let capacity = 0;
+  let heatHeld = 0;
+  const shares: number[] = [];
+  for (let i = 0; i < under.cells.length; i++) {
+    const cell = under.cells[i];
+    const depth = surface.mass[cell] / density / cellArea;
+    const bare = under.areas[i] * (1 - Math.min(1, depth / filmThickness));
+    shares.push(bare);
+    dry += bare;
+    capacity += (bare / cellArea) * ground.capacity;
+    heatHeld += (bare / cellArea) * surface.groundHeat[cell];
+  }
+  if (!(dry > 0)) return 0;
+  const resistance =
+    body.volume / body.area / body.conductivity +
+    gap / contact.air +
+    ground.depth / 2 / ground.conductivity;
+  const conductance = dry / resistance;
+  const stiffness = 1 / body.heatCapacity + 1 / capacity;
+  const difference = heatHeld / capacity - body.temperature;
+  const heat = (difference / stiffness) * -Math.expm1(-conductance * stiffness * dt);
+  body.enthalpy += heat;
+  body.ledger.conduction += heat;
+  body.flows.conduction += heat / dt;
+  for (let i = 0; i < under.cells.length; i++) {
+    surface.groundHeat[under.cells[i]] -= heat * (shares[i] / dry);
+  }
+  surface.ledger.contact -= heat;
+  settle(rules, body);
+  return heat;
 }

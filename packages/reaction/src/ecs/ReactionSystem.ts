@@ -11,7 +11,7 @@ import {
   settleGas,
 } from '../core/gas';
 import { stepBody } from '../core/step';
-import { footprint, shedOnto, standIn } from '../surface/coupling';
+import { footprint, restOn, shedOnto, standIn } from '../surface/coupling';
 import { stepSurface } from '../surface/step';
 import { ReactionMediumComponent } from './ReactionMediumComponent';
 import { ReactionSurfaceComponent } from './ReactionSurfaceComponent';
@@ -113,7 +113,10 @@ export class ReactionSystem extends System {
             lift,
             dt,
           );
-          ground.heat += crossed.heat / span;
+          ground.heat +=
+            (crossed.heat +
+              restOn(rules, ground.surface, under[index], reactive.body, lift, dt, reactive.gap)) /
+            span;
           ground.soaked += crossed.liquid / span;
         });
         stepSurface(rules, ground.surface, medium, dt);

@@ -17,8 +17,8 @@ export class ReactionSurfaceComponent extends Component {
   surface: Surface;
   // Meters, in the bodies' frame: the corner of cell 0, y the ground's level
   origin: SurfaceOrigin;
-  // What the bodies and the layer passed each other in the system's last update, into the
-  // bodies: W of heat, kg/s of liquid soaked up, and kg/s the bodies shed onto it
+  // What the bodies and the ground (its layer and its slab) passed each other in the system's
+  // last update, into the bodies: W of heat, kg/s of liquid soaked up, and kg/s the bodies shed onto it
   heat = 0;
   soaked = 0;
   shed = 0;

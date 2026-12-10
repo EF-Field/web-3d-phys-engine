@@ -6,7 +6,7 @@ import { createAir } from '../../core/medium';
 import { compileRules } from '../../core/rules';
 import { stepBody } from '../../core/step';
 import { createGrid } from '../../solver/grid';
-import { footprint, shedOnto, standIn } from '../coupling';
+import { footprint, restOn, shedOnto, standIn } from '../coupling';
 import { stepSurface } from '../step';
 import {
   createSurface,
@@ -114,6 +114,27 @@ describe('a body and the ground under it', () => {
     flood(wet, 2e-3, 283.15);
     const raised = bodyBox(body, [0.06, 5e-3, 0.06]);
     expect(standIn(rules, wet, footprint(wet, ORIGIN, raised), body, raised, 5e-3, 1).heat).toBe(0);
+  });
+
+  it('a hot block warms the dry ground under it and nothing else, the books closed', () => {
+    const surface = ground(12, 12);
+    const block = createBody(rules, {
+      parts: [{ substance: 'iron', mass: 0.2 }],
+      temperature: 873.15,
+    });
+    const box = bodyBox(block, [0.06, 0, 0.06]);
+    const under = footprint(surface, ORIGIN, box);
+    const energy = totalEnergy(surface) + block.enthalpy;
+    let given = 0;
+    for (let i = 0; i < 600; i++) given -= restOn(rules, surface, under, block, 0, 0.1);
+    settleSurface(rules, surface);
+    expect(given).toBeGreaterThan(500);
+    expect(block.temperature).toBeLessThan(873.15 - 5);
+    expect(totalEnergy(surface) + block.enthalpy).toBeCloseTo(energy, 6);
+    expect(surface.groundTemperature[under.cells[0]]).toBeGreaterThan(293.15 + 1);
+    expect(surface.groundTemperature[0]).toBeCloseTo(293.15, 9);
+    // Lifted off the ground it conducts nothing
+    expect(restOn(rules, surface, under, block, 5e-3, 1)).toBe(0);
   });
 
   it('melt water runs downhill and puts out the leaf burning there', () => {
