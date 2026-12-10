@@ -173,7 +173,13 @@ Seven source packages plus an asset submodule:
   from the quantities with enter / exit thresholds (`state.ts`) and the step (`step.ts`:
   sub-stepped, every flow booked in the body's ledger). `content/standard.ts` is the first table.
   `ecs/` holds the components and the system (`ReactionSystem`, logic, `SystemPriorities.REACTION`)
-  and imports `@ecs`; ecs never imports reaction. Its bench is the `reaction` stage.
+  and imports `@ecs`; ecs never imports reaction. `render/` holds what reacting matter is drawn
+  with: the package's own WGSL (`render/shaders/`, include paths `reaction/<file>`), the
+  parameter schemas and the shader modules, handed to the renderer as a `ShaderLibrary`
+  (`RendererExtensions.shaderLibraries`: shaders for the renderer's standard material that
+  another package supplies; unlike a `MaterialFamily` it defines no material and binds
+  nothing). Compute shaders for the package's own solvers belong there too. Its bench is the
+  `reaction` stage.
 - `packages/renderer` — WebGPU renderer, shared canvas-layer base (`src/base/`), and the legacy
   CPU rayTracing subsystem. Material families the engine does not define plug in through
   `MaterialFamily` (`webGPU/core/materialFamily.ts`), handed to the renderer at creation

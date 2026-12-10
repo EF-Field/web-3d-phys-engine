@@ -5,7 +5,11 @@ import { createGeometryStage } from './stages/geometry';
 import { createGLTFStage } from './stages/gltf';
 import { createHGRPStage, HGRP_CAMERA, hgrpRendererExtensions } from './stages/hgrp';
 import { createParticlesStage, PARTICLES_CAMERA } from './stages/particles';
-import { createReactionStage, REACTION_CAMERA } from './stages/reaction';
+import {
+  createReactionStage,
+  REACTION_CAMERA,
+  reactionRendererExtensions,
+} from './stages/reaction';
 import { mountCameraPanel } from './ui/cameraPanel';
 import { registerDebugTab } from './ui/debugPanel';
 import { createEntityTab } from './ui/entityTab';
@@ -36,7 +40,7 @@ window.addEventListener('load', () => {
     // The factory frames no character, and its digits are the build hotbar
     cameraShortcuts: stage !== 'factory',
     // Every stage may draw the HGRP effect library's materials
-    rendererExtensions: hgrpRendererExtensions(),
+    rendererExtensions: { ...hgrpRendererExtensions(), ...reactionRendererExtensions() },
   });
 });
 

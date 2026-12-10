@@ -23,10 +23,12 @@ import { ReactionSystem } from '@reaction/ecs/ReactionSystem';
 import { ReactiveBodyComponent } from '@reaction/ecs/ReactiveBodyComponent';
 import {
   CLEAR_MEDIUM_SHADER_ID,
+  createReactionShaderLibrary,
   FLAME_VOLUME_SHADER_ID,
   PLUME_VOLUME_SHADER_ID,
   STATE_COLOR_SHADER_ID,
-} from '@renderer/webGPU/core/shaders/create';
+} from '@reaction/render/library';
+import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
 import { Pane } from 'tweakpane';
 import type { CameraConfig } from '../app/boot';
 import { registerDebugTab } from '../ui/debugPanel';
@@ -193,6 +195,11 @@ interface Bench {
     air: string;
     time: number;
   };
+}
+
+/** What the renderer needs to draw this stage: the reaction package's shaders. */
+export function reactionRendererExtensions(): RendererExtensions {
+  return { shaderLibraries: [createReactionShaderLibrary()] };
 }
 
 export async function createReactionStage(world: World): Promise<void> {

@@ -17,10 +17,6 @@ import {
   WATER_MATERIAL_DEFAULT_PARAMS,
   WaterMaterialShaderModule,
   CHECKERBOARD_PARAMS,
-  CLEAR_MEDIUM_PARAMS,
-  FLAME_VOLUME_PARAMS,
-  PLUME_VOLUME_PARAMS,
-  STATE_COLOR_PARAMS,
 } from './types/material';
 import { ShaderModule } from './types/shader';
 import {
@@ -194,134 +190,6 @@ export function createCheckerboardShaderModule(): CheckerboardShaderModule {
     version: '1.0.0',
     author: 'WebGPU 3D Physics Engine',
     tags: ['checkerboard', 'pattern', 'transparent'],
-  };
-}
-
-export const STATE_COLOR_SHADER_ID = 'state_color_shader';
-
-export function createStateColorShaderModule(): ShaderModule {
-  return {
-    id: STATE_COLOR_SHADER_ID,
-    name: 'State Color Shader',
-    description: 'Lit solid whose color and glow are runtime parameters',
-    type: 'render',
-    fileName: 'materials/StateColor.wgsl',
-    sourceCode: shaderFragmentRegistry.get('materials/StateColor.wgsl') || '',
-    includes: [
-      'core/constants.wgsl',
-      'core/uniforms.wgsl',
-      'core/vertex_types.wgsl',
-      'bindings/simple_bindings.wgsl',
-    ],
-    compilationOptions: {
-      vertexFormat: ['full'],
-    },
-    runtimeParams: STATE_COLOR_PARAMS,
-    renderState: {
-      blendMode: 'replace',
-      depthTest: true,
-      depthWrite: true,
-      cullMode: 'back',
-    },
-    version: '1.0.0',
-    author: 'WebGPU 3D Physics Engine',
-    tags: ['state', 'solid'],
-  };
-}
-
-export const CLEAR_MEDIUM_SHADER_ID = 'clear_medium_shader';
-
-export function createClearMediumShaderModule(): ShaderModule {
-  return {
-    id: CLEAR_MEDIUM_SHADER_ID,
-    name: 'Clear Medium Shader',
-    description: 'Water or ice in an upright box: reflection, absorption and scattering',
-    type: 'render',
-    fileName: 'materials/ClearMedium.wgsl',
-    sourceCode: shaderFragmentRegistry.get('materials/ClearMedium.wgsl') || '',
-    includes: [
-      'core/constants.wgsl',
-      'core/uniforms.wgsl',
-      'core/vertex_types.wgsl',
-      'bindings/simple_bindings.wgsl',
-    ],
-    compilationOptions: {
-      vertexFormat: ['full'],
-    },
-    runtimeParams: CLEAR_MEDIUM_PARAMS,
-    renderState: {
-      blendMode: 'alpha-blend',
-      depthTest: true,
-      depthWrite: false,
-      cullMode: 'back',
-    },
-    version: '1.0.0',
-    author: 'WebGPU 3D Physics Engine',
-    tags: ['water', 'ice', 'translucent'],
-  };
-}
-
-export const FLAME_VOLUME_SHADER_ID = 'flame_volume_shader';
-
-export function createFlameVolumeShaderModule(): ShaderModule {
-  return {
-    id: FLAME_VOLUME_SHADER_ID,
-    name: 'Flame Volume Shader',
-    description: 'Flame marched as an emitting volume through an upright box',
-    type: 'render',
-    fileName: 'materials/FlameVolume.wgsl',
-    sourceCode: shaderFragmentRegistry.get('materials/FlameVolume.wgsl') || '',
-    includes: [
-      'core/constants.wgsl',
-      'core/uniforms.wgsl',
-      'core/vertex_types.wgsl',
-      'bindings/simple_bindings.wgsl',
-    ],
-    compilationOptions: {
-      vertexFormat: ['full'],
-    },
-    runtimeParams: FLAME_VOLUME_PARAMS,
-    renderState: {
-      blendMode: 'alpha-blend',
-      depthTest: true,
-      depthWrite: false,
-      cullMode: 'back',
-    },
-    version: '1.0.0',
-    author: 'WebGPU 3D Physics Engine',
-    tags: ['flame', 'volume'],
-  };
-}
-
-export const PLUME_VOLUME_SHADER_ID = 'plume_volume_shader';
-
-export function createPlumeVolumeShaderModule(): ShaderModule {
-  return {
-    id: PLUME_VOLUME_SHADER_ID,
-    name: 'Plume Volume Shader',
-    description: 'Smoke and steam rising off a body, marched through a box',
-    type: 'render',
-    fileName: 'materials/PlumeVolume.wgsl',
-    sourceCode: shaderFragmentRegistry.get('materials/PlumeVolume.wgsl') || '',
-    includes: [
-      'core/constants.wgsl',
-      'core/uniforms.wgsl',
-      'core/vertex_types.wgsl',
-      'bindings/simple_bindings.wgsl',
-    ],
-    compilationOptions: {
-      vertexFormat: ['full'],
-    },
-    runtimeParams: PLUME_VOLUME_PARAMS,
-    renderState: {
-      blendMode: 'alpha-blend',
-      depthTest: true,
-      depthWrite: false,
-      cullMode: 'back',
-    },
-    version: '1.0.0',
-    author: 'WebGPU 3D Physics Engine',
-    tags: ['smoke', 'steam', 'volume'],
   };
 }
 
@@ -791,10 +659,6 @@ export function createShaderModules(): ShaderModule[] {
   return [
     createDefaultShaderModule(),
     createCheckerboardShaderModule(),
-    createStateColorShaderModule(),
-    createFlameVolumeShaderModule(),
-    createPlumeVolumeShaderModule(),
-    createClearMediumShaderModule(),
     createCoordinateShaderModule(),
     createEmissiveShaderModule(),
     createPulsewaveShaderModule(),

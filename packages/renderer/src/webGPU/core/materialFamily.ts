@@ -164,16 +164,36 @@ export interface MaterialFamily {
   shaderFragment(path: string, lookup: (path: string) => string | undefined): string | undefined;
 }
 
+/**
+ * Shaders another package supplies for the renderer's own material kinds: modules a material
+ * picks by `customShaderId`, drawn through the standard material group like the renderer's own
+ * shaders, and the .wgsl files they are made of. Unlike a family, a library defines no material
+ * and binds nothing.
+ */
+export interface ShaderLibrary {
+  /** The library's shader modules, registered with the renderer's catalog. */
+  shaderModules(): ShaderModule[];
+  /**
+   * One of the library's .wgsl files; undefined if the path is not the library's. Its paths
+   * share the key space of the renderer's own fragments.
+   */
+  shaderFragment(path: string): string | undefined;
+}
+
 /** What a renderer is created with beyond the device and canvas. */
 export interface RendererExtensions {
   readonly materialFamilies?: readonly MaterialFamily[];
+  readonly shaderLibraries?: readonly ShaderLibrary[];
 }
 
-/** The material families of one renderer. */
+/** The material families of one renderer, and the shader libraries it was given. */
 export class MaterialFamilies {
   private readonly byType = new Map<string, MaterialFamily>();
 
-  constructor(readonly all: readonly MaterialFamily[] = []) {
+  constructor(
+    readonly all: readonly MaterialFamily[] = [],
+    private readonly libraries: readonly ShaderLibrary[] = [],
+  ) {
     for (const family of all) {
       if (this.byType.has(family.materialType)) {
         throw new Error(`Material family '${family.materialType}' is registered twice`);
@@ -202,7 +222,10 @@ export class MaterialFamilies {
   }
 
   shaderModules(): ShaderModule[] {
-    return this.all.flatMap((family) => family.shaderModules());
+    return [
+      ...this.all.flatMap((family) => family.shaderModules()),
+      ...this.libraries.flatMap((library) => library.shaderModules()),
+    ];
   }
 
   deriveShaderModule(id: string): ShaderModule | undefined {
@@ -216,6 +239,10 @@ export class MaterialFamilies {
   shaderFragment(path: string, lookup: (path: string) => string | undefined): string | undefined {
     for (const family of this.all) {
       const source = family.shaderFragment(path, lookup);
+      if (source !== undefined) return source;
+    }
+    for (const library of this.libraries) {
+      const source = library.shaderFragment(path);
       if (source !== undefined) return source;
     }
     return undefined;
