@@ -95,6 +95,18 @@ export interface SurfaceProps {
   flow: PipeParams;
 }
 
+// m: one layer of molecules. What lies thinner over a cell is no layer.
+const MONOLAYER = 3e-10;
+
+/**
+ * kg: the least a cell holds as a layer. The front of a spreading film thins without end, and
+ * a layer of a few molecules has no temperature a 32-bit float can divide out of it.
+ */
+export function leastLayer(surface: Surface): number {
+  const { substance, grid } = surface;
+  return substance.def.mechanics.density.liquid! * grid.cellSize ** 2 * MONOLAYER;
+}
+
 const SCRATCH_FIELDS = 8;
 
 export function createSurface(rules: Rules, props: SurfaceProps): Surface {
@@ -170,6 +182,7 @@ export function settleSurface(rules: Rules, surface: Surface): void {
   const { cp, base, transitions, phases } = substance;
   const cellArea = surface.grid.cellSize ** 2;
   const film = rules.content.filmThickness;
+  const least = leastLayer(surface);
   for (let i = 0; i < mass.length; i++) {
     surface.groundTemperature[i] = groundHeat[i] / surface.ground.capacity;
 
@@ -177,6 +190,12 @@ export function settleSurface(rules: Rules, surface: Surface): void {
     let phase = 0;
     let share = 0;
     let temperature = NaN;
+    if (m > 0 && m < least) {
+      // Less than a layer leaves as vapour; the ground keeps its heat
+      ledger.massOut += m;
+      exchange.vapor += m;
+      m = 0;
+    }
     if (m > 0) {
       const h = enthalpy[i] / m;
       for (;;) {
@@ -215,6 +234,7 @@ export function settleSurface(rules: Rules, surface: Surface): void {
       // A cell that holds nothing has no enthalpy: what the last of the layer could not pay
       // for when it left, the ground it lay on pays
       groundHeat[i] += enthalpy[i];
+      surface.groundTemperature[i] = groundHeat[i] / surface.ground.capacity;
       ledger.ground -= enthalpy[i];
       mass[i] = 0;
       enthalpy[i] = 0;

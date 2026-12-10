@@ -18,7 +18,7 @@ import { evenStep, pipeStableStep, pipeStep } from '../solver/pipes';
 import { liquidVolume, settleSurface, solidVolume, type Surface } from './surface';
 
 // Share of the stability bound a sub-step takes
-const SAFETY = 0.5;
+export const SURFACE_SAFETY = 0.5;
 
 /**
  * kg/(m²·s) of vapour leaving a surface of the substance at `temperature`; negative when the
@@ -278,20 +278,28 @@ export function surfaceStableStep(rules: Rules, surface: Surface, medium: Medium
 }
 
 /**
- * Advance the surface by `dt` seconds under a medium, in even sub-steps no longer than half of
- * `surfaceStableStep`. A sub-step is two passes over the settled state, each node-parallel:
- * the liquid flows, then heat and vapour are exchanged. Returns the sub-steps taken.
+ * One sub-step of `h` seconds from the settled state, two passes each node-parallel: the liquid
+ * flows, then heat and vapour are exchanged. `h` is the caller's to keep within
+ * `surfaceStableStep`.
+ */
+export function substepSurface(rules: Rules, surface: Surface, medium: Medium, h: number): void {
+  flowPass(rules, surface, h);
+  settleSurface(rules, surface);
+  exchangePass(rules, surface, medium, h);
+  settleSurface(rules, surface);
+}
+
+/**
+ * Advance the surface by `dt` seconds under a medium, in even sub-steps (`substepSurface`) no
+ * longer than half of `surfaceStableStep`. Returns the sub-steps taken.
  */
 export function stepSurface(rules: Rules, surface: Surface, medium: Medium, dt: number): number {
   let steps = 0;
   let remaining = dt;
   settleSurface(rules, surface);
   while (remaining > 0) {
-    const h = evenStep(remaining, SAFETY * surfaceStableStep(rules, surface, medium));
-    flowPass(rules, surface, h);
-    settleSurface(rules, surface);
-    exchangePass(rules, surface, medium, h);
-    settleSurface(rules, surface);
+    const h = evenStep(remaining, SURFACE_SAFETY * surfaceStableStep(rules, surface, medium));
+    substepSurface(rules, surface, medium, h);
     remaining = h < remaining ? remaining - h : 0;
     steps++;
   }

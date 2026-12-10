@@ -1,10 +1,16 @@
+import { FieldSimulationComponent } from '@ecs/components/rendering/FieldSimulationComponent';
 import { Component } from '@ecs/core/ecs/Component';
+import type { Rules } from '../core/rules';
+import { SurfaceField } from '../gpu/SurfaceField';
 import type { SurfaceOrigin } from '../surface/coupling';
+import type { ReactionMediumComponent } from './ReactionMediumComponent';
 import type { Surface } from '../surface/surface';
 
 export interface ReactionSurfaceProps {
   surface: Surface;
   origin?: SurfaceOrigin;
+  // The GPU takes the surface's step (see `surfaceSimulation`)
+  gpu?: boolean;
 }
 
 /**
@@ -24,10 +30,37 @@ export class ReactionSurfaceComponent extends Component {
   shed = 0;
   // kg the layer has given the air since the surface was set, less what condensed on it
   vapor = 0;
+  gpu: boolean;
+  // The surface as the GPU steps it, `surface` its mirror; the system's, see `simulated`
+  field?: SurfaceField;
 
   constructor(props: ReactionSurfaceProps) {
     super(ReactionSurfaceComponent.componentName);
     this.surface = props.surface;
     this.origin = props.origin ?? [0, 0, 0];
+    this.gpu = props.gpu ?? false;
   }
+
+  /** The GPU's hold of the surface as it is now (a replaced surface is taken up anew), if asked for. */
+  simulated(rules: Rules): SurfaceField | undefined {
+    if (!this.gpu) return undefined;
+    if (this.field?.surface !== this.surface) this.field = new SurfaceField(rules, this.surface);
+    return this.field;
+  }
+}
+
+/**
+ * What an entity with a `gpu` surface carries beside it: the frame's steps of the surface, as
+ * the reaction system left them owed, under the scene's medium. A closed gas is settled with
+ * the surface cell by cell and step by step, which the system does on the CPU.
+ */
+export function surfaceSimulation(
+  ground: ReactionSurfaceComponent,
+  scene: ReactionMediumComponent,
+): FieldSimulationComponent {
+  return new FieldSimulationComponent((entityId) => {
+    const { field } = ground;
+    if (!field || field.surface !== ground.surface || scene.gas) return undefined;
+    return field.frame(entityId, scene.medium);
+  });
 }

@@ -13,6 +13,7 @@ import {
 import { stepBody } from '../core/step';
 import { footprint, restOn, settleWithAir, shedOnto, standIn } from '../surface/coupling';
 import { stepSurface } from '../surface/step';
+import { settleSurface } from '../surface/surface';
 import { ReactionMediumComponent } from './ReactionMediumComponent';
 import { ReactionSurfaceComponent } from './ReactionSurfaceComponent';
 import { ReactiveBodyComponent } from './ReactiveBodyComponent';
@@ -55,6 +56,9 @@ export class ReactionSystem extends System {
     const under = ground
       ? placed.map((item) => footprint(ground.surface, ground.origin, item.box))
       : [];
+    // A closed gas gives the layer no more vapour than it has, cell by cell: the CPU's step
+    const field = gas ? undefined : ground?.simulated(rules);
+    if (!field) ground?.field?.release();
     if (ground) {
       ground.heat = 0;
       ground.soaked = 0;
@@ -119,7 +123,13 @@ export class ReactionSystem extends System {
             span;
           ground.soaked += crossed.liquid / span;
         });
-        stepSurface(rules, ground.surface, medium, dt);
+        if (field) {
+          // The GPU takes the step; the mirror is settled for what was written into it
+          settleSurface(rules, ground.surface);
+          field.owed += dt;
+        } else {
+          stepSurface(rules, ground.surface, medium, dt);
+        }
         ground.vapor += settleWithAir(ground.surface, gas);
       }
       if (!gas) continue;

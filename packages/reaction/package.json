@@ -5,7 +5,8 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:gpu": "vitest run --config vitest.gpu.config.ts"
   },
   "license": "MIT"
 }

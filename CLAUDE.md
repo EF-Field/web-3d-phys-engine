@@ -59,6 +59,7 @@ pnpm --filter @web-3d-phys-engine/hgrp test           # the asset set, formats a
 pnpm --filter @web-3d-phys-engine/factory test        # factory simulation: layout, graph, tick
 pnpm --filter @web-3d-phys-engine/reaction test       # reaction core: enthalpy, ledger, states, fire
 pnpm --filter @web-3d-phys-engine/ecs test:gpu        # the GPU factory tick against the CPU reference
+pnpm --filter @web-3d-phys-engine/reaction test:gpu   # the surface kernels against the CPU step
 ```
 
 Tests that load a converted glb (clip sampling, root motion, gait speeds, the humanoid binding)
@@ -185,8 +186,13 @@ Seven source packages plus an asset submodule:
   parameter schemas and the shader modules, handed to the renderer as a `ShaderLibrary`
   (`RendererExtensions.shaderLibraries`: shaders for the renderer's standard material that
   another package supplies; unlike a `MaterialFamily` it defines no material and binds
-  nothing). Compute shaders for the package's own solvers belong there too. Its bench is the
-  `reaction` stage.
+  nothing). `gpu/` holds the solvers that run on the GPU: the ground surface's kernels
+  (`surface.wgsl`), their field and parameter tables (`surfaceProgram.ts`, a `FieldProgram`)
+  and `SurfaceField`, which hands the renderer a `FieldJob` each frame. The GPU's copy is the
+  authority and the CPU `Surface` its mirror: what the CPU side did to the mirror goes up as a
+  change, a copy read back replaces the mirror with the changes since put on top. The CPU step
+  (`substepSurface`) stays the reference the kernels are tested against
+  (`gpu/__tests__/*.gpu.test.ts`, `test:gpu`). Its bench is the `reaction` stage.
 - `packages/renderer` — WebGPU renderer, shared canvas-layer base (`src/base/`), and the legacy
   CPU rayTracing subsystem. Material families the engine does not define plug in through
   `MaterialFamily` (`webGPU/core/materialFamily.ts`), handed to the renderer at creation
@@ -465,13 +471,16 @@ Current state that is easy to misread as bugs or dead code — check here before
   every render pass, running `ComputeStage`s in dependency order (bone cloth, `ClothStage`, which
   rewrites skin palettes after the CPU upload; `FactoryStage`, the factory simulation's
   authoritative tick, whose belt items it writes straight into an instance stream drawn
-  indirectly; `InstanceCullStage`, which culls every instance cull set — scenery's static
+  indirectly; `FieldStage`, grid simulations another package supplies as a `FieldProgram`
+  (`@renderer/frame/fields`: named f32 fields per cell in one storage buffer, kernels one thread
+  per cell, a kernel never reading at another cell a field it writes; jobs come in through
+  ecs's `FieldSimulationComponent`), with read-back to the owner; `InstanceCullStage`, which culls every instance cull set — scenery's static
   instances, `records: { kind: 'culled' }` — per instance against the camera and the scene
   shadow's light into indirect draws). Only work whose result the GPU alone reads this frame goes
   there; IK stays on the CPU. Kernel tests are `*.gpu.test.ts` (`pnpm --filter @web-3d-phys-engine/renderer test:gpu`,
   headless Chromium on SwiftShader; run `pnpm exec playwright install chromium` once); ecs has
   the same runner (`test:gpu`) for kernels checked against a CPU reference the renderer may not
-  import (the factory tick against `packages/factory`). Both take their config from
+  import (the factory tick against `packages/factory`), and reaction for its own kernels. All take their config from
   `scripts/vitest-gpu.ts` (`gpuTestConfig`), and a kernel test drives the production stage
   through `HeadlessCompute` (`compute/HeadlessCompute.ts`: the renderer's `WebGPUContext` with
   no canvas, its services via `provideRendererServices` + `initializeRendererServices`, its

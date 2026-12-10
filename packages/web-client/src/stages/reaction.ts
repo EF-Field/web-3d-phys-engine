@@ -22,7 +22,10 @@ import { vaporPressure } from '@reaction/core/vapor';
 import { createGrid } from '@reaction/solver/grid';
 import { createSurface, type Surface } from '@reaction/surface/surface';
 import { ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
-import { ReactionSurfaceComponent } from '@reaction/ecs/ReactionSurfaceComponent';
+import {
+  ReactionSurfaceComponent,
+  surfaceSimulation,
+} from '@reaction/ecs/ReactionSurfaceComponent';
 import { ReactionSystem } from '@reaction/ecs/ReactionSystem';
 import { ElectricSourceComponent } from '@reaction/ecs/ElectricSourceComponent';
 import { ElectricSystem } from '@reaction/ecs/ElectricSystem';
@@ -236,8 +239,9 @@ export async function createReactionStage(
   const floor = new ReactionSurfaceComponent({
     surface: createFloor(rules, 293.15),
     origin: FLOOR_ORIGIN,
+    gpu: true,
   });
-  const [floorWater, floorIce] = createFloorLayers(world, floor);
+  const [floorWater, floorIce] = createFloorLayers(world, floor, scene);
   const status = new ReactionStatusPanel(rules, scene, floor);
   const bench: Bench = {
     rules,
@@ -313,6 +317,7 @@ function createFloor(rules: Rules, temperature: number): Surface {
 function createFloorLayers(
   world: World,
   floor: ReactionSurfaceComponent,
+  scene: ReactionMediumComponent,
 ): [InstanceBatch, InstanceBatch] {
   const entity = world.createEntity('object');
   entity.setLabel('floor layer');
@@ -341,6 +346,7 @@ function createFloorLayers(
     batch('ice', [0.75, 0.85, 0.9], 0.35),
   ];
   entity.addComponent(floor);
+  entity.addComponent(surfaceSimulation(floor, scene));
   entity.addComponent(world.createComponent(InstanceRenderComponent, { batches }));
   world.addEntity(entity);
   return batches;
