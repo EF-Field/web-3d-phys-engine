@@ -49,7 +49,10 @@ fn flame_fbm(p: vec3<f32>) -> f32 {
 
 // How much burning gas there is at a point of the box: p in [-0.5, 0.5]^3, y up.
 // `aspect` is the flame's height over its width, so the noise keeps its grain in world space.
-fn flame_density(p: vec3<f32>, aspect: f32, clock: f32) -> f32 {
+fn flame_density(at: vec3<f32>, aspect: f32, clock: f32) -> f32 {
+    // The wind leans the flame: its axis crosses the box from one bottom corner region to
+    // the opposite top one, and the box is that much wider than the flame
+    let p = vec3<f32>((at.x - shader_params.lean * at.y) * shader_params.slim, at.y, at.z);
     let h = p.y + 0.5;
     let grain = vec3<f32>(p.x, p.y * aspect, p.z) * shader_params.detail;
     let drift = vec3<f32>(0.0, -clock, 0.0);
@@ -80,7 +83,7 @@ fn fs_main(in: StandardVertexOutput) -> @location(0) vec4f {
     // Where the ray leaves the box it entered through this fragment
     let far = (sign(direction) * 0.5 - entry) / direction;
     let span = max(min(min(far.x, far.y), far.z), 0.0);
-    let aspect = scale.y / scale.x;
+    let aspect = scale.y / scale.z;
     let clock = time_data.time * shader_params.rise;
 
     let stride = span / f32(FLAME_STEPS);

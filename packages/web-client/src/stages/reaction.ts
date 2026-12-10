@@ -451,6 +451,7 @@ class BenchViewSystem extends System {
     const { bench } = this;
     const { rules, unitsPerMeter: scale } = bench;
     if (!bench.scene.paused) bench.readout.time += deltaTime * bench.scene.timeScale;
+    const wind = bench.scene.windDirection[0] * bench.scene.medium.speed;
     // Bodies shrink and grow: the neighbour stays against the specimen's side
     arrange(bench);
     for (const view of bench.views) {
@@ -461,8 +462,8 @@ class BenchViewSystem extends System {
       const middle = FLOOR + box.center[1] * scale;
       const top = FLOOR + (base[1] + box.size[1]) * scale;
       show(view.opaque, view.clear, rules, body, size, x, middle, scale, view.seed);
-      showFlame(view.flame, body, x, middle, body.flame.diameter * scale, view.seed + 14);
-      showPlume(view.plume, rules, body, x, top, body.plume.diameter * scale, view.seed + 24);
+      showFlame(view.flame, body, x, middle, body.flame.diameter * scale, wind, view.seed + 14);
+      showPlume(view.plume, rules, body, x, top, body.plume.diameter * scale, wind, view.seed + 24);
     }
     updateReadout(bench);
     bench.status.update(deltaTime, bench.readout.time);
@@ -486,6 +487,7 @@ function showFlame(
   x: number,
   y: number,
   width: number,
+  wind: number,
   seed: number,
 ): void {
   const { flame } = body;
@@ -494,10 +496,15 @@ function showFlame(
     return;
   }
   const unitsPerMeter = width / flame.diameter;
-  const height = flame.height * unitsPerMeter;
+  // The wind leans it: the gas rises at about sqrt(g L) and is carried along at the wind's speed
+  const rising = Math.sqrt(9.81 * flame.height);
+  const length = flame.height * unitsPerMeter;
+  const height = (length * rising) / Math.hypot(rising, wind);
+  const carried = (length * wind) / Math.hypot(rising, wind);
   // The box holds the flame's base with room to sway, and is never a needle
   const span = Math.max(1.5 * width, 0.4 * height);
-  place(entity, [span, height, span], x, y + height / 2);
+  const across = span + Math.abs(carried);
+  place(entity, [across, height, span], x + carried / 2, y + height / 2);
   const material = entity.getComponent<MaterialComponent>(MaterialComponent.componentName);
   const detail = 3;
   // The noise climbs at about half the speed a buoyant plume reaches over the flame's height
@@ -512,6 +519,8 @@ function showFlame(
     premix: 0.6,
     rise: (speed / flame.height) * (height / span) * detail,
     detail,
+    lean: carried / across,
+    slim: across / span,
     seed,
   };
 }
@@ -612,6 +621,7 @@ function showPlume(
   x: number,
   y: number,
   width: number,
+  wind: number,
   seed: number,
 ): void {
   const { plume } = body;
@@ -621,10 +631,15 @@ function showPlume(
     return;
   }
   const unitsPerMeter = width / plume.diameter;
-  const height = Math.min(reach * unitsPerMeter, PLUME_TALLEST);
+  // The wind carries it along as it rises
+  const length = Math.min(reach * unitsPerMeter, PLUME_TALLEST);
+  const speed = Math.hypot(plume.velocity, wind);
+  const height = (length * plume.velocity) / speed;
+  const carried = (length * wind) / speed;
   // As wide at the top as the air drawn in on the way has made it
-  const top = width + 2 * rules.content.plume.entrainment * height;
-  place(entity, [top, height, top], x, y + height / 2);
+  const top = width + 2 * rules.content.plume.entrainment * length;
+  const across = top + Math.abs(carried);
+  place(entity, [across, height, top], x + carried / 2, y + height / 2);
   const material = entity.getComponent<MaterialComponent>(MaterialComponent.componentName);
   const detail = 3;
   material.material.shaderParams = {
@@ -637,6 +652,8 @@ function showPlume(
     base: width / top,
     rise: ((plume.velocity * unitsPerMeter) / top) * detail,
     detail,
+    lean: carried / across,
+    slim: across / top,
     seed,
   };
 }

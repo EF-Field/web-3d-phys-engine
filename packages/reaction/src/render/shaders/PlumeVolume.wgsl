@@ -50,7 +50,9 @@ fn plume_fbm(p: vec3<f32>) -> f32 {
 
 // Share of the source's concentration at a point of the box: p in [-0.5, 0.5]^3, y up.
 // Returns (concentration, the plume gas's share of the mixture there).
-fn plume_density(p: vec3<f32>, aspect: f32, clock: f32) -> vec2<f32> {
+fn plume_density(at: vec3<f32>, aspect: f32, clock: f32) -> vec2<f32> {
+    // The wind carries the plume along as it rises: the box is wider by what the lean takes
+    let p = vec3<f32>((at.x - shader_params.lean * at.y) * shader_params.slim, at.y, at.z);
     let h = p.y + 0.5;
     let grain = vec3<f32>(p.x, p.y * aspect, p.z) * shader_params.detail;
     let drift = vec3<f32>(0.0, -clock, 0.0);
@@ -85,7 +87,7 @@ fn fs_main(in: StandardVertexOutput) -> @location(0) vec4f {
     let direction = normalize(in.world_position - mvp.camera_pos) / scale;
     let far = (sign(direction) * 0.5 - entry) / direction;
     let span = max(min(min(far.x, far.y), far.z), 0.0);
-    let aspect = scale.y / scale.x;
+    let aspect = scale.y / scale.z;
     let clock = time_data.time * shader_params.rise;
 
     let stride = span / f32(PLUME_STEPS);

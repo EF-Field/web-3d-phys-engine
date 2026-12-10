@@ -71,6 +71,20 @@ export const FLAME_VOLUME_PARAMS = {
     min: 0.5,
     max: 20.0,
   },
+  lean: {
+    type: 'f32' as const,
+    default: 0.0,
+    description: 'How far along x the top stands from the base, in box widths: the wind',
+    min: -1.0,
+    max: 1.0,
+  },
+  slim: {
+    type: 'f32' as const,
+    default: 1.0,
+    description: 'Box width over the width of the upright flame: the room the lean takes',
+    min: 1.0,
+    max: 100.0,
+  },
   seed: {
     type: 'f32' as const,
     default: 0.0,
@@ -141,6 +155,20 @@ export const PLUME_VOLUME_PARAMS = {
     description: 'Noise cells across the box',
     min: 0.0,
     max: 20.0,
+  },
+  lean: {
+    type: 'f32' as const,
+    default: 0.0,
+    description: 'How far along x the top stands from the base, in box widths: the wind',
+    min: -1.0,
+    max: 1.0,
+  },
+  slim: {
+    type: 'f32' as const,
+    default: 1.0,
+    description: 'Box width over the width of the upright plume: the room the lean takes',
+    min: 1.0,
+    max: 100.0,
   },
   seed: {
     type: 'f32' as const,
