@@ -15,6 +15,7 @@ import { registerDebugTab } from './ui/debugPanel';
 import { createEntityTab } from './ui/entityTab';
 import { mountFactoryUI } from './ui/factory/mount';
 import { mountHGRPWorkbench } from './ui/hgrp/mount';
+import { mountReactionUI } from './ui/reaction/mount';
 import { mountShortcutHint } from './ui/shortcuts';
 import { createSpawnTab } from './ui/spawnTab';
 // import { createEndfieldStage } from './stages/endfield';
@@ -133,8 +134,7 @@ async function createStage(world: World): Promise<StageSetup | undefined> {
       await createParticlesStage(world);
       break;
     case 'reaction':
-      await createReactionStage(world);
-      break;
+      return createReactionStage(world, mountReactionUI);
     case 'factory':
       return createFactoryStage(world, mountFactoryUI);
     case 'endfield':

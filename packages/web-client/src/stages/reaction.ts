@@ -11,7 +11,7 @@ import { rgba } from '@ecs/utils/color';
 import { STANDARD_CONTENT } from '@reaction/content/standard';
 import { createBody, phaseMassOf, type Body, type BodyProps } from '@reaction/core/body';
 import { STANDARD_PRESSURE } from '@reaction/core/constants';
-import { createGasVolume, partialPressure } from '@reaction/core/gas';
+import { createGasVolume } from '@reaction/core/gas';
 import { bodyBox, type Vec3 } from '@reaction/core/geometry';
 import { plumeReach } from '@reaction/core/plume';
 import { blackbodyRadiance } from '@reaction/core/radiance';
@@ -20,10 +20,14 @@ import { compileRules, type Rules } from '@reaction/core/rules';
 import type { Source } from '@reaction/core/step';
 import { vaporPressure } from '@reaction/core/vapor';
 import { createGrid } from '@reaction/solver/grid';
-import { createSurface, totalMass, type Surface } from '@reaction/surface/surface';
+import { createSurface, type Surface } from '@reaction/surface/surface';
 import { ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
 import { ReactionSurfaceComponent } from '@reaction/ecs/ReactionSurfaceComponent';
 import { ReactionSystem } from '@reaction/ecs/ReactionSystem';
+import { ElectricSourceComponent } from '@reaction/ecs/ElectricSourceComponent';
+import { ElectricSystem } from '@reaction/ecs/ElectricSystem';
+import { ReactionElectricComponent } from '@reaction/ecs/ReactionElectricComponent';
+import { STANDARD_ELECTRIC } from '@reaction/electric/content';
 import { ReactiveBodyComponent } from '@reaction/ecs/ReactiveBodyComponent';
 import {
   CLEAR_MEDIUM_SHADER_ID,
@@ -41,12 +45,20 @@ import {
 import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
 import { createGltfBox } from '@renderer/geometry/gltfBox';
 import { createGltfGrid } from '@renderer/geometry/gltfGrid';
+import { paramDefaults } from '@renderer/params/schema';
 import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
-import { Pane } from 'tweakpane';
-import type { CameraConfig } from '../app/boot';
-import { registerDebugTab } from '../ui/debugPanel';
+import type { CameraConfig, StageSetup } from '../app/boot';
 import { hgrpLeafLook, leafPaletteColors } from './hgrp/proceduralLooks';
 import { ReactionStatusPanel } from './reactionStatus';
+import {
+  createReactionControls,
+  NEIGHBOURS,
+  PILE_MOST,
+  REACTION_SETTINGS,
+  SPECIMENS,
+  type ReactionControls,
+  type ReactionSettings,
+} from './reactionScenario';
 
 // The reaction engine's test bench (`?stage=reaction`): one body in air over a basin that
 // catches the liquid it sheds, optionally with a second body beside it or a heap of copies
@@ -63,58 +75,6 @@ export const REACTION_CAMERA: CameraConfig = {
 
 type Rgb = [number, number, number];
 
-interface Specimen {
-  label: string;
-  props: BodyProps;
-  // m its surface stays from what it lies against, where that is not a close joint
-  gap?: number;
-  // Drawn as a procedural leaf over the engine's box instead of as the box
-  leaf?: boolean;
-}
-
-const SPECIMENS: Record<string, Specimen> = {
-  ice: {
-    label: 'ice block, 50 g at -5 °C',
-    props: { parts: [{ substance: 'water', mass: 0.05 }], temperature: 268.15 },
-  },
-  leaf: {
-    label: 'dry leaf, 1 g',
-    props: { parts: [{ substance: 'wood', mass: 1e-3 }], temperature: 293.15, area: 5e-3 },
-    gap: 1e-3,
-    leaf: true,
-  },
-  twig: {
-    label: 'twig, 20 g',
-    props: { parts: [{ substance: 'wood', mass: 0.02 }], temperature: 293.15, area: 1.2e-2 },
-  },
-  iron: {
-    label: 'iron nugget, 50 g',
-    props: { parts: [{ substance: 'iron', mass: 0.05 }], temperature: 293.15 },
-  },
-};
-
-// A second body to put against the specimen; `heated` ones start at the panel's temperature
-const NEIGHBOURS: Record<string, { label: string; props: BodyProps; heated?: boolean }> = {
-  none: { label: 'none', props: { parts: [], temperature: 293.15 } },
-  iron: {
-    label: 'iron block, 200 g, heated',
-    props: { parts: [{ substance: 'iron', mass: 0.2 }], temperature: 293.15 },
-    heated: true,
-  },
-  ice: {
-    label: 'ice block, 100 g at -5 °C',
-    props: { parts: [{ substance: 'water', mass: 0.1 }], temperature: 268.15 },
-  },
-  twig: {
-    label: 'twig, 20 g',
-    props: { parts: [{ substance: 'wood', mass: 0.02 }], temperature: 293.15 },
-  },
-  brand: {
-    label: 'twig, 20 g, heated (alight from 400 °C)',
-    props: { parts: [{ substance: 'wood', mass: 0.02 }], temperature: 293.15, area: 1.2e-2 },
-    heated: true,
-  },
-};
 // The floor: a grid of cells that hold the water shed on them, over a slab of stone. Meters;
 // the specimen stands a third of the way along it
 const FLOOR_CELL = 0.01;
@@ -127,8 +87,8 @@ const FLOOR_FLOW = { gravity: 9.81, viscosity: 1e-6, roughness: 0.01 };
 const FLOOR_DRAWN = 2e-5;
 // m between the specimen and a neighbour that does not touch it
 const APART = 0.05;
-// The most copies of the specimen that can lie on it
-const PILE_MOST = 8;
+// S/m of the ground under the bench: moist soil
+const EARTH_CONDUCTIVITY = 1e-2;
 
 // What catches the liquid the specimen sheds: an empty basin, its contents a 3 mm layer
 const PUDDLE: BodyProps = { parts: [], temperature: 293.15, thickness: 3e-3, basin: true };
@@ -209,48 +169,18 @@ interface Bench {
   leaves: InstanceBatch;
   // The floor's cells and the two batches its layer is drawn in: liquid, and what froze
   floor: ReactionSurfaceComponent;
+  // The panel's power supply, holding the specimen against the earth
+  electricSource: ElectricSourceComponent;
   floorWater: InstanceBatch;
   floorIce: InstanceBatch;
   status: ReactionStatusPanel;
   // World units per meter, and how thick the specimen was: both from its start
   unitsPerMeter: number;
   startHeight: number;
-  settings: {
-    specimen: string;
-    airCelsius: number;
-    wind: number;
-    humidity: number;
-    oxygen: number;
-    neighbour: string;
-    neighbourCelsius: number;
-    touching: boolean;
-    floor: boolean;
-    pile: number;
-    pileSpacing: number;
-    closed: boolean;
-    boxVolume: number;
-    wallLoss: number;
-    sourceOn: boolean;
-    sourceCelsius: number;
-    sourceContact: number;
-    pour: boolean;
-    pourRate: number;
-    pourCelsius: number;
-  };
-  readout: {
-    temperature: string;
-    celsius: number;
-    mass: number;
-    saturation: number;
-    states: string;
-    composition: string;
-    flows: string;
-    outside: string;
-    puddle: string;
-    neighbour: string;
-    air: string;
-    time: number;
-  };
+  settings: ReactionSettings;
+
+  // Simulated seconds since the experiment started
+  time: number;
 }
 
 /** What the renderer needs to draw this stage: the reaction package's shaders. */
@@ -258,7 +188,13 @@ export function reactionRendererExtensions(): RendererExtensions {
   return { shaderLibraries: [createReactionShaderLibrary()] };
 }
 
-export async function createReactionStage(world: World): Promise<void> {
+// The panel's mount is handed in, so an entry decides whether React is bundled
+export type ReactionUIMount = (controls: ReactionControls) => () => void;
+
+export async function createReactionStage(
+  world: World,
+  mountUI: ReactionUIMount,
+): Promise<StageSetup> {
   const rules = compileRules(STANDARD_CONTENT);
   const scene = new ReactionMediumComponent({
     rules,
@@ -284,6 +220,18 @@ export async function createReactionStage(world: World): Promise<void> {
     ...pile.map((copy, i) => createView(world, `copy ${i + 1}`, copy, 61 + 7 * i)),
   ];
   views[0].opaque.addComponent(scene);
+  views[0].opaque.addComponent(
+    new ReactionElectricComponent({
+      content: STANDARD_ELECTRIC,
+      earthConductivity: EARTH_CONDUCTIVITY,
+    }),
+  );
+  const electricSource = new ElectricSourceComponent({
+    target: reactive,
+    volts: 0,
+    conductance: 0,
+  });
+  views[0].opaque.addComponent(electricSource);
   const leaves = createLeaves(world, 1 + PILE_MOST);
   const floor = new ReactionSurfaceComponent({
     surface: createFloor(rules, 293.15),
@@ -300,58 +248,36 @@ export async function createReactionStage(world: World): Promise<void> {
     pile,
     views,
     leaves,
+    electricSource,
     floor,
     floorWater,
     floorIce,
     status,
     unitsPerMeter: 1,
     startHeight: 0,
-    settings: {
-      specimen: 'ice',
-      airCelsius: 20,
-      wind: 0,
-      humidity: 50,
-      oxygen: 21,
-      neighbour: 'none',
-      neighbourCelsius: 600,
-      touching: true,
-      floor: true,
-      pile: 0,
-      pileSpacing: 0.9,
-      closed: false,
-      boxVolume: 0.2,
-      wallLoss: 2,
-      sourceOn: false,
-      sourceCelsius: 1200,
-      sourceContact: 60,
-      pour: false,
-      pourRate: 1,
-      pourCelsius: 20,
-    },
-    readout: {
-      temperature: '',
-      celsius: 0,
-      mass: 0,
-      saturation: 0,
-      states: '',
-      composition: '',
-      flows: '',
-      outside: '',
-      puddle: '',
-      neighbour: '',
-      air: '',
-      time: 0,
-    },
+    settings: paramDefaults(REACTION_SETTINGS),
+    time: 0,
   };
   resetSpecimen(bench);
 
   world.addSystem(new ReactionSystem());
+  world.addSystem(new ElectricSystem());
   world.addSystem(new BenchViewSystem(bench));
-  registerDebugTab({
-    id: 'reaction',
-    label: 'Reaction',
-    mount: (container, onVisibleFrame) => mountTab(bench, container, onVisibleFrame),
-  });
+  mountUI(
+    createReactionControls(
+      {
+        settings: bench.settings,
+        scene,
+        restart: () => resetSpecimen(bench),
+        apply: () => applySettings(bench),
+      },
+      () => {
+        const { body } = bench.reactive;
+        return { time: bench.time, celsius: body.mass > 0 ? body.temperature - 273.15 : NaN };
+      },
+    ),
+  );
+  return { ownsUI: true };
 }
 
 function createView(
@@ -514,7 +440,7 @@ function resetSpecimen(bench: Bench): void {
         view.reactive.body.mass > 0 || (view.reactive === bench.puddle && drain !== undefined),
     ),
   );
-  bench.readout.time = 0;
+  bench.time = 0;
 }
 
 // The panel's values, in the units a person reads, into the medium and the body's sources
@@ -558,6 +484,10 @@ function applySettings(bench: Bench): void {
     });
   }
   bench.reactive.sources = sources;
+  const supply = bench.electricSource;
+  supply.on = settings.electricOn;
+  supply.volts = settings.electricKilovolts * 1000;
+  supply.conductance = 10 ** -settings.electricLead;
 }
 
 /**
@@ -587,7 +517,7 @@ class BenchViewSystem extends System {
   update(deltaTime: number): void {
     const { bench } = this;
     const { rules, unitsPerMeter: scale } = bench;
-    if (!bench.scene.paused) bench.readout.time += deltaTime * bench.scene.timeScale;
+    if (!bench.scene.paused) bench.time += deltaTime * bench.scene.timeScale;
     const wind = bench.scene.windDirection[0] * bench.scene.medium.speed;
     // Bodies shrink and grow: the neighbour stays against the specimen's side
     arrange(bench);
@@ -617,8 +547,7 @@ class BenchViewSystem extends System {
     }
     if (records.kind === 'upload') records.count = leaves;
     showFloor(bench);
-    updateReadout(bench);
-    bench.status.update(deltaTime, bench.readout.time);
+    bench.status.update(deltaTime, bench.time);
   }
 }
 
@@ -919,248 +848,4 @@ function incandescence(temperature: number): Rgb {
   const peak = Math.max(light[0], light[1], light[2]);
   const gain = (GLOW_PEAK * level) / peak;
   return [light[0] * gain, light[1] * gain, light[2] * gain];
-}
-
-function updateReadout(bench: Bench): void {
-  const { rules, readout } = bench;
-  const { body } = bench.reactive;
-  // A body that holds nothing has no temperature; the graph keeps its last point
-  readout.temperature = celsius(body.temperature);
-  if (body.mass > 0) readout.celsius = body.temperature - 273.15;
-  readout.mass = body.mass * 1000;
-  readout.saturation = body.saturation;
-  readout.states =
-    rules.states
-      .filter((state) => (body.states & state.bit) !== 0)
-      .map((state) => state.def.id)
-      .join(', ') || '-';
-
-  readout.composition = compositionText(rules, body);
-
-  const { flows } = body;
-  const lines = [
-    `source        ${watts(flows.source)}`,
-    `convection    ${watts(flows.convection)}`,
-    `radiation     ${watts(flows.radiation)}`,
-    `contact       ${watts(flows.conduction)}`,
-    `other's flame ${watts(flows.flame)}`,
-    `evaporation   ${watts(flows.phaseExchange)}`,
-    `reactions     ${watts(flows.reaction)}`,
-    `to the air    ${watts(flows.released)}`,
-  ];
-  for (const reaction of rules.reactions) {
-    const rate = flows.reactionRate[reaction.index];
-    if (rate > 1e-12) lines.push(`${reaction.def.id}  ${grams(rate)}/s`);
-  }
-  const { flame } = body;
-  const { plume } = body;
-  if (plume.haze + plume.fog > 0) {
-    const across = (plume.haze + plume.fog) * plume.diameter;
-    lines.push(
-      `plume  ${plume.fog > plume.haze ? 'steam' : 'smoke'}  depth ${across.toFixed(2)}  ${plume.velocity.toFixed(1)} m/s`,
-    );
-  }
-  if (flame.power > 0) {
-    lines.push(
-      `flame  ${watts(flame.power)}  ${(flame.height * 100).toFixed(0)} cm  ${celsius(flame.temperature)}`,
-    );
-  }
-  readout.flows = lines.join('\n');
-
-  // Where what left the specimen is now: nothing leaves the bench unaccounted for
-  const puddle = bench.puddle.body;
-  const water = rules.substance('water');
-  // In the open, what the bodies gave the air stays on their own tally
-  let given = 0;
-  for (const mass of body.effluent.gas) given += mass;
-  for (const mass of puddle.effluent.gas) given += mass;
-  const { gas } = bench.scene;
-  if (gas) {
-    const vapour = gas.masses[water.index];
-    const saturation = vaporPressure(water, gas.temperature, Infinity);
-    const humidity = partialPressure(rules, gas, water.index) / saturation;
-    readout.air = [
-      `T             ${celsius(gas.temperature)}`,
-      `pressure      ${(gas.pressure / 1000).toFixed(1)} kPa`,
-      `oxygen        ${(bench.scene.medium.oxygen * 100).toFixed(1)} %`,
-      `humidity      ${(humidity * 100).toFixed(0)} %  (${grams(vapour)} vapour)`,
-      `smoke         ${grams(gas.masses[rules.substance('smoke').index])}`,
-      `unburnt gas   ${grams(gas.masses[rules.substance('volatiles').index])}`,
-    ].join('\n');
-  } else {
-    readout.air = 'open air: a boundless reservoir\nat the temperature set above';
-  }
-  const onFloor = totalMass(bench.floor.surface);
-  readout.puddle =
-    puddle.mass > 0
-      ? `${compositionText(rules, puddle)}\n${celsius(puddle.temperature)}`
-      : onFloor > 0
-        ? `water ${grams(onFloor)} on the floor`
-        : 'empty';
-  const other = bench.neighbour.body;
-  readout.neighbour =
-    other.mass > 0 ? `${compositionText(rules, other)}\n${celsius(other.temperature)}` : 'none';
-  let dust = 0;
-  for (const mass of body.effluent.solid) dust += mass;
-  readout.outside = [
-    `fell to dust  ${grams(dust)}`,
-    `gas to air    ${bench.scene.gas ? 'see the air below' : grams(given)}`,
-    `heat to air   ${(-(body.ledger.convection + body.ledger.radiation - body.ledger.released) / 1000).toFixed(2)} kJ`,
-    `from source   ${(body.ledger.source / 1000).toFixed(2)} kJ`,
-  ].join('\n');
-}
-
-function compositionText(rules: Rules, body: Body): string {
-  const parts: string[] = [];
-  for (const substance of rules.substances) {
-    for (let phase = 0; phase < substance.phases.length; phase++) {
-      const mass = phaseMassOf(body, substance.index, phase);
-      if (mass > 0) parts.push(`${substance.id} (${substance.phases[phase]})  ${grams(mass)}`);
-    }
-  }
-  return parts.join('\n') || 'nothing left';
-}
-
-function celsius(kelvin: number): string {
-  return Number.isNaN(kelvin) ? 'none (no matter)' : `${(kelvin - 273.15).toFixed(1)} °C`;
-}
-
-function grams(kilograms: number): string {
-  const value = kilograms * 1000;
-  return value >= 0.1 ? `${value.toFixed(2)} g` : `${(value * 1000).toFixed(2)} mg`;
-}
-
-function watts(value: number): string {
-  return `${value >= 0 ? '+' : ''}${value.toFixed(Math.abs(value) < 10 ? 2 : 0)} W`;
-}
-
-function mountTab(
-  bench: Bench,
-  container: HTMLElement,
-  onVisibleFrame: (tick: () => void) => void,
-): () => void {
-  const { settings, readout, scene } = bench;
-  const pane = new Pane({ container });
-  const apply = (): void => applySettings(bench);
-
-  pane
-    .addBinding(settings, 'specimen', {
-      options: Object.fromEntries(Object.entries(SPECIMENS).map(([id, s]) => [s.label, id])),
-    })
-    .on('change', () => resetSpecimen(bench));
-  pane.addButton({ title: 'reset specimen' }).on('click', () => resetSpecimen(bench));
-  pane.addBinding(scene, 'timeScale', { label: 'time x', min: 1, max: 600, step: 1 });
-  pane.addBinding(scene, 'paused');
-
-  const reset = (): void => resetSpecimen(bench);
-  const contact = pane.addFolder({ title: 'Neighbour (a second body)' });
-  contact
-    .addBinding(settings, 'neighbour', {
-      label: 'body',
-      options: Object.fromEntries(Object.entries(NEIGHBOURS).map(([id, n]) => [n.label, id])),
-    })
-    .on('change', reset);
-  contact
-    .addBinding(settings, 'neighbourCelsius', {
-      label: 'heated to (°C)',
-      min: -100,
-      max: 1500,
-      step: 10,
-    })
-    .on('change', reset);
-  contact.addBinding(settings, 'touching').on('change', apply);
-  contact.addBinding(settings, 'floor', { label: 'floor holds water' }).on('change', reset);
-  contact.addBinding(readout, 'neighbour', {
-    label: 'holds',
-    readonly: true,
-    multiline: true,
-    rows: 3,
-  });
-
-  const heap = pane.addFolder({ title: 'Heap (copies of the specimen lying on it)' });
-  heap
-    .addBinding(settings, 'pile', { label: 'copies', min: 0, max: PILE_MOST, step: 1 })
-    .on('change', reset);
-  heap
-    .addBinding(settings, 'pileSpacing', { label: 'step (cm)', min: 0, max: 20, step: 0.1 })
-    .on('change', apply);
-
-  const sources = pane.addFolder({ title: 'Sources and sinks' });
-  sources.addBinding(settings, 'sourceOn', { label: 'heat source' }).on('change', apply);
-  sources
-    .addBinding(settings, 'sourceCelsius', { label: 'its T (°C)', min: -200, max: 1500, step: 10 })
-    .on('change', apply);
-  sources
-    .addBinding(settings, 'sourceContact', { label: 'contact (W/m²K)', min: 1, max: 500, step: 1 })
-    .on('change', apply);
-  sources.addBinding(settings, 'pour', { label: 'pour water' }).on('change', apply);
-  sources
-    .addBinding(settings, 'pourRate', { label: 'water (g/s)', min: 0.01, max: 20, step: 0.01 })
-    .on('change', apply);
-  sources
-    .addBinding(settings, 'pourCelsius', { label: 'water (°C)', min: 1, max: 99, step: 1 })
-    .on('change', apply);
-
-  const medium = pane.addFolder({ title: 'Medium (air)' });
-  medium.addBinding(settings, 'closed', { label: 'closed box' }).on('change', reset);
-  medium
-    .addBinding(settings, 'boxVolume', { label: 'box (m³)', min: 0.01, max: 5, step: 0.01 })
-    .on('change', reset);
-  medium
-    .addBinding(settings, 'wallLoss', { label: 'wall loss (W/K)', min: 0, max: 50, step: 0.5 })
-    .on('change', apply);
-  medium
-    .addBinding(settings, 'airCelsius', { label: 'temperature (°C)', min: -40, max: 60, step: 1 })
-    .on('change', apply);
-  medium
-    .addBinding(settings, 'wind', { label: 'wind (m/s, along x)', min: -20, max: 20, step: 0.1 })
-    .on('change', apply);
-  medium
-    .addBinding(settings, 'humidity', { label: 'humidity (%)', min: 0, max: 100, step: 1 })
-    .on('change', apply);
-  medium
-    .addBinding(settings, 'oxygen', { label: 'oxygen (%)', min: 0, max: 100, step: 1 })
-    .on('change', apply);
-
-  const body = pane.addFolder({ title: 'Specimen (the block)' });
-  body.addBinding(readout, 'time', { label: 'time (s)', readonly: true });
-  body.addBinding(readout, 'temperature', { label: 'T', readonly: true });
-  body.addBinding(readout, 'celsius', {
-    label: 'T (°C)',
-    readonly: true,
-    view: 'graph',
-    min: -50,
-    max: 1200,
-  });
-  body.addBinding(readout, 'mass', { label: 'mass (g)', readonly: true });
-  body.addBinding(readout, 'saturation', { readonly: true });
-  body.addBinding(readout, 'states', { readonly: true });
-  body.addBinding(readout, 'composition', { readonly: true, multiline: true, rows: 5 });
-  body.addBinding(readout, 'flows', {
-    label: 'heat flows',
-    readonly: true,
-    multiline: true,
-    rows: 11,
-  });
-
-  body.addBinding(readout, 'outside', {
-    label: 'left the body',
-    readonly: true,
-    multiline: true,
-    rows: 3,
-  });
-
-  const puddle = pane.addFolder({ title: 'Puddle (the blue sheet: liquid it shed)' });
-  puddle.addBinding(readout, 'puddle', {
-    label: 'holds',
-    readonly: true,
-    multiline: true,
-    rows: 3,
-  });
-
-  const air = pane.addFolder({ title: 'Air' });
-  air.addBinding(readout, 'air', { label: 'state', readonly: true, multiline: true, rows: 6 });
-
-  onVisibleFrame(() => pane.refresh());
-  return () => pane.dispose();
 }
