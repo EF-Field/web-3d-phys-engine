@@ -10,8 +10,8 @@ import { rgba } from '@ecs/utils/color';
 import { STANDARD_CONTENT } from '@reaction/content/standard';
 import { createBody, phaseMassOf, type Body, type BodyProps } from '@reaction/core/body';
 import { STANDARD_PRESSURE } from '@reaction/core/constants';
-import type { FlameExposure } from '@reaction/core/flame';
 import { createGasVolume, partialPressure } from '@reaction/core/gas';
+import { bodyBox, type Vec3 } from '@reaction/core/geometry';
 import { plumeReach } from '@reaction/core/plume';
 import { blackbodyRadiance } from '@reaction/core/radiance';
 import { createAir } from '@reaction/core/medium';
@@ -35,9 +35,10 @@ import { registerDebugTab } from '../ui/debugPanel';
 import { ReactionStatusPanel } from './reactionStatus';
 
 // The reaction engine's test bench (`?stage=reaction`): one body in air over a basin that
-// catches the liquid it sheds, optionally with a second body touching it, and the system's
-// sources and sinks on a panel. A block's size follows its body's volume, its color what the
-// body is made of right now, its glow the temperature; the numbers are on the panel.
+// catches the liquid it sheds, optionally with a second body beside it or a heap of copies
+// lying on it, and the system's sources and sinks on a panel. Every body is drawn as the box
+// the engine takes it for, where the engine takes it to be: its color what the body is made
+// of right now, its glow the temperature; the numbers are on the panel.
 
 export const REACTION_CAMERA: CameraConfig = {
   target: [0, 0.6, 0],
@@ -50,30 +51,27 @@ type Rgb = [number, number, number];
 interface Specimen {
   label: string;
   props: BodyProps;
-  // Width : height : depth of the block that stands for the body
-  proportions: Rgb;
+  // m its surface stays from what it lies against, where that is not a close joint
+  gap?: number;
 }
 
 const SPECIMENS: Record<string, Specimen> = {
   ice: {
     label: 'ice block, 50 g at -5 °C',
     props: { parts: [{ substance: 'water', mass: 0.05 }], temperature: 268.15 },
-    proportions: [1, 1, 1],
   },
   leaf: {
     label: 'dry leaf, 1 g',
     props: { parts: [{ substance: 'wood', mass: 1e-3 }], temperature: 293.15, area: 5e-3 },
-    proportions: [1, 0.06, 1],
+    gap: 1e-3,
   },
   twig: {
     label: 'twig, 20 g',
     props: { parts: [{ substance: 'wood', mass: 0.02 }], temperature: 293.15, area: 1.2e-2 },
-    proportions: [1.6, 0.25, 0.25],
   },
   iron: {
     label: 'iron nugget, 50 g',
     props: { parts: [{ substance: 'iron', mass: 0.05 }], temperature: 293.15 },
-    proportions: [1, 1, 1],
   },
 };
 
@@ -94,18 +92,14 @@ const NEIGHBOURS: Record<string, { label: string; props: BodyProps; heated?: boo
     props: { parts: [{ substance: 'wood', mass: 0.02 }], temperature: 293.15 },
   },
 };
-// A block resting against another on one face
-const FACE_SHARE = 1 / 6;
-// W/(m²·K) between a body and the puddle it stands in
-const PUDDLE_CONTACT = 2000;
-// How a body stands to the flame of the body beside it, touching and a gap away. Fixed shares
-// for the bench's two layouts; a scene would derive them from where the bodies are
-const FLAME_BESIDE: FlameExposure = { immersed: 0.5, view: 0.25 };
-const FLAME_APART: FlameExposure = { immersed: 0, view: 0.1 };
+// m between the specimen and a neighbour that does not touch it
+const APART = 0.05;
+// The most copies of the specimen that can lie on it
+const PILE_MOST = 8;
 
 // What catches the liquid the specimen sheds: an empty basin, its contents a 3 mm layer
 const PUDDLE: BodyProps = { parts: [], temperature: 293.15, thickness: 3e-3, basin: true };
-// The floor's height, and the size in world units of the specimen at its start
+// The floor's height, and the size in world units of the specimen's longest side at its start
 const FLOOR = -0.4;
 const BLOCK_SIZE = 1.6;
 
@@ -150,20 +144,31 @@ const BLOCK_SHADERS: Record<BlockKind, string> = {
   plume: PLUME_VOLUME_SHADER_ID,
 };
 
+// A body of the bench and the boxes it is drawn in: opaque or clear by what it holds, and
+// its flame and its plume
+interface View {
+  name: string;
+  reactive: ReactiveBodyComponent;
+  opaque: Entity;
+  clear: Entity;
+  flame: Entity;
+  plume: Entity;
+  seed: number;
+}
+
 interface Bench {
   rules: Rules;
   scene: ReactionMediumComponent;
   reactive: ReactiveBodyComponent;
   puddle: ReactiveBodyComponent;
   neighbour: ReactiveBodyComponent;
-  // The boxes the two bodies' flames are drawn in
-  flames: [Entity, Entity];
-  // The boxes the smoke and steam of the specimen, the neighbour and the puddle are drawn in
-  plumes: [Entity, Entity, Entity];
-  // The boxes the specimen, the neighbour and the puddle are drawn in while they are clear
-  clear: [Entity, Entity, Entity];
-  // The volume the block's size is measured against: the specimen's at its start
-  startVolume: number;
+  // Copies of the specimen lying on it, each shifted along x; the unused ones hold nothing
+  pile: ReactiveBodyComponent[];
+  views: View[];
+  status: ReactionStatusPanel;
+  // World units per meter, and how thick the specimen was: both from its start
+  unitsPerMeter: number;
+  startHeight: number;
   settings: {
     specimen: string;
     airCelsius: number;
@@ -173,7 +178,8 @@ interface Bench {
     neighbour: string;
     neighbourCelsius: number;
     touching: boolean;
-    contactQuality: number;
+    pile: number;
+    pileSpacing: number;
     closed: boolean;
     boxVolume: number;
     wallLoss: number;
@@ -219,33 +225,30 @@ export async function createReactionStage(world: World): Promise<void> {
   reactive.drain = puddle;
   neighbour.drain = puddle;
   scene.basin = puddle;
-  const flames: [Entity, Entity] = [
-    createBlock(world, 'flame', 'flame'),
-    createBlock(world, 'neighbour flame', 'flame'),
+  const pile = Array.from(
+    { length: PILE_MOST },
+    () => new ReactiveBodyComponent({ body: createBody(rules, NEIGHBOURS.none.props) }),
+  );
+  for (const copy of pile) copy.drain = puddle;
+  const views = [
+    createView(world, 'specimen', reactive, 0),
+    createView(world, 'neighbour', neighbour, 17),
+    createView(world, 'puddle', puddle, 5),
+    ...pile.map((copy, i) => createView(world, `copy ${i + 1}`, copy, 61 + 7 * i)),
   ];
-  for (const flame of flames) world.addEntity(flame);
-  const plumes: [Entity, Entity, Entity] = [
-    createBlock(world, 'plume', 'plume'),
-    createBlock(world, 'neighbour plume', 'plume'),
-    createBlock(world, 'puddle plume', 'plume'),
-  ];
-  for (const plume of plumes) world.addEntity(plume);
-  const clear: [Entity, Entity, Entity] = [
-    createBlock(world, 'clear body', 'clear'),
-    createBlock(world, 'clear neighbour', 'clear'),
-    createBlock(world, 'clear puddle', 'clear'),
-  ];
-  for (const block of clear) world.addEntity(block);
+  views[0].opaque.addComponent(scene);
+  const status = new ReactionStatusPanel(rules, scene);
   const bench: Bench = {
     rules,
     scene,
     reactive,
     puddle,
     neighbour,
-    flames,
-    plumes,
-    clear,
-    startVolume: reactive.body.volume,
+    pile,
+    views,
+    status,
+    unitsPerMeter: 1,
+    startHeight: 0,
     settings: {
       specimen: 'ice',
       airCelsius: 20,
@@ -255,7 +258,8 @@ export async function createReactionStage(world: World): Promise<void> {
       neighbour: 'none',
       neighbourCelsius: 600,
       touching: true,
-      contactQuality: 1000,
+      pile: 0,
+      pileSpacing: 0.9,
       closed: false,
       boxVolume: 0.2,
       wallLoss: 2,
@@ -281,31 +285,35 @@ export async function createReactionStage(world: World): Promise<void> {
       time: 0,
     },
   };
-  applySettings(bench);
+  resetSpecimen(bench);
 
-  const entity = createBlock(world, 'reactive body');
-  entity.addComponent(reactive);
-  entity.addComponent(scene);
-  world.addEntity(entity);
-  const beside = createBlock(world, 'neighbour');
-  beside.addComponent(neighbour);
-  world.addEntity(beside);
-  const basin = createBlock(world, 'puddle');
-  basin.addComponent(puddle);
-  world.addEntity(basin);
-
-  const status = new ReactionStatusPanel(rules, scene, [
-    { name: 'specimen', reactive },
-    { name: 'neighbour', reactive: neighbour },
-    { name: 'puddle', reactive: puddle },
-  ]);
   world.addSystem(new ReactionSystem());
-  world.addSystem(new BenchViewSystem(bench, status));
+  world.addSystem(new BenchViewSystem(bench));
   registerDebugTab({
     id: 'reaction',
     label: 'Reaction',
     mount: (container, onVisibleFrame) => mountTab(bench, container, onVisibleFrame),
   });
+}
+
+function createView(
+  world: World,
+  name: string,
+  reactive: ReactiveBodyComponent,
+  seed: number,
+): View {
+  const view: View = {
+    name,
+    reactive,
+    opaque: createBlock(world, name),
+    clear: createBlock(world, `${name}, clear`, 'clear'),
+    flame: createBlock(world, `${name}, flame`, 'flame'),
+    plume: createBlock(world, `${name}, plume`, 'plume'),
+    seed,
+  };
+  view.opaque.addComponent(reactive);
+  for (const entity of [view.opaque, view.clear, view.flame, view.plume]) world.addEntity(entity);
+  return view;
 }
 
 function createBlock(world: World, label: string, kind: BlockKind = 'opaque'): Entity {
@@ -335,9 +343,15 @@ function createBlock(world: World, label: string, kind: BlockKind = 'opaque'): E
 }
 
 function resetSpecimen(bench: Bench): void {
-  bench.reactive.body = createBody(bench.rules, SPECIMENS[bench.settings.specimen].props);
-  bench.puddle.body = createBody(bench.rules, PUDDLE);
   const { settings, rules } = bench;
+  const specimen = SPECIMENS[settings.specimen];
+  bench.reactive.body = createBody(rules, specimen.props);
+  bench.reactive.gap = specimen.gap;
+  bench.puddle.body = createBody(rules, PUDDLE);
+  bench.pile.forEach((copy, i) => {
+    copy.body = createBody(rules, i < settings.pile ? specimen.props : NEIGHBOURS.none.props);
+    copy.gap = specimen.gap;
+  });
   const neighbour = NEIGHBOURS[settings.neighbour];
   bench.neighbour.body = createBody(rules, {
     ...neighbour.props,
@@ -356,7 +370,13 @@ function resetSpecimen(bench: Bench): void {
       })
     : undefined;
   applySettings(bench);
-  bench.startVolume = bench.reactive.body.volume;
+  const box = bodyBox(bench.reactive.body, [0, 0, 0]);
+  bench.unitsPerMeter = BLOCK_SIZE / Math.max(...box.size);
+  bench.startHeight = box.size[1];
+  arrange(bench);
+  bench.status.show(
+    bench.views.filter((view) => view.reactive.body.mass > 0 || view.reactive === bench.puddle),
+  );
   bench.readout.time = 0;
 }
 
@@ -366,7 +386,9 @@ function applySettings(bench: Bench): void {
   const { medium } = bench.scene;
   const water = rules.substance('water');
   const ambient = settings.airCelsius + 273.15;
-  medium.speed = settings.wind;
+  // The panel's wind has a sign: along +x or against it
+  medium.speed = Math.abs(settings.wind);
+  bench.scene.windDirection = [settings.wind < 0 ? -1 : 1, 0, 0];
   // Walls in a box, everything around in the open: both at the ambient temperature
   medium.surroundings = ambient;
   bench.scene.enclosure = { temperature: ambient, conductance: settings.wallLoss };
@@ -399,104 +421,51 @@ function applySettings(bench: Bench): void {
     });
   }
   bench.reactive.sources = sources;
-  // Both bodies stand in the puddle; a wetted joint conducts well
-  const standing = { share: FACE_SHARE, conductance: PUDDLE_CONTACT };
-  const contacts: ReactionMediumComponent['contacts'] = [
-    { a: bench.reactive, b: bench.puddle, ...standing },
-  ];
-  if (settings.neighbour !== 'none') {
-    contacts.push({ a: bench.neighbour, b: bench.puddle, ...standing });
-    if (settings.touching) {
-      contacts.push({
-        a: bench.reactive,
-        b: bench.neighbour,
-        share: FACE_SHARE,
-        conductance: settings.contactQuality,
-      });
-    }
-  }
-  bench.scene.contacts = contacts;
-  // Side by side, each stands in the other's flame; apart, only its radiation reaches
-  const exposure = settings.touching ? FLAME_BESIDE : FLAME_APART;
-  bench.scene.exposures =
-    settings.neighbour !== 'none'
-      ? [
-          { source: bench.reactive, target: bench.neighbour, ...exposure },
-          { source: bench.neighbour, target: bench.reactive, ...exposure },
-        ]
-      : [];
 }
 
-/** The block follows the body: size from volume, color from composition, glow from heat. */
+/**
+ * Where the bodies rest, in meters. The specimen stands at the origin, in the puddle; its
+ * copies lie on it, each one leaf's thickness higher and a step along x; the neighbour stands
+ * on the other side, against the specimen or a gap away. What touches what, and whose flame
+ * reaches whom, the engine finds from this.
+ */
+function arrange(bench: Bench): void {
+  const { settings } = bench;
+  const step = settings.pileSpacing / 100;
+  bench.pile.forEach((copy, i) => {
+    copy.base = [(i + 1) * step, (i + 1) * bench.startHeight, 0];
+  });
+  const specimen = bodyBox(bench.reactive.body, [0, 0, 0]);
+  const neighbour = bodyBox(bench.neighbour.body, [0, 0, 0]);
+  const gap = settings.touching ? 0 : APART;
+  bench.neighbour.base = [-(specimen.size[0] + neighbour.size[0]) / 2 - gap, 0, 0];
+}
+
+/** The blocks follow the bodies: the engine's box, color from composition, glow from heat. */
 class BenchViewSystem extends System {
-  constructor(
-    private readonly bench: Bench,
-    private readonly status: ReactionStatusPanel,
-  ) {
+  constructor(private readonly bench: Bench) {
     super('ReactionBenchViewSystem', SystemPriorities.PARTICLES, 'render');
   }
 
   update(deltaTime: number): void {
     const { bench } = this;
-    const { body } = bench.reactive;
-    const entity = bench.reactive.entity as Entity | null;
-    if (!entity) return;
+    const { rules, unitsPerMeter: scale } = bench;
     if (!bench.scene.paused) bench.readout.time += deltaTime * bench.scene.timeScale;
-
-    const { proportions } = SPECIMENS[bench.settings.specimen];
-    // World units per meter, fixed by the specimen's size at its start
-    const scale = BLOCK_SIZE / Math.cbrt(bench.startVolume);
-    const size = scale * Math.cbrt(Math.max(body.volume, 0));
-    const height = size * proportions[1];
-    const width = size * proportions[0];
-    const box: Rgb = [width, height, size * proportions[2]];
-    show(entity, bench.clear[0], bench.rules, body, box, 0, FLOOR + height / 2, scale, 0);
-    showFlame(bench.flames[0], body, 0, FLOOR + height / 2, width, 0);
-    showPlume(bench.plumes[0], bench.rules, body, 0, FLOOR + height, width, 3);
-
-    const beside = bench.neighbour.entity as Entity | null;
-    if (beside) {
-      const other = bench.neighbour.body;
-      const side = scale * Math.cbrt(Math.max(other.volume, 0));
-      // Against the specimen's side when touching, a gap away when not
-      const gap = bench.settings.touching ? 0 : 0.4;
-      const x = width / 2 + side / 2 + gap;
-      show(
-        beside,
-        bench.clear[1],
-        bench.rules,
-        other,
-        [side, side, side],
-        x,
-        FLOOR + side / 2,
-        scale,
-        17,
-      );
-      showFlame(bench.flames[1], other, x, FLOOR + side / 2, side, 31);
-      showPlume(bench.plumes[1], bench.rules, other, x, FLOOR + side, side, 41);
-    }
-
-    const puddle = bench.puddle.body;
-    const basin = bench.puddle.entity;
-    if (basin) {
-      const side = scale * Math.sqrt(puddle.area);
-      const depth = scale * (puddle.thickness ?? 0);
-      const pool: Rgb = [side, depth, side];
-      show(
-        basin as Entity,
-        bench.clear[2],
-        bench.rules,
-        puddle,
-        pool,
-        0,
-        FLOOR + depth / 2,
-        scale,
-        5,
-      );
-      showPlume(bench.plumes[2], bench.rules, puddle, 0, FLOOR + depth, side, 53);
+    // Bodies shrink and grow: the neighbour stays against the specimen's side
+    arrange(bench);
+    for (const view of bench.views) {
+      const { body, base } = view.reactive;
+      const box = bodyBox(body, base);
+      const size: Vec3 = [box.size[0] * scale, box.size[1] * scale, box.size[2] * scale];
+      const x = box.center[0] * scale;
+      const middle = FLOOR + box.center[1] * scale;
+      const top = FLOOR + (base[1] + box.size[1]) * scale;
+      show(view.opaque, view.clear, rules, body, size, x, middle, scale, view.seed);
+      showFlame(view.flame, body, x, middle, body.flame.diameter * scale, view.seed + 14);
+      showPlume(view.plume, rules, body, x, top, body.plume.diameter * scale, view.seed + 24);
     }
     updateReadout(bench);
-    this.status.update(deltaTime, bench.readout.time);
+    bench.status.update(deltaTime, bench.readout.time);
   }
 }
 
@@ -866,20 +835,20 @@ function mountTab(
     })
     .on('change', reset);
   contact.addBinding(settings, 'touching').on('change', apply);
-  contact
-    .addBinding(settings, 'contactQuality', {
-      label: 'contact (W/m²K)',
-      min: 10,
-      max: 5000,
-      step: 10,
-    })
-    .on('change', apply);
   contact.addBinding(readout, 'neighbour', {
     label: 'holds',
     readonly: true,
     multiline: true,
     rows: 3,
   });
+
+  const heap = pane.addFolder({ title: 'Heap (copies of the specimen lying on it)' });
+  heap
+    .addBinding(settings, 'pile', { label: 'copies', min: 0, max: PILE_MOST, step: 1 })
+    .on('change', reset);
+  heap
+    .addBinding(settings, 'pileSpacing', { label: 'step (cm)', min: 0, max: 20, step: 0.1 })
+    .on('change', apply);
 
   const sources = pane.addFolder({ title: 'Sources and sinks' });
   sources.addBinding(settings, 'sourceOn', { label: 'heat source' }).on('change', apply);
@@ -909,7 +878,7 @@ function mountTab(
     .addBinding(settings, 'airCelsius', { label: 'temperature (°C)', min: -40, max: 60, step: 1 })
     .on('change', apply);
   medium
-    .addBinding(settings, 'wind', { label: 'wind (m/s)', min: 0, max: 20, step: 0.1 })
+    .addBinding(settings, 'wind', { label: 'wind (m/s, along x)', min: -20, max: 20, step: 0.1 })
     .on('change', apply);
   medium
     .addBinding(settings, 'humidity', { label: 'humidity (%)', min: 0, max: 100, step: 1 })

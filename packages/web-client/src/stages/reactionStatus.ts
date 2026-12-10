@@ -18,7 +18,7 @@ const STYLE = `
   color: #d6d6d6; background: rgba(18, 19, 22, 0.9);
   border: 1px solid #33363c; border-radius: 6px; padding: 8px 10px;
 }
-#${ROOT_ID} .cards { display: flex; gap: 10px; align-items: flex-start; }
+#${ROOT_ID} .cards { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
 #${ROOT_ID} .card { min-width: 175px; flex: 1; border-left: 2px solid #3b3f46; padding-left: 8px; }
 #${ROOT_ID} .card.empty { opacity: 0.45; }
 #${ROOT_ID} h4 { margin: 0 0 2px; font: inherit; font-weight: 700; color: #fff; }
@@ -59,11 +59,11 @@ export class ReactionStatusPanel {
   // Solid mass by body and substance at the last redraw, to read melting and freezing off
   private readonly solids = new Map<Body, Float64Array>();
   private readonly melting = new Map<Body, Float64Array>();
+  private bodies: readonly StatusBody[] = [];
 
   constructor(
     private readonly rules: Rules,
     private readonly scene: ReactionMediumComponent,
-    private readonly bodies: readonly StatusBody[],
   ) {
     this.style = document.createElement('style');
     this.style.textContent = STYLE;
@@ -71,6 +71,11 @@ export class ReactionStatusPanel {
     this.root = document.createElement('div');
     this.root.id = ROOT_ID;
     document.body.appendChild(this.root);
+  }
+
+  /** The bodies to report on, in the order of their cards. */
+  show(bodies: readonly StatusBody[]): void {
+    this.bodies = bodies;
   }
 
   dispose(): void {
