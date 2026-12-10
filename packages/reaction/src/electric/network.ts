@@ -1,6 +1,10 @@
 import type { ElectricContent } from './conductors';
 
 /** Two nodes joined by matter that conducts. */
+// Relative residual the conductor solve stops at, and its iterations per node at most
+const CONVERGED = 1e-14;
+const MAX_SWEEPS = 8;
+
 export interface ElectricEdge {
   a: number;
   b: number;
@@ -257,13 +261,19 @@ export function stepNetwork(
   }
   const before = storedEnergy(network);
   if (free > 0) {
-    const matrix = new Float64Array(free * free);
+    // (C/dt + L)·V' = Q/dt + what the held neighbours drive: the diagonal, and one
+    // off-diagonal entry per conductor between two free groups
+    const diagonal = new Float64Array(free);
     const rhs = new Float64Array(free);
+    const guess = new Float64Array(free);
+    const pairs: number[] = [];
+    const between: number[] = [];
     for (let root = 0; root < count; root++) {
       const k = slot[root];
       if (k < 0) continue;
-      matrix[k * free + k] = groupCapacitance[root] / dt;
+      diagonal[k] = groupCapacitance[root] / dt;
       rhs[k] = groupCharge[root] / dt;
+      guess[k] = groupVolts[root];
     }
     for (const e of crossing) {
       const g = links[e].conductance;
@@ -271,20 +281,20 @@ export function stepNetwork(
       const rb = find(links[e].b);
       const ka = slot[ra];
       const kb = slot[rb];
-      if (ka >= 0) matrix[ka * free + ka] += g;
-      if (kb >= 0) matrix[kb * free + kb] += g;
+      if (ka >= 0) diagonal[ka] += g;
+      if (kb >= 0) diagonal[kb] += g;
       if (ka >= 0 && kb >= 0) {
-        matrix[ka * free + kb] -= g;
-        matrix[kb * free + ka] -= g;
+        pairs.push(ka, kb);
+        between.push(g);
       } else if (ka >= 0) {
         rhs[ka] += g * groupVolts[rb];
       } else if (kb >= 0) {
         rhs[kb] += g * groupVolts[ra];
       }
     }
-    solveCholesky(matrix, rhs, free);
+    solveConductors(diagonal, pairs, between, rhs, guess);
     for (let root = 0; root < count; root++) {
-      if (slot[root] >= 0) groupVolts[root] = rhs[slot[root]];
+      if (slot[root] >= 0) groupVolts[root] = guess[slot[root]];
     }
   }
 
@@ -416,6 +426,70 @@ function groupCurrents(
     solveCholesky(matrix, rhs, n);
     const at = (node: number) => (node === reference ? 0 : rhs[slot.get(node)!]);
     for (const e of list) currents[e] = edges[e].conductance * (at(edges[e].a) - at(edges[e].b));
+  }
+}
+
+/**
+ * Solves A·x = rhs for the conductor matrix A (`diagonal`, and −`between[e]` at the pair
+ * `pairs[2e]`, `pairs[2e+1]`, both ways), starting from `x`: conjugate gradients, preconditioned
+ * by the diagonal. A is symmetric, positive definite and sparse (a node has a handful of
+ * conductors), so the work is the conductors times the iterations, where a factorisation's is
+ * the cube of the nodes: a wet floor is hundreds of nodes. A network at rest starts solved and
+ * takes no iteration.
+ */
+function solveConductors(
+  diagonal: Float64Array,
+  pairs: readonly number[],
+  between: readonly number[],
+  rhs: Float64Array,
+  x: Float64Array,
+): void {
+  const n = diagonal.length;
+  const apply = (v: Float64Array, out: Float64Array): void => {
+    for (let i = 0; i < n; i++) out[i] = diagonal[i] * v[i];
+    for (let e = 0; e < between.length; e++) {
+      const a = pairs[2 * e];
+      const b = pairs[2 * e + 1];
+      out[a] -= between[e] * v[b];
+      out[b] -= between[e] * v[a];
+    }
+  };
+  const residual = new Float64Array(n);
+  const direction = new Float64Array(n);
+  const scaled = new Float64Array(n);
+  const applied = new Float64Array(n);
+  apply(x, applied);
+  let scale = 0;
+  let size = 0;
+  let rz = 0;
+  for (let i = 0; i < n; i++) {
+    residual[i] = rhs[i] - applied[i];
+    scaled[i] = residual[i] / diagonal[i];
+    direction[i] = scaled[i];
+    rz += residual[i] * scaled[i];
+    scale += rhs[i] * rhs[i] + applied[i] * applied[i];
+    size += residual[i] * residual[i];
+  }
+  // To the last bits of what the right-hand side is known to
+  const tolerance = CONVERGED * CONVERGED * scale;
+  for (let iteration = 0; iteration < MAX_SWEEPS * n && size > tolerance; iteration++) {
+    apply(direction, applied);
+    let curvature = 0;
+    for (let i = 0; i < n; i++) curvature += direction[i] * applied[i];
+    if (!(curvature > 0)) throw new Error('electric network: matrix is not positive definite');
+    const along = rz / curvature;
+    let next = 0;
+    size = 0;
+    for (let i = 0; i < n; i++) {
+      x[i] += along * direction[i];
+      residual[i] -= along * applied[i];
+      scaled[i] = residual[i] / diagonal[i];
+      next += residual[i] * scaled[i];
+      size += residual[i] * residual[i];
+    }
+    const turn = next / rz;
+    rz = next;
+    for (let i = 0; i < n; i++) direction[i] = scaled[i] + turn * direction[i];
   }
 }
 
