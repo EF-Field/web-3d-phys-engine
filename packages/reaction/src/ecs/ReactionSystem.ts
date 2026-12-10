@@ -1,6 +1,6 @@
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { System } from '@ecs/core/ecs/System';
-import { depositIntoAir, giveToAir, sampleAir } from '../air/coupling';
+import { depositIntoAir, drainFallen, giveToAir, sampleAir } from '../air/coupling';
 import { advanceAir } from '../air/step';
 import { drainLiquid } from '../core/body';
 import { conduct, exposeToFlame, wick } from '../core/contact';
@@ -172,7 +172,11 @@ export class ReactionSystem extends System {
         }
         ground.vapor += settleWithAir(ground.surface, gas);
       }
-      if (air) advanceAir(rules, air, dt);
+      if (air) {
+        advanceAir(rules, air, dt);
+        // What fell out of the air lands on the layer; the mirror is settled with the next step
+        if (ground) drainFallen(air, ground.surface, ground.origin);
+      }
       if (!gas) continue;
       settleGas(rules, gas);
       exchangeWithWalls(gas, scene.enclosure.temperature, scene.enclosure.conductance, dt);
