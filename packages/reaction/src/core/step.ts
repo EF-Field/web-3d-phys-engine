@@ -10,6 +10,8 @@ import {
 } from './body';
 import { GAS_CONSTANT, STANDARD_PRESSURE, STEFAN_BOLTZMANN } from './constants';
 import { measureFlame } from './flame';
+import { measurePlume } from './plume';
+import { vaporPressure } from './vapor';
 import {
   gasDensity,
   heatTransferCoefficient,
@@ -33,18 +35,6 @@ export type Source =
 // K a sub-step may move the temperature, and how many sub-steps a step may take
 const MAX_TEMPERATURE_STEP = 5;
 const MAX_SUBSTEPS = 256;
-
-/**
- * Saturation vapour pressure from the boiling point and the heat of vaporization
- * (Clausius–Clapeyron with a constant latent heat), capped at the ambient pressure: past the
- * boiling point the enthalpy curve takes over.
- */
-export function vaporPressure(substance: Substance, temperature: number, ambient: number): number {
-  const boil = substance.def.thermo.boil!;
-  const slope = (boil.latentHeat * substance.def.thermo.molarMass!) / GAS_CONSTANT;
-  const pressure = STANDARD_PRESSURE * Math.exp(-slope * (1 / temperature - 1 / boil.temperature));
-  return Math.min(pressure, ambient);
-}
 
 /** kg/s leaving the body's liquid of one substance as vapour; negative when vapour condenses. */
 function evaporationRate(body: Body, medium: Medium, substance: Substance): number {
@@ -101,6 +91,7 @@ export function stepBody(
   flows.flame = 0;
   flows.reactionRate.fill(0);
   flows.reactionPower.fill(0);
+  flows.emission.fill(0);
 
   let remaining = dt;
   for (let i = 0; i < MAX_SUBSTEPS && remaining > 0; i++) {
@@ -184,6 +175,7 @@ export function stepBody(
         ledger.massOut += mass;
         body.effluent.gas[substance.index] += mass;
         body.effluent.gasEnthalpy += carried;
+        flows.emission[substance.index] += mass;
         evaporated += mass;
       } else if (rate < 0) {
         const available = medium.supply
@@ -265,6 +257,7 @@ export function stepBody(
       if (reaction.exhaustSubstance >= 0) {
         const exhaust = rules.substances[reaction.exhaustSubstance];
         body.effluent.gas[exhaust.index] += mass * reaction.exhaust;
+        flows.emission[exhaust.index] += mass * reaction.exhaust;
         body.effluent.gasEnthalpy +=
           mass * reaction.exhaust * phaseEnthalpy(exhaust, exhaust.gas, T);
       }
@@ -285,6 +278,7 @@ export function stepBody(
       ledger.massOut += mass;
       body.effluent.gas[substance.index] += mass;
       body.effluent.gasEnthalpy += carried;
+      flows.emission[substance.index] += mass;
       vented += mass;
     }
 
@@ -308,7 +302,9 @@ export function stepBody(
     flows.reactionRate[i] *= per;
     flows.reactionPower[i] *= per;
   }
+  for (let i = 0; i < flows.emission.length; i++) flows.emission[i] *= per;
   measureFlame(rules, body, medium);
+  measurePlume(rules, body, medium);
   deriveStates(rules, body);
   if (
     rules.scatterAll !== 0 &&

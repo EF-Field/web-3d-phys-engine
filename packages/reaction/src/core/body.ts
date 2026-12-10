@@ -1,4 +1,5 @@
 import { noFlame, type Flame } from './flame';
+import { noPlume, type Plume } from './plume';
 import type { Rules } from './rules';
 import { phaseEnthalpy, stableEnthalpy } from './substance';
 
@@ -65,6 +66,8 @@ export interface Flows {
   // By reaction index: kg/s of reactant, and the W the reaction releases in all
   reactionRate: Float64Array;
   reactionPower: Float64Array;
+  // By substance index: kg/s of gas the body gives off
+  emission: Float64Array;
 }
 
 /**
@@ -109,6 +112,7 @@ export interface Body {
   flows: Flows;
   ledger: Ledger;
   flame: Flame;
+  plume: Plume;
   effluent: Effluent;
   exchange: MediumExchange;
 }
@@ -160,6 +164,7 @@ export function createBody(rules: Rules, props: BodyProps): Body {
       vent: 0,
       reactionRate: new Float64Array(reactions),
       reactionPower: new Float64Array(reactions),
+      emission: new Float64Array(count),
     },
     ledger: {
       source: 0,
@@ -183,6 +188,7 @@ export function createBody(rules: Rules, props: BodyProps): Body {
       solid: new Float64Array(count),
     },
     flame: noFlame(),
+    plume: noPlume(),
     exchange: { heat: 0, intake: new Float64Array(count), intakeEnthalpy: 0 },
   };
   for (const part of props.parts) {

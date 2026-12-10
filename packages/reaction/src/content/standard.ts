@@ -11,6 +11,18 @@ export const STANDARD_CONTENT: ReactionContent = {
   ventTime: 0.2,
   traceMass: 1e-9,
   flame: { excessAir: 1.5, absorption: 0.8, convection: 40, feedback: 0.7 },
+  plume: {
+    entrainment: 0.12,
+    drift: 0.15,
+    optics: {
+      // Fog droplets of about 5 µm radius: 3 / (2 ρ r)
+      water: { extinction: 300, albedo: 1, condenses: true },
+      // Unburnt pyrolysis gas condenses into tar droplets: thick, pale smoke
+      volatiles: { extinction: 600, albedo: 0.85 },
+      // Burnt gas is clear but for its soot: about 1.5 % of the fuel, at 8700 m²/kg
+      smoke: { extinction: 55, albedo: 0.2 },
+    },
+  },
   oxygen: 'oxygen',
   substances: [
     {

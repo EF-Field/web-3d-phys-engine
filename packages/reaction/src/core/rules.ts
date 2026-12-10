@@ -3,6 +3,15 @@ import type { StateDef } from './state';
 import { compileSubstance, type Substance, type SubstanceDef } from './substance';
 
 /** What a reaction world is made of: the tables the engine runs, and nothing else. */
+export interface PlumeOptics {
+  // m² of light blocked per kg: of the gas as it leaves, or, for a vapour that `condenses`,
+  // of the droplets it forms where it meets cooler air
+  extinction: number;
+  // Share of the blocked light that is scattered, not absorbed: 1 is white, 0 is black
+  albedo: number;
+  condenses?: boolean;
+}
+
 export interface ReactionContent {
   substances: SubstanceDef[];
   reactions: ReactionDef[];
@@ -27,6 +36,15 @@ export interface ReactionContent {
     convection: number;
     // Share of a burning body's own surface its flame washes over
     feedback: number;
+  };
+  plume: {
+    // Growth of a plume's radius per meter of rise, as it draws in the air around it
+    entrainment: number;
+    // m/s a plume rises at with nothing to lift it: the stir of still air
+    drift: number;
+    // What a gas does to light once it is in the air, by substance. A gas with no entry is
+    // invisible
+    optics: Record<string, PlumeOptics>;
   };
   // A body in all of the first states and none of the second falls apart: what is left of it
   // scatters. Spent fuel that has stopped glowing, here

@@ -2,7 +2,7 @@ import type { Body } from './body';
 import { GAS_CONSTANT } from './constants';
 import type { Medium } from './medium';
 import type { Rules } from './rules';
-import { vaporPressure } from './step';
+import { vaporPressure } from './vapor';
 import { phaseEnthalpy } from './substance';
 
 /**

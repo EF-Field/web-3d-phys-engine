@@ -11,3 +11,5 @@ export * from './core/gas';
 export * from './core/contact';
 export * from './core/radiance';
 export * from './core/flame';
+export * from './core/plume';
+export * from './core/vapor';

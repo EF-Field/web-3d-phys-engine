@@ -15,7 +15,9 @@ import { blackbodyRadiance } from '../core/radiance';
 import { measureFlame } from '../core/flame';
 import { createAir, type Medium } from '../core/medium';
 import { compileRules, type Rules } from '../core/rules';
-import { stepBody, vaporPressure, type Source } from '../core/step';
+import { condensation, plumeReach } from '../core/plume';
+import { stepBody, type Source } from '../core/step';
+import { vaporPressure } from '../core/vapor';
 
 const rules = compileRules(STANDARD_CONTENT);
 const water = rules.substance('water');
@@ -661,5 +663,73 @@ describe('a flame', () => {
     expect(near.ledger.flame).toBeGreaterThan(100);
     expect(far.masses[wood]).toBeCloseTo(1e-3, 9);
     expect(far.temperature).toBeLessThan(300);
+  });
+});
+
+describe('a plume', () => {
+  function humid(celsius: number, humidity: number): Medium {
+    const medium = air({ temperature: celsius + 273.15 });
+    medium.vapor[water.index] =
+      humidity * vaporPressure(water, medium.temperature, medium.pressure);
+    return medium;
+  }
+
+  it('turns vapour to fog only where the mixing line crosses saturation', () => {
+    const room = humid(20, 0.5);
+    // Off boiling water most of the vapour condenses on its way into the room
+    expect(condensation(water, 373.15, room).share).toBeGreaterThan(0.5);
+    // Off a lukewarm puddle none does
+    expect(condensation(water, 303.15, room).share).toBe(0);
+    // Breath is invisible in the room and shows in the frost
+    expect(condensation(water, 308.15, room).share).toBe(0);
+    expect(condensation(water, 308.15, humid(-5, 0.7)).share).toBeGreaterThan(0);
+  });
+
+  it('rises white off boiling water and not at all off a cold puddle', () => {
+    const pan = (): Body =>
+      createBody(rules, {
+        parts: [{ substance: 'water', mass: 0.05 }],
+        temperature: 293.15,
+        thickness: 0.01,
+        basin: true,
+      });
+    const room = humid(20, 0.5);
+    const cold = pan();
+    run(cold, room, [], 5);
+    expect(cold.plume.fog).toBe(0);
+
+    const boiling = pan();
+    run(boiling, room, [{ kind: 'bath', temperature: 1300, conductance: 200 }], 60);
+    expect(boiling.temperature).toBeGreaterThan(372);
+    expect(boiling.plume.fogAlbedo).toBe(1);
+    expect(boiling.plume.haze).toBe(0);
+    // Thick enough to see across the pan; thinned out, the droplets evaporate again, so the
+    // cloud ends a few widths up however much steam there is
+    expect(boiling.plume.fog * boiling.plume.diameter).toBeGreaterThan(0.3);
+    const reach = plumeReach(rules, boiling.plume, 0.05);
+    expect(reach).toBeGreaterThan(boiling.plume.diameter);
+    expect(reach).toBeLessThan(40 * boiling.plume.diameter);
+  });
+
+  it('is pale smoke off wood that chars without burning, darker over a flame', () => {
+    const heater: Source[] = [{ kind: 'bath', temperature: 1300, conductance: 40 }];
+    const starved = leaf();
+    let pale = 0;
+    let thickest = 0;
+    run(starved, air({ oxygen: 0 }), heater, 10, () => {
+      if (starved.plume.haze > thickest) {
+        thickest = starved.plume.haze;
+        pale = starved.plume.hazeAlbedo;
+      }
+    });
+    expect(thickest).toBeGreaterThan(0);
+    expect(pale).toBeGreaterThan(0.8);
+
+    const burning = leaf();
+    let dark = 1;
+    run(burning, air(), heater, 10, () => {
+      if (burning.flame.power > 500) dark = Math.min(dark, burning.plume.hazeAlbedo);
+    });
+    expect(dark).toBeLessThan(0.6);
   });
 });
