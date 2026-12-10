@@ -349,6 +349,77 @@ export const FLAME_VOLUME_PARAMS = {
   },
 } as const satisfies ParamSchema;
 
+export const PLUME_VOLUME_PARAMS = {
+  light_color: {
+    type: 'color',
+    default: [1.0, 1.0, 1.0],
+    description: 'Light falling on the plume, linear',
+  },
+  haze: {
+    type: 'f32' as const,
+    default: 0.0,
+    description: 'Light blocked per world unit at the source by what stays in the air',
+    min: 0.0,
+    max: 1000.0,
+  },
+  haze_albedo: {
+    type: 'f32' as const,
+    default: 0.5,
+    description: 'Share of the light the haze blocks that it scatters',
+    min: 0.0,
+    max: 1.0,
+  },
+  fog: {
+    type: 'f32' as const,
+    default: 0.0,
+    description: 'Light blocked per world unit at the source by droplets',
+    min: 0.0,
+    max: 1000.0,
+  },
+  fog_albedo: {
+    type: 'f32' as const,
+    default: 1.0,
+    description: 'Share of the light the droplets block that they scatter',
+    min: 0.0,
+    max: 1.0,
+  },
+  clears: {
+    type: 'f32' as const,
+    default: 0.0,
+    description: 'Share of plume gas in the mixture below which the droplets are gone',
+    min: 0.0,
+    max: 1.0,
+  },
+  base: {
+    type: 'f32' as const,
+    default: 0.3,
+    description: 'Width of the source over the width of the box',
+    min: 0.0,
+    max: 1.0,
+  },
+  rise: {
+    type: 'f32' as const,
+    default: 1.0,
+    description: 'Noise cells the billows climb per second',
+    min: 0.0,
+    max: 50.0,
+  },
+  detail: {
+    type: 'f32' as const,
+    default: 3.0,
+    description: 'Noise cells across the box',
+    min: 0.0,
+    max: 20.0,
+  },
+  seed: {
+    type: 'f32' as const,
+    default: 0.0,
+    description: 'Offset of the noise, so two plumes differ',
+    min: 0.0,
+    max: 100.0,
+  },
+} as const satisfies ParamSchema;
+
 export const CLEAR_MEDIUM_PARAMS = {
   absorption: {
     type: 'color',

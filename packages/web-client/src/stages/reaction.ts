@@ -12,16 +12,19 @@ import { createBody, phaseMassOf, type Body, type BodyProps } from '@reaction/co
 import { STANDARD_PRESSURE } from '@reaction/core/constants';
 import type { FlameExposure } from '@reaction/core/flame';
 import { createGasVolume, partialPressure } from '@reaction/core/gas';
+import { plumeReach } from '@reaction/core/plume';
 import { blackbodyRadiance } from '@reaction/core/radiance';
 import { createAir } from '@reaction/core/medium';
 import { compileRules, type Rules } from '@reaction/core/rules';
-import { vaporPressure, type Source } from '@reaction/core/step';
+import type { Source } from '@reaction/core/step';
+import { vaporPressure } from '@reaction/core/vapor';
 import { ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
 import { ReactionSystem } from '@reaction/ecs/ReactionSystem';
 import { ReactiveBodyComponent } from '@reaction/ecs/ReactiveBodyComponent';
 import {
   CLEAR_MEDIUM_SHADER_ID,
   FLAME_VOLUME_SHADER_ID,
+  PLUME_VOLUME_SHADER_ID,
   STATE_COLOR_SHADER_ID,
 } from '@renderer/webGPU/core/shaders/create';
 import { Pane } from 'tweakpane';
@@ -129,11 +132,17 @@ const CLEAR_LOOKS: Record<string, Partial<Record<'solid' | 'liquid', ClearLook>>
 const DRY_GLOSS = 0.3;
 const FILM_SHARE = 0.02;
 
-type BlockKind = 'opaque' | 'flame' | 'clear';
+// A plume is drawn up to where its optical depth across has fallen to this, and no taller
+// than this many world units
+const PLUME_FAINT = 0.04;
+const PLUME_TALLEST = 14;
+
+type BlockKind = 'opaque' | 'flame' | 'clear' | 'plume';
 const BLOCK_SHADERS: Record<BlockKind, string> = {
   opaque: STATE_COLOR_SHADER_ID,
   flame: FLAME_VOLUME_SHADER_ID,
   clear: CLEAR_MEDIUM_SHADER_ID,
+  plume: PLUME_VOLUME_SHADER_ID,
 };
 
 interface Bench {
@@ -144,6 +153,8 @@ interface Bench {
   neighbour: ReactiveBodyComponent;
   // The boxes the two bodies' flames are drawn in
   flames: [Entity, Entity];
+  // The boxes the smoke and steam of the specimen, the neighbour and the puddle are drawn in
+  plumes: [Entity, Entity, Entity];
   // The boxes the specimen, the neighbour and the puddle are drawn in while they are clear
   clear: [Entity, Entity, Entity];
   // The volume the block's size is measured against: the specimen's at its start
@@ -203,6 +214,12 @@ export async function createReactionStage(world: World): Promise<void> {
     createBlock(world, 'neighbour flame', 'flame'),
   ];
   for (const flame of flames) world.addEntity(flame);
+  const plumes: [Entity, Entity, Entity] = [
+    createBlock(world, 'plume', 'plume'),
+    createBlock(world, 'neighbour plume', 'plume'),
+    createBlock(world, 'puddle plume', 'plume'),
+  ];
+  for (const plume of plumes) world.addEntity(plume);
   const clear: [Entity, Entity, Entity] = [
     createBlock(world, 'clear body', 'clear'),
     createBlock(world, 'clear neighbour', 'clear'),
@@ -216,6 +233,7 @@ export async function createReactionStage(world: World): Promise<void> {
     puddle,
     neighbour,
     flames,
+    plumes,
     clear,
     startVolume: reactive.body.volume,
     settings: {
@@ -410,6 +428,7 @@ class BenchViewSystem extends System {
     const box: Rgb = [width, height, size * proportions[2]];
     show(entity, bench.clear[0], bench.rules, body, box, 0, FLOOR + height / 2, scale, 0);
     showFlame(bench.flames[0], body, 0, FLOOR + height / 2, width, 0);
+    showPlume(bench.plumes[0], bench.rules, body, 0, FLOOR + height, width, 3);
 
     const beside = bench.neighbour.entity as Entity | null;
     if (beside) {
@@ -430,6 +449,7 @@ class BenchViewSystem extends System {
         17,
       );
       showFlame(bench.flames[1], other, x, FLOOR + side / 2, side, 31);
+      showPlume(bench.plumes[1], bench.rules, other, x, FLOOR + side, side, 41);
     }
 
     const puddle = bench.puddle.body;
@@ -449,6 +469,7 @@ class BenchViewSystem extends System {
         scale,
         5,
       );
+      showPlume(bench.plumes[2], bench.rules, puddle, 0, FLOOR + depth, side, 53);
     }
     updateReadout(bench);
   }
@@ -586,6 +607,46 @@ function clearLook(rules: Rules, body: Body): (ClearLook & { liquid: number }) |
   };
 }
 
+/**
+ * The plume's box over a body drawn `width` wide whose top is at (x, y). Like the flame it is
+ * drawn to the body's scale, up to where it can no longer be seen.
+ */
+function showPlume(
+  entity: Entity,
+  rules: Rules,
+  body: Body,
+  x: number,
+  y: number,
+  width: number,
+  seed: number,
+): void {
+  const { plume } = body;
+  const reach = plumeReach(rules, plume, PLUME_FAINT);
+  if (!(reach > 0)) {
+    place(entity, [0, 0, 0], x, y);
+    return;
+  }
+  const unitsPerMeter = width / plume.diameter;
+  const height = Math.min(reach * unitsPerMeter, PLUME_TALLEST);
+  // As wide at the top as the air drawn in on the way has made it
+  const top = width + 2 * rules.content.plume.entrainment * height;
+  place(entity, [top, height, top], x, y + height / 2);
+  const material = entity.getComponent<MaterialComponent>(MaterialComponent.componentName);
+  const detail = 3;
+  material.material.shaderParams = {
+    light_color: [0.9, 0.9, 0.9],
+    haze: plume.haze / unitsPerMeter,
+    haze_albedo: plume.hazeAlbedo,
+    fog: plume.fog / unitsPerMeter,
+    fog_albedo: plume.fogAlbedo,
+    clears: plume.clears,
+    base: width / top,
+    rise: ((plume.velocity * unitsPerMeter) / top) * detail,
+    detail,
+    seed,
+  };
+}
+
 function paint(entity: Entity, rules: Rules, body: Body): void {
   const material = entity.getComponent<MaterialComponent>(MaterialComponent.componentName);
   material.material.shaderParams = {
@@ -669,6 +730,13 @@ function updateReadout(bench: Bench): void {
     if (rate > 1e-12) lines.push(`${reaction.def.id}  ${grams(rate)}/s`);
   }
   const { flame } = body;
+  const { plume } = body;
+  if (plume.haze + plume.fog > 0) {
+    const across = (plume.haze + plume.fog) * plume.diameter;
+    lines.push(
+      `plume  ${plume.fog > plume.haze ? 'steam' : 'smoke'}  depth ${across.toFixed(2)}  ${plume.velocity.toFixed(1)} m/s`,
+    );
+  }
   if (flame.power > 0) {
     lines.push(
       `flame  ${watts(flame.power)}  ${(flame.height * 100).toFixed(0)} cm  ${celsius(flame.temperature)}`,

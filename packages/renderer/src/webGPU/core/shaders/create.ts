@@ -19,6 +19,7 @@ import {
   CHECKERBOARD_PARAMS,
   CLEAR_MEDIUM_PARAMS,
   FLAME_VOLUME_PARAMS,
+  PLUME_VOLUME_PARAMS,
   STATE_COLOR_PARAMS,
 } from './types/material';
 import { ShaderModule } from './types/shader';
@@ -289,6 +290,38 @@ export function createFlameVolumeShaderModule(): ShaderModule {
     version: '1.0.0',
     author: 'WebGPU 3D Physics Engine',
     tags: ['flame', 'volume'],
+  };
+}
+
+export const PLUME_VOLUME_SHADER_ID = 'plume_volume_shader';
+
+export function createPlumeVolumeShaderModule(): ShaderModule {
+  return {
+    id: PLUME_VOLUME_SHADER_ID,
+    name: 'Plume Volume Shader',
+    description: 'Smoke and steam rising off a body, marched through a box',
+    type: 'render',
+    fileName: 'materials/PlumeVolume.wgsl',
+    sourceCode: shaderFragmentRegistry.get('materials/PlumeVolume.wgsl') || '',
+    includes: [
+      'core/constants.wgsl',
+      'core/uniforms.wgsl',
+      'core/vertex_types.wgsl',
+      'bindings/simple_bindings.wgsl',
+    ],
+    compilationOptions: {
+      vertexFormat: ['full'],
+    },
+    runtimeParams: PLUME_VOLUME_PARAMS,
+    renderState: {
+      blendMode: 'alpha-blend',
+      depthTest: true,
+      depthWrite: false,
+      cullMode: 'back',
+    },
+    version: '1.0.0',
+    author: 'WebGPU 3D Physics Engine',
+    tags: ['smoke', 'steam', 'volume'],
   };
 }
 
@@ -760,6 +793,7 @@ export function createShaderModules(): ShaderModule[] {
     createCheckerboardShaderModule(),
     createStateColorShaderModule(),
     createFlameVolumeShaderModule(),
+    createPlumeVolumeShaderModule(),
     createClearMediumShaderModule(),
     createCoordinateShaderModule(),
     createEmissiveShaderModule(),
