@@ -20,7 +20,7 @@ import { ParamFields } from '../hgrp/components/ParamFields';
 const NO_LABELS = {};
 const TIME_SCALES = [1, 10, 60, 300] as const;
 // ms between readouts of the running experiment, and the most points the trace keeps
-const SAMPLE_MS = 100;
+const SAMPLE_MS = 200;
 const TRACE_POINTS = 600;
 
 interface Props {
@@ -32,7 +32,7 @@ export function ReactionApp({ controls }: Props) {
   return (
     <Theme appearance="dark" accentColor="amber" hasBackground={false}>
       {open ? (
-        <div className="reaction-panel hgrp-glass-panel">
+        <div className="reaction-panel">
           <header className="reaction-header">
             <FlaskConical size={15} />
             <span>反应实验台</span>
@@ -51,11 +51,7 @@ export function ReactionApp({ controls }: Props) {
           <Sections controls={controls} />
         </div>
       ) : (
-        <button
-          type="button"
-          className="reaction-reopen hgrp-glass-panel"
-          onClick={controls.togglePanel}
-        >
+        <button type="button" className="reaction-reopen" onClick={controls.togglePanel}>
           <FlaskConical size={14} /> 实验台（P）
         </button>
       )}
@@ -180,16 +176,10 @@ function useSampled(
   const reader = useRef(read);
   reader.current = read;
   useEffect(() => {
-    let frame = 0;
-    let last = 0;
-    const tick = (now: number) => {
-      frame = requestAnimationFrame(tick);
-      if (now - last < SAMPLE_MS) return;
-      last = now;
-      reader.current(controls.sample());
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    const tick = () => reader.current(controls.sample());
+    tick();
+    const timer = setInterval(tick, SAMPLE_MS);
+    return () => clearInterval(timer);
   }, [controls]);
 }
 

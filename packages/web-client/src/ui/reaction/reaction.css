@@ -1,4 +1,6 @@
-/* The reaction bench's experiment panel: right edge, beside the status cards on the left */
+/* The reaction bench's experiment panel: right edge, beside the status cards on the left.
+   Solid, not the workbench's frosted glass: a backdrop blur over the canvas is redone by the
+   compositor every frame the picture changes, and the bench's picture always does */
 
 #reaction-ui-root .radix-themes {
   --color-background: transparent;
@@ -17,6 +19,14 @@
   flex-direction: column;
   gap: 10px;
   font-size: 12px;
+}
+
+.reaction-panel,
+.reaction-reopen {
+  background: rgba(16, 18, 23, 0.94);
+  border: 1px solid var(--hgrp-border);
+  border-radius: var(--hgrp-radius);
+  color: var(--hgrp-text);
 }
 
 .reaction-header {

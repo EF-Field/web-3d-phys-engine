@@ -7,7 +7,9 @@ import { totalMass } from '@reaction/surface/surface';
 
 const ROOT_ID = 'reaction-status-root';
 // Seconds of wall time between redraws: the text has to be readable while it changes
-const REFRESH = 0.25;
+const REFRESH = 0.5;
+// Rows of activity a body shows in the compact view
+const COMPACT_ACTIVITIES = 2;
 // Below these a flow is not worth a line
 const FAINT_WATTS = 0.005;
 const FAINT_RATE = 1e-9;
@@ -15,11 +17,16 @@ const FAINT_RATE = 1e-9;
 const STYLE = `
 #${ROOT_ID} {
   position: fixed; left: 12px; bottom: 12px; z-index: 20;
-  max-width: calc(100vw - 370px); max-height: 46vh; overflow: auto;
+  width: 320px; max-height: 32vh; overflow: auto;
   font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
   color: #d6d6d6; background: rgba(18, 19, 22, 0.9);
   border: 1px solid #33363c; border-radius: 6px; padding: 8px 10px;
 }
+#${ROOT_ID}.detailed { width: auto; max-width: min(60vw, calc(100vw - 370px)); max-height: 40vh; }
+#${ROOT_ID} .toggle { all: unset; cursor: pointer; color: #8b919b; display: block; margin-bottom: 4px; }
+#${ROOT_ID} .toggle:hover { color: #fff; }
+#${ROOT_ID} .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
+#${ROOT_ID} .line b { color: #fff; }
 #${ROOT_ID} .cards { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
 #${ROOT_ID} .card { min-width: 175px; flex: 1; border-left: 2px solid #3b3f46; padding-left: 8px; }
 #${ROOT_ID} .card.empty { opacity: 0.45; }
@@ -56,6 +63,9 @@ interface Link {
 export class ReactionStatusPanel {
   private readonly root: HTMLElement;
   private readonly style: HTMLStyleElement;
+  private readonly body: HTMLElement;
+  // Cards, flows and the account, or one line per body
+  private detailed = false;
   private sinceRefresh = REFRESH;
   private lastTime = 0;
   // Solid mass by body and substance at the last redraw, to read melting and freezing off
@@ -73,6 +83,21 @@ export class ReactionStatusPanel {
     document.head.appendChild(this.style);
     this.root = document.createElement('div');
     this.root.id = ROOT_ID;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'toggle';
+    this.body = document.createElement('div');
+    const relabel = () => {
+      toggle.textContent = this.detailed ? '▾ 状态（收起详情）' : '▸ 状态（展开详情）';
+      this.root.classList.toggle('detailed', this.detailed);
+    };
+    toggle.addEventListener('click', () => {
+      this.detailed = !this.detailed;
+      relabel();
+      this.sinceRefresh = REFRESH;
+    });
+    relabel();
+    this.root.append(toggle, this.body);
     document.body.appendChild(this.root);
   }
 
@@ -100,7 +125,12 @@ export class ReactionStatusPanel {
           .map((l) => `<div class="link"><b>${l.from}</b> → <b>${l.to}</b>  <i>${l.what}</i></div>`)
           .join('')
       : '<div class="none">nothing is passing between them</div>';
-    this.root.innerHTML = `<div class="cards">${cards}${this.groundCard()}${this.airCard()}</div><div class="links"><h5>what passes (rates in simulated time)</h5>${lines}<h5>account</h5><div class="link">${this.account('water')}</div></div>`;
+    if (!this.detailed) {
+      const { medium } = this.scene;
+      this.body.innerHTML = `${this.bodies.map((entry) => this.summary(entry)).join('')}<div class="line"><b>air</b> ${celsius(medium.temperature)} · O₂ ${(medium.oxygen * 100).toFixed(1)} % · wind ${medium.speed.toFixed(1)} m/s</div>`;
+      return;
+    }
+    this.body.innerHTML = `<div class="cards">${cards}${this.groundCard()}${this.airCard()}</div><div class="links"><h5>what passes (rates in simulated time)</h5>${lines}<h5>account</h5><div class="link">${this.account('water')}</div></div>`;
   }
 
   // kg/s of each substance going from solid to liquid since the last redraw (negative: freezing)
@@ -123,26 +153,9 @@ export class ReactionStatusPanel {
     }
   }
 
-  private card({ name, reactive }: StatusBody): string {
+  // What is going on in a body, one row each, most telling first
+  private activities(body: Body): string[] {
     const { rules } = this;
-    const { body } = reactive;
-    if (!(body.mass > 0)) {
-      return `<div class="card empty"><h4>${name}</h4><div class="none">holds nothing</div></div>`;
-    }
-    const holds: string[] = [];
-    for (const substance of rules.substances) {
-      const parts: string[] = [];
-      for (let phase = 0; phase < substance.phases.length; phase++) {
-        const mass = phaseMassOf(body, substance.index, phase);
-        if (mass > 0) parts.push(`${substance.phases[phase]} ${grams(mass)}`);
-      }
-      if (parts.length) holds.push(row(substance.id, parts.join(' · ')));
-    }
-    const states = rules.states
-      .filter((state) => (body.states & state.bit) !== 0)
-      .map((state) => `<span class="chip">${state.def.id}</span>`)
-      .join('');
-
     const { flows, flame, plume } = body;
     const doing: string[] = [];
     const melting = this.melting.get(body);
@@ -184,6 +197,43 @@ export class ReactionStatusPanel {
       const kind = plume.fog > plume.haze ? 'steam (fog of droplets)' : 'smoke';
       doing.push(row(`plume: ${kind}`, `depth ${across.toFixed(2)}`));
     }
+    return doing;
+  }
+
+  // One line per body and one for the air: enough to follow an experiment over the picture
+  private summary({ name, reactive }: StatusBody): string {
+    const { body } = reactive;
+    if (!(body.mass > 0)) return `<div class="line none"><b>${name}</b> holds nothing</div>`;
+    const states = this.rules.states
+      .filter((state) => (body.states & state.bit) !== 0)
+      .map((state) => `<span class="chip">${state.def.id}</span>`)
+      .join('');
+    const doing = this.activities(body).slice(0, COMPACT_ACTIVITIES).join('');
+    return `<div class="line"><b>${name}</b> ${celsius(body.temperature)} · ${grams(body.mass)} ${states}</div>${doing}`;
+  }
+
+  private card({ name, reactive }: StatusBody): string {
+    const { rules } = this;
+    const { body } = reactive;
+    if (!(body.mass > 0)) {
+      return `<div class="card empty"><h4>${name}</h4><div class="none">holds nothing</div></div>`;
+    }
+    const holds: string[] = [];
+    for (const substance of rules.substances) {
+      const parts: string[] = [];
+      for (let phase = 0; phase < substance.phases.length; phase++) {
+        const mass = phaseMassOf(body, substance.index, phase);
+        if (mass > 0) parts.push(`${substance.phases[phase]} ${grams(mass)}`);
+      }
+      if (parts.length) holds.push(row(substance.id, parts.join(' · ')));
+    }
+    const states = rules.states
+      .filter((state) => (body.states & state.bit) !== 0)
+      .map((state) => `<span class="chip">${state.def.id}</span>`)
+      .join('');
+
+    const { flows } = body;
+    const doing = this.activities(body);
 
     const heat: string[] = [];
     const budget: [string, number][] = [
