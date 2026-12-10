@@ -172,6 +172,11 @@ Seven source packages plus an asset submodule:
   contact laws (`medium.ts`), irreversible reactions as table rows (`process.ts`), states derived
   from the quantities with enter / exit thresholds (`state.ts`) and the step (`step.ts`:
   sub-stepped, every flow booked in the body's ledger). `content/standard.ts` is the first table.
+  `solver/` holds the grid kernels as CPU references (conservative exchange, Jacobi,
+  virtual-pipe flow), `surface/` the ground as a carrier (a grid of cells holding a layer of
+  liquid over a slab; `coupling.ts`: bodies shed onto the cells under them and stand in the
+  layer through the body contact laws) and `electric/` the conductor network (charge, Joule
+  heat by energy, breakdown arcs).
   `ecs/` holds the components and the system (`ReactionSystem`, logic, `SystemPriorities.REACTION`;
   who touches whom and whose flame reaches whom it finds each update from where the bodies
   rest, `core/geometry.ts`)
