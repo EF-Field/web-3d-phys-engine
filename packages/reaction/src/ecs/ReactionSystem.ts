@@ -1,5 +1,3 @@
-import { MotionImpulsesComponent } from '@ecs/components/combat/MotionImpulsesComponent';
-import { AirFlowComponent } from '@ecs/components/physics/AirFlowComponent';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { System } from '@ecs/core/ecs/System';
 import { airOverlap, depositIntoAir, drainFallen, giveToAir, sampleAir } from '../air/coupling';
@@ -50,7 +48,6 @@ import type { Rules } from '../core/rules';
 import { footprint, restOn, settleWithAir, shedOnto, standIn } from '../surface/coupling';
 import { stepSurface } from '../surface/step';
 import { settleSurface } from '../surface/surface';
-import { airFlowOf, pushesOf } from './worldFlow';
 import { ReactionMediumComponent } from './ReactionMediumComponent';
 import { ReactionSurfaceComponent } from './ReactionSurfaceComponent';
 import { ReactiveBodyComponent } from './ReactiveBodyComponent';
@@ -215,22 +212,10 @@ export class ReactionSystem extends System {
   }
 
   update(deltaTime: number): void {
-    const [holder] = this.world.getEntitiesWithComponents([ReactionMediumComponent]);
-    const scene = holder?.tryGetComponent(ReactionMediumComponent);
-    if (!scene) return;
-    // The air's flow is the scene's wind, and what the scene's moves gave it is the air's
-    const flow = this.world
-      .getEntitiesWithComponents([AirFlowComponent])[0]
-      ?.tryGetComponent(AirFlowComponent);
-    if (flow) flow.field = scene.air && airFlowOf(scene.air, scene.placement);
-    const motion = this.world
-      .getEntitiesWithComponents([MotionImpulsesComponent])[0]
-      ?.tryGetComponent(MotionImpulsesComponent);
-    if (motion && motion.records.length > 0) {
-      if (scene.air) scene.pushes.push(...pushesOf(motion.records, scene.placement));
-      motion.records.length = 0;
-    }
-    if (scene.paused) return;
+    const scene = this.world
+      .getEntitiesWithComponents([ReactionMediumComponent])[0]
+      ?.tryGetComponent(ReactionMediumComponent);
+    if (!scene || scene.paused) return;
     const span = deltaTime * scene.timeScale;
     const steps = Math.min(MAX_STEPS, Math.max(1, Math.ceil(span / MAX_STEP)));
     const dt = span / steps;

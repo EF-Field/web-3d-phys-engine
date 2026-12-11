@@ -62,6 +62,7 @@ export const SystemPriorities = {
   PICKUP: base(SystemGroup.RESOLUTION) + 30, // Handle pickups
 
   FACTORY: base(SystemGroup.SIMULATION) + 0, // Step the factory simulations by whole ticks
+  REACTION_MOMENTUM: base(SystemGroup.SIMULATION) + 5, // Give the reaction air the momentum the scene's moves gave; hand its flow out as the scene's wind
   REACTION: base(SystemGroup.SIMULATION) + 10, // Step the reactive bodies: heat, phase, reactions, states
   REACTION_ELECTRIC: base(SystemGroup.SIMULATION) + 20, // Move charge between the stepped bodies
 

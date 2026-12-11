@@ -27,6 +27,7 @@ import {
   ReactionSurfaceComponent,
   surfaceSimulation,
 } from '@reaction/ecs/ReactionSurfaceComponent';
+import { AirMomentumSystem } from '@reaction/ecs/AirMomentumSystem';
 import { ReactionSystem } from '@reaction/ecs/ReactionSystem';
 import { ElectricSourceComponent } from '@reaction/ecs/ElectricSourceComponent';
 import { ElectricSystem } from '@reaction/ecs/ElectricSystem';
@@ -275,6 +276,7 @@ export async function createReactionStage(
   };
   resetSpecimen(bench);
 
+  world.addSystem(new AirMomentumSystem());
   world.addSystem(new ReactionSystem());
   world.addSystem(new ElectricSystem());
   world.addSystem(new BenchViewSystem(bench));
