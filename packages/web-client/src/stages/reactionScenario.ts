@@ -1,4 +1,5 @@
 import type { Air } from '@reaction/air/air';
+import type { Push } from '@reaction/air/momentum';
 import type { BodyProps } from '@reaction/core/body';
 import type { Box } from '@reaction/core/geometry';
 import { paramDefaults, type ParamSchema, type ParamValues } from '@renderer/params/schema';
@@ -168,6 +169,15 @@ export const REACTION_SETTINGS = {
   oxygen: { type: 'f32', default: 21, min: 0, max: 100, step: 1, label: '氧气 (%)' },
   closed: { type: 'bool', default: false, label: '封闭箱' },
   placedAir: { type: 'bool', default: false, label: '空气分格（热气上升）' },
+  swingImpulse: {
+    type: 'f32',
+    default: 5,
+    min: 0,
+    max: 50,
+    step: 0.5,
+    label: '挥击冲量 (mN·s)',
+  },
+  swingLift: { type: 'f32', default: 30, min: 0, max: 90, step: 5, label: '挥击上扬角 (°)' },
   boxVolume: {
     type: 'f32',
     default: 0.2,
@@ -377,10 +387,13 @@ export interface ReactionUIState {
 }
 
 /** What the bench gives the panel: its live settings and clock, and how to act on them. */
+// m: the air a stroke moves at once, a slab just over the specimen across the bench
+const SWING_BLADE = [0.06, 0.04, 0.12] as const;
+
 export interface ReactionBenchHooks {
   // The settings object the bench reads; the controls write into it
   settings: ReactionSettings;
-  scene: { paused: boolean; timeScale: number };
+  scene: { paused: boolean; timeScale: number; pushes: Push[] };
   restart(): void;
   apply(): void;
   // The air as cells and the specimen's box in it, while the air has a place
@@ -401,6 +414,8 @@ export interface ReactionControls {
   setPaused(paused: boolean): void;
   setTimeScale(scale: number): void;
   togglePanel(): void;
+  // A stroke through the air over the specimen, along x and upward by the settings' angle
+  swing(): void;
   // Simulated seconds since the experiment started, and the specimen's temperature (NaN once
   // it holds nothing): read by the panel's live readouts, never stored
   sample(): { time: number; celsius: number };
@@ -453,6 +468,20 @@ export function createReactionControls(
     },
     togglePanel() {
       store.setState((state) => ({ panelOpen: !state.panelOpen }));
+    },
+    swing() {
+      const placed = hooks.placedAir();
+      if (!placed) return;
+      const { center, size } = placed.subject;
+      const lift = (settings.swingLift * Math.PI) / 180;
+      const impulse = settings.swingImpulse * 1e-3;
+      scene.pushes.push({
+        box: {
+          center: [center[0], center[1] + size[1] / 2 + SWING_BLADE[1] / 2, center[2]],
+          size: [...SWING_BLADE],
+        },
+        impulse: [impulse * Math.cos(lift), impulse * Math.sin(lift), 0],
+      });
     },
     sample,
     placedAir: hooks.placedAir,

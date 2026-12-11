@@ -339,6 +339,8 @@ const AIR_FIELDS = [
   'oxygen',
   'closed',
   'placedAir',
+  'swingImpulse',
+  'swingLift',
   'boxVolume',
   'wallLoss',
 ] as const;
@@ -416,9 +418,25 @@ const Air = memo(function Air({ controls }: Props) {
         fields={
           values.closed
             ? ['closed', 'boxVolume', 'wallLoss', 'airCelsius', 'humidity', 'oxygen', 'wind']
-            : ['closed', 'placedAir', 'airCelsius', 'humidity', 'oxygen', 'wind']
+            : values.placedAir
+              ? [
+                  'closed',
+                  'placedAir',
+                  'swingImpulse',
+                  'swingLift',
+                  'airCelsius',
+                  'humidity',
+                  'oxygen',
+                  'wind',
+                ]
+              : ['closed', 'placedAir', 'airCelsius', 'humidity', 'oxygen', 'wind']
         }
       />
+      {values.placedAir && !values.closed && (
+        <button type="button" className="reaction-chip" onClick={controls.swing}>
+          挥一下
+        </button>
+      )}
       <p className="reaction-hint">
         {values.closed
           ? '箱内空气有限：温度、湿度、氧气随反应变化，上面的值是初值'
