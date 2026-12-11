@@ -1,5 +1,5 @@
 import { sampleAir } from '@reaction/air/coupling';
-import { phaseMassOf, type Body } from '@reaction/core/body';
+import { phaseMassOf, type Body, type Flows } from '@reaction/core/body';
 import { bodyBox } from '@reaction/core/geometry';
 import type { Medium } from '@reaction/core/medium';
 import type { Rules } from '@reaction/core/rules';
@@ -74,6 +74,8 @@ export class ReactionStatusPanel {
   // Solid mass by body and substance at the last redraw, to read melting and freezing off
   private readonly solids = new Map<Body, Float64Array>();
   private readonly melting = new Map<Body, Float64Array>();
+  // Each body's flows summed over its layers, refilled at every redraw
+  private readonly flows = new Map<ReactiveBodyComponent, Flows>();
   private bodies: readonly StatusBody[] = [];
   private around: Medium | undefined;
 
@@ -124,6 +126,7 @@ export class ReactionStatusPanel {
     this.sinceRefresh = 0;
     this.measureMelting(time - this.lastTime);
     this.lastTime = time;
+    for (const { reactive } of this.bodies) this.sumFlows(reactive);
     if (!this.detailed) {
       const medium = this.airAround();
       this.body.innerHTML = `${this.bodies.map((entry) => this.summary(entry)).join('')}<div class="line"><b>${this.scene.air ? 'air at the specimen' : 'air'}</b> ${celsius(medium.temperature)} · O₂ ${(medium.oxygen * 100).toFixed(1)} % · wind ${medium.speed.toFixed(2)} m/s</div>`;
@@ -147,7 +150,9 @@ export class ReactionStatusPanel {
       const now = new Float64Array(count);
       for (const substance of this.rules.substances) {
         if (substance.liquid < 0) continue;
-        now[substance.index] = phaseMassOf(body, substance.index, 0);
+        for (const layer of reactive.layers) {
+          now[substance.index] += phaseMassOf(layer, substance.index, 0);
+        }
       }
       const before = this.solids.get(body);
       const rates = new Float64Array(count);
@@ -159,10 +164,43 @@ export class ReactionStatusPanel {
     }
   }
 
+  // A body's flows over all its layers: what passes between two of its layers cancels, what
+  // reaches it from outside or happens inside any of them adds up. Gas leaves the body only
+  // through its surface, so only the outermost layer's emission leaves the body
+  private sumFlows(reactive: ReactiveBodyComponent): void {
+    const { body, layers } = reactive;
+    let whole = this.flows.get(reactive);
+    if (!whole) {
+      whole = {
+        ...body.flows,
+        reactionRate: new Float64Array(body.flows.reactionRate.length),
+        reactionPower: new Float64Array(body.flows.reactionPower.length),
+        emission: new Float64Array(body.flows.emission.length),
+      };
+      this.flows.set(reactive, whole);
+    }
+    const { reactionRate, reactionPower, emission } = whole;
+    Object.assign(whole, body.flows, { reactionRate, reactionPower, emission });
+    reactionRate.set(body.flows.reactionRate);
+    reactionPower.set(body.flows.reactionPower);
+    emission.set(body.flows.emission);
+    for (let k = 1; k < layers.length; k++) {
+      const { flows } = layers[k];
+      whole.conduction += flows.conduction;
+      whole.reaction += flows.reaction;
+      for (let i = 0; i < reactionRate.length; i++) {
+        reactionRate[i] += flows.reactionRate[i];
+        reactionPower[i] += flows.reactionPower[i];
+      }
+    }
+  }
+
   // What is going on in a body, one row each, most telling first
-  private activities(body: Body): string[] {
+  private activities(reactive: ReactiveBodyComponent): string[] {
     const { rules } = this;
-    const { flows, flame, plume } = body;
+    const { body } = reactive;
+    const flows = this.flows.get(reactive) ?? body.flows;
+    const { flame, plume } = body;
     const doing: string[] = [];
     const melting = this.melting.get(body);
     for (const substance of rules.substances) {
@@ -214,7 +252,7 @@ export class ReactionStatusPanel {
       .filter((state) => (body.states & state.bit) !== 0)
       .map((state) => `<span class="chip">${state.def.id}</span>`)
       .join('');
-    const doing = this.activities(body).slice(0, COMPACT_ACTIVITIES).join('');
+    const doing = this.activities(reactive).slice(0, COMPACT_ACTIVITIES).join('');
     return `<div class="line"><b>${name}</b> ${layerTemperatures(reactive)} · ${grams(reactive.mass)} ${states}</div>${doing}`;
   }
 
@@ -239,8 +277,8 @@ export class ReactionStatusPanel {
       .map((state) => `<span class="chip">${state.def.id}</span>`)
       .join('');
 
-    const { flows } = body;
-    const doing = this.activities(body);
+    const flows = this.flows.get(reactive) ?? body.flows;
+    const doing = this.activities(reactive);
 
     const heat: string[] = [];
     const budget: [string, number][] = [
@@ -260,7 +298,7 @@ export class ReactionStatusPanel {
     }
     if (heat.length) heat.push(row('net', signedWatts(net)));
 
-    return `<div class="card"><h4>${name}</h4><div>${layerTemperatures(reactive)} · ${grams(reactive.mass)}</div>
+    return `<div class="card"><h4>${name}</h4><div>${layerTemperatures(reactive)} · ${grams(reactive.mass)}</div>${layerRows(reactive)}
       <h5>holds</h5>${holds.join('')}
       <h5>states</h5>${states || '<span class="none">none</span>'}
       <h5>happening</h5>${doing.join('') || '<div class="none">nothing</div>'}
@@ -409,9 +447,19 @@ export class ReactionStatusPanel {
         links.push({ from: `${source}'s flame`, to: target, what: `heat ${signedWatts(heat)}` });
       }
     }
+    for (const sight of scene.sights) {
+      const a = nameOf.get(sight.a);
+      const b = nameOf.get(sight.b);
+      if (!a || !b || !(Math.abs(sight.heat) > FAINT_WATTS)) continue;
+      links.push({
+        from: sight.heat > 0 ? b : a,
+        to: sight.heat > 0 ? a : b,
+        what: `heat ${watts(Math.abs(sight.heat))} by radiation`,
+      });
+    }
     for (const { name, reactive } of this.bodies) {
       const { body } = reactive;
-      const { flows } = body;
+      const flows = this.flows.get(reactive) ?? body.flows;
       const drain = reactive.drain && nameOf.get(reactive.drain);
       if (drain && flows.runoff > FAINT_RATE) {
         links.push({
@@ -429,7 +477,13 @@ export class ReactionStatusPanel {
             : substance.id;
         links.push({ from: name, to: 'air', what: `${label} ${perSecond(rate)}` });
       }
-      const toAir = -(flows.convection + flows.radiation) + flows.released;
+      // Radiation to the surroundings: what it exchanged with the bodies it sees is not the air's
+      let seen = 0;
+      for (const sight of scene.sights) {
+        if (sight.a === reactive) seen += sight.heat;
+        else if (sight.b === reactive) seen -= sight.heat;
+      }
+      const toAir = -(flows.convection + flows.radiation - seen) + flows.released;
       if (Math.abs(toAir) > FAINT_WATTS && body.mass > 0) {
         links.push({
           from: toAir > 0 ? name : 'air',
@@ -476,4 +530,16 @@ function layerTemperatures(reactive: ReactiveBodyComponent): string {
   const held = reactive.layers.filter((layer) => layer.mass > 0);
   if (held.length < 2) return celsius((held[0] ?? reactive.body).temperature);
   return `${celsius(held[0].temperature)} surface → ${celsius(held[held.length - 1].temperature)} middle`;
+}
+
+// A thick body's layers from its surface in: each one's temperature and thickness
+function layerRows(reactive: ReactiveBodyComponent): string {
+  const { layers } = reactive;
+  if (layers.length < 2) return '';
+  const cells = layers.map((layer) =>
+    layer.mass > 0
+      ? `${celsius(layer.temperature)} · ${((layer.thickness ?? 0) * 1000).toFixed(1)} mm`
+      : 'empty',
+  );
+  return `<h5>layers, surface first</h5>${cells.map((cell, i) => row(`${i + 1}`, cell)).join('')}`;
 }
