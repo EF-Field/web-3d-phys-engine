@@ -104,11 +104,13 @@ export function standIn(
   let mass = 0;
   let enthalpy = 0;
   const taken: number[] = [];
+  const held: number[] = [];
   for (let i = 0; i < under.cells.length; i++) {
-    const part = (under.areas[i] / cellArea) * surface.mass[under.cells[i]];
-    taken.push(part);
-    mass += part;
-    enthalpy += (under.areas[i] / cellArea) * surface.enthalpy[under.cells[i]];
+    const share = under.areas[i] / cellArea;
+    taken.push(share * surface.mass[under.cells[i]]);
+    held.push(share * surface.enthalpy[under.cells[i]]);
+    mass += taken[i];
+    enthalpy += held[i];
   }
   if (!(mass > rules.content.traceMass)) return none;
   const density = surface.substance.def.mechanics.density;
@@ -137,13 +139,15 @@ export function standIn(
   const heat = conduct(rules, body, pool, contact, dt);
   const liquid = wick(rules, body, pool, contact, dt);
 
-  // What the part gained and lost goes back to its cells, by what each gave
+  // The pool goes back to its cells as the one mixture it stood in for, each by the mass it
+  // gave. Handing back the changes instead would take the pool's liquid, at the liquid's
+  // enthalpy, out of a cell that gave ice
   const massChange = pool.masses[index] - mass;
   const enthalpyChange = pool.enthalpy - enthalpy;
   for (let i = 0; i < under.cells.length; i++) {
     const share = taken[i] / mass;
     surface.mass[under.cells[i]] += massChange * share;
-    surface.enthalpy[under.cells[i]] += enthalpyChange * share;
+    surface.enthalpy[under.cells[i]] += pool.enthalpy * share - held[i];
   }
   surface.ledger.contact += enthalpyChange;
   surface.ledger.massOut -= massChange;

@@ -106,6 +106,31 @@ describe('a body and the ground under it', () => {
     expect(totalEnergy(surface) + body.enthalpy).toBeCloseTo(energy, 6);
   });
 
+  it('leaves ice and warm water under it no colder or warmer than they could get', () => {
+    // A thin frost on one row of cells, deep warm water on the next: the body stands on both
+    const surface = ground(12, 12);
+    const cell = surface.grid.cellSize ** 2;
+    for (let i = 0; i < surface.mass.length; i++) {
+      const frost = Math.floor(i / 12) % 2 === 0;
+      pourOnto(surface, i, 1000 * (frost ? 2e-5 : 2e-3) * cell, frost ? 263.15 : 330);
+    }
+    settleSurface(rules, surface);
+    const body = leaf(273.15);
+    const box = bodyBox(body, [0.06, 0, 0.06]);
+    const energy = totalEnergy(surface) + body.enthalpy;
+    for (let i = 0; i < 20; i++) {
+      standIn(rules, surface, footprint(surface, ORIGIN, box), body, box, 0, 0.05);
+      settleSurface(rules, surface);
+      for (let c = 0; c < surface.mass.length; c++) {
+        if (!(surface.mass[c] > 0)) continue;
+        expect(surface.temperature[c]).toBeGreaterThan(263);
+        expect(surface.temperature[c]).toBeLessThan(331);
+      }
+    }
+    expect(body.masses[water]).toBeGreaterThan(1e-5);
+    expect(totalEnergy(surface) + body.enthalpy).toBeCloseTo(energy, 6);
+  });
+
   it('is left alone by a dry floor, and by water it lies above', () => {
     const dry = ground(12, 12);
     const body = leaf(450);
