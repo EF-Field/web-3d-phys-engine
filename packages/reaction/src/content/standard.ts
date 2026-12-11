@@ -146,7 +146,9 @@ export const STANDARD_CONTENT: ReactionContent = {
       exhaust: 'smoke',
       heat: 3e7,
       retained: 0.6,
-      kinetics: { A: 1e7, Ea: 1.2e5 },
+      // m/s: the surface takes oxygen as fast as still air brings it at about 430 °C. Below
+      // that char sits in air unchanged, above it an ember burns as fast as air reaches it
+      kinetics: { A: 4e6, Ea: 1.2e5 },
     },
   ],
   states: [

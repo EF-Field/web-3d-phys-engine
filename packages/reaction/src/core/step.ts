@@ -238,11 +238,11 @@ export function stepBody(
     let power = convection + radiation + heat + feedback;
     for (const reaction of rules.reactions) {
       if (!reactionAllowed(reaction, body, medium)) continue;
-      power +=
-        rateConstant(reaction.def.kinetics, T) *
-        body.masses[reaction.reactant] *
-        reaction.def.heat *
-        reaction.def.retained;
+      const rate =
+        reaction.def.oxygenSupply === 'surface'
+          ? surfaceRate(rules, reaction, body, medium, T)
+          : rateConstant(reaction.def.kinetics, T) * body.masses[reaction.reactant];
+      power += rate * reaction.def.heat * reaction.def.retained;
     }
     for (const substance of rules.substances) {
       if (substance.gas < 0 || substance.liquid < 0) continue;
@@ -327,11 +327,6 @@ export function stepBody(
 
     // Reactions, each at the carrier's temperature
     const oxygen = rules.oxygen;
-    const oxygenSupply =
-      massTransferCoefficient(medium) *
-      body.area *
-      oxygenDensity(medium, oxygen.def.thermo.molarMass!) *
-      h;
     for (const reaction of rules.reactions) {
       if (!reactionAllowed(reaction, body, medium)) continue;
       const { def } = reaction;
@@ -342,13 +337,15 @@ export function stepBody(
       // the alight part as fast as the heat arriving feeds its front
       const gasPhase = def.oxygenSupply === 'entrained';
       const at = gasPhase ? Math.max(T, pilotTemperature) : T;
-      let mass = held * -Math.expm1(-rateConstant(def.kinetics, at) * h);
+      const atSurface = def.oxygenSupply === 'surface';
+      let mass = atSurface
+        ? Math.min(held, surfaceRate(rules, reaction, body, medium, T) * h)
+        : held * -Math.expm1(-rateConstant(def.kinetics, at) * h);
       if (front && reaction === front.reaction && frontPower > 0) {
         const perKg = front.cost / body.masses[reaction.reactant] - def.heat * def.retained;
         if (perKg > 0) mass = Math.min(held, mass + (frontPower * h) / perKg);
       }
       if (reaction.oxygen > 0) {
-        if (def.oxygenSupply !== 'entrained') mass = Math.min(mass, oxygenSupply / reaction.oxygen);
         if (medium.supply) {
           const left = medium.supply[oxygen.index] - body.exchange.intake[oxygen.index];
           mass = Math.min(mass, Math.max(0, left) / reaction.oxygen);
@@ -434,6 +431,26 @@ export function stepBody(
     scatter(rules, body);
     body.states = 0;
   }
+}
+
+/**
+ * kg/s of its reactant a reaction at the body's surface takes at temperature `T`. Oxygen has
+ * to cross the air's boundary layer and then react at the surface, one after the other: cold,
+ * the surface is what holds it up; glowing, the air is. It goes by the surface, so a thick
+ * body's ember burns no slower for the reactant being counted in a thin outer layer.
+ */
+function surfaceRate(
+  rules: Rules,
+  reaction: Rules['reactions'][number],
+  body: Body,
+  medium: Medium,
+  T: number,
+): number {
+  const through = massTransferCoefficient(medium);
+  const taken = rateConstant(reaction.def.kinetics, T);
+  if (!(through > 0) || !(taken > 0)) return 0;
+  const oxygen = oxygenDensity(medium, rules.oxygen.def.thermo.molarMass!);
+  return (body.area * oxygen) / (1 / through + 1 / taken) / reaction.oxygen;
 }
 
 /**

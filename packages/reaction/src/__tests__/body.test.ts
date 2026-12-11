@@ -357,6 +357,21 @@ describe('fire', () => {
     expect(dust[rules.substance('ash').index]).toBeGreaterThan(5e-6);
   });
 
+  it('burns an ember by its surface, in wind as fast again as the air reaches it', () => {
+    const gone = (medium: Medium) => {
+      const body = leaf();
+      let at = Infinity;
+      run(body, medium, heater, 600, (time) => {
+        if (at === Infinity && !(body.mass > 0)) at = time;
+      });
+      return at;
+    };
+    const still = gone(air());
+    const windy = gone(air({ speed: 5 }));
+    expect(still).toBeLessThan(400);
+    expect(windy).toBeLessThan(still / 3);
+  });
+
   it('has to dry a wet leaf first', () => {
     const dry = ignitionTime(leaf(), air(), 60);
     const wetLeaf = leaf(3e-4);
