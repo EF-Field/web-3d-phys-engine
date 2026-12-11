@@ -17,8 +17,8 @@
 // The layer UVs run in Unity's v-up space (core/unity_uv.wgsl), the screen UV top-down (the
 // fragment position is top-left based too); the refract offset is added to both
 // unchanged. Rotations are the material's degrees packed as matrices
-// (params.ts). Left out: the fresnel-mask, spread, trail and polar-UV variants (no shipped
-// material enables them), _DISABLE_OCCLUDED_REFRACT (none does either), and the stencil test (every material's
+// (params.ts). A layer whose _<Layer>SwitchUV is 2 reads the polar UV set (_UsePolarUV). Left
+// out: the fresnel-mask (one shipped material), spread and trail variants (none), _DISABLE_OCCLUDED_REFRACT (none does either), and the stencil test (every material's
 // _StencilComp is Always). Engine globals read as their neutral values: the effect clock is the
 // frame time, _GlobalMipBias 0, unity_LODFade.y 0, _DisableAnimateVert 0.
 
@@ -66,7 +66,7 @@ fn fs_main(input: HGRPEffectVaryings) -> @location(0) vec4<f32> {
     let r = textureSample(
         refract_tex,
         refract_tex_sampler,
-        unity_uv(hgrp_vfxrefract_layer_uv(uv, p.refract_uv_speed, custom1.x, p.refract_uv_rotate, p.refract_st)),
+        unity_uv(hgrp_vfxrefract_layer_uv(hgrp_vfxrefract_layer_base(uv, p.refract_switch_uv), p.refract_uv_speed, custom1.x, p.refract_uv_rotate, p.refract_st)),
     );
     let h = r.x * (1.0 + p.bi_refract) - p.bi_refract;
     let normal_offset = ((vec2<f32>(r.w * h, r.y) * 2.0 - vec2<f32>(1.0)) * k) * p.refract_dir.xy;
@@ -80,8 +80,9 @@ fn fs_main(input: HGRPEffectVaryings) -> @location(0) vec4<f32> {
     let split_offset = p.rb_offset.xy * 0.01 * (p.intensity * input.color.a) * split_scale;
     let color = hgrp_vfxrefract_rb_offset(refracted_uv, base, split_offset);
 
-    let masked = vec4<f32>(color, 1.0) * hgrp_vfxrefract_mask(uv, custom1.y, offset);
-    let blend = hgrp_vfxrefract_blend(uv, custom1.y, offset);
+    let mask_uv = hgrp_vfxrefract_layer_base(uv, p.mask_switch_uv);
+    let masked = vec4<f32>(color, 1.0) * hgrp_vfxrefract_mask(mask_uv, custom1.y, offset);
+    let blend = hgrp_vfxrefract_blend(hgrp_vfxrefract_layer_base(uv, p.blend_switch_uv), custom1.y, offset);
     let rgb = clamp(hgrp_vfxrefract_saturation(masked.rgb) * blend.rgb, vec3<f32>(0.0), vec3<f32>(1000.0));
 
     let view_depth = hgrp_vfx_view_metres(input.world_position);

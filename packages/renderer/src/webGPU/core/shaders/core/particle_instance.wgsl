@@ -29,6 +29,8 @@ struct ParticleBatchUniforms {
     flip_alignment: vec4<f32>,
     // x: lengthScale, y: velocityScale (stretched); zw: texture-sheet tiles
     stretch_sheet: vec4<f32>,
+    // Billboards: x min, y max size in fractions of the viewport height; z 1 when clamped
+    screen_size: vec4<f32>,
 }
 
 // A particle vertex after expansion (core/particle_expand.wgsl `particle_expand`): world

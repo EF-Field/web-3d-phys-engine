@@ -4,6 +4,8 @@ import { SkillCastComponent } from '../../../components/combat/SkillCastComponen
 import { StateSkillsComponent } from '../../../components/combat/StateSkillsComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { AnimGraphComponent } from '../../../components/rendering/AnimGraphComponent';
+import { ActiveCameraTag } from '../../../components/rendering/camera/ActiveCameraTag';
+import { Camera3DComponent } from '../../../components/rendering/camera/Camera3DComponent';
 import { ParticleEffectComponent } from '../../../components/rendering/ParticleEffectComponent';
 import { SkeletonComponent } from '../../../components/rendering/SkeletonComponent';
 import {
@@ -126,6 +128,33 @@ describe('SkillEffectSystem', () => {
     skeleton.worldMatrices!.set(mat4.fromTranslation(mat4.create(), [0, 2, 0]), 16);
     await at(3 * STEP);
     expect([...pointOf(fx)].map((v) => +v.toFixed(5))).toEqual([5, 2, 1.5]);
+  });
+
+  it('follows the active camera, offset in its view', async () => {
+    setUp([
+      action({
+        placement: placement({ mount: 'camera', rotationMount: 'camera', offset: [0, 0, 1] }),
+      }),
+    ]);
+    const camera = world.createEntity('camera');
+    camera.addComponent(world.createComponent(ActiveCameraTag, {}));
+    const lens = world.createComponent(Camera3DComponent, {}) as Camera3DComponent;
+    lens.setTarget([0, 2, 10]);
+    camera.addComponent(lens);
+    const transform = world.createComponent(Transform3DComponent, {
+      position: [0, 2, 0],
+    }) as Transform3DComponent;
+    camera.addComponent(transform);
+    world.addEntity(camera);
+    cast.begin('attack');
+    await at(2 * STEP);
+    const [fx] = effects();
+    // Host units are world units: a metre along the view
+    expect([...pointOf(fx)].map((v) => +v.toFixed(5))).toEqual([0, 2, 1]);
+    transform.setPosition([3, 2, 0]);
+    lens.setTarget([-7, 2, 0]);
+    await at(3 * STEP);
+    expect([...pointOf(fx)].map((v) => +v.toFixed(5))).toEqual([2, 2, 0]);
   });
 
   it('keeps a stationary effect where it was spawned', async () => {

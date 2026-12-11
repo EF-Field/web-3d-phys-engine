@@ -6,6 +6,7 @@ import { SkillCastComponent } from '../../../components/combat/SkillCastComponen
 import {
   type ProjectileTemplate,
   type SkillSpawnAction,
+  type SkillSpawnAnchor,
   type SkillSpawnLibrary,
   type SkillSpawnPoint,
   SkillSpawnsComponent,
@@ -109,6 +110,7 @@ describe('SkillSpawnSystem', () => {
           loaded: new Map([['glow', { effect: effect(system({ duration: 0.2 })), resources }]]),
           durations: new Map([['field', 0.5]]),
           models: new Map(),
+          values: new Map(),
           ...library,
         },
       }),
@@ -455,6 +457,42 @@ describe('SkillSpawnSystem', () => {
     await at(0);
     const [spawned] = hosts();
     // The aim: 4 m along the caster's forward
+    expect(pointOf(spawned)).toEqual([13, 0, 0]);
+  });
+  it('branches on a value the cast wrote and on a distance', async () => {
+    const field = (from: SkillSpawnAnchor): SkillSpawnAction => ({
+      kind: 'entity',
+      start: 0,
+      entity: { id: 'field', lifetime: 0.5, tags: [] },
+      skill: 'field',
+      at: root({ anchor: from }),
+      facing: { kind: 'world' },
+      clampToXZ: false,
+      rotationOffset: quat.create(),
+    });
+    setUp(
+      [
+        // The aim stands 4 m from the caster
+        {
+          kind: 'branch',
+          start: 0,
+          when: [{ distance: { from: 'owner', to: 'target' }, compare: 'lt', than: 5 }],
+          then: [{ kind: 'value', start: 0, key: 'near', operation: 'add', operand: 2 }],
+          else: [],
+        },
+        {
+          kind: 'branch',
+          start: 0,
+          when: [{ value: 'near', compare: 'eq', than: 3 }],
+          then: [field('target')],
+          else: [field('owner')],
+        },
+      ],
+      { values: new Map([['ult', new Map([['near', 1]])]]) },
+    );
+    cast.begin('ult');
+    await at(0);
+    const [spawned] = hosts();
     expect(pointOf(spawned)).toEqual([13, 0, 0]);
   });
 });

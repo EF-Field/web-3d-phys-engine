@@ -10,6 +10,9 @@ export interface HGRPPresetSampler extends UnitySamplerState {
 export interface HGRPPresetMaterial {
   shader: string; // e.g. 'HGRP/CharacterNPR_Skin'
   textures: Record<string, string>; // HGRP slot name -> texture filename
+  // HGRP slot name -> a texture published as its texels (an effect's VAT maps), in place of a
+  // file in `textures`
+  rawTextures?: Record<string, HGRPPresetRawTexture>;
   // HGRP slot name -> the slot's texture's own sampler state (Texture2D m_TextureSettings)
   samplers?: Record<string, HGRPPresetSampler>;
   floats: Record<string, number>;
@@ -24,6 +27,13 @@ export interface HGRPPresetMaterial {
   renderQueue?: number;
   disabledPasses?: string[];
   tags?: Record<string, string>;
+}
+
+/** RGBA half floats, rows top down, at `file` under the library (`vat/<name>.bin`). */
+export interface HGRPPresetRawTexture {
+  file: string;
+  width: number;
+  height: number;
 }
 
 export interface HGRPPreset {

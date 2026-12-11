@@ -12,6 +12,13 @@ export interface SkillEffectMount {
 }
 
 /**
+ * A frame an effect is placed on: a mount of the host's pose, a mount point of a weapon the host
+ * carries (SkillWeaponComponent `index`; the host's root when it carries none), or the active
+ * camera's view (+Z forward, +Y up).
+ */
+export type SkillEffectFrame = SkillEffectMount | { weapon: number; point: string } | 'camera';
+
+/**
  * Where an effect stands while it is placed, the effect's root: a point and a rotation in world
  * space, at the host's world scale times `scale`. Vectors and rotations are in the engine's frame
  * (Unity's mirrored through x).
@@ -19,7 +26,7 @@ export interface SkillEffectMount {
 export interface SkillEffectPlacement {
   // Follows `mount` every frame, or placed on it once when spawned
   follow: boolean;
-  mount: SkillEffectMount;
+  mount: SkillEffectFrame;
   // A following effect lets go of the point / the rotation once it has run this many seconds
   // (0: never)
   unpackPointAfter: number;
@@ -36,7 +43,7 @@ export interface SkillEffectPlacement {
   // `mount`: the mount's rotation, followed. `rotationMount`: that frame's rotation, followed,
   // times `selfRotation`. `spawn`: the look along `direction` times `selfRotation`, kept.
   rotation: 'mount' | 'rotationMount' | 'spawn';
-  rotationMount: SkillEffectMount;
+  rotationMount: SkillEffectFrame;
   // `rotationMount`: its forward; `world`: world +z; `none`: no direction (identity look)
   direction: 'rotationMount' | 'world' | 'none';
   directionReversed: boolean;

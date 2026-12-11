@@ -348,7 +348,7 @@ async function bodyTypeOf(
   asked?: string,
   fallback?: string,
 ): Promise<string> {
-  const own = (await hgrpContent().battle(character.source.battlePath))?.bodyType.clipSet;
+  const own = (await hgrpContent().battle(character.source.battlePath))?.clipSet;
   const chosen = chosenBodyTypes.get(character.assetId);
   const available = hgrpBodyTypes(character);
   const bodyType =

@@ -160,6 +160,15 @@ export class Transform3DComponent extends Component {
 
   /** Writes the entity's world matrix into `out`: its TRS under parentMatrix. */
   getWorldMatrix<T extends mat4>(out: T): T {
+    this.getLocalMatrix(out);
+    if (this.parentMatrix) {
+      mat4.multiply(out, this.parentMatrix, out);
+    }
+    return out;
+  }
+
+  /** Writes the entity's own TRS into `out`, the matrix below parentMatrix. */
+  getLocalMatrix<T extends mat4>(out: T): T {
     mat4.fromRotationTranslationScale(
       out,
       quat.fromEuler(
@@ -171,9 +180,6 @@ export class Transform3DComponent extends Component {
       this.position,
       this.scale,
     );
-    if (this.parentMatrix) {
-      mat4.multiply(out, this.parentMatrix, out);
-    }
     return out;
   }
 

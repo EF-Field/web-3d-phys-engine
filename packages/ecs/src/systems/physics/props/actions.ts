@@ -11,9 +11,6 @@ const EDDY_SIZE = 0.3;
 const EDDY_RATE = 2;
 const UP: Vec3 = [0, 1, 0];
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
-// The blade's swept quad below this area, as a share of its length squared, is a line: the
-// blade stood still or moved along itself
-const FLAT_SWEEP = 1e-4;
 
 /** A blast wave running: its air speed at the start, how fast its front runs and how far. */
 export type RunningWave = BlastWave & { start: number; speed: number; reach: number };
@@ -124,33 +121,32 @@ function pullOf(pull: PullInput): PropPull {
   return { ...pull, center: vec3.clone(pull.center) };
 }
 
-// The shape a blade swept from its ends a frame ago to now: a capsule when the quad between them
-// is flat, else the quad rounded by the blade's thickness
+// The shape a blade swept from its ends a frame ago to now: the quad between them rounded by the
+// blade's thickness, or a capsule along the blade when the quad has no hull — the blade stood
+// still, moved along itself, or shrank to a point (a weapon scaled away; then a ball of its
+// thickness). Whether the corners have a hull is rapier's to say: its hull fails on slivers far
+// wider than any tolerance worth predicting here, and a shape without a hull fails every query.
 function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): PropSweep {
   const { before, radius, dt } = sweep;
   const from = vec3.clone(sweep.from);
   const to = vec3.clone(sweep.to);
   const length = vec3.distance(from, to);
-  // The quad's diagonals cross at a right angle to it; no cross, no quad
-  const one = vec3.fromValues(to[0] - before[0], to[1] - before[1], to[2] - before[2]);
-  const other = vec3.fromValues(from[0] - before[3], from[1] - before[4], from[2] - before[5]);
-  const flat = vec3.length(vec3.cross(vec3.create(), one, other)) < FLAT_SWEEP * length * length;
-  let shape: RAPIER.Shape;
+  const hull = new Float32Array(12);
+  hull.set(before);
+  hull.set(from, 6);
+  hull.set(to, 9);
+  let shape: RAPIER.Shape = new rapier.RoundConvexPolyhedron(hull, null, radius);
   let at: Vec3 = [0, 0, 0];
   let rotation = IDENTITY;
-  if (flat) {
+  const built = shape.intoRaw();
+  if (built) built.free();
+  else {
     const middle = vec3.lerp(vec3.create(), from, to, 0.5);
     at = [middle[0], middle[1], middle[2]];
     const along = vec3.normalize(vec3.create(), vec3.subtract(vec3.create(), to, from));
     const [x, y, z, w] = quat.rotationTo(quat.create(), UP, along);
     rotation = { x, y, z, w };
     shape = new rapier.Capsule(length / 2, radius);
-  } else {
-    const hull = new Float32Array(12);
-    hull.set(before);
-    hull.set(from, 6);
-    hull.set(to, 9);
-    shape = new rapier.RoundConvexPolyhedron(hull, null, radius);
   }
   const middle = vec3.create();
   const corners = [before.slice(0, 3), before.slice(3, 6), from, to];
@@ -178,7 +174,8 @@ function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): P
       }),
     bladeAt: (point, target, velocity) => {
       vec3.subtract(offset, point, from);
-      const along = Math.min(1, Math.max(0, vec3.dot(offset, axis) / (length * length)));
+      const along =
+        length > 0 ? Math.min(1, Math.max(0, vec3.dot(offset, axis) / (length * length))) : 0;
       for (let k = 0; k < 3; k++) {
         const end = before[k] + (before[k + 3] - before[k]) * along;
         const now = from[k] + (to[k] - from[k]) * along;

@@ -134,6 +134,7 @@ export class ForwardPass {
       ...lists.transparent,
       ...lists.distortion,
       ...lists.afterDistortion,
+      ...lists.late,
     ]) {
       if (isParticleDraw(item)) {
         compiling.push(this.stages.particleStage.preload(item));
@@ -169,11 +170,8 @@ export class ForwardPass {
     // Prepare phase (async): build the ordered draw lists and resolve every GPU resource up
     // front, so the encode phase below is fully synchronous — no await between beginRenderPass
     // and end.
-    const { opaque, instanced, transparent, distortion, afterDistortion, stages } = buildDrawLists(
-      frameData,
-      this.families,
-      { cull: frameData.config.enableFrustumCulling },
-    );
+    const { opaque, instanced, transparent, distortion, afterDistortion, late, stages } =
+      buildDrawLists(frameData, this.families, { cull: frameData.config.enableFrustumCulling });
     const frame: FrameResources = {
       pipelines: new Map(),
       materials: new Map(),
@@ -190,6 +188,7 @@ export class ForwardPass {
     await this.prepare(transparent, frame, frameData);
     await this.prepare(distortion, frame, frameData);
     await this.prepare(afterDistortion, frame, frameData);
+    await this.prepare(late, frame, frameData);
     for (const [family, stage] of this.stages.familyStages) {
       await stage.prepare(stages.get(family) ?? NO_STAGE_DRAWS);
     }
@@ -277,6 +276,7 @@ export class ForwardPass {
 
     if (distortion.length === 0) {
       this.encode(transparentPass, afterDistortion, frameData, frame, {});
+      this.encode(transparentPass, late, frameData, frame, {});
       transparentPass.end();
       return;
     }
@@ -284,7 +284,7 @@ export class ForwardPass {
 
     // The distortion pass: scene color copied once (_SceneColorTexture), then the
     // distortion objects draw over the live target while sampling the copy — so they never see
-    // each other — then the transparents that asked to come after them. A copy cannot be taken
+    // each other — then the transparents that asked to come after them, then the late walk. A copy cannot be taken
     // inside a render pass, hence the second pass over the same attachments.
     this.copySceneColor(commandEncoder);
     const distortionPass = this.beginOverPass(
@@ -295,6 +295,7 @@ export class ForwardPass {
     this.setFrameBindGroups(distortionPass);
     this.encode(distortionPass, distortion, frameData, frame, {});
     this.encode(distortionPass, afterDistortion, frameData, frame, {});
+    this.encode(distortionPass, late, frameData, frame, {});
     distortionPass.end();
   }
 

@@ -21,18 +21,15 @@ import {
   SKILL_KEYS,
   type SkillKey,
 } from '@animation/locomotion/graph';
-import {
-  HGRP_BUFF_INFINITY,
-  type HGRPBattle,
-  type HGRPBlackboardEntry,
-  type HGRPBlackboardValue,
-  type HGRPMode,
-  type HGRPMontageClip,
-  type HGRPSkill,
-  type HGRPSkillAction,
+import type {
+  HGRPBattle,
+  HGRPCondition,
+  HGRPMode,
+  HGRPMontageClip,
+  HGRPSkill,
+  HGRPSkillAction,
 } from '../formats/battle';
-import { type UnityAnimationCurve, unityCurve } from '../formats/curve';
-import { HGRPEnums } from './effectActions';
+import { curveOf, keyOf, type Skip, SkillValues } from './context';
 import {
   HGRP_ATTACK_SWEEP,
   HGRP_LANDING_BLAST,
@@ -49,29 +46,21 @@ import { HGRP_ULTIMATE_STATES, type HGRPUltimateState } from './ultimateStates';
 // (ReceiveMoveInputAction) and the jumps their listeners take on a signal.
 
 // BattleCommandType: the commands a combo cache and a mode's command mapping map
-const COMMANDS: Readonly<Record<number, 'attack' | SkillKey>> = {
-  0: 'attack',
-  3: 'skill',
-  4: 'comboSkill',
-  5: 'ultimate',
+const COMMANDS: Readonly<Record<string, 'attack' | SkillKey>> = {
+  attack: 'attack',
+  normalSkill: 'skill',
+  comboSkill: 'comboSkill',
+  ultimateSkill: 'ultimate',
 };
-const ATTACK_COMMAND = 0;
+const ATTACK_COMMAND = 'attack';
 // ChangeSkillAction's slot names
 const SLOT_KEYS: Readonly<Record<string, SkillKey>> = {
   NormalSkill: 'skill',
   ComboSkill: 'comboSkill',
   UltimateSkill: 'ultimate',
 };
-const BUNDLE_KEYS: Readonly<Record<SkillKey, string>> = {
-  skill: 'normalSkillId',
-  ultimate: 'ultimateSkillId',
-  comboSkill: 'comboSkillId',
-};
 // AbilitySystem.Event.OnAddedBuff: the event a signal's listener hears
-const ON_ADDED_BUFF = 9;
-// ReceiveMoveInputAction speed types
-const FIXED_SPEED = 0;
-const SPEED_CURVE = 1;
+const ON_ADDED_BUFF = 'onAddedBuff';
 
 type TimelineAction<K extends HGRPSkillAction['kind']> = Extract<HGRPSkillAction, { kind: K }>;
 
@@ -152,31 +141,23 @@ const CAST_INPUT_ANGLE = 0;
 // The jumps a skill's timeline takes at its first frame by the asked move direction (branches
 // on MOVE_INPUT_ANGLE): the destination for CAST_INPUT_ANGLE, and every destination one of
 // them has. Each destination begins a section of the timeline played on its own.
-function openingJumps(
-  battle: HGRPBattle,
-  skill: HGRPSkill,
-): { dest: number; dests: number[] } | undefined {
-  const enums = new HGRPEnums(battle);
-  const holds = (condition: { type: string } & Record<string, unknown>): boolean | undefined => {
-    if (condition.type !== 'CompareFloat+Data') return undefined;
-    const { valueA, valueB, compare } = condition as unknown as {
-      valueA: { useBlackboardKey: boolean; blackboardKey: string };
-      valueB: { useBlackboardKey: boolean; value: number };
-      compare: number;
-    };
-    if (!valueA.useBlackboardKey || valueA.blackboardKey !== MOVE_INPUT_ANGLE) return undefined;
-    if (valueB.useBlackboardKey) return undefined;
-    const [a, b] = [CAST_INPUT_ANGLE, valueB.value];
-    switch (enums.nameOf('CompareType', compare)) {
-      case 'LT':
+function openingJumps(skill: HGRPSkill): { dest: number; dests: number[] } | undefined {
+  const holds = (condition: HGRPCondition): boolean | undefined => {
+    if (condition.kind !== 'compare') return undefined;
+    if (keyOf(condition.a) !== MOVE_INPUT_ANGLE || typeof condition.b !== 'number') {
+      return undefined;
+    }
+    const [a, b] = [CAST_INPUT_ANGLE, condition.b];
+    switch (condition.compare) {
+      case 'lt':
         return a < b;
-      case 'LE':
+      case 'le':
         return a <= b;
-      case 'GT':
+      case 'gt':
         return a > b;
-      case 'GE':
+      case 'ge':
         return a >= b;
-      case 'Equals':
+      case 'eq':
         return a === b;
       default:
         return undefined;
@@ -209,7 +190,7 @@ function openingJumps(
 // jumps at its start (openingJumps) to where the next section begins; and the animation actions
 // that start within it, in the order they play
 function playedTimeline(battle: HGRPBattle, skill: HGRPSkill) {
-  const jumps = openingJumps(battle, skill);
+  const jumps = openingJumps(skill);
   const from = jumps?.dest ?? 0;
   const to = Math.min(skill.durationFrame, ...(jumps?.dests ?? []).filter((dest) => dest > from));
   const animations = actionsOf(skill, 'animation')
@@ -251,10 +232,8 @@ function playedParts(battle: HGRPBattle, id: string) {
   });
 }
 
-const bundleSkillOf = (battle: HGRPBattle, key: SkillKey): string | undefined => {
-  const id = battle.bundle[BUNDLE_KEYS[key]];
-  return typeof id === 'string' && id ? id : undefined;
-};
+const bundleSkillOf = (battle: HGRPBattle, key: SkillKey): string | undefined =>
+  battle.bundle[key] ?? undefined;
 
 // The skills the character holds: its bundle's attacks and active and passive skills, and what
 // its modes' attack lists and command mappings give. battle.json also carries skills that combo
@@ -262,52 +241,28 @@ const bundleSkillOf = (battle: HGRPBattle, key: SkillKey): string | undefined =>
 // character's, whose montages are that character's Animator's (`missingMontages`). The
 // character never casts them.
 function heldSkills(battle: HGRPBattle): Set<string> {
-  const ids = (['allNormalAttackId', 'allActiveSkillId', 'allPassiveSkillId'] as const).flatMap(
-    (field) => {
-      const list = battle.bundle[field];
-      return Array.isArray(list) ? list.map(String) : [];
-    },
-  );
+  const ids = [...battle.bundle.held];
   for (const mode of battle.modes) {
-    if (mode.overrideNormalAttackList) ids.push(...mode.normalAttackList);
-    if (mode.overrideCmdMapping) ids.push(...mode.cmdMapping._valueData);
+    ids.push(...(mode.attacks ?? []), ...(mode.commands ?? []).map(({ skill }) => skill));
   }
   return new Set(ids);
-}
-
-// A number of an action, or the skill's blackboard entry it names; undefined for one set at
-// run time
-function valueOf(skill: HGRPSkill, value: HGRPBlackboardValue): number | undefined {
-  if (!value.useBlackboardKey) return value.value;
-  return blackboardOf(skill, value.blackboardKey);
-}
-
-function blackboardOf(skill: HGRPSkill, key: string): number | undefined {
-  const entries = (skill.blackboard ?? []) as HGRPBlackboardEntry[];
-  const entry = entries.find((e) => e.key === key);
-  return entry && !entry.isDynamic ? entry.valueDouble : undefined;
 }
 
 // A mode as the combat modes take it: the skill a fresh attack plays (its command mapping's,
 // else the first of its attack list) and the keys its command mapping maps
 function modeOf(mode: HGRPMode): CombatModeDef {
   const def: CombatModeDef = {
-    id: mode.modeId,
-    layer: mode.modeLayer,
-    ...(mode.locomotion ? { locomotion: MODE_PARAM(mode.modeId) } : {}),
+    id: mode.id,
+    layer: mode.layer,
+    ...(mode.locomotion ? { locomotion: MODE_PARAM(mode.id) } : {}),
   };
   const keys: Partial<Record<SkillKey, string>> = {};
-  if (mode.overrideCmdMapping) {
-    mode.cmdMapping._keyData.forEach((command, i) => {
-      const what = COMMANDS[command];
-      const skill = mode.cmdMapping._valueData[i];
-      if (what === 'attack') def.attack = skill;
-      else if (what) keys[what] = skill;
-    });
+  for (const { command, skill } of mode.commands ?? []) {
+    const what = COMMANDS[command];
+    if (what === 'attack') def.attack = skill;
+    else if (what) keys[what] = skill;
   }
-  if (!def.attack && mode.overrideNormalAttackList && mode.normalAttackList.length > 0) {
-    def.attack = mode.normalAttackList[0];
-  }
+  if (!def.attack && mode.attacks && mode.attacks.length > 0) def.attack = mode.attacks[0];
   return Object.keys(keys).length > 0 ? { ...def, keys } : def;
 }
 
@@ -320,8 +275,7 @@ function withTable(def: CombatModeDef, state: HGRPUltimateState | undefined): Co
 // The attacks of a mode in the order its attack command plays them: the one it starts with, then
 // its attack list on from there
 function modeAttackList(def: CombatModeDef, mode: HGRPMode): string[] {
-  const list = mode.overrideNormalAttackList ? mode.normalAttackList : [];
-  return [...new Set([...(def.attack ? [def.attack] : []), ...list])];
+  return [...new Set([...(def.attack ? [def.attack] : []), ...(mode.attacks ?? [])])];
 }
 
 /**
@@ -333,24 +287,22 @@ export function hgrpCombatPlan(
   state: HGRPUltimateState | undefined = HGRP_ULTIMATE_STATES[battle.templateId],
 ): HGRPCombatPlan {
   const notes: string[] = [];
-  const list = battle.bundle.normalAttackList;
-  if (!Array.isArray(list) || list.length === 0) {
-    throw new Error('[hgrp] battle.json has no normalAttackList');
-  }
+  const list = battle.bundle.attacks;
+  if (list.length === 0) throw new Error('[hgrp] battle.json has no normal attacks');
   const ultimate = bundleSkillOf(battle, 'ultimate');
 
   const modes: CombatModeDef[] = [];
   const hooks: CombatHook[] = [];
-  const attackLists: string[][] = [list.map(String)];
+  const attackLists: string[][] = [list];
 
   // A mode an endless buff switches is opened and closed where the character's timelines create
   // and finish the buff; the table's length for it is a cap
   const held = heldSkills(battle);
-  for (const [buff, { modes: ids, lifeType }] of Object.entries(battle.modeBuffs)) {
+  for (const [buff, { modes: ids, endless }] of Object.entries(battle.modeBuffs)) {
     // A buff of its own length is the table's to time (its length is the creating cast's)
-    if (lifeType !== HGRP_BUFF_INFINITY) continue;
+    if (!endless) continue;
     for (const id of ids) {
-      const mode = battle.modes.find((m) => m.modeId === id);
+      const mode = battle.modes.find((m) => m.id === id);
       if (!mode || modes.some((def) => def.id === id)) continue;
       const events = buffEvents(battle, held, buff);
       if (events.creates.length === 0) continue;
@@ -383,10 +335,10 @@ export function hgrpCombatPlan(
   // transformation begins), else as the ultimate begins (its buff is created elsewhere: a
   // spawned entity, a passive)
   if (state?.mode && !modes.some((def) => def.id === state.mode!.id)) {
-    const mode = battle.modes.find((m) => m.modeId === state.mode!.id);
+    const mode = battle.modes.find((m) => m.id === state.mode!.id);
     if (!mode) notes.push(`no mode ${state.mode.id}`);
     else if (state.mode.seconds === undefined || !ultimate) {
-      notes.push(`mode ${mode.modeId} has no known length: not opened`);
+      notes.push(`mode ${mode.id} has no known length: not opened`);
     } else {
       const def = withTable(modeOf(mode), state);
       modes.push(def);
@@ -448,7 +400,7 @@ export function hgrpCombatPlan(
     for (const [key, id] of Object.entries(def.keys ?? {})) reach(key as SkillKey, id);
   if (ultimate) {
     for (const { key, skill, seconds } of state?.keys ?? []) {
-      const length = blackboardOf(skillOf(battle, ultimate), seconds.blackboard);
+      const length = new SkillValues(skillOf(battle, ultimate)).entry(seconds.blackboard);
       if (length === undefined) {
         notes.push(`${ultimate} has no blackboard ${seconds.blackboard}: ${key} not changed`);
         continue;
@@ -496,12 +448,12 @@ export function hgrpCombatPlan(
     for (const cache of actionsOf(skillOf(battle, combo[i]), 'comboCache')) {
       for (const mapping of cache.mappings) {
         if (
-          mapping.cmdType === ATTACK_COMMAND &&
-          held.has(mapping.skillId) &&
-          !combo.includes(mapping.skillId) &&
-          animated(battle, mapping.skillId)
+          mapping.command === ATTACK_COMMAND &&
+          held.has(mapping.skill) &&
+          !combo.includes(mapping.skill) &&
+          animated(battle, mapping.skill)
         ) {
-          combo.push(mapping.skillId);
+          combo.push(mapping.skill);
         }
       }
     }
@@ -607,9 +559,7 @@ function strikeHooks(
       continue;
     }
     // The entry's authored value: a reach the run time widens (a potential's bonus) starts there
-    const radius = ((skillOf(battle, id).blackboard ?? []) as HGRPBlackboardEntry[]).find(
-      (entry) => entry.key === rule.radius.blackboard,
-    )?.valueDouble;
+    const radius = skillOf(battle, id).blackboard[rule.radius.blackboard]?.value;
     if (radius === undefined) {
       notes.push(`${id} has no blackboard ${rule.radius.blackboard}: it strikes no props`);
       continue;
@@ -635,11 +585,9 @@ function strikeHooks(
   const impacts = [...moves].flatMap((id) => {
     const skill = battle.skills[id];
     if (!skill) return [];
-    const reach =
-      ((skill.blackboard ?? []) as HGRPBlackboardEntry[]).find((entry) => entry.key === REACH_KEY)
-        ?.valueDouble ?? HGRP_LANDING_BLAST.reach;
+    const reach = skill.blackboard[REACH_KEY]?.value ?? HGRP_LANDING_BLAST.reach;
     return actionsOf(skill, 'cameraImpulse').flatMap((impact) => {
-      const center = impactCenter(battle, skill, impact.start);
+      const center = impactCenter(skill, impact.start);
       if (typeof center === 'string' && center !== 'caster') {
         notes.push(`${id} hits at frame ${impact.start} around its ${center}: it blasts no props`);
         return [];
@@ -657,7 +605,7 @@ function strikeHooks(
 // caster, or a point the cast keeps under a context name (where the skill lands). An impact that
 // shakes for no hit is the caster's own. The name of a center the props cannot stand on is
 // returned as it is.
-function impactCenter(battle: HGRPBattle, skill: HGRPSkill, frame: number): StrikeCenter | string {
+function impactCenter(skill: HGRPSkill, frame: number): StrikeCenter | string {
   const actions = flatActions(skill.actions);
   const hit = actions.find(
     (action) => action.kind === 'damage' && action.start <= frame && frame <= action.end,
@@ -669,17 +617,16 @@ function impactCenter(battle: HGRPBattle, skill: HGRPSkill, frame: number): Stri
         action.kind === 'findTarget' && action.start === hit.start,
     );
   if (!selector) return 'caster';
-  const data = selector.data as { center: number; centerContextKey: string };
-  const name = new HGRPEnums(battle).nameOf('ActionTargetType', data.center);
-  switch (name) {
-    case 'ActionSource':
-    case 'ActionOwner':
-    case 'MainCharacter':
+  const { center } = selector.search;
+  switch (center.kind) {
+    case 'source':
+    case 'owner':
+    case 'mainCharacter':
       return 'caster';
-    case 'ContextTarget':
-      return { context: data.centerContextKey };
+    case 'context':
+      return { context: center.key };
     default:
-      return name;
+      return center.kind === 'other' ? center.name : center.kind;
   }
 }
 
@@ -724,25 +671,17 @@ function buffEvents(battle: HGRPBattle, held: ReadonlySet<string>, buff: string)
   return { creates, finishes };
 }
 
-// CompareType.Equals
-const COMPARE_EQUALS = 4;
-
 // Whether `conditions` ask only that the caster holds no stack of `buff`
-function asksWithout(
-  conditions: readonly ({ type: string } & Record<string, unknown>)[],
-  buff: string,
-) {
+function asksWithout(conditions: readonly HGRPCondition[], buff: string) {
   if (conditions.length !== 1) return false;
   const [condition] = conditions;
-  const settings = condition.buffSettings as { buffIdList?: string[] } | undefined;
-  const value = condition.value as HGRPBlackboardValue | undefined;
   return (
-    condition.type.startsWith('CheckBuffStackNum') &&
-    settings?.buffIdList?.length === 1 &&
-    settings.buffIdList[0] === buff &&
-    condition.compareType === COMPARE_EQUALS &&
-    value?.useBlackboardKey === false &&
-    value.value === 0
+    condition.kind === 'buffStack' &&
+    condition.buffs.length === 1 &&
+    condition.buffs[0] === buff &&
+    condition.tags.length === 0 &&
+    condition.compare === 'eq' &&
+    condition.value === 0
   );
 }
 
@@ -750,21 +689,14 @@ function asksWithout(
 // the character down where they move it, and it falls straight where they do not, at the
 // plunging attack's own speed where its settings override the fall
 function plungeOf(battle: HGRPBattle, notes: string[]): HGRPCombatPlan['plunge'] {
-  const skill = battle.bundle.plungingAttackStartId;
-  const end = battle.bundle.plungingAttackEndId;
-  if (typeof skill !== 'string' || !skill || typeof end !== 'string' || !end) return undefined;
+  const { plunge } = battle.bundle;
+  if (!plunge) return undefined;
+  const { start: skill, end, speed } = plunge;
   if (!animated(battle, skill) || !animated(battle, end)) {
     notes.push(`plunge ${skill} → ${end} is not in the skill data or plays nothing`);
     return undefined;
   }
-  const settings = battle.plungingAttack;
-  return {
-    skill,
-    end,
-    dive: settings?.enableOverridePlungingAttackDownSpeed
-      ? { speed: settings.overridePlungingAttackDownSpeed }
-      : {},
-  };
+  return { skill, end, dive: speed === null ? {} : { speed } };
 }
 
 // A ChangeSkillAction as a key change and the cast seconds it is made at, or why it cannot be
@@ -791,7 +723,7 @@ function slotChange(
         },
       };
     case 'specificTime': {
-      const seconds = valueOf(skill, change.duration);
+      const seconds = new SkillValues(skill).of(change.duration);
       if (seconds === undefined) return 'a slot change lasting a value set at run time';
       return {
         at,
@@ -866,60 +798,38 @@ function signalJump(
   return undefined;
 }
 
-// The buff ids a buff check names (CheckBuffStackNumAdvanced, CheckBuffIdInContextAdvanced)
-function buffIdsOf(condition: Record<string, unknown>): string[] {
-  const settings = condition.buffSettings as { buffIdList?: unknown[] } | undefined;
-  const list = settings?.buffIdList ?? (condition.buffIdList as unknown[] | undefined) ?? [];
-  return list.flatMap((entry) =>
-    typeof entry === 'string'
-      ? [entry]
-      : typeof (entry as { value?: unknown })?.value === 'string'
-        ? [(entry as { value: string }).value]
-        : [],
-  );
+// The buff ids a buff check names
+function buffIdsOf(condition: HGRPCondition): string[] {
+  return condition.kind === 'buffStack' || condition.kind === 'buffInContext'
+    ? condition.buffs
+    : [];
 }
 
-interface ReceiveMoveInputData {
-  duration: HGRPBlackboardValue;
-  speedType: number;
-  speed: HGRPBlackboardValue;
-  speedCurve: UnityAnimationCurve;
-  speedScale: HGRPBlackboardValue;
-  faceToMoveDir: boolean;
-  overrideRotateSpeed: boolean;
-  rotateSpeed: HGRPBlackboardValue;
-  combineRootMotion: boolean;
-}
-
-// A ReceiveMoveInputAction as a move window, or why it cannot be had
+// A move input window as a move window, or why it cannot be had
 function moveWindow(
   skill: HGRPSkill,
   action: TimelineAction<'receiveMoveInput'>,
-): SkillMoveWindow | string {
-  const data = action.data as unknown as ReceiveMoveInputData;
+): SkillMoveWindow | Skip {
   // Such a window steers the clips' own travel rather than moving the caster beside it
-  if (data.combineRootMotion) return 'a move combined with the clips’ travel';
-  const duration = valueOf(skill, data.duration);
-  const scale = valueOf(skill, data.speedScale);
+  if (action.withRootMotion) return 'a move combined with the clips’ travel';
+  const values = new SkillValues(skill);
+  const duration = values.of(action.duration);
+  const scale = values.of(action.speedScale);
   if (duration === undefined || scale === undefined)
     return 'a move lasting a value set at run time';
   let speed: (share: number) => number;
-  if (data.speedType === FIXED_SPEED) {
-    const fixed = valueOf(skill, data.speed);
+  if (action.speed.kind === 'fixed') {
+    const fixed = values.of(action.speed.value);
     if (fixed === undefined) return 'a move at a speed set at run time';
     speed = () => fixed * scale;
-  } else if (data.speedType === SPEED_CURVE) {
-    let curve: (time: number) => number;
-    try {
-      curve = unityCurve(data.speedCurve, 'move speed');
-    } catch (error) {
-      return (error as Error).message;
-    }
+  } else if (action.speed.kind === 'curve') {
+    const curve = curveOf(action.speed.curve, 'move speed');
+    if (typeof curve === 'string') return curve;
     speed = (share) => curve(share) * scale;
-  } else return `a move at speed type ${data.speedType}`;
+  } else return `a move at speed type ${action.speed.type}`;
   let turnSpeed: number | undefined;
-  if (data.overrideRotateSpeed) {
-    const degrees = valueOf(skill, data.rotateSpeed);
+  if (action.turnSpeed !== null) {
+    const degrees = values.of(action.turnSpeed);
     if (degrees === undefined) return 'a move turning at a rate set at run time';
     turnSpeed = (degrees * Math.PI) / 180;
   }
@@ -928,7 +838,7 @@ function moveWindow(
     end: action.end / skill.frameRate,
     duration,
     speed,
-    faceMove: data.faceToMoveDir,
+    faceMove: action.faceMove,
     ...(turnSpeed !== undefined ? { turnSpeed } : {}),
   };
 }
@@ -974,8 +884,8 @@ export function hgrpCombat(
       .filter(played)
       .flatMap((cache) =>
         cache.mappings
-          .filter((mapping) => mapping.cmdType === ATTACK_COMMAND)
-          .map((mapping) => ({ ...window(cache), next: segment(mapping.skillId) }))
+          .filter((mapping) => mapping.command === ATTACK_COMMAND)
+          .map((mapping) => ({ ...window(cache), next: segment(mapping.skill) }))
           .filter((chain) => chain.next >= 0),
       );
     // A skill of an attack list that caches no attack of its own goes on to the list's next
@@ -1016,7 +926,7 @@ export function hgrpCombat(
   }
 
   const stances = plan.modes.flatMap((def): LocomotionMode[] => {
-    const own = battle.modes.find((mode) => mode.modeId === def.id)?.locomotion;
+    const own = battle.modes.find((mode) => mode.id === def.id)?.locomotion;
     if (!def.locomotion || !own) return [];
     const { f, b } = own.dashes;
     const dodge = {

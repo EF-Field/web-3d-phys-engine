@@ -1608,6 +1608,9 @@ export const HGRP_VFXREFRACT_PARAMS: HGRPParamsStruct = {
     vec4('rb_offset1_mask', 'refractRgbOffset', color('_RBOffset1ColorMask', [0, 1, 0, 1])),
     vec4('rb_offset2_mask', 'refractRgbOffset', color('_RBOffset2ColorMask', [0, 0, 1, 1])),
     f32('soft_distance', 'refractSoftBlend', float('_SoftDistance', 0.001)),
+    f32('refract_switch_uv', 'refractPolarUv', float('_RefractSwitchUV', 0), '0 uv0, 2 polar'),
+    f32('mask_switch_uv', 'refractPolarUv', float('_MaskSwitchUV', 0), '0 uv0, 2 polar'),
+    f32('blend_switch_uv', 'refractPolarUv', float('_BlendSwitchUV', 0), '0 uv0, 2 polar'),
     f32(
       'saturation',
       'refractSaturation',
@@ -1670,6 +1673,8 @@ export const HGRP_VFXRADIALBLUR_PARAMS: HGRPParamsStruct = {
     rotationField('mask_uv_rotate', 'radialBlurMask', '_MaskTexUVRotate'),
     vec4('mask_st', 'radialBlurMask', vector('_MaskTex_ST', IDENTITY_ST)),
     f32('mask_as_alpha', 'radialBlurMask', float('_UseMaskTexAsAlpha', 1)),
+    f32('mask_switch_uv', 'radialBlurPolarUv', float('_MaskSwitchUV', 0), '0 uv0, 2 polar'),
+    f32('soft_distance', 'radialBlurSoftBlend', float('_SoftDistance', 0.001)),
   ],
 };
 

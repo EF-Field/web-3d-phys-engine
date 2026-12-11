@@ -1,4 +1,5 @@
 import { clipTimeAt } from '@animation/clip/pose';
+import { AnimGraphInstance, compileAnimGraph } from '@animation/graph/program';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
 import { PARTICLE_INSTANCE, PARTICLE_INSTANCE_FLOATS } from '@renderer/frame/types';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
@@ -64,6 +65,7 @@ function trigger(overrides: Partial<ClipEffectTrigger> = {}): ClipEffectTrigger 
     stationary: false,
     animatorScale: [1, 1, 1],
     finishOnExit: true,
+    finishOnTransition: false,
     ...overrides,
   };
 }
@@ -446,5 +448,60 @@ describe('ClipEffectSystem', () => {
     hostRender.visible = true;
     await frame(0.3);
     expect(isDrawn(world, effect)).toBe(true);
+  });
+
+  it('removes a finishOnTransition effect as the crossfade begins, a finishOnExit one as it ends', async () => {
+    const program = compileAnimGraph({
+      name: 'transitions',
+      params: { go: { type: 'trigger', default: false } },
+      root: {
+        kind: 'stateMachine',
+        entry: 'Overview',
+        states: {
+          Overview: { kind: 'clip', clip: 'entrance', loop: true },
+          Idle: { kind: 'clip', clip: 'idle', loop: true },
+        },
+        transitions: [{ from: 'Overview', to: 'Idle', when: [{ trigger: 'go' }], duration: 0.4 }],
+      },
+    });
+    const graph = new AnimGraphInstance(program);
+    playback.graph = graph;
+    clips.effects.set('looping', { effect: looping, resources });
+    clips.byClip = new Map([
+      [
+        'entrance',
+        [
+          {
+            name: 'Overview',
+            triggers: [
+              trigger({ effect: 'burning', finishOnExit: false, finishOnTransition: true }),
+              trigger({ effect: 'looping', finishOnExit: true, finishOnTransition: false }),
+            ],
+          },
+        ],
+      ],
+      ['idle', []],
+    ]);
+    const clipByName = (name: string) => model.animations!.find((a) => a.name === name);
+
+    graph.advance(0, clipByName);
+    playback.current = graph.current(clipByName);
+    await world.updateRender(STEP);
+    expect(effects()).toHaveLength(2);
+    const onTransition = clips.spawned[0].entity;
+    const onExit = clips.spawned[1].entity;
+
+    graph.trigger('go');
+    graph.advance(0.1, clipByName);
+    playback.current = graph.current(clipByName);
+    await world.updateRender(STEP);
+    expect(world.getEntityById(onTransition)).toBeUndefined();
+    expect(world.getEntityById(onExit)).toBeDefined();
+
+    graph.advance(0.45, clipByName);
+    playback.current = graph.current(clipByName);
+    await world.updateRender(STEP);
+    expect(world.getEntityById(onExit)).toBeUndefined();
+    expect(clips.leftovers).toHaveLength(0);
   });
 });

@@ -78,8 +78,11 @@ export type HGRPSubsystemId =
   | 'refractRgbOffset'
   | 'refractSoftBlend'
   | 'refractSaturation'
+  | 'refractPolarUv'
   | 'vfxRadialBlur'
   | 'radialBlurMask'
+  | 'radialBlurPolarUv'
+  | 'radialBlurSoftBlend'
   | 'vfxDitherAlpha'
   | 'ditherNormalMap'
   | 'ditherDisturb'
@@ -839,6 +842,17 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
       hooks: [{ fn: 'hgrp_vfxrefract_soft_blend', off: '1.0' }],
     },
   },
+  // _UsePolarUV: a layer with _<Layer>SwitchUV 2 reads the polar set. Off: every layer reads uv0.
+  {
+    id: 'refractPolarUv',
+    gate: '_UsePolarUV',
+    tier: 'static',
+    shaders: ['VFXRefract'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxrefract_polar_uv.wgsl',
+      hooks: [{ fn: 'hgrp_vfxrefract_layer_base', off: 'uv0' }],
+    },
+  },
   // HGRP/Effect/VFXRadialBlur (materials/HGRPVfxRadialBlur.wgsl), a distortion shader: the
   // scene color copy smeared toward a projected centre.
   { id: 'vfxRadialBlur', shaders: ['VFXRadialBlur'] },
@@ -851,6 +865,28 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
     wgsl: {
       include: 'lighting/hgrp/vfxradialblur_mask.wgsl',
       hooks: [{ fn: 'hgrp_vfxradialblur_mask', off: 'vec4<f32>(1.0)' }],
+    },
+  },
+  // _UsePolarUV: the mask reads the polar set when _MaskSwitchUV is 2. Off: uv0.
+  {
+    id: 'radialBlurPolarUv',
+    gate: '_UsePolarUV',
+    tier: 'static',
+    shaders: ['VFXRadialBlur'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxradialblur_polar_uv.wgsl',
+      hooks: [{ fn: 'hgrp_vfxradialblur_layer_base', off: 'uv0' }],
+    },
+  },
+  // _USE_SOFTBLEND: opacity over the view-depth gap to the opaque scene. Off: opaque.
+  {
+    id: 'radialBlurSoftBlend',
+    gate: '_UseSoftBlend',
+    tier: 'static',
+    shaders: ['VFXRadialBlur'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxradialblur_soft_blend.wgsl',
+      hooks: [{ fn: 'hgrp_vfxradialblur_soft_blend', off: '1.0' }],
     },
   },
   // HGRP/Effect/VFXDitherAlpha (materials/HGRPVfxDitherAlpha.wgsl): an opaque surface cut by a

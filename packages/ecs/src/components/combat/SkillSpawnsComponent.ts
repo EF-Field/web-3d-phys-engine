@@ -1,4 +1,5 @@
 import type { ReadonlyQuat, ReadonlyVec3, vec3 } from 'gl-matrix';
+import type { CameraImpulse } from '@animation/camera/impulse';
 import type { Curve } from '@animation/curve';
 import type { AnimParamWrite, AnimProgram } from '@animation/graph/program';
 import { Component } from '../../core/ecs/Component';
@@ -45,8 +46,10 @@ export type SkillTargetFinder =
   | { kind: 'spawned'; by: SkillSpawnAnchor; tags: readonly number[] };
 
 /**
- * Whether a branch takes its `then` actions: how many entities `of` names, compared with `than`.
- * `of` is an anchor (one entity, or a context's entities; a point counts none) or a find.
+ * Whether a branch takes its `then` actions: how many entities `of` names, a blackboard value,
+ * a value of the cast, or the distance between two anchors (metres), compared with `than`.
+ * `of` is an anchor (one entity, or a context's entities; a point counts none) or a find. A
+ * distance to an anchor that stands nowhere holds for no comparison.
  */
 export type SkillCondition = {
   compare: 'lt' | 'le' | 'gt' | 'ge' | 'eq';
@@ -63,17 +66,38 @@ export type SkillCondition = {
       // (EntityBlackboardComponent; 0 for one it does not hold)
       blackboard: string;
     }
+  | {
+      // A value of the current cast (SkillSpawnsComponent.values)
+      value: string;
+    }
+  | {
+      distance: { from: SkillSpawnAnchor; to: SkillSpawnAnchor };
+    }
 );
 
+/** How a `value` action changes a value of the cast with its operand. */
+export type SkillValueOperation =
+  | 'assign'
+  | 'add'
+  | 'multiply'
+  | 'divide'
+  | 'floor'
+  | 'ceil'
+  | 'round';
+
 /**
- * A point of a spawn: the anchor's point — a mount on its pose, or the target point — moved by
- * `offset` metres, in the mount's rotation, in world axes, or in the look along a direction.
+ * A point of a spawn: the anchor's point — a mount on its pose, a mount point of a weapon it
+ * carries, or the target point — moved by `offset` metres, in the mount's rotation, in world
+ * axes, or in the look along a direction.
  */
 export interface SkillSpawnPoint {
   anchor: SkillSpawnAnchor;
   // On the anchor's pose (an entity with no skeleton has one node, its root, at 0); absent, the
   // anchor's root (the target is a point)
   mount: SkillEffectMount | undefined;
+  // In place of `mount`: on the anchor's weapon `index` (SkillWeaponComponent), at its mount
+  // point `point`; the anchor's root when it carries no such weapon
+  weapon?: { index: number; point: string };
   offset: ReadonlyVec3;
   offsetIn: { kind: 'mount' } | { kind: 'world' } | { kind: 'look'; along: SkillSpawnDirection };
   // Put on the source's ground
@@ -207,6 +231,22 @@ export type SkillSpawnAction =
       set: AnimParamWrite;
     }
   | {
+      // Shakes the active camera (CameraImpulseAction): set off at `at`, or the view itself
+      // wherever the camera is
+      kind: 'shake';
+      start: number;
+      impulse: CameraImpulse;
+      at: SkillSpawnPoint | 'view';
+    }
+  | {
+      // Changes a value of the cast (ModifyDynamicBlackboard), which later branches read
+      kind: 'value';
+      start: number;
+      key: string;
+      operation: SkillValueOperation;
+      operand: number;
+    }
+  | {
       // Runs `then` when every condition holds, `else` otherwise, at once and in order
       // (IfElseAction)
       kind: 'branch';
@@ -228,6 +268,8 @@ export interface SkillSpawnLibrary {
   models: Map<string, SkillSpawnModel>;
   // Seconds
   durations: ReadonlyMap<string, number>;
+  // By skill id, the values a cast of it starts with, for the keys its `value` actions write
+  values: ReadonlyMap<string, ReadonlyMap<string, number>>;
 }
 
 export interface SkillSpawnsProps {
@@ -256,6 +298,8 @@ export class SkillSpawnsComponent extends Component {
   target: vec3 | undefined = undefined;
   // The current cast's context targets, by name
   context = new Map<string, SkillContextTarget[]>();
+  // The current cast's values, by key
+  values = new Map<string, number>();
 
   constructor(props: SkillSpawnsProps) {
     super(SkillSpawnsComponent.componentName);
@@ -277,6 +321,7 @@ export class SkillSpawnsComponent extends Component {
     this.started = new Set();
     this.target = undefined;
     this.context = new Map();
+    this.values = new Map();
   }
 
   private assign(props: SkillSpawnsProps): void {
@@ -292,4 +337,5 @@ const EMPTY_LIBRARY: SkillSpawnLibrary = {
   loaded: new Map(),
   models: new Map(),
   durations: new Map(),
+  values: new Map(),
 };

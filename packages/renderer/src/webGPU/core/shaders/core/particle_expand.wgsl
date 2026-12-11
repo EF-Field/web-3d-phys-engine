@@ -95,6 +95,22 @@ fn particle_sheet_cell(index: f32, tiles: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(wrapped - row * tiles.x, row);
 }
 
+// A billboard's size held within the batch's screen-size bounds: its larger side scaled into
+// [min, max] fractions of the viewport height at the particle's depth, the aspect kept
+fn particle_screen_clamp(size: vec2<f32>, position: vec3<f32>) -> vec2<f32> {
+    let bounds = particle_batch.screen_size;
+    let major = max(abs(size.x), abs(size.y));
+    if (bounds.z == 0.0 || major <= 0.0) {
+        return size;
+    }
+    let p = mvp.projection_matrix;
+    // Perspective: the view height grows with depth; orthographic: it is fixed
+    let depth = max(dot(position - mvp.camera_pos, mvp.camera_forward), 0.0);
+    let view_height = select(2.0 / p[1][1], 2.0 * depth / p[1][1], p[2][3] != 0.0);
+    let clamped = clamp(major, bounds.x * view_height, max(bounds.x, bounds.y) * view_height);
+    return size * (clamped / major);
+}
+
 fn particle_expand(input: ParticleVertexInput) -> ParticleVertex {
     let mode = i32(round(particle_batch.pivot_mode.w));
     let alignment = i32(round(particle_batch.flip_alignment.w));
@@ -160,7 +176,8 @@ fn particle_expand(input: ParticleVertexInput) -> ParticleVertex {
     } else {
         let basis = particle_alignment_basis(alignment, input.inst_position, input.inst_velocity);
         let corner = input.position.xy * flip_sign.xy + pivot.xy;
-        let local = particle_rotation(input.inst_rotation) * vec3<f32>(corner * size.xy, pivot.z * size.z);
+        let quad = particle_screen_clamp(size.xy, input.inst_position);
+        let local = particle_rotation(input.inst_rotation) * vec3<f32>(corner * quad, pivot.z * size.z);
         offset = basis * local;
         normal = basis * particle_rotation(input.inst_rotation)[2];
     }

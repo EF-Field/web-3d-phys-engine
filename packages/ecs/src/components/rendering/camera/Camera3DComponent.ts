@@ -69,6 +69,9 @@ export class Camera3DComponent extends Component {
     1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
   ]);
   viewMatrix: Float32Array = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  // A shake of the view in the camera's own frame (x right, y up, -z forward), rewritten every
+  // frame (CameraShakeSystem): the view is that of the camera's pose times this
+  shake: Float32Array = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   viewProjectionMatrix: Float32Array = new Float32Array([
     1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
   ]);

@@ -177,6 +177,41 @@ describe('HGRP effect materials on particles', () => {
   });
 });
 
+describe('the late transparent queue', () => {
+  const vfx = (name: string, floats: Record<string, number>) =>
+    createHGRPMaterialFromPreset(
+      'fx',
+      name,
+      {
+        shader: 'HGRP/Effect/VFXBaseV2',
+        textures: {},
+        floats: { _SurfaceType: 1, _SrcBlend: 1, _DstBlend: 10, ...floats },
+        ints: {},
+        colors: {},
+      },
+      (file) => file,
+    );
+
+  it('draws the after-DOF materials after every other walk, whatever their order', () => {
+    const late = vfx('M_late', { _RenderTransparentAfterDOF: 1 });
+    const after = vfx('M_after', { _RenderTransparentAfterDistortion: 1 });
+    const lists = buildDrawLists(
+      frame(
+        [blendMesh('near', -1, 5)],
+        [
+          { ...batch('late_near_first', -2, -10), material: late, materialKey: late.materialKey },
+          { ...batch('late_far', -30), material: late, materialKey: late.materialKey },
+          { ...batch('after', -1), material: after, materialKey: after.materialKey },
+        ],
+      ),
+      families,
+    );
+    expect(lists.transparent.map(label)).toEqual(['mesh_near']);
+    expect(lists.afterDistortion.map(label)).toEqual(['after']);
+    expect(lists.late.map(label)).toEqual(['late_near_first', 'late_far']);
+  });
+});
+
 describe('particle instance buffer layout', () => {
   it('matches PARTICLE_INSTANCE and the WGSL instance locations', () => {
     const layout = createParticleInstanceBufferLayout();

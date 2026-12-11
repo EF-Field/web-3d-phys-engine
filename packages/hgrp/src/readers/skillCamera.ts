@@ -7,9 +7,13 @@ import type {
   SkillCameraAction,
   SkillCameraMount,
   SkillCameraTrack,
-  SkillCameraYawInherit,
 } from '@ecs/components/rendering/camera/SkillCameraComponent';
-import type { HGRPBattle, HGRPSkillAction, HGRPTimelineAction } from '../formats/battle';
+import type {
+  HGRPBattle,
+  HGRPCondition,
+  HGRPSkillAction,
+  HGRPTimelineAction,
+} from '../formats/battle';
 import type { HGRPAssetSet } from '../assets/assetSet';
 
 export const HGRP_CAMERA_TRACK_SCHEMA_VERSION = 1;
@@ -32,12 +36,12 @@ export interface HGRPSkillCameras {
 
 type CameraAction = Extract<HGRPSkillAction, { kind: 'camera' }>;
 
-// An IfElse condition as the skill cameras' caster meets it: the character under control, in a
+// A branch condition as the skill cameras' caster meets it: the character under control, in a
 // scene with nothing for a camera's motion to run into. Undefined for one it cannot decide.
-function cameraConditionHolds(condition: { type: string }): boolean | undefined {
-  switch (condition.type) {
-    case 'CheckMainCharacterCondition+Data':
-    case 'CheckSkillCameraMotionFree+Data':
+function cameraConditionHolds(condition: HGRPCondition): boolean | undefined {
+  switch (condition.kind) {
+    case 'mainCharacter':
+    case 'skillCameraFree':
       return true;
     default:
       return undefined;
@@ -56,26 +60,12 @@ function cameraActions(
     const undecided = action.conditions.find((_, i) => held[i] === undefined);
     if (undecided) {
       if (cameraActions([...action.then, ...action.else], () => {}).length > 0) {
-        skip(`branch on ${undecided.type}`);
+        skip(`branch on ${undecided.kind === 'other' ? undecided.name : undecided.kind}`);
       }
       return [];
     }
     return cameraActions(held.every(Boolean) ? action.then : action.else, skip);
   });
-}
-
-// AnimatedCameraAction.horizontalInheritType (AnimatedCameraController._FitLevelCameraParam)
-function yawInherit(data: Record<string, unknown>): SkillCameraYawInherit | undefined {
-  switch (data.horizontalInheritType) {
-    case 0:
-      return { kind: 'previous' };
-    case 1:
-      return { kind: 'animated' };
-    case 2:
-      return { kind: 'custom', degrees: Number(data.outRelativeHorizontalAngle ?? 0) };
-    default:
-      return undefined;
-  }
 }
 
 async function loadTrack(assets: HGRPAssetSet, path: string): Promise<SkillCameraTrack> {
@@ -133,18 +123,16 @@ export async function loadHGRPSkillCameras(
           async (action): Promise<SkillCameraAction | undefined> => {
             const camera = battle.cameras[action.key];
             if (!camera) return void skip(`camera key ${action.key} names no clip`);
-            const yaw = yawInherit(action.data);
-            if (!yaw)
-              return void skip(`horizontalInheritType ${action.data.horizontalInheritType}`);
+            const { yaw } = action;
+            if (yaw.kind === 'other') return void skip(`horizontalInheritType ${yaw.value}`);
             const track = await trackOf(camera.track);
             if (!track) return void skip(`track ${camera.track} not published`);
-            const { data } = action;
             return {
               start: action.start / skill.frameRate,
-              duration: Number(data.duration),
-              easeOut: data.easeOut ? Math.max(0, Number(data.easeOutTime)) : 0,
-              followPosition: !!data.followPosition,
-              followRotation: !!data.followRotation,
+              duration: action.duration,
+              easeOut: action.easeOut,
+              followPosition: action.followPosition,
+              followRotation: action.followRotation,
               yaw,
               track,
             };

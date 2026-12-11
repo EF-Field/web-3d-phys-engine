@@ -247,6 +247,7 @@ describe('prop air', () => {
         loaded: new Map(),
         models: new Map(),
         durations: new Map(),
+        values: new Map(),
       },
     });
     if (landing) spawns.context.set('triggerpos', [{ point: vec3.fromValues(...landing) }]);

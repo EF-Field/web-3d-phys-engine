@@ -25,7 +25,8 @@ import type { HGRPContent } from '../content';
 import { type HGRPCharacter, hgrpCharacterModel, hgrpPoolClipName } from './character';
 import { hgrpClipCasts, hgrpCombatCasts } from '../readers/combat';
 import { type HGRPSkillCameras, loadHGRPSkillCameras } from '../readers/skillCamera';
-import { characterMounts, EffectActionReader, SELF_SOURCES } from '../readers/effectActions';
+import { characterMounts } from '../readers/context';
+import { EffectActionReader, SELF_TARGETS } from '../readers/effectActions';
 import { type HGRPSkillSpawns, resolveHGRPSkillSpawns } from '../readers/skillSpawns';
 import type { HGRPEntityLibrary } from './entityModels';
 import { attachHGRPWorldWeapons, type HGRPWorldWeapon, loadHGRPWorldWeapons } from './worldWeapons';
@@ -40,7 +41,7 @@ import { attachHGRPWorldWeapons, type HGRPWorldWeapon, loadHGRPWorldWeapons } fr
 //
 // An action is resolved here for the cases the viewer can stand for (where its effect spawns,
 // how it follows its mount, how long it lives); an action it cannot (a target other than the caster, a mount on a world
-// weapon or the camera, a value from a blackboard, ...) is left out and counted, never guessed.
+// weapon, a value from a blackboard, ...) is left out and counted, never guessed.
 // Actions nested in branch actions are in the cooked timeline only where the branch is decided
 // by which character casts (CheckMainCharacterCondition). What the skills spawn — ability
 // entities, projectiles — is read by @hgrp/readers/skillSpawns.ts and shares the loaded effects.
@@ -70,8 +71,8 @@ export interface HGRPSkillVfx {
  */
 function skillsByState(battle: HGRPBattle): Record<string, StateSkill> {
   const byState = hgrpCombatCasts(battle);
-  const dodge = battle.bundle.dodgeSkillId;
-  if (typeof dodge === 'string' && dodge) {
+  const dodge = battle.bundle.dodge;
+  if (dodge) {
     const dodges = [
       ACTION_STATES.dodgeBack,
       ACTION_STATES.dodgeForward,
@@ -141,7 +142,7 @@ export async function loadHGRPSkillVfx(
     console.warn(`[hgrp] ${character.label}: battle.json has no mount points; no skill effects`);
     return undefined;
   }
-  const reader = new EffectActionReader(battle, mounts, SELF_SOURCES.character);
+  const reader = new EffectActionReader(mounts, SELF_TARGETS.character);
   const byState = skillsByState(battle);
   const byClip = hgrpClipCasts(battle, (clip) => hgrpPoolClipName(character, clip));
   const skillIds = new Set([
@@ -232,7 +233,7 @@ export async function loadHGRPSkillVfx(
     cameras: await cameras,
     worldWeapons: await worldWeapons,
     ultimateShows,
-    blackboard: Object.fromEntries(battle.entityBlackboard.map((e) => [e.key, e.valueDouble])),
+    blackboard: battle.entityBlackboard,
   };
 }
 

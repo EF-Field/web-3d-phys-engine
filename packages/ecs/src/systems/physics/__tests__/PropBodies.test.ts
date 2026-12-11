@@ -1,6 +1,6 @@
 import { GLTF_DEFAULT_MATERIAL, type GLTFModel } from '@renderer/assets/GltfModel';
 import { mat4 } from 'gl-matrix';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PropStrikesComponent } from '../../../components/combat/PropStrikesComponent';
 import { ColliderComponent } from '../../../components/physics/ColliderComponent';
 import type { RigidPropKind } from '../../../components/physics/RigidPropsComponent';
@@ -175,6 +175,48 @@ describe('prop bodies', () => {
     }
     await run(2 / 60);
     expect(body.linvel().x).toBeGreaterThan(0);
+  });
+
+  it('keeps simulating while a striking blade slides along itself and shrinks to nothing', async () => {
+    const failures = vi.spyOn(console, 'error');
+    const entity = field([[0, 0.1 * UNIT, 0]]);
+    const wielder = world.createEntity('object');
+    const strikes = world.createComponent(PropStrikesComponent, undefined) as PropStrikesComponent;
+    wielder.addComponent(strikes);
+    world.addEntity(wielder);
+    const weapon = world.createEntity('object');
+    const transform = world.createComponent(Transform3DComponent, {
+      position: [-1, 0, 0],
+      scale: [UNIT, UNIT, UNIT],
+    }) as Transform3DComponent;
+    weapon.addComponent(transform);
+    attachWeaponBlade(world, weapon, wielder.id, {
+      from: [0, 0.1, -0.5],
+      to: [0, 0.1, 0.5],
+      radius: 0.02,
+    });
+    world.addEntity(weapon);
+    await run(0.3);
+    strikes.active.push({
+      effect: { kind: 'sweep', transfer: 0.7, lift: 2 } as const,
+      dealt: false,
+    });
+    // Slid along itself, a hair to the side: a sliver of a quad
+    transform.position[0] += 1e-3;
+    transform.position[2] += 0.5;
+    await world.updateRender(1 / 60);
+    // Shrinking to a point across the cube, then a point for a few frames
+    for (let i = 0; i < 6; i++) {
+      transform.position[0] += 0.5;
+      const scale = UNIT * Math.max(0, 1 - (i + 1) / 2);
+      for (let k = 0; k < 3; k++) transform.scale[k] = scale;
+      await world.updateRender(1 / 60);
+    }
+    await run(0.2);
+    const at = bodiesOf(entity)[0].translation();
+    expect([at.x, at.y, at.z].every(Number.isFinite)).toBe(true);
+    expect(failures).not.toHaveBeenCalled();
+    failures.mockRestore();
   });
 });
 

@@ -1,258 +1,125 @@
-import { mat4 } from 'gl-matrix';
-import { unityRotation } from '../frames';
+import { quat } from 'gl-matrix';
 import type {
   SkillEffectAction,
-  SkillEffectMount,
+  SkillEffectFrame,
   SkillEffectPlacement,
 } from '@ecs/components/rendering/SkillEffectsComponent';
-import { nodePaths } from '@animation/rig';
-import type { GLTFModel } from '@renderer/assets/GltfModel';
-import type { HGRPBattle, HGRPMountSocket, HGRPSkillAction } from '../formats/battle';
+import type { HGRPEffect, HGRPSkillAction } from '../formats/battle';
+import { frameOf, type HGRPMounts, type Skip, Skips, targetName } from './context';
 
-// Effect actions (EffectAction, and the EffectActionCfg lists of a projectile) read into
+// Effect actions (EffectAction, and the effect lists of a projectile) read into
 // SkillEffectSystem's terms, on the host that plays them: a character, its MountPoints on its
 // glb, or an entity its skills spawned, whose model is not in the export, standing on its root.
 //
 // An action is read for the cases the viewer can stand for (where its effect mounts, how it is
-// placed and when it lets go); an action it cannot (a target other than the host, a mount on a
-// world weapon or the camera, a value from a blackboard, ...) is left out and counted, never
-// guessed.
+// placed and when it lets go; one that follows the camera stands in its view); an action it
+// cannot (a target other than the host, a value from a blackboard, ...) is left out and
+// counted, never guessed.
 
-// An effect's unpack delays count frames of 1/30 s
-const EFFECT_FRAME_RATE = 30;
-
-// battle.json's effect action configuration (EffectActionCfg), the fields read here
-export interface EffectActionCfg {
-  effectName: string;
-  fxType: number;
-  moveType: number;
-  mountPoint: number;
-  useWeaponMountPoint: boolean;
-  rotType: number;
-  rotMountPoint: number;
-  rotUseWeaponMountPoint: boolean;
-  directionRef: number;
-  revertDir: boolean;
-  useTargetRotation: boolean;
-  positionOffset: { x: number; y: number; z: number };
-  usePositionOffsetBB: boolean;
-  offsetDir: number;
-  offsetDirRevert: boolean;
-  selfRotation: { x: number; y: number; z: number };
-  useSelfRotationBB: boolean;
-  scale: { x: number; y: number; z: number };
-  useScaleBB: boolean;
-  grounded: boolean;
-  followGrounded: boolean;
-  useCameraViewportAnchor: boolean;
-  releaseByAction: boolean;
-  interruptTime: number;
-  unpackFollowTargetOnRelease: boolean;
-  unpackFollowTargetRotOnRelease: boolean;
-  unpackPosDelayFrame: number;
-  unpackRotDelayFrame: number;
-}
-
-export interface EffectActionData extends Record<string, unknown> {
-  targetSettings: { targetSource: number };
-  effectSource: { targetSource: number };
-  effectActionCfg: EffectActionCfg;
-}
-
-/** Where a host's MountPoints stand, by enum name, and its root (MountPoint.None / ModelRoot). */
-export interface HGRPMounts {
-  root: SkillEffectMount;
-  // The mount, or why the host has none there
-  mount(name: string): SkillEffectMount | string;
-}
-
-/** The MountPoints of a character on its converted glb (battle.json `mountSockets`). */
-export function characterMounts(battle: HGRPBattle, model: GLTFModel): HGRPMounts | undefined {
-  const sockets = battle.mountSockets;
-  if (!sockets || !model.nodes || !model.roots) return undefined;
-  const nodes = nodePaths(model.nodes, model.roots);
-  const rootNode = model.roots[0];
-  const mountOf = (socket: HGRPMountSocket): SkillEffectMount | undefined => {
-    const node = socket.node === '' ? rootNode : nodes.get(socket.node);
-    return node === undefined ? undefined : { node, local: Float32Array.from(socket.socket) };
-  };
-  const root = mountOf(sockets.root);
-  if (!root) return undefined;
-  return {
-    root,
-    mount(name) {
-      if (name === 'None' || name === 'ModelRoot') return root;
-      const socket = sockets.byMountPoint[name];
-      if (socket === undefined) return `mount point ${name} not in the template`;
-      if (socket === null) return `mount point ${name} not in the glb`;
-      return mountOf(socket) ?? `mount point ${name}: node ${socket.node} not in the model`;
-    },
-  };
-}
-
-/**
- * The MountPoints of an entity a skill spawned: its root alone (an ability entity's model and
- * its mount points are not in the export).
- */
-export const ROOT_MOUNTS: HGRPMounts = {
-  root: { node: 0, local: mat4.create() },
-  mount(name) {
-    if (name === 'None' || name === 'ModelRoot') return ROOT_MOUNTS.root;
-    return `mount point ${name} on a spawned entity's model (not exported)`;
-  },
-};
-
-/** battle.json's enums (`HGRPBattle.enums`), by C# name. */
-export class HGRPEnums {
-  constructor(private readonly battle: HGRPBattle) {}
-
-  value(enumName: string, name: string): number {
-    const value = this.battle.enums[enumName]?.[name];
-    if (value === undefined) throw new Error(`[hgrp] battle.json enum ${enumName} has no ${name}`);
-    return value;
-  }
-
-  nameOf(enumName: string, value: number): string {
-    const values = this.battle.enums[enumName] ?? {};
-    return Object.keys(values).find((name) => values[name] === value) ?? String(value);
-  }
-}
-
-/** Counts what a reader leaves out, by reason. */
-export class Skips {
-  readonly counts = new Map<string, number>();
-
-  add(reason: string): undefined {
-    this.counts.set(reason, (this.counts.get(reason) ?? 0) + 1);
-    return undefined;
-  }
-}
-
-// The TargetSources that name the host itself: for a character every one the viewer can stand
-// for (it has no other entity to target); for an entity a skill spawned, its owner alone (its
-// source is the character)
-export const SELF_SOURCES = {
-  character: ['Source', 'Owner', 'MainCharacter'],
-  spawned: ['Owner'],
+// The targets that name the host itself: for a character every one the viewer can stand for (it
+// has no other entity to target); for an entity a skill spawned, its owner alone (its source is
+// the character)
+export const SELF_TARGETS = {
+  character: ['source', 'owner', 'mainCharacter'],
+  spawned: ['owner'],
 } as const;
 
 /** Reads effect actions into SkillEffectSystem's terms, counting what it leaves out by reason. */
 export class EffectActionReader {
-  private readonly enums: HGRPEnums;
-
   constructor(
-    private readonly battle: HGRPBattle,
     private readonly mounts: HGRPMounts,
-    private readonly selfSources: readonly string[],
+    private readonly selfTargets: readonly string[],
     readonly skips = new Skips(),
-  ) {
-    this.enums = new HGRPEnums(battle);
-  }
+  ) {}
 
   /** An EffectAction of a skill's timeline. */
   read(
     action: Extract<HGRPSkillAction, { kind: 'effect' }>,
     frameRate: number,
   ): SkillEffectAction | undefined {
-    const data = action.data as EffectActionData;
-    for (const source of [data.targetSettings.targetSource, data.effectSource.targetSource]) {
-      const name = this.nameOf('TargetSource', source);
-      if (!this.selfSources.includes(name)) return this.skips.add(`targets ${name}, not the host`);
+    for (const target of [action.target, action.source]) {
+      if (!this.selfTargets.includes(target.kind)) {
+        return this.skips.add(`targets ${targetName(target)}, not the host`);
+      }
     }
-    if (!action.effect) return this.skips.add('no effect name');
-    return this.readCfg(
-      action.effect,
-      data.effectActionCfg,
-      action.start / frameRate,
-      action.end / frameRate,
-    );
+    return this.readEffect(action.effect, action.start / frameRate, action.end / frameRate);
   }
 
-  /** An effect configuration played from `start` to `end` seconds of the host's cast. */
-  readCfg(
-    effect: string,
-    cfg: EffectActionCfg,
-    start: number,
-    end: number,
-  ): SkillEffectAction | undefined {
-    const result = this.resolve(effect, cfg);
-    if (typeof result === 'string') return this.skips.add(result);
+  /** An effect played from `start` to `end` seconds of the host's cast. */
+  readEffect(effect: HGRPEffect, start: number, end: number): SkillEffectAction | undefined {
+    if (!effect.name) return this.skips.add('no effect name');
+    const placement = this.placement(effect);
+    if (typeof placement === 'string') return this.skips.add(placement);
+    const { release } = effect;
     return {
-      effect,
+      effect: effect.name,
       start,
       end,
-      placement: result,
+      placement,
       release: {
-        byAction: cfg.releaseByAction,
-        interruptTime: cfg.interruptTime,
-        unpackPosition: cfg.unpackFollowTargetOnRelease,
-        unpackRotation: cfg.unpackFollowTargetRotOnRelease,
+        byAction: release.byAction,
+        interruptTime: release.interruptTime,
+        unpackPosition: release.unpackPosition,
+        unpackRotation: release.unpackRotation,
       },
     };
   }
 
-  private value(enumName: string, name: string): number {
-    return this.enums.value(enumName, name);
-  }
-
-  private nameOf(enumName: string, value: number): string {
-    return this.enums.nameOf(enumName, value);
-  }
-
   // The placement, or why the effect is left out
-  private resolve(effect: string, cfg: EffectActionCfg): SkillEffectPlacement | string {
-    const asset = this.battle.effects[effect] as { prefab?: string } | null | undefined;
-    if (!asset?.prefab) return 'no effect prefab (entity VFX or no asset)';
-    if (cfg.usePositionOffsetBB || cfg.useSelfRotationBB || cfg.useScaleBB) {
-      return 'a value from a blackboard';
-    }
-    if (cfg.useCameraViewportAnchor) return 'anchored to the camera viewport';
+  private placement(effect: HGRPEffect): SkillEffectPlacement | Skip {
+    if (effect.asset !== 'prefab') return 'no effect prefab (entity VFX or no asset)';
+    if (effect.fromBlackboard) return 'a value from a blackboard';
+    if (effect.viewport) return 'anchored to the camera viewport';
 
-    const fxType = this.nameOf('BattleEffectType', cfg.fxType);
-    const moveType = this.nameOf('EffectMoveType', cfg.moveType);
-    // A weapon effect (BattleEffectType.WeaponVfx) follows its mount whatever its move type,
-    // looking along world +z
-    const weapon = fxType === 'WeaponVfx';
-    if (!weapon && fxType !== 'Normal') return `effect type ${fxType}`;
-    if (!weapon && !['Stationary', 'FollowTarget', 'FollowSource'].includes(moveType)) {
-      return `move type ${moveType}`;
+    const { type, move } = effect;
+    // A weapon effect follows its mount whatever its move type, looking along world +z
+    const weapon = type === 'weaponVfx';
+    if (!weapon && type !== 'normal') return `effect type ${type}`;
+    if (!weapon && !['stationary', 'followTarget', 'followSource', 'followCamera'].includes(move)) {
+      return `move type ${move}`;
     }
-    const follow = weapon || moveType !== 'Stationary';
-    if (cfg.useWeaponMountPoint) return 'mounted on a world weapon';
-    const mount = this.mount(cfg.mountPoint);
-    if (typeof mount === 'string') return mount;
+    const follow = weapon || move !== 'stationary';
+    // An effect that follows the camera stands in its view; its follow target is the camera
+    const onCamera = !weapon && move === 'followCamera';
+    let mount: SkillEffectFrame;
+    if (onCamera) mount = 'camera';
+    else {
+      const resolved = frameOf(this.mounts, effect.mount);
+      if (typeof resolved === 'string') return resolved;
+      mount = resolved;
+    }
 
-    const rotFollows = cfg.rotType === this.value('EffectRotType', 'FollowTarget');
     const rotation: SkillEffectPlacement['rotation'] =
-      follow && cfg.useTargetRotation ? 'mount' : rotFollows ? 'rotationMount' : 'spawn';
-    const directionRef = this.nameOf('EffectDirectionType', cfg.directionRef);
+      follow && effect.useTargetRotation
+        ? 'mount'
+        : effect.rotation === 'followTarget'
+          ? 'rotationMount'
+          : 'spawn';
+    const looks = effect.direction;
     let direction: SkillEffectPlacement['direction'] | undefined;
-    if (weapon || cfg.rotType !== this.value('EffectRotType', 'Stationary')) direction = 'world';
-    else if (directionRef === 'Target' || directionRef === 'Source') direction = 'rotationMount';
+    if (weapon || effect.rotation !== 'stationary') direction = 'world';
+    else if (looks === 'target' || looks === 'source') direction = 'rotationMount';
     // From the caster to itself: no direction, the look is left as it was
-    else if (directionRef === 'SourceToTarget' || directionRef === 'TargetToSource') {
-      direction = 'none';
-    }
+    else if (looks === 'sourceToTarget' || looks === 'targetToSource') direction = 'none';
 
-    const offset: [number, number, number] = [
-      -cfg.positionOffset.x,
-      cfg.positionOffset.y,
-      cfg.positionOffset.z,
-    ];
+    const { offset } = effect;
     const hasOffset = offset.some((v) => v !== 0);
-    const offsetDir = this.nameOf('OffsetDir', cfg.offsetDir);
     let offsetAlong: SkillEffectPlacement['offsetAlong'] = { kind: 'direction' };
-    if (!follow && hasOffset && offsetDir !== 'Self') {
-      if (offsetDir !== 'Source' && offsetDir !== 'Target') return `offset along ${offsetDir}`;
-      offsetAlong = { kind: 'forward', of: this.rootMount() };
+    if (!follow && hasOffset && effect.offsetAlong !== 'self') {
+      if (effect.offsetAlong !== 'source' && effect.offsetAlong !== 'target') {
+        return `offset along ${effect.offsetAlong}`;
+      }
+      offsetAlong = { kind: 'forward', of: this.mounts.root };
     }
     const needsDirection =
       rotation === 'spawn' || (!follow && hasOffset && offsetAlong.kind === 'direction');
-    if (needsDirection && !direction) return `direction ${directionRef}`;
+    if (needsDirection && !direction) return `direction ${looks}`;
+    // On the camera, the target its rotation and direction refer to is the camera; the source
+    // is still the host
+    const rotatesOnHost = !onCamera || looks === 'source';
     let rotationMount = mount;
-    if (rotation === 'rotationMount' || direction === 'rotationMount') {
-      if (cfg.rotUseWeaponMountPoint) return 'rotation from a world weapon';
-      const resolved = this.mount(cfg.rotMountPoint);
+    if (rotatesOnHost && (rotation === 'rotationMount' || direction === 'rotationMount')) {
+      const resolved = frameOf(this.mounts, effect.rotationMount);
       if (typeof resolved === 'string') return `rotation ${resolved}`;
       rotationMount = resolved;
     }
@@ -260,27 +127,18 @@ export class EffectActionReader {
     return {
       follow,
       mount,
-      unpackPointAfter: follow ? cfg.unpackPosDelayFrame / EFFECT_FRAME_RATE : 0,
-      unpackRotationAfter: follow ? cfg.unpackRotDelayFrame / EFFECT_FRAME_RATE : 0,
-      offset,
+      unpackPointAfter: follow ? effect.release.positionDelay : 0,
+      unpackRotationAfter: follow ? effect.release.rotationDelay : 0,
+      offset: [...offset],
       offsetAlong,
-      offsetReversed: cfg.offsetDirRevert,
-      grounded: follow ? cfg.followGrounded : cfg.grounded,
+      offsetReversed: effect.offsetReversed,
+      grounded: follow ? effect.followGrounded : effect.grounded,
       rotation,
       rotationMount,
       direction: direction ?? 'none',
-      directionReversed: cfg.revertDir,
-      selfRotation: unityRotation(cfg.selfRotation),
-      scale: [cfg.scale.x, cfg.scale.y, cfg.scale.z],
+      directionReversed: effect.directionReversed,
+      selfRotation: quat.fromValues(...effect.selfRotation),
+      scale: [...effect.scale],
     };
-  }
-
-  private rootMount(): SkillEffectMount {
-    return this.mounts.root;
-  }
-
-  // A MountPoint of the host, by value
-  private mount(value: number): SkillEffectMount | string {
-    return this.mounts.mount(this.nameOf('MountPoint', value));
   }
 }
