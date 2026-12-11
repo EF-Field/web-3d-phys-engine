@@ -94,8 +94,8 @@ export function flameAxis(flame: Flame, box: Box, wind: Vec3): { base: Vec3; tip
  * It is where the flame draws its air and leaves its heat and gases, which a flame does along
  * its whole height and not at the fuel's surface.
  */
-export function flameBox(flame: Flame, box: Box): Box {
-  if (!(flame.power > 0)) return box;
+export function flameBox(flame: Pick<Flame, 'diameter' | 'height'>, box: Box): Box {
+  if (!(flame.height > 0)) return box;
   const width = Math.max(flame.diameter, box.size[0]);
   const depth = Math.max(flame.diameter, box.size[2]);
   return {

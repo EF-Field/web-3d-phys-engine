@@ -53,6 +53,17 @@ export interface FlameExposure {
 }
 
 /**
+ * How wide and how high a fire of `power` W stands over the body: the room its fuel takes to
+ * find the air that burns it. The height is zero for burning too weak to stand above its own
+ * base, which stays at the surface.
+ */
+export function flameReach(body: Body, power: number): { diameter: number; height: number } {
+  const diameter = Math.sqrt(body.area / Math.PI);
+  const height = power > 0 ? 0.235 * (power / 1000) ** 0.4 - 1.02 * diameter : 0;
+  return { diameter, height: Math.max(0, height) };
+}
+
+/**
  * Size and temperature of the body's flame from its power.
  *
  * Height is Heskestad's correlation for a fire of base diameter D: L = 0.235 Q^(2/5) - 1.02 D
@@ -79,9 +90,7 @@ export function measureFlame(rules: Rules, body: Body, medium: Medium): void {
     oxygen += rate * reaction.oxygen;
   }
   const settings = rules.content.flame;
-  const diameter = Math.sqrt(body.area / Math.PI);
-  // Burning too weak to stand above its own base is no flame: it stays at the surface
-  const height = power > 0 ? 0.235 * (power / 1000) ** 0.4 - 1.02 * diameter : 0;
+  const { diameter, height } = flameReach(body, power);
   if (!(height > 0) || !(medium.oxygen > 0)) {
     flame.power = 0;
     flame.diameter = 0;

@@ -33,6 +33,7 @@ import {
   sampleGas,
   settleGas,
 } from '../core/gas';
+import { flameReach } from '../core/flame';
 import { gapAccess, type Medium } from '../core/medium';
 import {
   airCoupling,
@@ -328,9 +329,6 @@ export class ReactionSystem extends System {
         // The cells the body lies in settle its convection in the air's own step
         const lies = air ? airOverlap(air, thickened(box)) : undefined;
         around.tied = !!lies && lies.cells.length > 0;
-        // A flame takes its oxygen from the cells it stands in, not from the room its fuel
-        // takes up
-        const reach = flameBox(reactive.body.flame, box);
         around.open = Math.max(0, open[index]);
         around.access = Math.max(0, access[index]);
         const surface = reactive.body;
@@ -362,6 +360,15 @@ export class ReactionSystem extends System {
         }
         stepBody(rules, reactive.body, around, reactive.sources, dt, reactive.burning);
         if (air) {
+          // What it asks to burn is asked of the room that much burning takes to find its
+          // air, not of the room the flame it was granted last stood in: a starved flame
+          // reaches further, not less far
+          let asking = 0;
+          for (const burn of reactive.burning!.asked) {
+            const { def } = rules.reactions[burn.reaction];
+            if (def.oxygenSupply === 'entrained') asking += (burn.mass * def.heat) / dt;
+          }
+          const reach = flameBox(flameReach(reactive.body, asking), box);
           const draw = drawOf(rules, air, thickened(reach), reactive);
           if (draw) draws.set(reactive, draw);
         }
