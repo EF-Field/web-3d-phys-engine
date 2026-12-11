@@ -453,6 +453,9 @@ const en = {
       'stage, and each new animation up to a few megabytes; downloads stay cached in your browser ' +
       'for later visits. Wi-Fi is recommended on metered connections.',
     credits: 'Credits',
+    originalAuthorBefore: 'Originally created by ',
+    modifiedByBefore: '; modified and maintained by ',
+    attributionAfter: '.',
     builtWith: 'Built with ',
     listSeparator: ', ',
     listLastSeparator: ' and ',
@@ -901,6 +904,9 @@ const zh: Messages = {
       '每个角色第一次上场时下载约 30–110 MB，每个新动作最多几 MB；下载的内容会缓存在浏览器里，下次访问无需重新下载。' +
       '按流量计费的网络建议使用 Wi-Fi。',
     credits: '致谢',
+    originalAuthorBefore: '原作者：',
+    modifiedByBefore: '；二次修改与维护：',
+    attributionAfter: '。',
     builtWith: '本项目基于 ',
     listSeparator: '、',
     listLastSeparator: ' 和 ',

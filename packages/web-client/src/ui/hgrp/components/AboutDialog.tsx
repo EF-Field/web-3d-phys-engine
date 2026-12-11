@@ -7,7 +7,11 @@ interface AboutDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-const MAINTAINER_GITHUB = 'https://github.com/yorshka20';
+const ORIGINAL_AUTHOR_NAME = 'yorshka20';
+const ORIGINAL_REPO = 'https://github.com/yorshka20/web-3d-phys-engine';
+const MAINTAINER_NAME = 'KawakazeNotFound';
+const MAINTAINER_REPO =
+  import.meta.env.VITE_REPO_URL || 'https://github.com/EF-Field/web-3d-phys-engine';
 
 // The build's date (vite.config define), in UTC so every visitor reads the same day
 const BUILD_DATE = import.meta.env.VITE_BUILD_TIME.slice(0, 10);
@@ -76,7 +80,7 @@ export function AboutDialog({ open, onOpenChange }: AboutDialogProps) {
           </Text>
           <Text as="p" size="2">
             {t.removalBefore}
-            <ExternalLink href={MAINTAINER_GITHUB}>GitHub</ExternalLink>
+            <ExternalLink href={MAINTAINER_REPO}>{MAINTAINER_NAME} (GitHub)</ExternalLink>
             {t.removalAfter}
           </Text>
         </Section>
@@ -88,6 +92,13 @@ export function AboutDialog({ open, onOpenChange }: AboutDialogProps) {
         </Section>
 
         <Section title={t.credits}>
+          <Text as="p" size="2">
+            {t.originalAuthorBefore}
+            <ExternalLink href={ORIGINAL_REPO}>{ORIGINAL_AUTHOR_NAME}</ExternalLink>
+            {t.modifiedByBefore}
+            <ExternalLink href={MAINTAINER_REPO}>{MAINTAINER_NAME}</ExternalLink>
+            {t.attributionAfter}
+          </Text>
           <Text as="p" size="2">
             {t.builtWith}
             {OPEN_SOURCE.map((entry, index) => (

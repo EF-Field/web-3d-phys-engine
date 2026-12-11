@@ -117,3 +117,8 @@ ROADMAP.md
 
 
 .vitest/
+
+# Cloudflare Workers local state & secrets
+.wrangler/
+.dev.vars*
+worker-configuration.d.ts

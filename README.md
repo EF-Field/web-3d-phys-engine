@@ -3,6 +3,8 @@
 A WebGPU renderer and an entity-component-system game engine, written in TypeScript, with a
 stylized character viewer built on top of them.
 
+Originally created by [yorshka20](https://github.com/yorshka20/web-3d-phys-engine); modified and maintained by [KawakazeNotFound](https://github.com/EF-Field/web-3d-phys-engine).
+
 ## What is in here
 
 - **A forward WebGPU renderer**: sorted flat draw lists, pipelines cached by a semantic key,

@@ -76,6 +76,21 @@ export default defineConfig(({ mode, command }) => {
       gltfLoader(),
       hgrpAssetManifestDevPlugin(),
       polyHavenAssetsDevPlugin(),
+      ...(command === 'build' && mode === 'hgrp'
+        ? [
+            {
+              name: 'hgrp-default-index',
+              closeBundle() {
+                const distDir = resolve(import.meta.dirname, './dist');
+                const hgrpHtml = resolve(distDir, 'hgrp.html');
+                const indexHtml = resolve(distDir, 'index.html');
+                if (fs.existsSync(hgrpHtml)) {
+                  fs.copyFileSync(hgrpHtml, indexHtml);
+                }
+              },
+            },
+          ]
+        : []),
       ...(command === 'serve' && !devCert && !plainHttp ? [basicSsl()] : []),
     ],
     worker: {

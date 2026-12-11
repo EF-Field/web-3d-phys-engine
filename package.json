@@ -23,6 +23,10 @@
   ],
   "author": "",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/EF-Field/web-3d-phys-engine.git"
+  },
   "devDependencies": {
     "@gltf-transform/core": "4.2.1",
     "@gltf-transform/extensions": "4.2.1",

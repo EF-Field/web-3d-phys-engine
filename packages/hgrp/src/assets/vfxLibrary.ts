@@ -3,7 +3,13 @@ import type { GLTFModel, GLTFPrimitive } from '@renderer/assets/GltfModel';
 import type { EntityVfxFile } from '@renderer/assets/vfx/entityTypes';
 import type { EntityRenderVfxAsset, ParticleEffectResources } from '@renderer/assets/vfx/resources';
 import type { VfxEffect } from '@renderer/assets/vfx/types';
-import { createHGRPMaterialFromPreset, hgrpUndrawnReason, hgrpVariantForShader, unityFaceCulling, type HGRPMaterialDescriptor } from '../render/material/descriptor';
+import {
+  createHGRPMaterialFromPreset,
+  hgrpUndrawnReason,
+  hgrpVariantForShader,
+  unityFaceCulling,
+  type HGRPMaterialDescriptor,
+} from '../render/material/descriptor';
 import { hgrpCurvedMaterialAlpha } from '../render/material/override';
 import type { HGRPPreset, HGRPPresetMaterial } from '../formats/preset';
 import { hgrpParticleVariantForShader } from '../render/material/particle';
@@ -217,6 +223,7 @@ export function loadEntityVfx(library: VfxLibrary, name: string): Promise<Loaded
       } else if (effect.kind === 'dissolve' && effect.dissolveTexture) {
         const texture = library.source.file(`textures/${effect.dissolveTexture}`);
         if (texture) {
+          await AssetLoader.loadTexture(texture);
           asset.dissolveTexture = texture.id;
         } else {
           materials.missingTextures.push(effect.dissolveTexture);
