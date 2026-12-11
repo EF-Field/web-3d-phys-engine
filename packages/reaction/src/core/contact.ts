@@ -61,31 +61,63 @@ export function conduct(rules: Rules, a: Body, b: Body, contact: Contact, dt: nu
   return conductAmong(rules, [{ ...contact, a, b }], dt)[0];
 }
 
+/** Two bodies heat conducts between. */
+export interface HeatLink {
+  a: Body;
+  b: Body;
+  // W/K between the two bodies' temperatures
+  conductance: number;
+  // Share of the colder body's surface the hotter one lies against: where it is a pilot
+  share: number;
+}
+
+/** The heat link of a contact; undefined where nothing conducts. */
+export function contactLink(contact: Touching): HeatLink | undefined {
+  const { a, b } = contact;
+  const conductance = contactConductance(a, b, contact);
+  if (conductance === 0) return undefined;
+  return { a, b, conductance, share: contact.share * Math.min(a.area, b.area) };
+}
+
 /**
  * Conduct heat through every contact at once for `dt` seconds; returns the J that went into
- * each contact's `a`. Bodies that touch settle together: a body between two others passes heat
- * on within the step, and a contact far faster than the step leaves its two bodies at one
- * temperature rather than swinging past each other (`settleNetwork`). A body on a phase plateau
- * holds its temperature over the step: its heat capacity is infinite.
+ * each contact's `a`.
  */
 export function conductAmong(rules: Rules, contacts: readonly Touching[], dt: number): number[] {
-  const nodes = new Map<Body, number>();
-  const bodies: Body[] = [];
-  const links: NetworkLink[] = [];
+  const links: HeatLink[] = [];
   const linked: number[] = [];
   contacts.forEach((contact, index) => {
-    const conductance = contactConductance(contact.a, contact.b, contact);
-    if (conductance === 0) return;
-    for (const body of [contact.a, contact.b]) {
+    const link = contactLink(contact);
+    if (!link) return;
+    links.push(link);
+    linked.push(index);
+  });
+  const heats = contacts.map(() => 0);
+  conductThrough(rules, links, dt).forEach((heat, k) => {
+    heats[linked[k]] = heat;
+  });
+  return heats;
+}
+
+/**
+ * Conduct heat through every link at once for `dt` seconds; returns the J that went into each
+ * link's `a`. Bodies that are linked settle together: a body between two others passes heat on
+ * within the step, and a link far faster than the step leaves its two bodies at one temperature
+ * rather than swinging past each other (`settleNetwork`). A body on a phase plateau holds its
+ * temperature over the step: its heat capacity is infinite.
+ */
+export function conductThrough(rules: Rules, links: readonly HeatLink[], dt: number): number[] {
+  if (links.length === 0) return [];
+  const nodes = new Map<Body, number>();
+  const bodies: Body[] = [];
+  const wires: NetworkLink[] = links.map((link) => {
+    for (const body of [link.a, link.b]) {
       if (nodes.has(body)) continue;
       nodes.set(body, bodies.length);
       bodies.push(body);
     }
-    links.push({ a: nodes.get(contact.a)!, b: nodes.get(contact.b)!, conductance });
-    linked.push(index);
+    return { a: nodes.get(link.a)!, b: nodes.get(link.b)!, conductance: link.conductance };
   });
-  const heats = contacts.map(() => 0);
-  if (links.length === 0) return heats;
   const network: PotentialNetwork = {
     amount: new Float64Array(bodies.length),
     capacity: new Float64Array(bodies.length),
@@ -99,24 +131,19 @@ export function conductAmong(rules: Rules, contacts: readonly Touching[], dt: nu
       network.held[node] = body.temperature;
     }
   });
-  const { flow } = settleNetwork(network, links, dt);
-  links.forEach((link, k) => {
-    const contact = contacts[linked[k]];
-    const { a, b } = contact;
+  const { flow } = settleNetwork(network, wires, dt);
+  const heats = links.map((link, k) => {
+    const { a, b } = link;
     const heat = -flow[k] * dt;
-    heats[linked[k]] = heat;
-    if (heat === 0) return;
+    if (heat === 0) return 0;
     // A hotter body is a pilot to the part of the other it touches: embers light what lies on
     // them
     const [hot, cold] = heat > 0 ? [b, a] : [a, b];
-    if (cold.area > 0) {
+    if (link.share > 0 && cold.area > 0) {
       const { pilot } = cold;
       pilot.temperature = Math.max(pilot.temperature, hot.temperature);
       pilot.power += Math.abs(heat) / dt;
-      pilot.share = Math.max(
-        pilot.share,
-        Math.min(1, (contact.share * Math.min(a.area, b.area)) / cold.area),
-      );
+      pilot.share = Math.max(pilot.share, Math.min(1, link.share / cold.area));
     }
     a.enthalpy += heat;
     b.enthalpy -= heat;
@@ -124,6 +151,7 @@ export function conductAmong(rules: Rules, contacts: readonly Touching[], dt: nu
     b.ledger.conduction -= heat;
     a.flows.conduction += heat / dt;
     b.flows.conduction -= heat / dt;
+    return heat;
   });
   for (const body of bodies) settle(rules, body);
   return heats;
