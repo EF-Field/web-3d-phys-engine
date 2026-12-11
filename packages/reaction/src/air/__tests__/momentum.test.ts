@@ -98,3 +98,22 @@ describe('drag', () => {
     expect(sweepImpulse(1.2, 0.5, [10, 0, 0], 0.6)).toEqual([3.5999999999999996, 0, 0]);
   });
 });
+
+describe('the floor', () => {
+  it('slows the air along it and leaves the air above alone', () => {
+    const run = (groundDrag: number) => {
+      const air = room();
+      air.groundDrag = groundDrag;
+      pushAir(air, [
+        { box: { center: [0.6, 0.4, 0.6], size: [0.4, 0.8, 0.4] }, impulse: [0.1, 0, 0] },
+      ]);
+      for (let i = 0; i < 30; i++) advanceAir(rules, air, 1 / 60);
+      return [airVelocityAt(air, [0.7, 0.05, 0.6])[0], airVelocityAt(air, [0.7, 0.65, 0.6])[0]];
+    };
+    const [lowFree, highFree] = run(0);
+    const [low, high] = run(0.5);
+    expect(lowFree).toBeGreaterThan(0.05);
+    expect(low).toBeLessThan(0.8 * lowFree);
+    expect(Math.abs(high - highFree)).toBeLessThan(0.3 * Math.abs(highFree));
+  });
+});

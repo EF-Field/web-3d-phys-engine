@@ -119,9 +119,18 @@ export function velocityAt(air: Air, x: number, y: number, z: number): [number, 
 }
 
 /**
+ * 1/s the ground slows the air of the lowest cells at: the shear ½·C_f·ρ·|u|·u on the floor
+ * spread over the cell's height, for air moving at (vx, vz) along it. Taken implicitly, so a
+ * long step stops the air at most.
+ */
+function groundRub(air: Air, vx: number, vz: number): number {
+  return (0.5 * air.groundDrag * Math.hypot(vx, vz)) / air.cellSize;
+}
+
+/**
  * The velocity carried along by itself (semi-Lagrangian: each face takes the velocity found
  * where the flow through it came from). Momentum is not a conserved quantity of this model;
- * the scalars are, and they are moved by flux.
+ * the scalars are, and they are moved by flux. The air along the floor is slowed by it.
  */
 function advectVelocity(air: Air, dt: number): void {
   const { nx, ny, nz, cellSize } = air;
@@ -133,6 +142,7 @@ function advectVelocity(air: Air, dt: number): void {
     sz: number,
     position: (i: number, j: number, k: number) => [number, number, number],
     offset: [number, number, number],
+    rubbed: boolean,
   ): Float64Array => {
     const next = new Float64Array(field.length);
     for (let k = 0; k < sz; k++) {
@@ -140,7 +150,7 @@ function advectVelocity(air: Air, dt: number): void {
         for (let i = 0; i < sx; i++) {
           const [x, y, z] = position(i, j, k);
           const [vx, vy, vz] = velocityAt(air, x, y, z);
-          next[i + sx * (j + sy * k)] = sampleField(
+          const carried = sampleField(
             field,
             sx,
             sy,
@@ -149,14 +159,16 @@ function advectVelocity(air: Air, dt: number): void {
             y - vy * step - offset[1],
             z - vz * step - offset[2],
           );
+          next[i + sx * (j + sy * k)] =
+            rubbed && j === 0 ? carried / (1 + dt * groundRub(air, vx, vz)) : carried;
         }
       }
     }
     return next;
   };
-  const u = trace(air.u, nx + 1, ny, nz, (i, j, k) => [i, j + 0.5, k + 0.5], [0, 0.5, 0.5]);
-  const v = trace(air.v, nx, ny + 1, nz, (i, j, k) => [i + 0.5, j, k + 0.5], [0.5, 0, 0.5]);
-  const w = trace(air.w, nx, ny, nz + 1, (i, j, k) => [i + 0.5, j + 0.5, k], [0.5, 0.5, 0]);
+  const u = trace(air.u, nx + 1, ny, nz, (i, j, k) => [i, j + 0.5, k + 0.5], [0, 0.5, 0.5], true);
+  const v = trace(air.v, nx, ny + 1, nz, (i, j, k) => [i + 0.5, j, k + 0.5], [0.5, 0, 0.5], false);
+  const w = trace(air.w, nx, ny, nz + 1, (i, j, k) => [i + 0.5, j + 0.5, k], [0.5, 0.5, 0], true);
   air.u.set(u);
   air.v.set(v);
   air.w.set(w);

@@ -55,6 +55,8 @@ export interface Air {
   wind: Vec3;
   // m²/s, the mixing the grid is too coarse to resolve
   diffusivity: number;
+  // The floor's skin friction coefficient C_f: 0.003 for a smooth floor, 0.01 for rough ground
+  groundDrag: number;
   // m/s the droplets that condense out fall at: a fog's 10 µm droplets settle at about 1 cm/s
   // (Stokes), drizzle at a few dm/s
   settlingSpeed: number;
@@ -99,6 +101,7 @@ export interface AirProps {
   atmosphere: Omit<GasVolumeProps, 'volume'>;
   wind?: Vec3;
   diffusivity?: number;
+  groundDrag?: number;
   settlingSpeed?: number;
 }
 
@@ -140,6 +143,7 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
     reservoir,
     wind: props.wind ?? [0, 0, 0],
     diffusivity: props.diffusivity ?? 1e-3,
+    groundDrag: props.groundDrag ?? 0.01,
     settlingSpeed: props.settlingSpeed ?? 0.01,
     masses: new Float64Array(count * cells),
     enthalpy: new Float64Array(cells),

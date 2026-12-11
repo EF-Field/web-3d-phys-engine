@@ -503,11 +503,18 @@ fn velocity_at(at: vec3<f32>) -> vec3<f32> {
 
 // The face of an axis at an index of its staggered grid, carried along: the velocity found
 // where the flow through it came from
+// The air along the floor is slowed by it: the shear ½·C_f·ρ·|u|·u spread over the cell's
+// height, taken implicitly
 fn trace(axis: u32, index: vec3<u32>) -> f32 {
     var position = vec3<f32>(index) + 0.5;
     position[axis] -= 0.5;
-    let moved = velocity_at(position) * (p.dt / p.cell_size);
-    return sample(axis, vec3<f32>(index) - moved);
+    let velocity = velocity_at(position);
+    let carried = sample(axis, vec3<f32>(index) - velocity * (p.dt / p.cell_size));
+    if (axis == 1u || index.y != 0u) {
+        return carried;
+    }
+    let rub = 0.5 * p.ground_drag * length(velocity.xz) / p.cell_size;
+    return carried / (1.0 + p.dt * rub);
 }
 
 // The velocity carried along by itself, and the faces nothing crosses set: the floor, closed
