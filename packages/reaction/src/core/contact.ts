@@ -1,8 +1,8 @@
 import { phaseMassOf, type Body } from './body';
+import { settleLinks, type Carrier } from './channel';
 import { STEFAN_BOLTZMANN } from './constants';
 import type { FlameExposure } from './flame';
 import type { Rules } from './rules';
-import { settleNetwork, type NetworkLink, type PotentialNetwork } from '../solver/network';
 import { settle } from './step';
 import { phaseEnthalpy } from './substance';
 
@@ -134,53 +134,63 @@ export function conductAmong(rules: Rules, contacts: readonly Touching[], dt: nu
  */
 export function conductThrough(rules: Rules, links: readonly HeatLink[], dt: number): number[] {
   if (links.length === 0) return [];
-  const nodes = new Map<Body, number>();
-  const bodies: Body[] = [];
-  const wires: NetworkLink[] = links.map((link) => {
-    for (const body of [link.a, link.b]) {
-      if (nodes.has(body)) continue;
-      nodes.set(body, bodies.length);
-      bodies.push(body);
+  const carriers = new Map<Body, Carrier<HeatBook>>();
+  const carrierOf = (body: Body): Carrier<HeatBook> => {
+    let carrier = carriers.get(body);
+    if (!carrier) {
+      carrier = heatCarrier(rules, body);
+      carriers.set(body, carrier);
     }
-    return { a: nodes.get(link.a)!, b: nodes.get(link.b)!, conductance: link.conductance };
-  });
-  const network: PotentialNetwork = {
-    amount: new Float64Array(bodies.length),
-    capacity: new Float64Array(bodies.length),
-    held: new Float64Array(bodies.length).fill(NaN),
+    return carrier;
   };
-  bodies.forEach((body, node) => {
-    if (Number.isFinite(body.heatCapacity)) {
-      network.capacity[node] = body.heatCapacity;
-      network.amount[node] = body.heatCapacity * body.temperature;
-    } else {
-      network.held[node] = body.temperature;
-    }
-  });
-  const { flow } = settleNetwork(network, wires, dt);
-  const heats = links.map((link, k) => {
-    const { a, b } = link;
-    const heat = -flow[k] * dt;
-    if (heat === 0) return 0;
+  // What a hotter body is to a colder one it lies against is read off the bodies as they are
+  // before the heat moves
+  const before = links.map((link) => [link.a.temperature, link.b.temperature]);
+  const heats = settleLinks(
+    links.map((link) => ({
+      quantity: 'heat',
+      a: carrierOf(link.a),
+      b: carrierOf(link.b),
+      conductance: link.conductance,
+      book: link.via,
+    })),
+    dt,
+  );
+  links.forEach((link, k) => {
+    const heat = heats[k];
+    if (heat === 0 || !(link.share > 0)) return;
     // A hotter body is a pilot to the part of the other it touches: embers light what lies on
     // them
-    const [hot, cold] = heat > 0 ? [b, a] : [a, b];
-    if (link.share > 0 && cold.area > 0) {
-      const { pilot } = cold;
-      pilot.temperature = Math.max(pilot.temperature, hot.temperature);
-      pilot.power += Math.abs(heat) / dt;
-      pilot.share = Math.max(pilot.share, Math.min(1, link.share / cold.area));
-    }
-    a.enthalpy += heat;
-    b.enthalpy -= heat;
-    a.ledger[link.via] += heat;
-    b.ledger[link.via] -= heat;
-    a.flows[link.via] += heat / dt;
-    b.flows[link.via] -= heat / dt;
-    return heat;
+    const [cold, hot] = heat > 0 ? [link.a, before[k][1]] : [link.b, before[k][0]];
+    if (!(cold.area > 0)) return;
+    const { pilot } = cold;
+    pilot.temperature = Math.max(pilot.temperature, hot);
+    pilot.power += Math.abs(heat) / dt;
+    pilot.share = Math.max(pilot.share, Math.min(1, link.share / cold.area));
   });
-  for (const body of bodies) settle(rules, body);
   return heats;
+}
+
+/** The columns of a body's books heat between carriers goes under. */
+export type HeatBook = HeatLink['via'];
+
+/** A body as a carrier of heat: its temperature is the potential, a phase plateau holds it. */
+export function heatCarrier(rules: Rules, body: Body): Carrier<HeatBook> {
+  return {
+    read: (quantity) =>
+      quantity === 'heat'
+        ? { amount: body.enthalpy, capacity: body.heatCapacity, potential: body.temperature }
+        : undefined,
+    give: (quantity, amount, book, dt) => {
+      if (quantity !== 'heat') return;
+      body.enthalpy += amount;
+      body.ledger[book] += amount;
+      body.flows[book] += amount / dt;
+    },
+    settle: () => {
+      settle(rules, body);
+    },
+  };
 }
 
 /**

@@ -177,7 +177,9 @@ Seven source packages plus an asset submodule:
   enthalpy curve per substance), a lumped carrier of conserved quantities (`body.ts`: a mass per
   substance and one enthalpy; temperature and the phase split are derived by `equilibrate`, so
   melting and boiling are plateaus of the curve and not rules), the medium a body sits in and its
-  contact laws (`medium.ts`), irreversible reactions as table rows (`process.ts`), states derived
+  contact laws (`medium.ts`), what passes between carriers as channels one settlement works out
+  (`channel.ts`: a `Carrier` reads out a `Store` per conserved quantity, a `Link` joins two; the
+  design is the kb's `design/reaction/structure.md`), irreversible reactions as table rows (`process.ts`), states derived
   from the quantities with enter / exit thresholds (`state.ts`) and the step (`step.ts`:
   sub-stepped, every flow booked in the body's ledger). `content/standard.ts` is the first table.
   A thick body is several such carriers, layers from its surface to its middle with heat links
