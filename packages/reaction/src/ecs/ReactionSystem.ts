@@ -4,7 +4,14 @@ import { depositIntoAir, drainFallen, giveToAir, sampleAir } from '../air/coupli
 import { advanceAir } from '../air/step';
 import { drainLiquid } from '../core/body';
 import { conduct, exposeToFlame, wick } from '../core/contact';
-import { type Box, bodyBox, findContacts, findExposures, type Placed } from '../core/geometry';
+import {
+  type Box,
+  bodyBox,
+  findContacts,
+  findExposures,
+  flameBox,
+  type Placed,
+} from '../core/geometry';
 import {
   drainCondensate,
   exchangeWithGas,
@@ -125,7 +132,6 @@ export class ReactionSystem extends System {
           ground.shed += shedOnto(ground.surface, under[index], reactive.body) / span;
         }
         if (gas) exchangeWithGas(reactive.body, gas);
-        else if (air) depositIntoAir(air, box, reactive.body);
       });
       for (const contact of scene.contacts) {
         contact.heat += conduct(rules, contact.a.body, contact.b.body, contact, dt) / span;
@@ -134,6 +140,12 @@ export class ReactionSystem extends System {
       for (const exposure of scene.exposures) {
         exposure.heat +=
           exposeToFlame(rules, exposure.source.body, exposure.target.body, exposure, dt) / span;
+      }
+      // After the flames: what a neighbour took of a flame's heat the air does not get
+      if (air) {
+        bodies.forEach(({ body }, index) => {
+          depositIntoAir(air, flameBox(body.flame, placed[index].box), body);
+        });
       }
       if (ground) {
         bodies.forEach((reactive, index) => {

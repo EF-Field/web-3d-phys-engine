@@ -231,8 +231,13 @@ export class AirField {
     this.pending = this.pending.filter((deposit) => deposit.frame >= frame);
     const later = [...this.pending.map((deposit) => deposit.change), ...(unsent ? [unsent] : [])];
     for (const change of later) {
+      // As the deposit kernel takes them: a cell gives up no more than it holds, and the copy
+      // may hold less than the mirror the change was made on
       gases.forEach((s, k) => {
-        for (let c = 0; c < cells; c++) air.masses[s * cells + c] += change.masses[k * cells + c];
+        for (let c = 0; c < cells; c++) {
+          const i = s * cells + c;
+          air.masses[i] = Math.max(0, air.masses[i] + change.masses[k * cells + c]);
+        }
       });
       for (let c = 0; c < cells; c++) air.enthalpy[c] += change.energy[c];
     }

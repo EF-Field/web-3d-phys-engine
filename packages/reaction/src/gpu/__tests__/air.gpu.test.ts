@@ -10,9 +10,14 @@ import {
   createAirGrid,
   settleAir,
 } from '../../air/air';
+import { depositIntoAir, sampleAir } from '../../air/coupling';
 import { stepAir } from '../../air/step';
 import { STANDARD_CONTENT } from '../../content/standard';
+import { createBody } from '../../core/body';
+import { bodyBox, flameBox } from '../../core/geometry';
+import { createAir as createMedium } from '../../core/medium';
 import { compileRules } from '../../core/rules';
+import { stepBody } from '../../core/step';
 import { AirField } from '../AirField';
 
 // The air grid's kernels (run by the renderer's FieldStage as the renderer runs it) against
@@ -227,5 +232,43 @@ describe('the air on the GPU', () => {
     const { mass, energy } = books(mirror);
     expect(Math.abs(mass - start.mass)).toBeLessThan(1e-6);
     expect(Math.abs(energy - start.energy)).toBeLessThan(2);
+  });
+
+  it('stays air while a heap of leaves burns in cells it empties of oxygen', async () => {
+    const id = ++entity;
+    // Cells small against the fire: a frame of it uses up the oxygen of the cells it burns in
+    // and heats them by hundreds of K, and the mirror the leaves act on is frames behind
+    const mirror = room({ size: [12, 8, 4], cellSize: 0.035 });
+    const field = new AirField(rules, mirror);
+    const leaves = Array.from({ length: 7 }, () =>
+      createBody(rules, {
+        parts: [{ substance: 'wood', mass: 1e-3 }],
+        temperature: 293.15,
+        area: 5e-3,
+      }),
+    );
+    const medium = createMedium(rules.substances.length);
+    const lit = [{ kind: 'bath' as const, temperature: 973.15, conductance: 60 }];
+    const dt = 1 / 60;
+    let burned = false;
+    for (let i = 0; i < 400; i++) {
+      leaves.forEach((leaf, k) => {
+        const box = bodyBox(leaf, [0.21, 0.002 * k, 0.07]);
+        stepBody(rules, leaf, sampleAir(rules, mirror, box, medium), lit, dt);
+        burned ||= leaf.flame.power > 0;
+        depositIntoAir(mirror, flameBox(leaf.flame, box), leaf);
+      });
+      field.owed += dt;
+      const job = field.frame(id);
+      if (job) await compute.run({ fields: [job] });
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    expect(burned).toBe(true);
+    for (const leaf of leaves) expect(leaf.mass).toBeLessThan(0.5e-3);
+    for (let c = 0; c < mirror.cells; c++) {
+      expect(mirror.temperature[c]).toBeGreaterThan(280);
+      expect(mirror.temperature[c]).toBeLessThan(2500);
+    }
+    for (const mass of mirror.masses) expect(mass).toBeGreaterThanOrEqual(0);
   });
 });

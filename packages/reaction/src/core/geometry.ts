@@ -86,6 +86,21 @@ export function flameAxis(flame: Flame, box: Box, wind: Vec3): { base: Vec3; tip
   };
 }
 
+/**
+ * The space a body and its flame take up: the body's box and the column of the flame over it.
+ * It is where the flame draws its air and leaves its heat and gases, which a flame does along
+ * its whole height and not at the fuel's surface.
+ */
+export function flameBox(flame: Flame, box: Box): Box {
+  if (!(flame.power > 0)) return box;
+  const width = Math.max(flame.diameter, box.size[0]);
+  const depth = Math.max(flame.diameter, box.size[2]);
+  return {
+    center: [box.center[0], box.center[1] + flame.height / 2, box.center[2]],
+    size: [width, box.size[1] + flame.height, depth],
+  };
+}
+
 function distanceToSegment(p: Vec3, a: Vec3, b: Vec3): number {
   const ab: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const ap: Vec3 = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
