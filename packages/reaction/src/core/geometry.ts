@@ -225,6 +225,51 @@ export function findContacts(rules: Rules, placed: readonly Placed[]): PlacedCon
   return contacts;
 }
 
+export interface PlacedCatch {
+  // Indices into the list of placed bodies: what drips, and what it lands on
+  source: number;
+  target: number;
+  // Share of the source's footprint that lies over the target, nothing else in between
+  share: number;
+}
+
+/**
+ * What lies under each body: liquid running off it falls straight down and lands on the
+ * highest thing below each part of its footprint. A body covered by another one higher up
+ * catches only what that one leaves of the footprint (by area, not by where).
+ */
+export function findCatches(placed: readonly Placed[]): PlacedCatch[] {
+  const catches: PlacedCatch[] = [];
+  const top = (box: Box) => box.center[1] + box.size[1] / 2;
+  for (let source = 0; source < placed.length; source++) {
+    const over = placed[source].box;
+    const footprint = over.size[0] * over.size[2];
+    if (!(placed[source].body.mass > 0) || !(footprint > 0)) continue;
+    const below: { target: number; area: number }[] = [];
+    for (let target = 0; target < placed.length; target++) {
+      const under = placed[target].box;
+      if (target === source || !(placed[target].body.mass > 0)) continue;
+      // Lower as a whole: two bodies side by side catch nothing of each other
+      if (!(top(under) < top(over)) || !(under.center[1] < over.center[1])) continue;
+      const span = (k: number) =>
+        Math.min(over.center[k] + over.size[k] / 2, under.center[k] + under.size[k] / 2) -
+        Math.max(over.center[k] - over.size[k] / 2, under.center[k] - under.size[k] / 2);
+      const x = span(0);
+      const z = span(2);
+      if (x > 0 && z > 0) below.push({ target, area: x * z });
+    }
+    below.sort((a, b) => top(placed[b.target].box) - top(placed[a.target].box));
+    let left = footprint;
+    for (const { target, area } of below) {
+      const caught = Math.min(area, left);
+      if (!(caught > 0)) break;
+      catches.push({ source, target, share: caught / footprint });
+      left -= caught;
+    }
+  }
+  return catches;
+}
+
 /** Every body another body's flame reaches, by gas or by radiation. */
 export function findExposures(placed: readonly Placed[], wind: Vec3): PlacedExposure[] {
   const exposures: PlacedExposure[] = [];

@@ -7,6 +7,7 @@ import { conduct, exposeToFlame, wick } from '../core/contact';
 import {
   type Box,
   bodyBox,
+  findCatches,
   findContacts,
   findExposures,
   flameBox,
@@ -119,6 +120,7 @@ export class ReactionSystem extends System {
       target: bodies[exposure.target],
       heat: 0,
     }));
+    const catches = findCatches(placed);
     // Bodies in a finite gas act on each other through it, so the gas is brought up to date
     // between steps rather than between bodies' whole spans
     for (let i = 0; i < steps; i++) {
@@ -127,6 +129,13 @@ export class ReactionSystem extends System {
         const { box } = placed[index];
         const around = air ? sampleAir(rules, air, box, this.around!) : medium;
         stepBody(rules, reactive.body, around, reactive.sources, dt);
+        // What runs off falls on what lies under the body, and past that on the ground
+        let left = 1;
+        for (const caught of catches) {
+          if (caught.source !== index) continue;
+          drainLiquid(reactive.body, bodies[caught.target].body, caught.share / left);
+          left -= caught.share;
+        }
         if (reactive.drain) drainLiquid(reactive.body, reactive.drain.body);
         else if (ground) {
           ground.shed += shedOnto(ground.surface, under[index], reactive.body) / span;

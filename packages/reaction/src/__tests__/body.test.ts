@@ -15,6 +15,7 @@ import { blackbodyRadiance } from '../core/radiance';
 import { measureFlame } from '../core/flame';
 import {
   bodyBox,
+  findCatches,
   findContacts,
   findExposures,
   flameExposure,
@@ -942,6 +943,123 @@ describe('bodies in space', () => {
     expect(apart.leaves[0].mass).toBe(0);
     for (const body of apart.leaves.slice(1)) {
       expect(body.masses[wood]).toBeGreaterThan(0.9e-3);
+    }
+  });
+});
+
+describe('liquid running off a body', () => {
+  const box = (x: number, y: number, side: number, height: number): Box => ({
+    center: [x, y + height / 2, 0],
+    size: [side, height, side],
+  });
+  const stone = () =>
+    createBody(rules, { parts: [{ substance: 'stone', mass: 1 }], temperature: 300 });
+
+  it('lands on the highest thing under each part of it, and on nothing beside it', () => {
+    const placed: Placed[] = [
+      { body: stone(), box: box(0, 0.2, 0.1, 0.05) },
+      // Under half of it, close below; under all of it, on the floor; beside it
+      { body: stone(), box: box(0.05, 0.1, 0.1, 0.02) },
+      { body: stone(), box: box(0, 0, 0.3, 0.02) },
+      { body: stone(), box: box(0.1, 0.2, 0.1, 0.05) },
+    ];
+    const from = findCatches(placed).filter((caught) => caught.source === 0);
+    expect(from.map((caught) => caught.target)).toEqual([1, 2]);
+    expect(from[0].share).toBeCloseTo(0.5, 12);
+    expect(from[1].share).toBeCloseTo(0.5, 12);
+    // The lowest one has nothing under it
+    expect(findCatches(placed).some((caught) => caught.source === 2)).toBe(false);
+  });
+
+  it('wets a leaf under melting ice, by the share of the ice over it', () => {
+    const ice = createBody(rules, {
+      parts: [{ substance: 'water', mass: 0.05 }],
+      temperature: 272.15,
+    });
+    const leaf = createBody(rules, {
+      parts: [{ substance: 'wood', mass: 1e-3 }],
+      temperature: 293.15,
+      area: 5e-3,
+    });
+    const warm = [{ kind: 'bath' as const, temperature: 330, conductance: 60 }];
+    let shed = 0;
+    let caught = 0;
+    for (let i = 0; i < 1200; i++) {
+      stepBody(rules, ice, air(), warm, DT);
+      let running = 0;
+      for (const mass of ice.effluent.liquid) running += mass;
+      shed += running;
+      caught += drainLiquid(ice, leaf, 0.25);
+      // The rest falls past the leaf
+      ice.effluent.liquid.fill(0);
+      ice.effluent.liquidEnthalpy = 0;
+      stepBody(rules, leaf, air(), [], DT);
+    }
+    expect(shed).toBeGreaterThan(3e-4);
+    expect(caught).toBeCloseTo(shed * 0.25, 9);
+    expect(leaf.masses[water.index]).toBeGreaterThan(1e-4);
+  });
+});
+
+describe('ice held over a burning heap', () => {
+  // A heap of leaves lit from below, as the system steps it: flames, contacts, and what runs
+  // off one body landing on those under it
+  function burn(withIce: boolean): Body[] {
+    const leaves = Array.from({ length: 7 }, () =>
+      createBody(rules, {
+        parts: [{ substance: 'wood', mass: 1e-3 }],
+        temperature: 293.15,
+        area: 5e-3,
+      }),
+    );
+    const ice = createBody(rules, {
+      parts: withIce ? [{ substance: 'water', mass: 0.1 }] : [],
+      temperature: 268.15,
+    });
+    const bodies = [...leaves, ice];
+    const height = bodyBox(leaves[0], [0, 0, 0]).size[1];
+    const lighter: Source[] = [{ kind: 'bath', temperature: 973.15, conductance: 60 }];
+    for (let i = 0; i < 20 / DT; i++) {
+      const placed: Placed[] = bodies.map((body, k) => ({
+        body,
+        box: bodyBox(body, k < 7 ? [k * 0.009, k * height, 0] : [0.03, 7 * height + 0.03, 0]),
+        gap: k < 7 ? 1e-3 : undefined,
+      }));
+      const catches = findCatches(placed);
+      bodies.forEach((body, k) => {
+        stepBody(rules, body, air(), k === 0 ? lighter : [], DT);
+        let left = 1;
+        for (const caught of catches) {
+          if (caught.source !== k) continue;
+          drainLiquid(body, bodies[caught.target], caught.share / left);
+          left -= caught.share;
+        }
+        // The rest falls to the ground
+        body.effluent.liquid.fill(0);
+        body.effluent.liquidEnthalpy = 0;
+      });
+      for (const contact of findContacts(rules, placed)) {
+        conduct(rules, bodies[contact.a], bodies[contact.b], contact, DT);
+        wick(rules, bodies[contact.a], bodies[contact.b], contact, DT);
+      }
+      for (const exposure of findExposures(placed, [0, 0, 0])) {
+        exposeToFlame(rules, bodies[exposure.source], bodies[exposure.target], exposure, DT);
+      }
+    }
+    return bodies;
+  }
+
+  it('melts in the flames, and its water puts out the leaves it drips on', () => {
+    const wood = rules.substance('wood').index;
+    const alone = burn(false);
+    for (let k = 0; k < 7; k++) expect(alone[k].masses[wood]).toBeLessThan(0.05e-3);
+    const under = burn(true);
+    expect(under[7].mass).toBeLessThan(0.099);
+    // The top of the heap is left, wet and out
+    for (const k of [5, 6]) {
+      expect(under[k].masses[wood]).toBeGreaterThan(0.9e-3);
+      expect(under[k].masses[water.index]).toBeGreaterThan(0.3e-3);
+      expect(under[k].flame.power).toBe(0);
     }
   });
 });

@@ -131,6 +131,8 @@ export const REACTION_SETTINGS = {
     commit: 'release',
   },
   touching: { type: 'bool', default: true, label: '与样品接触' },
+  neighbourAbove: { type: 'bool', default: false, label: '邻体悬在样品上方' },
+  neighbourLift: { type: 'f32', default: 3, min: 0, max: 20, step: 0.5, label: '悬空高度 (cm)' },
   floor: { type: 'bool', default: true, label: '地面接住流下的水' },
   sourceOn: { type: 'bool', default: false, label: '热源' },
   sourceCelsius: {
@@ -285,6 +287,21 @@ export const SCENARIOS: readonly Scenario[] = [
       boxVolume: 0.02,
     },
     timeScale: 5,
+  },
+  {
+    id: 'ice-over-heap',
+    title: '冰悬在叶堆上方',
+    group: '火',
+    description: '火焰冲刷上方的冰，融水滴到下面的叶片上把火压灭；关掉邻体对照会烧光',
+    settings: {
+      specimen: 'leaf',
+      pile: 6,
+      sourceOn: true,
+      sourceCelsius: 700,
+      neighbour: 'ice',
+      neighbourAbove: true,
+    },
+    timeScale: 1,
   },
   {
     id: 'leaf-douse',

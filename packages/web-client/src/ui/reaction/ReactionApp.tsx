@@ -317,6 +317,8 @@ const SETUP_FIELDS = [
   'neighbour',
   'neighbourCelsius',
   'touching',
+  'neighbourAbove',
+  'neighbourLift',
   'floor',
 ] as const;
 const INPUT_FIELDS = [
@@ -366,9 +368,12 @@ const Setup = memo(function Setup({ controls }: Props) {
         <Fields
           controls={controls}
           values={values}
-          fields={
-            NEIGHBOURS[values.neighbour]?.heated ? ['neighbourCelsius', 'touching'] : ['touching']
-          }
+          fields={[
+            ...(NEIGHBOURS[values.neighbour]?.heated ? (['neighbourCelsius'] as const) : []),
+            ...(values.neighbourAbove
+              ? (['neighbourAbove', 'neighbourLift'] as const)
+              : (['neighbourAbove', 'touching'] as const)),
+          ]}
         />
       )}
       <Fields controls={controls} values={values} fields={['floor']} />

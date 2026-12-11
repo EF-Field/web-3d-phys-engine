@@ -535,8 +535,8 @@ function applySettings(bench: Bench): void {
 /**
  * Where the bodies rest, in meters. The specimen stands at the origin, in the puddle; its
  * copies lie on it, each one leaf's thickness higher and a step along x; the neighbour stands
- * on the other side, against the specimen or a gap away. What touches what, and whose flame
- * reaches whom, the engine finds from this.
+ * on the other side, against the specimen or a gap away, or is held over the heap. What
+ * touches what, whose flame reaches whom and what drips on what, the engine finds from this.
  */
 function arrange(bench: Bench): void {
   const { settings } = bench;
@@ -546,6 +546,13 @@ function arrange(bench: Bench): void {
   });
   const specimen = bodyBox(bench.reactive.body, [0, 0, 0]);
   const neighbour = bodyBox(bench.neighbour.body, [0, 0, 0]);
+  if (settings.neighbourAbove) {
+    // Held over the middle of the heap, clear of its top
+    const top = (settings.pile + 1) * bench.startHeight;
+    const middle = (settings.pile * step) / 2;
+    bench.neighbour.base = [middle, top + settings.neighbourLift / 100, 0];
+    return;
+  }
   const gap = settings.touching ? 0 : APART;
   bench.neighbour.base = [-(specimen.size[0] + neighbour.size[0]) / 2 - gap, 0, 0];
 }

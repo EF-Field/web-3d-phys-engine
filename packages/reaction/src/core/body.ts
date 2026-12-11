@@ -378,20 +378,26 @@ export function shedLiquid(rules: Rules, body: Body): number {
   return shed;
 }
 
-/** Hand the liquid `from` has shed to `to`, with the enthalpy it carries. */
-export function drainLiquid(from: Body, to: Body): void {
+/**
+ * Hand `share` of the liquid `from` has shed to `to`, with the enthalpy it carries. Returns
+ * the kg handed over; what `to` cannot hold of it, it sheds in its own next step.
+ */
+export function drainLiquid(from: Body, to: Body, share = 1): number {
   const { effluent } = from;
   let mass = 0;
   for (let i = 0; i < effluent.liquid.length; i++) {
-    to.masses[i] += effluent.liquid[i];
-    mass += effluent.liquid[i];
+    const part = effluent.liquid[i] * share;
+    to.masses[i] += part;
+    effluent.liquid[i] -= part;
+    mass += part;
   }
-  if (mass === 0) return;
-  to.enthalpy += effluent.liquidEnthalpy;
-  to.ledger.inflow += effluent.liquidEnthalpy;
+  if (mass === 0) return 0;
+  const enthalpy = effluent.liquidEnthalpy * share;
+  to.enthalpy += enthalpy;
+  to.ledger.inflow += enthalpy;
   to.ledger.massIn += mass;
-  effluent.liquid.fill(0);
-  effluent.liquidEnthalpy = 0;
+  effluent.liquidEnthalpy -= enthalpy;
+  return mass;
 }
 
 /**
