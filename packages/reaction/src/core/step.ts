@@ -79,6 +79,31 @@ function rateConstant(kinetics: { A: number; Ea: number }, temperature: number):
   return kinetics.A * Math.exp(-kinetics.Ea / (GAS_CONSTANT * temperature));
 }
 
+/**
+ * W/K the body's temperature relaxes through at its surface: to the medium by convection and
+ * radiation, to what is held against it or poured over it, to its own flame where that washes
+ * over it.
+ */
+export function surfaceCoupling(
+  rules: Rules,
+  body: Body,
+  medium: Medium,
+  sources: readonly Source[],
+): number {
+  const inFlame = body.flame.power > 0 ? rules.content.flame.feedback : 0;
+  let coupling =
+    heatTransferCoefficient(medium) * body.area * (1 - inFlame) +
+    4 * body.emissivity * STEFAN_BOLTZMANN * body.area * body.temperature ** 3 +
+    inFlame * body.area * rules.content.flame.convection;
+  for (const source of sources) {
+    coupling +=
+      source.kind === 'bath'
+        ? source.conductance * body.area
+        : streamExchange(rules, body, source).conductance;
+  }
+  return coupling;
+}
+
 /** Bring the derived quantities up to date and let go of the liquid the body cannot hold. */
 export function settle(rules: Rules, body: Body): number {
   equilibrate(rules, body);
@@ -138,15 +163,10 @@ export function stepBody(
     const radiation =
       body.emissivity * STEFAN_BOLTZMANN * body.area * (medium.surroundings ** 4 - T ** 4);
     let heat = 0;
-    // W/K the body's temperature relaxes through, for the sub-step length
-    let coupling = exchange + 4 * body.emissivity * STEFAN_BOLTZMANN * body.area * T ** 3;
+    // For the sub-step length
+    const coupling = surfaceCoupling(rules, body, medium, sources);
     for (const source of sources) {
-      if (source.kind === 'bath') {
-        heat += source.conductance * body.area * (source.temperature - T);
-        coupling += source.conductance * body.area;
-      } else {
-        coupling += streamExchange(rules, body, source).conductance;
-      }
+      if (source.kind === 'bath') heat += source.conductance * body.area * (source.temperature - T);
     }
     // The body's own flame heats the share of its surface it washes over, as a hot grey gas
     // against a wall. This is the feedback that keeps a fire going, and it is a flux through a
@@ -164,7 +184,6 @@ export function stepBody(
             STEFAN_BOLTZMANN *
             (flame.temperature ** 4 - T ** 4));
       feedback = Math.min(Math.max(feedback, 0), flame.power);
-      coupling += washed * settings.convection;
     }
 
     // Fire takes hold of a body part by part. What a source or another's flame reaches is

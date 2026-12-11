@@ -1,6 +1,7 @@
 import { Component } from '@ecs/core/ecs/Component';
 import type { Body } from '../core/body';
-import type { Vec3 } from '../core/geometry';
+import type { Extent, Vec3 } from '../core/geometry';
+import { wholeExtent, wholeMass } from '../core/layers';
 import type { Source } from '../core/step';
 
 export interface ReactiveBodyProps {
@@ -11,7 +12,9 @@ export interface ReactiveBodyProps {
 export class ReactiveBodyComponent extends Component {
   static componentName = 'ReactiveBody';
 
-  body: Body;
+  // The body and, where it is thick, the layers under it: outermost first. The world touches
+  // the outermost; the rest only pass heat and make up what it loses
+  layers: Body[];
   sources: Source[] = [];
   // Where it rests, in meters: the middle of its underside. What it touches and whose flame
   // reaches it follow from this and its size
@@ -23,6 +26,24 @@ export class ReactiveBodyComponent extends Component {
 
   constructor(props: ReactiveBodyProps) {
     super(ReactiveBodyComponent.componentName);
-    this.body = props.body;
+    this.layers = [props.body];
+  }
+
+  get body(): Body {
+    return this.layers[0];
+  }
+
+  set body(body: Body) {
+    this.layers = [body];
+  }
+
+  /** The room the whole of it takes, layers and all. */
+  get extent(): Extent {
+    return wholeExtent(this.layers);
+  }
+
+  /** kg the whole of it holds. */
+  get mass(): number {
+    return wholeMass(this.layers);
   }
 }

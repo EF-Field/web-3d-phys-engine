@@ -1,5 +1,6 @@
 import { createBody, type Body } from './body';
 import type { HeatLink } from './contact';
+import type { Extent } from './geometry';
 import type { Rules } from './rules';
 import { settle } from './step';
 
@@ -113,12 +114,13 @@ export function relayer(rules: Rules, layers: Body[], thicknesses: readonly numb
  * `layers[0]` is a body whose surface follows its shape while it is the only layer.
  */
 export function layerBody(rules: Rules, layers: Body[], exchange: number): void {
-  const surface = layers[0];
   let volume = 0;
   for (const layer of layers) volume += layer.volume;
-  if (!(volume > 0) || !(surface.conductivity > 0)) return;
-  const depth = Math.cbrt(volume) / surface.shape;
-  const thicknesses = layerThicknesses(depth, surface.conductivity, exchange);
+  // What conducts at the surface: the outermost layer that holds anything
+  const outer = layers.find((layer) => layer.volume > 0);
+  if (!outer || !(outer.conductivity > 0)) return;
+  const depth = Math.cbrt(volume) / layers[0].shape;
+  const thicknesses = layerThicknesses(depth, outer.conductivity, exchange);
   if (thicknesses.length === 1 && layers.length === 1) return;
   relayer(rules, layers, thicknesses);
 }
@@ -139,4 +141,19 @@ export function layerLinks(layers: readonly Body[]): HeatLink[] {
     links.push({ a, b, conductance: Math.min(a.area, b.area) / resistance, share: 0 });
   }
   return links;
+}
+
+/** The room all the layers of a body take together; its surface is the outermost layer's. */
+export function wholeExtent(layers: readonly Body[]): Extent {
+  if (layers.length === 1) return layers[0];
+  let volume = 0;
+  for (const layer of layers) volume += layer.volume;
+  return { volume, area: layers[0].shape * Math.cbrt(volume) ** 2, thickness: undefined };
+}
+
+/** kg all the layers of a body hold together. */
+export function wholeMass(layers: readonly Body[]): number {
+  let mass = 0;
+  for (const layer of layers) mass += layer.mass;
+  return mass;
 }

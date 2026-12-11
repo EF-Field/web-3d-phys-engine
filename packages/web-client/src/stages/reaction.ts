@@ -283,7 +283,7 @@ export async function createReactionStage(
         placedAir: () =>
           bench.scene.air && {
             air: bench.scene.air,
-            subject: bodyBox(bench.reactive.body, bench.reactive.base),
+            subject: bodyBox(bench.reactive.extent, bench.reactive.base),
           },
       },
       () => {
@@ -458,14 +458,13 @@ function resetSpecimen(bench: Bench): void {
         })
       : undefined;
   applySettings(bench);
-  const box = bodyBox(bench.reactive.body, [0, 0, 0]);
+  const box = bodyBox(bench.reactive.extent, [0, 0, 0]);
   bench.unitsPerMeter = BLOCK_SIZE / Math.max(...box.size);
   bench.startHeight = box.size[1];
   arrange(bench);
   bench.status.show(
     bench.views.filter(
-      (view) =>
-        view.reactive.body.mass > 0 || (view.reactive === bench.puddle && drain !== undefined),
+      (view) => view.reactive.mass > 0 || (view.reactive === bench.puddle && drain !== undefined),
     ),
   );
   bench.time = 0;
@@ -544,8 +543,8 @@ function arrange(bench: Bench): void {
   bench.pile.forEach((copy, i) => {
     copy.base = [(i + 1) * step, (i + 1) * bench.startHeight, 0];
   });
-  const specimen = bodyBox(bench.reactive.body, [0, 0, 0]);
-  const neighbour = bodyBox(bench.neighbour.body, [0, 0, 0]);
+  const specimen = bodyBox(bench.reactive.extent, [0, 0, 0]);
+  const neighbour = bodyBox(bench.neighbour.extent, [0, 0, 0]);
   if (settings.neighbourAbove) {
     // Held over the middle of the heap, clear of its top
     const top = (settings.pile + 1) * bench.startHeight;
@@ -575,7 +574,7 @@ class BenchViewSystem extends System {
     let leaves = 0;
     for (const view of bench.views) {
       const { body, base } = view.reactive;
-      const box = bodyBox(body, base);
+      const box = bodyBox(view.reactive.extent, base);
       const size: Vec3 = [box.size[0] * scale, box.size[1] * scale, box.size[2] * scale];
       const x = box.center[0] * scale;
       const middle = FLOOR + box.center[1] * scale;

@@ -21,7 +21,10 @@ export interface Box {
  * is the square slab that has that volume and that surface, a cube when the surface is no
  * more than a cube's.
  */
-export function bodyBox(body: Body, base: Vec3): Box {
+/** How much room a body takes: of one body, or of all the layers of a thick one together. */
+export type Extent = Pick<Body, 'volume' | 'area' | 'thickness'>;
+
+export function bodyBox(body: Extent, base: Vec3): Box {
   const volume = Math.max(body.volume, 0);
   let side: number;
   let height: number;

@@ -3,7 +3,15 @@ import { System } from '@ecs/core/ecs/System';
 import { depositIntoAir, drainFallen, giveToAir, sampleAir } from '../air/coupling';
 import { advanceAir } from '../air/step';
 import { drainLiquid } from '../core/body';
-import { conductAmong, exposeToFlame, wick } from '../core/contact';
+import {
+  conductThrough,
+  contactLink,
+  exposeToFlame,
+  wick,
+  type HeatLink,
+  type Touching,
+} from '../core/contact';
+import { layerLinks } from '../core/layers';
 import {
   type Box,
   bodyBox,
@@ -35,6 +43,19 @@ const MAX_STEP = 0.25;
 const MAX_STEPS = 64;
 // m: how deep into the air over it the ground's layer reaches
 const GROUND_AIR = 1e-3;
+function touchingOf(contact: {
+  share: number;
+  conductance: number;
+  a: ReactiveBodyComponent;
+  b: ReactiveBodyComponent;
+}): Touching {
+  return {
+    share: contact.share,
+    conductance: contact.conductance,
+    a: contact.a.body,
+    b: contact.b.body,
+  };
+}
 
 // A medium of the scene's kind to sample a place of the air into; what lies beyond the air
 // (the surroundings it radiates to) stays the scene's
@@ -73,7 +94,7 @@ export class ReactionSystem extends System {
     // Bodies move and change size slowly beside a step: who touches whom is found once
     const placed: Placed[] = bodies.map((reactive) => ({
       body: reactive.body,
-      box: bodyBox(reactive.body, reactive.base),
+      box: bodyBox(reactive.extent, reactive.base),
       gap: reactive.gap,
     }));
     const ground = this.world
@@ -121,12 +142,6 @@ export class ReactionSystem extends System {
       heat: 0,
     }));
     const catches = findCatches(placed);
-    const touching = scene.contacts.map((contact) => ({
-      share: contact.share,
-      conductance: contact.conductance,
-      a: contact.a.body,
-      b: contact.b.body,
-    }));
     // Bodies in a finite gas act on each other through it, so the gas is brought up to date
     // between steps rather than between bodies' whole spans
     for (let i = 0; i < steps; i++) {
@@ -148,11 +163,23 @@ export class ReactionSystem extends System {
         }
         if (gas) exchangeWithGas(reactive.body, gas);
       });
-      const conducted = conductAmong(rules, touching, dt);
+      // Heat through the contacts and between each body's layers, all together
+      const links: HeatLink[] = [];
+      const linked: number[] = [];
       scene.contacts.forEach((contact, index) => {
-        contact.heat += conducted[index] / span;
-        contact.liquid += wick(rules, contact.a.body, contact.b.body, contact, dt) / span;
+        const link = contactLink(touchingOf(contact));
+        if (!link) return;
+        links.push(link);
+        linked.push(index);
       });
+      for (const reactive of bodies) links.push(...layerLinks(reactive.layers));
+      const conducted = conductThrough(rules, links, dt);
+      linked.forEach((index, k) => {
+        scene.contacts[index].heat += conducted[k] / span;
+      });
+      for (const contact of scene.contacts) {
+        contact.liquid += wick(rules, contact.a.body, contact.b.body, contact, dt) / span;
+      }
       for (const exposure of scene.exposures) {
         exposure.heat +=
           exposeToFlame(rules, exposure.source.body, exposure.target.body, exposure, dt) / span;
