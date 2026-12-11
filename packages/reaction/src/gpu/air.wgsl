@@ -111,6 +111,53 @@ fn face(i: u32, which: u32) -> Face {
 
 // ---- The gas laws -------------------------------------------------------------------------
 
+// A change of gas s's mass in a cell: a taking one finds the droplets of the condensing gas
+// after its vapour, and what the cell does not hold is summed into `short`
+fn give(i: u32, s: u32, change: f32) {
+    var mass = field(F_MASS0 + s, i) + change;
+    if (HAS_VAPOUR && s == VAPOUR && mass < 0.0) {
+        let drops = field(F_DROPS, i);
+        let taken = min(drops, -mass);
+        set_field(F_DROPS, i, drops - taken);
+        mass += taken;
+    }
+    if (mass < 0.0) {
+        add_field(F_SHORT0 + s, i, -mass);
+        mass = 0.0;
+    }
+    set_field(F_MASS0 + s, i, mass);
+}
+
+// The frame's deposits (`add`), spread over its steps as rates; a frame with no steps takes
+// them at once. The energy is the cell's as a whole, which `settle` splits again
+@compute @workgroup_size(64)
+fn take_deposits(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let steps = f32(p.steps);
+    for (var s = 0u; s < GASES; s++) {
+        let change = field(F_ADD0 + s, i);
+        if (p.steps == 0) {
+            give(i, s, change);
+            set_field(F_RATE0 + s, i, 0.0);
+        } else {
+            set_field(F_RATE0 + s, i, change / steps);
+        }
+        set_field(F_ADD0 + s, i, 0.0);
+    }
+    let heat = field(F_ADD_HEAT, i);
+    if (p.steps == 0) {
+        add_field(F_HEAT, i, heat);
+        set_field(F_RATE_HEAT, i, 0.0);
+    } else {
+        set_field(F_RATE_HEAT, i, heat / steps);
+    }
+    set_field(F_ADD_HEAT, i, 0.0);
+}
+
+// A step's share of the frame's deposits
 @compute @workgroup_size(64)
 fn deposit(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
@@ -118,24 +165,12 @@ fn deposit(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     for (var s = 0u; s < GASES; s++) {
-        var mass = field(F_MASS0 + s, i) + field(F_ADD0 + s, i);
-        // A taking deposit finds the droplets of the condensing gas after its vapour; the
-        // energy is the cell's as a whole, which `settle` splits again
-        if (HAS_VAPOUR && s == VAPOUR && mass < 0.0) {
-            let drops = field(F_DROPS, i);
-            let taken = min(drops, -mass);
-            set_field(F_DROPS, i, drops - taken);
-            mass += taken;
+        let change = field(F_RATE0 + s, i);
+        if (change != 0.0) {
+            give(i, s, change);
         }
-        if (mass < 0.0) {
-            add_field(F_SHORT0 + s, i, -mass);
-            mass = 0.0;
-        }
-        set_field(F_MASS0 + s, i, mass);
-        set_field(F_ADD0 + s, i, 0.0);
     }
-    add_field(F_HEAT, i, field(F_ADD_HEAT, i));
-    set_field(F_ADD_HEAT, i, 0.0);
+    add_field(F_HEAT, i, field(F_RATE_HEAT, i));
 }
 
 // The cell's vapour and droplets in equilibrium, and its temperature, pressure, density and
@@ -477,6 +512,26 @@ fn gradient(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // ---- What the flow carries ----------------------------------------------------------------
 
+// The share of what each face of a cell would sweep out that it may take: no cell gives more
+// than `DRAIN` of what it holds in a transport sub-step, all its takers cut by one factor
+@compute @workgroup_size(64)
+fn limit(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let step = p.dt / f32(TRANSPORT_STEPS);
+    var swept = 0.0;
+    for (var k = 0u; k < 6u; k++) {
+        let f = face(i, k);
+        if (f.across != NONE && f.velocity * f.sign > 0.0) {
+            swept += abs(f.velocity) * p.cell_size * p.cell_size * step;
+        }
+    }
+    let most = DRAIN * volume();
+    set_field(F_LIMIT, i, select(1.0, most / swept, swept > most));
+}
+
 @compute @workgroup_size(64)
 fn keep(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
@@ -508,8 +563,16 @@ fn transport(@builtin(global_invocation_id) id: vec3<u32>) {
         if (f.across == NONE || f.velocity == 0.0) {
             continue;
         }
-        let share = abs(f.velocity) * area * step;
-        if (f.velocity * f.sign > 0.0) {
+        let swept = abs(f.velocity) * area * step;
+        let outgoing = f.velocity * f.sign > 0.0;
+        // What the face sweeps, as far as the cell it comes from may give
+        var share = swept;
+        if (outgoing) {
+            share *= field(F_LIMIT, i);
+        } else if (f.across >= 0) {
+            share *= field(F_LIMIT, u32(f.across));
+        }
+        if (outgoing) {
             let part = share / v;
             for (var s = 0u; s < GASES; s++) {
                 let mass = field(F_OLD0 + s, i) * part;

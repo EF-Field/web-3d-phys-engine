@@ -55,12 +55,27 @@ function heat(air: Air, cell: number, joules: number): void {
   air.ledger.heat += joules;
 }
 
-/** Runs the frame the field asks for, and the reference through the same steps. */
-async function frame(field: AirField, id: number, reference: Air): Promise<FieldJob> {
+/**
+ * Runs the frame the field asks for, and the reference through the same steps; what the frame
+ * deposits (`deposit`, given the share of it) reaches the reference as the GPU spreads it.
+ */
+async function frame(
+  field: AirField,
+  id: number,
+  reference: Air,
+  deposit?: (share: number) => void,
+): Promise<FieldJob> {
   const job = field.frame(id)!;
   await compute.run({ fields: [job] });
+  if (deposit && job.steps === 0) deposit(1);
   settleAir(rules, reference);
-  for (let s = 0; s < job.steps; s++) stepAir(rules, reference, job.params.dt as number);
+  for (let s = 0; s < job.steps; s++) {
+    if (deposit) {
+      deposit(1 / job.steps);
+      settleAir(rules, reference);
+    }
+    stepAir(rules, reference, job.params.dt as number);
+  }
   return job;
 }
 
@@ -153,9 +168,8 @@ describe('the air on the GPU', () => {
     const cell = cellOf(mirror, 1, 0, 4);
     for (let i = 0; i < 10; i++) {
       heat(mirror, cell, 300);
-      heat(reference, cell, 300);
       field.owed = 0.1;
-      await frame(field, id, reference);
+      await frame(field, id, reference, (share) => heat(reference, cell, 300 * share));
     }
     await bringBack(field, id);
 
@@ -270,5 +284,33 @@ describe('the air on the GPU', () => {
       expect(mirror.temperature[c]).toBeLessThan(2500);
     }
     for (const mass of mirror.masses) expect(mass).toBeGreaterThanOrEqual(0);
+  });
+
+  it('gives no more out of a cell than it holds, on a step far past the stable one', async () => {
+    const id = ++entity;
+    const gale = { wind: [12, 0, 0] as [number, number, number] };
+    const reference = room(gale);
+    const mirror = room(gale);
+    const start = books(mirror);
+    const field = new AirField(rules, mirror);
+    await compute.run({ fields: [field.frame(id)!] });
+
+    // Four times the step the gale allows: each sub-step's faces sweep twice a cell's volume
+    const dt = 0.1;
+    field.owed = dt;
+    const asked = field.frame(id)!;
+    const job = { ...asked, steps: 1, params: { ...asked.params, steps: 1, dt } };
+    await compute.run({ fields: [job] });
+    settleAir(rules, reference);
+    stepAir(rules, reference, dt);
+    await bringBack(field, id);
+
+    for (const air of [mirror, reference]) {
+      for (const value of air.masses) expect(value).toBeGreaterThanOrEqual(0);
+    }
+    expectSame(mirror, reference);
+    const { mass, energy } = books(mirror);
+    expect(Math.abs(mass - start.mass)).toBeLessThan(1e-6);
+    expect(Math.abs(energy - start.energy)).toBeLessThan(2);
   });
 });

@@ -4,7 +4,7 @@ import { GAS_CONSTANT } from '../core/constants';
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
 import type { Air } from '../air/air';
-import { AIR_PRESSURE_SWEEPS, AIR_SOR, AIR_TRANSPORT_STEPS } from '../air/step';
+import { AIR_DRAIN, AIR_PRESSURE_SWEEPS, AIR_SOR, AIR_TRANSPORT_STEPS } from '../air/step';
 
 // The air grid's step as GPU kernels: the twin of `air/step.ts`, which is its reference. The
 // kernels are the same for every grid; what they know of the content's gases (how many, their
@@ -14,8 +14,11 @@ import { AIR_PRESSURE_SWEEPS, AIR_SOR, AIR_TRANSPORT_STEPS } from '../air/step';
 const files = import.meta.glob<string>('./air.wgsl', { eager: true, import: 'default' });
 const source = files['./air.wgsl'];
 
-/** Per-gas fields: kg, the kept copy, kg crossed the boundary, a deposit, what one lacked. */
-const PER_GAS = ['mass', 'old', 'edge', 'add', 'short'] as const;
+/**
+ * Per-gas fields: kg, the kept copy, kg crossed the boundary, a frame's deposit and its share
+ * per step, what one lacked.
+ */
+const PER_GAS = ['mass', 'old', 'edge', 'add', 'rate', 'short'] as const;
 
 /** Sums since last read: what crossed the boundary and fell to the ground, what deposits lacked. */
 export const AIR_TOTALS = ['edgeHeat', 'fallen', 'fallenHeat'] as const;
@@ -28,6 +31,7 @@ const FIELDS = [
   'oldDrops',
   'oldDropHeat',
   'addHeat',
+  'rateHeat',
   ...AIR_TOTALS,
   // Derived by `settle`
   'temperature',
@@ -49,6 +53,8 @@ const FIELDS = [
   'phi',
   'rhs',
   'reduce',
+  // The share of its faces' sweep a cell may give
+  'limit',
 ] as const;
 
 export type AirFieldName = (typeof FIELDS)[number];
@@ -65,6 +71,7 @@ const PARAMS = {
   nx: i32,
   ny: i32,
   nz: i32,
+  steps: i32,
   open_sides: i32,
   open_top: i32,
   cell_size: f32,
@@ -124,6 +131,7 @@ function gasesWGSL(rules: Rules, air: Air): string {
     `const VAPOUR_MOLAR: f32 = ${float(water?.def.thermo.molarMass ?? 1)};`,
     `const SOR: f32 = ${float(AIR_SOR)};`,
     `const TRANSPORT_STEPS: u32 = ${AIR_TRANSPORT_STEPS}u;`,
+    `const DRAIN: f32 = ${float(AIR_DRAIN)};`,
     // kg/m³ of each gas in the atmosphere outside
     'fn reservoir(s: u32) -> f32 {',
     '    switch s {',
@@ -156,8 +164,10 @@ export function airProgram(rules: Rules, air: Air): FieldProgram {
       ...FIELDS,
     ],
     params,
-    begin: ['deposit', 'settle'],
+    begin: ['take_deposits', 'settle'],
     step: [
+      'deposit',
+      'settle',
       'means',
       'buoy',
       'keep_velocity',
@@ -165,6 +175,7 @@ export function airProgram(rules: Rules, air: Air): FieldProgram {
       'divergence',
       ...repeat(['relax_red', 'relax_black'], AIR_PRESSURE_SWEEPS),
       'gradient',
+      'limit',
       ...repeat(['keep', 'transport'], AIR_TRANSPORT_STEPS),
       'keep',
       'rain',
@@ -187,6 +198,7 @@ export function gasReference(rules: Rules, air: Air, temperature: number): numbe
 /** The params of a frame's steps of `dt` seconds each, enthalpy counted from `reference` K. */
 export function airParams(
   air: Air,
+  steps: number,
   dt: number,
   reference: number,
   references: readonly number[],
@@ -198,6 +210,7 @@ export function airParams(
     nx: air.nx,
     ny: air.ny,
     nz: air.nz,
+    steps,
     open_sides: open.sides ? 1 : 0,
     open_top: open.top ? 1 : 0,
     cell_size: air.cellSize,

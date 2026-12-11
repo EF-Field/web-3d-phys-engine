@@ -5,9 +5,6 @@ import { airStableStep } from '../air/step';
 import { evenStep } from '../solver/pipes';
 import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
 
-// The step the mirror's velocities allow, taken at this share: the GPU's velocities are some
-// frames ahead of the mirror's, and it cannot shorten a step it was handed
-const SAFETY = 0.5;
 // Steps a frame asks of the GPU at most; time owed past them waits for the next frame
 const MAX_STEPS = 64;
 
@@ -37,6 +34,9 @@ export class AirField {
   private readonly references: number[];
   private sent?: Conserved;
   private pending: { frame: number; change: Conserved }[] = [];
+  // s each frame had the GPU step, of the frames the mirror's copy does not cover yet: the
+  // GPU's velocities run that far ahead of the mirror's
+  private stepped: { frame: number; time: number }[] = [];
   private frames = 0;
   private worked = 0;
   private seen = 0;
@@ -56,6 +56,7 @@ export class AirField {
   release(): void {
     this.sent = undefined;
     this.pending = [];
+    this.stepped = [];
     this.owed = 0;
     this.epoch++;
   }
@@ -99,9 +100,14 @@ export class AirField {
     let steps = 0;
     let dt = 0;
     if (this.owed > 0) {
-      dt = evenStep(this.owed, SAFETY * airStableStep(air));
+      // The velocities these steps will meet are those of the mirror, run on by what the GPU
+      // stepped since its copy and by this frame's own time
+      let lead = this.owed;
+      for (const { time } of this.stepped) lead += time;
+      dt = evenStep(this.owed, airStableStep(air, lead));
       steps = dt > 0 ? Math.min(MAX_STEPS, Math.round(this.owed / dt)) : 0;
       this.owed = Math.max(0, this.owed - steps * dt);
+      if (steps > 0) this.stepped.push({ frame, time: steps * dt });
     }
     if (steps > 0 || write.size > 0) this.worked = frame;
     else if (this.seen > this.worked) return undefined;
@@ -117,7 +123,7 @@ export class AirField {
       key: 'air',
       program,
       cells,
-      params: airParams(air, dt, this.reference, this.references),
+      params: airParams(air, steps, dt, this.reference, this.references),
       write,
       steps,
       readback: upload
@@ -229,6 +235,7 @@ export class AirField {
     });
     // Then the changes the copy does not hold yet: those sent since, and those not yet sent
     this.pending = this.pending.filter((deposit) => deposit.frame >= frame);
+    this.stepped = this.stepped.filter((stepped) => stepped.frame >= frame);
     const later = [...this.pending.map((deposit) => deposit.change), ...(unsent ? [unsent] : [])];
     for (const change of later) {
       // As the deposit kernel takes them: a cell gives up no more than it holds, and the copy

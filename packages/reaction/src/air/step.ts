@@ -11,9 +11,12 @@ const MAX_DIFFUSION = 1 / 12;
 export const AIR_SOR = 1.7;
 // Red-black sweeps of the pressure solve per step, from the last step's solution
 export const AIR_PRESSURE_SWEEPS = 24;
-// Transport sub-steps a step takes at least: the step `airStableStep` allows keeps each of them
-// under `MAX_OUTFLOW`, so the GPU, which cannot choose its count, takes exactly these
+// Transport sub-steps of a step: the step `airStableStep` allows keeps each of them under
+// `MAX_OUTFLOW`; past it, `AIR_DRAIN` limits what a cell gives
 export const AIR_TRANSPORT_STEPS = 4;
+// The most of what it holds a cell gives in one transport sub-step: below 1, so the rounded
+// shares of its six faces cannot sum past what is there
+export const AIR_DRAIN = 0.999999;
 const MAX_SUBSTEPS = 64;
 
 /** A face: the cells on its negative and positive side (-1 outside the grid), and its velocity. */
@@ -301,13 +304,15 @@ function transport(air: Air, dt: number): void {
     if (flow > 0 && a >= 0) outflow[a] += flow;
     if (flow < 0 && b >= 0) outflow[b] -= flow;
   });
-  let most = 0;
-  for (let c = 0; c < cells; c++) most = Math.max(most, outflow[c] / volume);
-  const steps = Math.min(
-    MAX_SUBSTEPS,
-    Math.max(AIR_TRANSPORT_STEPS, Math.ceil(most / MAX_OUTFLOW)),
-  );
+  const steps = AIR_TRANSPORT_STEPS;
   const h = dt / steps;
+  // No cell gives more than it holds: where a sub-step's faces would sweep out more than the
+  // cell's volume, all of them are cut by one factor (its takers share what there is)
+  const limit = new Float64Array(cells);
+  for (let c = 0; c < cells; c++) {
+    const swept = outflow[c] / steps;
+    limit[c] = swept > AIR_DRAIN * volume ? (AIR_DRAIN * volume) / swept : 1;
+  }
   const masses = new Float64Array(air.masses.length);
   const enthalpy = new Float64Array(cells);
   const droplets = new Float64Array(air.condensed.length);
@@ -322,7 +327,7 @@ function transport(air: Air, dt: number): void {
       if (swept === 0) return;
       const from = swept > 0 ? a : b;
       const to = swept > 0 ? b : a;
-      const share = Math.abs(swept);
+      const share = Math.abs(swept) * (from >= 0 ? limit[from] : 1);
       for (const s of gases) {
         const mass =
           from >= 0 ? (masses[s * cells + from] * share) / volume : reservoir.masses[s] * share;
@@ -445,16 +450,39 @@ function diffuse(rules: Rules, air: Air, dt: number): void {
 }
 
 /**
+ * The fastest buoyancy can speed the air up, m/s²: g·|ρ_around − ρ|/ρ at the cell where it is
+ * largest.
+ */
+function buoyancyBound(air: Air): number {
+  let around = air.reservoir.mass / air.reservoir.volume;
+  if (!air.open.sides && !air.open.top) {
+    around = 0;
+    for (let c = 0; c < air.cells; c++) around += air.density[c];
+    around /= air.cells;
+  }
+  let most = 0;
+  for (let c = 0; c < air.cells; c++) {
+    const density = air.density[c];
+    if (density > 0) most = Math.max(most, Math.abs(around - density) / density);
+  }
+  return GRAVITY * most;
+}
+
+/**
  * s: the step the velocity field allows the semi-Lagrangian trace, the flux sub-steps (no cell
  * giving more than `MAX_OUTFLOW` of itself in each of `AIR_TRANSPORT_STEPS`) and the explicit
- * mixing.
+ * mixing. `lead` is how many seconds the air has run on past the state these velocities are of
+ * (a mirror read back from the GPU): the bound takes the fastest the buoyancy can have sped any
+ * face up since.
  */
-export function airStableStep(air: Air): number {
+export function airStableStep(air: Air, lead = 0): number {
   const { nx, ny, nz, cellSize } = air;
+  const growth = lead > 0 ? buoyancyBound(air) * lead : 0;
   let fastest = 0;
   for (const field of [air.u, air.v, air.w]) {
     for (let i = 0; i < field.length; i++) fastest = Math.max(fastest, Math.abs(field[i]));
   }
+  fastest += growth;
   // Each cell's outflow rate, bounded by the speeds of all six of its faces
   let draining = 0;
   for (let z = 0; z < nz; z++) {
@@ -467,7 +495,7 @@ export function airStableStep(air: Air): number {
           Math.abs(air.v[x + nx * (y + 1 + (ny + 1) * z)]) +
           Math.abs(air.w[x + nx * (y + ny * z)]) +
           Math.abs(air.w[x + nx * (y + ny * (z + 1))]);
-        draining = Math.max(draining, sum / cellSize);
+        draining = Math.max(draining, (sum + 6 * growth) / cellSize);
       }
     }
   }
