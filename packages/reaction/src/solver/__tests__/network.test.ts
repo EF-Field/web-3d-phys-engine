@@ -23,7 +23,23 @@ describe('a network of carriers of one quantity', () => {
       net = { ...net, amount: settled.amount };
     }
     // One relaxation time: the difference is down by e
-    expect(net.amount[0] / 100 - net.amount[1] / 300).toBeCloseTo(100 / Math.E, 1);
+    expect(net.amount[0] / 100 - net.amount[1] / 300).toBeCloseTo(100 / Math.E, 9);
+  });
+
+  it('steps a chain of three implicitly: heat reaches the far end within the step', () => {
+    // (C/dt + L) T' = C T/dt for 400 K, 300 K, 300 K, all 100 J/K, 10 W/K links, dt = 10 s
+    const net = network([40000, 30000, 30000], [100, 100, 100]);
+    const settled = settleNetwork(
+      net,
+      [
+        { a: 0, b: 1, conductance: 10 },
+        { a: 1, b: 2, conductance: 10 },
+      ],
+      10,
+    );
+    expect(settled.potential[2]).toBeGreaterThan(300);
+    expect(20 * settled.potential[0] - 10 * settled.potential[1]).toBeCloseTo(4000, 6);
+    expect(sum(settled.amount)).toBeCloseTo(100000, 6);
   });
 
   it('brings the ends of a link much faster than the step to one potential in one step', () => {
@@ -69,8 +85,8 @@ describe('a network of carriers of one quantity', () => {
     const net = network([0, 100 * 300], [0, 100], [500]);
     const settled = settleNetwork(net, [{ a: 0, b: 1, conductance: 10 }], 2);
     expect(settled.amount[1] - 30000).toBeCloseTo(settled.flow[0] * 2, 9);
-    // Backward Euler: (C/dt + G) T' = C T/dt + G T_held
-    expect(settled.potential[1]).toBeCloseTo((50 * 300 + 10 * 500) / 60, 9);
+    // Two alone: the exact relaxation toward the held potential, tau = 10 s
+    expect(settled.potential[1]).toBeCloseTo(500 - 200 * Math.exp(-0.2), 9);
     expect(settled.potential[0]).toBe(500);
   });
 });

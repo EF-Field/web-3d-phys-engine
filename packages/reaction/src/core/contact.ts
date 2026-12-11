@@ -1,6 +1,7 @@
 import { phaseMassOf, type Body } from './body';
 import type { FlameExposure } from './flame';
 import type { Rules } from './rules';
+import { settleNetwork, type NetworkLink, type PotentialNetwork } from '../solver/network';
 import { settle } from './step';
 import { phaseEnthalpy } from './substance';
 
@@ -47,42 +48,85 @@ export function electrify(
   body.potential = potential;
 }
 
+/** Two bodies and how they touch. */
+export interface Touching extends Contact {
+  a: Body;
+  b: Body;
+}
+
 /**
  * Conduct heat between two touching bodies for `dt` seconds; returns the J that went into `a`.
- * The two relax toward a common temperature, and the step is that relaxation's exact solution:
- * no time step is too long for it. A body on a phase plateau holds its temperature (its heat
- * capacity is infinite), which the same formula covers.
  */
 export function conduct(rules: Rules, a: Body, b: Body, contact: Contact, dt: number): number {
-  const conductance = contactConductance(a, b, contact);
-  if (conductance === 0) return 0;
-  const stiffness = 1 / a.heatCapacity + 1 / b.heatCapacity;
-  const difference = b.temperature - a.temperature;
-  const heat =
-    stiffness > 0
-      ? (difference / stiffness) * -Math.expm1(-conductance * stiffness * dt)
-      : conductance * difference * dt;
-  a.enthalpy += heat;
-  b.enthalpy -= heat;
-  a.ledger.conduction += heat;
-  b.ledger.conduction -= heat;
-  a.flows.conduction += heat / dt;
-  b.flows.conduction -= heat / dt;
-  // A hotter body is a pilot to the part of the other it touches: embers light what lies on
-  // them
-  const [hot, cold] = heat > 0 ? [b, a] : [a, b];
-  if (heat !== 0 && cold.area > 0) {
-    const { pilot } = cold;
-    pilot.temperature = Math.max(pilot.temperature, hot.temperature);
-    pilot.power += Math.abs(heat) / dt;
-    pilot.share = Math.max(
-      pilot.share,
-      Math.min(1, (contact.share * Math.min(a.area, b.area)) / cold.area),
-    );
-  }
-  settle(rules, a);
-  settle(rules, b);
-  return heat;
+  return conductAmong(rules, [{ ...contact, a, b }], dt)[0];
+}
+
+/**
+ * Conduct heat through every contact at once for `dt` seconds; returns the J that went into
+ * each contact's `a`. Bodies that touch settle together: a body between two others passes heat
+ * on within the step, and a contact far faster than the step leaves its two bodies at one
+ * temperature rather than swinging past each other (`settleNetwork`). A body on a phase plateau
+ * holds its temperature over the step: its heat capacity is infinite.
+ */
+export function conductAmong(rules: Rules, contacts: readonly Touching[], dt: number): number[] {
+  const nodes = new Map<Body, number>();
+  const bodies: Body[] = [];
+  const links: NetworkLink[] = [];
+  const linked: number[] = [];
+  contacts.forEach((contact, index) => {
+    const conductance = contactConductance(contact.a, contact.b, contact);
+    if (conductance === 0) return;
+    for (const body of [contact.a, contact.b]) {
+      if (nodes.has(body)) continue;
+      nodes.set(body, bodies.length);
+      bodies.push(body);
+    }
+    links.push({ a: nodes.get(contact.a)!, b: nodes.get(contact.b)!, conductance });
+    linked.push(index);
+  });
+  const heats = contacts.map(() => 0);
+  if (links.length === 0) return heats;
+  const network: PotentialNetwork = {
+    amount: new Float64Array(bodies.length),
+    capacity: new Float64Array(bodies.length),
+    held: new Float64Array(bodies.length).fill(NaN),
+  };
+  bodies.forEach((body, node) => {
+    if (Number.isFinite(body.heatCapacity)) {
+      network.capacity[node] = body.heatCapacity;
+      network.amount[node] = body.heatCapacity * body.temperature;
+    } else {
+      network.held[node] = body.temperature;
+    }
+  });
+  const { flow } = settleNetwork(network, links, dt);
+  links.forEach((link, k) => {
+    const contact = contacts[linked[k]];
+    const { a, b } = contact;
+    const heat = -flow[k] * dt;
+    heats[linked[k]] = heat;
+    if (heat === 0) return;
+    // A hotter body is a pilot to the part of the other it touches: embers light what lies on
+    // them
+    const [hot, cold] = heat > 0 ? [b, a] : [a, b];
+    if (cold.area > 0) {
+      const { pilot } = cold;
+      pilot.temperature = Math.max(pilot.temperature, hot.temperature);
+      pilot.power += Math.abs(heat) / dt;
+      pilot.share = Math.max(
+        pilot.share,
+        Math.min(1, (contact.share * Math.min(a.area, b.area)) / cold.area),
+      );
+    }
+    a.enthalpy += heat;
+    b.enthalpy -= heat;
+    a.ledger.conduction += heat;
+    b.ledger.conduction -= heat;
+    a.flows.conduction += heat / dt;
+    b.flows.conduction -= heat / dt;
+  });
+  for (const body of bodies) settle(rules, body);
+  return heats;
 }
 
 /**

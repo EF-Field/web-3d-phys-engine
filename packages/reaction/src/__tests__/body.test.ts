@@ -10,7 +10,14 @@ import {
   settleGas,
   type GasVolume,
 } from '../core/gas';
-import { conduct, electrify, exposeToFlame, wick, type Contact } from '../core/contact';
+import {
+  conduct,
+  conductAmong,
+  electrify,
+  exposeToFlame,
+  wick,
+  type Contact,
+} from '../core/contact';
 import { blackbodyRadiance } from '../core/radiance';
 import { measureFlame } from '../core/flame';
 import {
@@ -526,6 +533,27 @@ describe('two bodies touching', () => {
     expect(cold.temperature).toBeCloseTo(500, 3);
     expect(hot.enthalpy + cold.enthalpy).toBeCloseTo(start, 6);
     expect(hot.ledger.conduction).toBeCloseTo(-cold.ledger.conduction, 9);
+  });
+
+  it('pass heat on through a body between them within one step', () => {
+    const make = (temperature: number) =>
+      createBody(rules, { parts: [{ substance: 'iron', mass: 0.1 }], temperature });
+    const [hot, middle, cold] = [make(900), make(300), make(300)];
+    const start = hot.enthalpy + middle.enthalpy + cold.enthalpy;
+    const heats = conductAmong(
+      rules,
+      [
+        { ...face, a: hot, b: middle },
+        { ...face, a: middle, b: cold },
+      ],
+      30,
+    );
+    // One at a time the far body would have got nothing of the hot one's heat in this step
+    expect(heats[1]).toBeLessThan(0);
+    expect(cold.temperature).toBeGreaterThan(300);
+    expect(hot.temperature).toBeGreaterThan(middle.temperature);
+    expect(middle.temperature).toBeGreaterThan(cold.temperature);
+    expect(hot.enthalpy + middle.enthalpy + cold.enthalpy).toBeCloseTo(start, 6);
   });
 
   it('does not depend on how the time is cut', () => {

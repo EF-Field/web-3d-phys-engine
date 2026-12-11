@@ -3,7 +3,7 @@ import { System } from '@ecs/core/ecs/System';
 import { depositIntoAir, drainFallen, giveToAir, sampleAir } from '../air/coupling';
 import { advanceAir } from '../air/step';
 import { drainLiquid } from '../core/body';
-import { conduct, exposeToFlame, wick } from '../core/contact';
+import { conductAmong, exposeToFlame, wick } from '../core/contact';
 import {
   type Box,
   bodyBox,
@@ -121,6 +121,12 @@ export class ReactionSystem extends System {
       heat: 0,
     }));
     const catches = findCatches(placed);
+    const touching = scene.contacts.map((contact) => ({
+      share: contact.share,
+      conductance: contact.conductance,
+      a: contact.a.body,
+      b: contact.b.body,
+    }));
     // Bodies in a finite gas act on each other through it, so the gas is brought up to date
     // between steps rather than between bodies' whole spans
     for (let i = 0; i < steps; i++) {
@@ -142,10 +148,11 @@ export class ReactionSystem extends System {
         }
         if (gas) exchangeWithGas(reactive.body, gas);
       });
-      for (const contact of scene.contacts) {
-        contact.heat += conduct(rules, contact.a.body, contact.b.body, contact, dt) / span;
+      const conducted = conductAmong(rules, touching, dt);
+      scene.contacts.forEach((contact, index) => {
+        contact.heat += conducted[index] / span;
         contact.liquid += wick(rules, contact.a.body, contact.b.body, contact, dt) / span;
-      }
+      });
       for (const exposure of scene.exposures) {
         exposure.heat +=
           exposeToFlame(rules, exposure.source.body, exposure.target.body, exposure, dt) / span;

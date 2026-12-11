@@ -49,8 +49,9 @@ const MAX_SWEEPS = 8;
  *
  * A link relaxes the difference between its ends in capacity/conductance. Links whose
  * relaxation is negligible against the step join their ends into one group at one potential,
- * the limit the equations reach anyway. The groups then exchange implicitly (backward Euler),
- * which is stable for any step: the potentials solve (C/dt + L) V' = Q/dt + (what held
+ * the limit the equations reach anyway. Two groups that exchange only with each other take the
+ * exact solution of their relaxation, whatever the step. More exchange implicitly (backward
+ * Euler), which is stable for any step: the potentials solve (C/dt + L) V' = Q/dt + (what held
  * neighbours drive in), L the Laplacian of the links between groups. The amounts are then moved
  * by the flows that solution gives, so the quantity is conserved to the last bit whatever the
  * solve's round-off.
@@ -122,15 +123,44 @@ export function settleNetwork(
     }
   }
   const crossing: number[] = [];
+  // Groups that exchange with each other, directly or through others
+  const cluster = new Int32Array(count);
+  for (let i = 0; i < count; i++) cluster[i] = i;
+  const clusterOf = (root: number): number => {
+    while (cluster[root] !== root) root = cluster[root] = cluster[cluster[root]];
+    return root;
+  };
   for (let e = 0; e < links.length; e++) {
     const link = links[e];
     const ra = find(link.a);
     const rb = find(link.b);
     if (ra === rb || !(link.conductance > 0)) continue;
     crossing.push(e);
-    for (const root of [ra, rb]) {
-      if (slot[root] < 0 && Number.isNaN(groupHeld[root])) slot[root] = free++;
+    cluster[clusterOf(rb)] = clusterOf(ra);
+  }
+  const groups = new Int32Array(count);
+  const joining = new Float64Array(count);
+  for (let i = 0; i < count; i++) if (find(i) === i) groups[clusterOf(i)]++;
+  for (const e of crossing) joining[clusterOf(find(links[e].a))] += links[e].conductance;
+  // Two groups alone relax toward each other, and that has an exact solution: `pace` is the
+  // share of the step's first flow that the mean flow over the step is. More than two are
+  // stepped implicitly together
+  const pace = new Float64Array(count).fill(1);
+  for (const e of crossing) {
+    const ra = find(links[e].a);
+    const rb = find(links[e].b);
+    const at = clusterOf(ra);
+    if (groups[at] !== 2) {
+      for (const root of [ra, rb]) {
+        if (slot[root] < 0 && Number.isNaN(groupHeld[root])) slot[root] = free++;
+      }
+      continue;
     }
+    const stiffness =
+      (Number.isNaN(groupHeld[ra]) ? 1 / groupCapacity[ra] : 0) +
+      (Number.isNaN(groupHeld[rb]) ? 1 / groupCapacity[rb] : 0);
+    const spans = joining[at] * stiffness * dt;
+    pace[at] = spans > 0 ? -Math.expm1(-spans) / spans : 1;
   }
   if (free > 0) {
     // The diagonal, and one off-diagonal entry per link between two free groups
@@ -150,6 +180,7 @@ export function settleNetwork(
       const g = links[e].conductance;
       const ra = find(links[e].a);
       const rb = find(links[e].b);
+      if (groups[clusterOf(ra)] === 2) continue;
       const ka = slot[ra];
       const kb = slot[rb];
       if (ka >= 0) diagonal[ka] += g;
@@ -173,7 +204,7 @@ export function settleNetwork(
   for (const e of crossing) {
     const ra = find(links[e].a);
     const rb = find(links[e].b);
-    flow[e] = links[e].conductance * (level[ra] - level[rb]);
+    flow[e] = links[e].conductance * (level[ra] - level[rb]) * pace[clusterOf(ra)];
     const moved = flow[e] * dt;
     if (Number.isNaN(groupHeld[ra])) groupAmount[ra] -= moved;
     if (Number.isNaN(groupHeld[rb])) groupAmount[rb] += moved;
@@ -186,7 +217,8 @@ export function settleNetwork(
     group[i] = root;
     potential[i] = level[root];
     heldAt[i] = groupHeld[root];
-    if (Number.isNaN(held[i]) && slot[root] >= 0) {
+    if (Number.isNaN(held[i]) && Number.isNaN(groupHeld[root]) && groupCapacity[root] > 0) {
+      potential[i] = groupAmount[root] / groupCapacity[root];
       amount[i] = (groupAmount[root] * capacity[i]) / groupCapacity[root];
     }
   }
