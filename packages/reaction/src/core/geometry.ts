@@ -235,6 +235,8 @@ export interface PlacedSight {
   // m²: the surface of one times the share of its radiation that falls on the other, which is
   // the same from either side
   area: number;
+  // m between the two surfaces
+  gap: number;
 }
 
 // Points per axis a face is sampled at to find how much of what it sends falls on another
@@ -312,7 +314,7 @@ export function findSights(placed: readonly Placed[]): PlacedSight[] {
       if (!(area > 0)) continue;
       const aSide = one.center[axis] < other.center[axis] ? 1 : 0;
       found.push({
-        sight: { a, b, area },
+        sight: { a, b, area, gap: Math.max(widest, placed[a].gap ?? 0, placed[b].gap ?? 0) },
         gap: widest,
         faces: [a * 6 + axis * 2 + aSide, b * 6 + axis * 2 + (1 - aSide)],
       });

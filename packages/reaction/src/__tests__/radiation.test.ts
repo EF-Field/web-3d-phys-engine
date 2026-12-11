@@ -3,7 +3,7 @@ import { STANDARD_CONTENT } from '../content/standard';
 import { createBody, type Body } from '../core/body';
 import { conductThrough, radiantLink } from '../core/contact';
 import { findSights, type Box, type Placed } from '../core/geometry';
-import { createAir } from '../core/medium';
+import { createAir, gapAccess, heatTransferCoefficient } from '../core/medium';
 import { compileRules } from '../core/rules';
 import { stepBody } from '../core/step';
 
@@ -81,5 +81,28 @@ describe('radiation between bodies', () => {
     };
     expect(lost(0)).toBe(0);
     expect(lost(0.5) / lost(1)).toBeCloseTo(0.5, 2);
+  });
+});
+
+describe('the air in a gap between two bodies', () => {
+  const air = createAir(rules.substances.length);
+
+  it('stands still where the gap is narrower than a boundary layer, and is free in a wide one', () => {
+    // Still air: 0.026 / 5.7, about 4.6 mm of standing air on a surface
+    expect(gapAccess(air, 0.026, 1e-3)).toBeLessThan(0.2);
+    expect(gapAccess(air, 0.026, 0.1)).toBeGreaterThan(0.95);
+    // Wind thins the boundary layer: it gets into a gap still air leaves alone
+    expect(gapAccess({ ...air, speed: 5 }, 0.026, 1e-3)).toBeGreaterThan(0.45);
+  });
+
+  it('gives a surface the air does not reach neither convection nor oxygen', () => {
+    expect(heatTransferCoefficient({ ...air, access: 0.25 })).toBeCloseTo(5.7 / 4, 9);
+    const cooled = (access: number) => {
+      const body = iron(600);
+      stepBody(rules, body, { ...air, access }, [], 0.1);
+      return body.ledger.convection;
+    };
+    expect(cooled(0)).toBe(0);
+    expect(cooled(0.5) / cooled(1)).toBeCloseTo(0.5, 2);
   });
 });

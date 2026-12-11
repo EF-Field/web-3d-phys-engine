@@ -30,7 +30,7 @@ import {
   sampleGas,
   settleGas,
 } from '../core/gas';
-import type { Medium } from '../core/medium';
+import { gapAccess, type Medium } from '../core/medium';
 import { stepBody, stepInside, surfaceCoupling } from '../core/step';
 import { footprint, restOn, settleWithAir, shedOnto, standIn } from '../surface/coupling';
 import { stepSurface } from '../surface/step';
@@ -151,20 +151,26 @@ export class ReactionSystem extends System {
     const glowing = bodies.some(
       ({ body }) => body.mass > 0 && Math.abs(body.temperature - medium.surroundings) > 5,
     );
-    scene.sights = (glowing ? findSights(placed) : []).map((sight) => ({
+    const found = glowing ? findSights(placed) : [];
+    scene.sights = found.map((sight) => ({
       a: bodies[sight.a],
       b: bodies[sight.b],
       area: sight.area,
       heat: 0,
     }));
-    // Share of each body's surface that faces no other body
+    // Share of each body's surface that faces no other body, and the share the air reaches
+    // freely: a surface facing another close by has only the gap's standing air
     const open = bodies.map(() => 1);
-    for (const sight of scene.sights) {
-      for (const reactive of [sight.a, sight.b]) {
-        const { area } = reactive.body;
-        if (area > 0) open[bodies.indexOf(reactive)] -= sight.area / area;
+    const access = bodies.map(() => 1);
+    found.forEach((sight) => {
+      const closed = 1 - gapAccess(medium, rules.content.contact.air, sight.gap);
+      for (const index of [sight.a, sight.b]) {
+        const { area } = bodies[index].body;
+        if (!(area > 0)) continue;
+        open[index] -= sight.area / area;
+        access[index] -= (closed * sight.area) / area;
       }
-    }
+    });
     const catches = findCatches(placed);
     // Bodies in a finite gas act on each other through it, so the gas is brought up to date
     // between steps rather than between bodies' whole spans
@@ -188,6 +194,7 @@ export class ReactionSystem extends System {
         const { box } = placed[index];
         const around = air ? sampleAir(rules, air, box, this.around!) : medium;
         around.open = Math.max(0, open[index]);
+        around.access = Math.max(0, access[index]);
         const surface = reactive.body;
         if (surface.area > 0) {
           const exchange =
@@ -204,6 +211,7 @@ export class ReactionSystem extends System {
         layerBody(rules, reactive.layers, reactive.layerExchange);
         stepBody(rules, reactive.body, around, reactive.sources, dt);
         around.open = 1;
+        around.access = 1;
         for (let k = 1; k < reactive.layers.length; k++) {
           stepInside(rules, reactive.layers[k], reactive.body, dt);
         }

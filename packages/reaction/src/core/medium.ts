@@ -14,6 +14,9 @@ export interface Medium {
   // Share of the carrier's surface that sees the surroundings. The rest faces other carriers,
   // and exchanges radiation with them through links
   open: number;
+  // Share of the carrier's surface the medium reaches freely. The medium in a narrow gap
+  // between two carriers stands still: it carries little heat, vapour or oxygen
+  access: number;
   // Pa
   pressure: number;
   // m/s, relative to the carrier
@@ -34,6 +37,7 @@ export function createAir(substanceCount: number): Medium {
     temperature: 293.15,
     surroundings: 293.15,
     open: 1,
+    access: 1,
     pressure: 101325,
     speed: 0,
     density: 1.2,
@@ -49,7 +53,7 @@ export function createAir(substanceCount: number): Medium {
  * carries heat by natural convection, wind adds to it linearly.
  */
 export function heatTransferCoefficient(medium: Medium): number {
-  return 5.7 + 3.8 * medium.speed;
+  return (5.7 + 3.8 * medium.speed) * medium.access;
 }
 
 /**
@@ -63,6 +67,17 @@ export function massTransferCoefficient(medium: Medium): number {
 /** kg/m³ of a gas of `molarMass` at partial pressure `pressure` (ideal gas). */
 export function gasDensity(pressure: number, molarMass: number, temperature: number): number {
   return (pressure * molarMass) / (GAS_CONSTANT * temperature);
+}
+
+/**
+ * Share of free exchange with the medium that is left to a surface facing another one `gap`
+ * meters away. The medium next to a surface stands still over a boundary layer, as thick as
+ * its conductivity over its heat transfer coefficient: a gap much narrower than that is all
+ * standing medium, and what crosses the boundary layer has the gap to share.
+ */
+export function gapAccess(medium: Medium, conductivity: number, gap: number): number {
+  const layer = conductivity / heatTransferCoefficient(medium);
+  return gap / (gap + layer);
 }
 
 export function oxygenDensity(medium: Medium, molarMass: number): number {
