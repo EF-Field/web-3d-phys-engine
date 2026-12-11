@@ -1,4 +1,5 @@
 import { phaseMassOf, type Body } from './body';
+import { STEFAN_BOLTZMANN } from './constants';
 import type { FlameExposure } from './flame';
 import type { Rules } from './rules';
 import { settleNetwork, type NetworkLink, type PotentialNetwork } from '../solver/network';
@@ -69,6 +70,25 @@ export interface HeatLink {
   conductance: number;
   // Share of the colder body's surface the hotter one lies against: where it is a pilot
   share: number;
+  // How the heat crosses, for the bodies' books
+  via: 'conduction' | 'radiation';
+}
+
+/**
+ * The heat link of two bodies that see each other over `area` m² (the surface of one times the
+ * share of its radiation that falls on the other, the same from either side); undefined where
+ * nothing is exchanged. Radiation goes with the difference of T⁴, which over a step is a
+ * conductance at the two temperatures the step starts from. Two grey surfaces facing each
+ * other pass on what either one lets through.
+ */
+export function radiantLink(a: Body, b: Body, area: number): HeatLink | undefined {
+  if (!(area > 0) || !(a.mass > 0) || !(b.mass > 0)) return undefined;
+  if (!(a.emissivity > 0) || !(b.emissivity > 0)) return undefined;
+  const emissivity = 1 / (1 / a.emissivity + 1 / b.emissivity - 1);
+  const Ta = a.temperature;
+  const Tb = b.temperature;
+  const conductance = emissivity * STEFAN_BOLTZMANN * area * (Ta * Ta + Tb * Tb) * (Ta + Tb);
+  return { a, b, conductance, share: 0, via: 'radiation' };
 }
 
 /** The heat link of a contact; undefined where nothing conducts. */
@@ -76,7 +96,13 @@ export function contactLink(contact: Touching): HeatLink | undefined {
   const { a, b } = contact;
   const conductance = contactConductance(a, b, contact);
   if (conductance === 0) return undefined;
-  return { a, b, conductance, share: contact.share * Math.min(a.area, b.area) };
+  return {
+    a,
+    b,
+    conductance,
+    share: contact.share * Math.min(a.area, b.area),
+    via: 'conduction',
+  };
 }
 
 /**
@@ -147,10 +173,10 @@ export function conductThrough(rules: Rules, links: readonly HeatLink[], dt: num
     }
     a.enthalpy += heat;
     b.enthalpy -= heat;
-    a.ledger.conduction += heat;
-    b.ledger.conduction -= heat;
-    a.flows.conduction += heat / dt;
-    b.flows.conduction -= heat / dt;
+    a.ledger[link.via] += heat;
+    b.ledger[link.via] -= heat;
+    a.flows[link.via] += heat / dt;
+    b.flows[link.via] -= heat / dt;
     return heat;
   });
   for (const body of bodies) settle(rules, body);

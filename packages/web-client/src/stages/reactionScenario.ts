@@ -259,7 +259,7 @@ export const SCENARIOS: readonly Scenario[] = [
     id: 'leaf-heap',
     title: '叶堆燃烧蔓延',
     group: '火',
-    description: '底下一片被点燃，火焰向上逐片引燃副本',
+    description: '底下一片被点燃，火焰向上逐片引燃副本；明火过后炭互相烘烤着发红，烧掉大半',
     settings: { specimen: 'leaf', pile: 6, sourceOn: true, sourceCelsius: 700 },
     timeScale: 1,
   },

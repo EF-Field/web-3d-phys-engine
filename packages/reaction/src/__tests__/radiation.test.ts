@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest';
+import { STANDARD_CONTENT } from '../content/standard';
+import { createBody, type Body } from '../core/body';
+import { conductThrough, radiantLink } from '../core/contact';
+import { findSights, type Box, type Placed } from '../core/geometry';
+import { createAir } from '../core/medium';
+import { compileRules } from '../core/rules';
+import { stepBody } from '../core/step';
+
+const rules = compileRules(STANDARD_CONTENT);
+
+function iron(celsius: number): Body {
+  return createBody(rules, {
+    parts: [{ substance: 'iron', mass: 0.1 }],
+    temperature: celsius + 273.15,
+  });
+}
+
+function plate(body: Body, y: number, x = 0): Placed {
+  const box: Box = { center: [x, y, 0], size: [0.1, 0.002, 0.1] };
+  return { body, box };
+}
+
+describe('bodies that see each other', () => {
+  it('gives two plates lying close the whole of their faces', () => {
+    const sights = findSights([plate(iron(20), 0), plate(iron(20), 0.003)]);
+    expect(sights).toHaveLength(1);
+    expect(sights[0].area).toBeGreaterThan(0.95 * 0.01);
+    expect(sights[0].area).toBeLessThanOrEqual(0.01);
+  });
+
+  it('gives two plates far apart what one covers of the other half space', () => {
+    // Small faces on one axis: A·A / (π d²)
+    const [sight] = findSights([plate(iron(20), 0), plate(iron(20), 1)]);
+    expect(sight.area).toBeCloseTo((0.01 * 0.01) / Math.PI, 5);
+  });
+
+  it('gives nothing to two plates lying side by side', () => {
+    const sights = findSights([plate(iron(20), 0), plate(iron(20), 0, 0.2)]);
+    expect(sights.reduce((sum, sight) => sum + sight.area, 0)).toBeLessThan(1e-4);
+  });
+
+  it('hides what lies behind a plate in between', () => {
+    const sights = findSights([plate(iron(20), 0), plate(iron(20), 0.003), plate(iron(20), 0.006)]);
+    const between = (a: number, b: number) =>
+      sights.find((sight) => sight.a === a && sight.b === b)?.area ?? 0;
+    expect(between(0, 1)).toBeGreaterThan(0.0095);
+    expect(between(1, 2)).toBeGreaterThan(0.0095);
+    expect(between(0, 2)).toBeLessThan(0.0005);
+  });
+});
+
+describe('radiation between bodies', () => {
+  it('passes heat from the hotter to the colder and loses none', () => {
+    const hot = iron(600);
+    const cold = iron(20);
+    const before = hot.enthalpy + cold.enthalpy;
+    const link = radiantLink(hot, cold, 0.01)!;
+    // Two iron faces at 873 K and 293 K over 100 cm²
+    const emissivity = 1 / (2 / hot.emissivity - 1);
+    const expected = emissivity * 5.670374e-8 * 0.01 * (873.15 ** 4 - 293.15 ** 4);
+    const [heat] = conductThrough(rules, [link], 0.1);
+    expect(-heat / 0.1).toBeCloseTo(expected, 0);
+    expect(hot.enthalpy + cold.enthalpy).toBeCloseTo(before, 6);
+    expect(hot.ledger.radiation).toBeCloseTo(heat, 9);
+    expect(cold.ledger.radiation).toBeCloseTo(-heat, 9);
+    expect(cold.ledger.conduction).toBe(0);
+  });
+
+  it('exchanges nothing between bodies at one temperature', () => {
+    const [heat] = conductThrough(rules, [radiantLink(iron(300), iron(300), 0.01)!], 1);
+    expect(heat).toBeCloseTo(0, 9);
+  });
+
+  it('radiates to the surroundings only from the surface that sees them', () => {
+    const lost = (open: number) => {
+      const body = iron(600);
+      const medium = { ...createAir(rules.substances.length), open };
+      stepBody(rules, body, medium, [], 0.1);
+      return body.ledger.radiation;
+    };
+    expect(lost(0)).toBe(0);
+    expect(lost(0.5) / lost(1)).toBeCloseTo(0.5, 2);
+  });
+});

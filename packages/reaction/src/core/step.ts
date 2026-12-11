@@ -93,7 +93,7 @@ export function surfaceCoupling(
   const inFlame = body.flame.power > 0 ? rules.content.flame.feedback : 0;
   let coupling =
     heatTransferCoefficient(medium) * body.area * (1 - inFlame) +
-    4 * body.emissivity * STEFAN_BOLTZMANN * body.area * body.temperature ** 3 +
+    4 * body.emissivity * STEFAN_BOLTZMANN * body.area * medium.open * body.temperature ** 3 +
     inFlame * body.area * rules.content.flame.convection;
   for (const source of sources) {
     coupling +=
@@ -161,7 +161,11 @@ export function stepBody(
     const exchange = heatTransferCoefficient(medium) * body.area * (1 - inFlame);
     const convection = exchange * (medium.temperature - T);
     const radiation =
-      body.emissivity * STEFAN_BOLTZMANN * body.area * (medium.surroundings ** 4 - T ** 4);
+      body.emissivity *
+      STEFAN_BOLTZMANN *
+      body.area *
+      medium.open *
+      (medium.surroundings ** 4 - T ** 4);
     let heat = 0;
     // For the sub-step length
     const coupling = surfaceCoupling(rules, body, medium, sources);
@@ -467,7 +471,14 @@ const MAX_INSIDE_STEPS = 32;
  * flame.
  */
 export function stepInside(rules: Rules, layer: Body, surface: Body, dt: number): void {
+  const { flows, ledger } = layer;
+  flows.conduction = 0;
+  flows.reaction = 0;
+  flows.reactionRate.fill(0);
+  flows.reactionPower.fill(0);
+  flows.emission.fill(0);
   if (!(layer.mass > 0)) return;
+  const reacted = ledger.reaction;
   let remaining = dt;
   for (let i = 0; i < MAX_INSIDE_STEPS && remaining > 0; i++) {
     equilibrate(rules, layer);
@@ -492,7 +503,10 @@ export function stepInside(rules: Rules, layer: Body, surface: Body, dt: number)
       if (!runsInside(reaction, layer)) continue;
       const held = settledMass(layer, reaction.reactant);
       const mass = held * -Math.expm1(-rateConstant(reaction.def.kinetics, T) * h);
-      if (mass > 0) dH += convert(rules, layer, reaction, mass, T);
+      if (!(mass > 0)) continue;
+      dH += convert(rules, layer, reaction, mass, T);
+      flows.reactionRate[reaction.index] += mass / dt;
+      flows.reactionPower[reaction.index] += (mass * reaction.def.heat) / dt;
     }
     layer.enthalpy += dH;
     remaining -= h;
@@ -514,7 +528,9 @@ export function stepInside(rules: Rules, layer: Body, surface: Body, dt: number)
     surface.enthalpy += carried;
     surface.ledger.inflow += carried;
     surface.ledger.massIn += gas;
+    flows.emission[substance.index] += gas / dt;
   }
+  flows.reaction = (ledger.reaction - reacted) / dt;
   equilibrate(rules, layer);
   measure(rules, layer);
 }

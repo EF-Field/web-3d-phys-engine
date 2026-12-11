@@ -228,6 +228,108 @@ export function findContacts(rules: Rules, placed: readonly Placed[]): PlacedCon
   return contacts;
 }
 
+export interface PlacedSight {
+  // Indices into the list of placed bodies
+  a: number;
+  b: number;
+  // m²: the surface of one times the share of its radiation that falls on the other, which is
+  // the same from either side
+  area: number;
+}
+
+// Points per axis a face is sampled at to find how much of what it sends falls on another
+const FACE_SAMPLES = 4;
+
+/**
+ * Share of what a point of a surface sends out that falls on a rectangle parallel to the
+ * surface, `distance` away, with one corner straight over the point and sides `u` and `v`.
+ */
+function cornerView(u: number, v: number, distance: number): number {
+  const sign = Math.sign(u) * Math.sign(v);
+  if (sign === 0) return 0;
+  const x = Math.abs(u);
+  const y = Math.abs(v);
+  const p = Math.hypot(x, distance);
+  const q = Math.hypot(y, distance);
+  return (sign * ((x / p) * Math.atan(y / p) + (y / q) * Math.atan(x / q))) / (2 * Math.PI);
+}
+
+/**
+ * Every pair of the bodies that see each other, with the area they exchange radiation over.
+ * Two boxes see each other by the faces they turn to each other along the axis that separates
+ * them most. A face has no more to give than its own area, and what is nearer takes it first:
+ * a leaf in a heap sees the leaves next to it and not the ones behind them.
+ */
+export function findSights(placed: readonly Placed[]): PlacedSight[] {
+  const found: { sight: PlacedSight; gap: number; faces: [number, number] }[] = [];
+  const left = new Float64Array(placed.length * 6);
+  placed.forEach(({ box }, index) => {
+    for (let k = 0; k < 3; k++) {
+      const face = box.size[(k + 1) % 3] * box.size[(k + 2) % 3];
+      left[index * 6 + k * 2] = face;
+      left[index * 6 + k * 2 + 1] = face;
+    }
+  });
+  for (let a = 0; a < placed.length; a++) {
+    for (let b = a + 1; b < placed.length; b++) {
+      if (!(placed[a].body.mass > 0) || !(placed[b].body.mass > 0)) continue;
+      const one = placed[a].box;
+      const other = placed[b].box;
+      let axis = 0;
+      let widest = -Infinity;
+      for (let k = 0; k < 3; k++) {
+        const gap = Math.abs(one.center[k] - other.center[k]) - (one.size[k] + other.size[k]) / 2;
+        if (gap > widest) {
+          widest = gap;
+          axis = k;
+        }
+      }
+      const u = (axis + 1) % 3;
+      const v = (axis + 2) % 3;
+      // From the smaller face: it is the one the samples cover best
+      const [from, to] =
+        one.size[u] * one.size[v] <= other.size[u] * other.size[v] ? [one, other] : [other, one];
+      const face = from.size[u] * from.size[v];
+      if (!(face > 0) || !(to.size[u] * to.size[v] > 0)) continue;
+      const distance = Math.max(widest, 1e-9);
+      let share = 0;
+      for (let i = 0; i < FACE_SAMPLES; i++) {
+        for (let j = 0; j < FACE_SAMPLES; j++) {
+          const pu = from.center[u] + ((i + 0.5) / FACE_SAMPLES - 0.5) * from.size[u];
+          const pv = from.center[v] + ((j + 0.5) / FACE_SAMPLES - 0.5) * from.size[v];
+          const u0 = to.center[u] - to.size[u] / 2 - pu;
+          const u1 = u0 + to.size[u];
+          const v0 = to.center[v] - to.size[v] / 2 - pv;
+          const v1 = v0 + to.size[v];
+          share +=
+            cornerView(u1, v1, distance) -
+            cornerView(u0, v1, distance) -
+            cornerView(u1, v0, distance) +
+            cornerView(u0, v0, distance);
+        }
+      }
+      const area = (face * share) / FACE_SAMPLES ** 2;
+      if (!(area > 0)) continue;
+      const aSide = one.center[axis] < other.center[axis] ? 1 : 0;
+      found.push({
+        sight: { a, b, area },
+        gap: widest,
+        faces: [a * 6 + axis * 2 + aSide, b * 6 + axis * 2 + (1 - aSide)],
+      });
+    }
+  }
+  found.sort((x, y) => x.gap - y.gap);
+  const sights: PlacedSight[] = [];
+  for (const { sight, faces } of found) {
+    sight.area = Math.min(sight.area, left[faces[0]], left[faces[1]]);
+    if (!(sight.area > 0)) continue;
+    left[faces[0]] -= sight.area;
+    left[faces[1]] -= sight.area;
+    sights.push(sight);
+  }
+  return sights;
+}
+
 export interface PlacedCatch {
   // Indices into the list of placed bodies: what drips, and what it lands on
   source: number;

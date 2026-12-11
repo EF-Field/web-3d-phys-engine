@@ -32,6 +32,16 @@ export interface BodyExposure extends FlameExposure {
   heat: number;
 }
 
+/** Two bodies that see each other. */
+export interface BodySight {
+  a: ReactiveBodyComponent;
+  b: ReactiveBodyComponent;
+  // m² they exchange radiation over
+  area: number;
+  // W of radiation into `a` in the system's last update
+  heat: number;
+}
+
 /** The walls around an enclosed gas: their temperature (K) and W/K through them. */
 export interface Enclosure {
   temperature: number;
@@ -60,6 +70,7 @@ export class ReactionMediumComponent extends Component {
   // update from where the bodies are
   contacts: BodyContact[] = [];
   exposures: BodyExposure[] = [];
+  sights: BodySight[] = [];
   gas: GasVolume | undefined = undefined;
   air: Air | undefined = undefined;
   // The GPU takes the air's step (see `airSimulation`)

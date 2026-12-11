@@ -7,6 +7,7 @@ import {
   conductThrough,
   contactLink,
   exposeToFlame,
+  radiantLink,
   wick,
   type HeatLink,
   type Touching,
@@ -17,6 +18,7 @@ import {
   bodyBox,
   findCatches,
   findContacts,
+  findSights,
   findExposures,
   flameBox,
   type Placed,
@@ -144,6 +146,25 @@ export class ReactionSystem extends System {
       target: bodies[exposure.target],
       heat: 0,
     }));
+    // Coarse probe: bodies at the temperature of their surroundings exchange nothing by
+    // radiation whoever they face
+    const glowing = bodies.some(
+      ({ body }) => body.mass > 0 && Math.abs(body.temperature - medium.surroundings) > 5,
+    );
+    scene.sights = (glowing ? findSights(placed) : []).map((sight) => ({
+      a: bodies[sight.a],
+      b: bodies[sight.b],
+      area: sight.area,
+      heat: 0,
+    }));
+    // Share of each body's surface that faces no other body
+    const open = bodies.map(() => 1);
+    for (const sight of scene.sights) {
+      for (const reactive of [sight.a, sight.b]) {
+        const { area } = reactive.body;
+        if (area > 0) open[bodies.indexOf(reactive)] -= sight.area / area;
+      }
+    }
     const catches = findCatches(placed);
     // Bodies in a finite gas act on each other through it, so the gas is brought up to date
     // between steps rather than between bodies' whole spans
@@ -157,9 +178,16 @@ export class ReactionSystem extends System {
         touched.set(contact.a, (touched.get(contact.a) ?? 0) + link.conductance);
         touched.set(contact.b, (touched.get(contact.b) ?? 0) + link.conductance);
       }
+      for (const sight of scene.sights) {
+        const link = radiantLink(sight.a.body, sight.b.body, sight.area);
+        if (!link) continue;
+        touched.set(sight.a, (touched.get(sight.a) ?? 0) + link.conductance);
+        touched.set(sight.b, (touched.get(sight.b) ?? 0) + link.conductance);
+      }
       bodies.forEach((reactive, index) => {
         const { box } = placed[index];
         const around = air ? sampleAir(rules, air, box, this.around!) : medium;
+        around.open = Math.max(0, open[index]);
         const surface = reactive.body;
         if (surface.area > 0) {
           const exchange =
@@ -175,6 +203,7 @@ export class ReactionSystem extends System {
         }
         layerBody(rules, reactive.layers, reactive.layerExchange);
         stepBody(rules, reactive.body, around, reactive.sources, dt);
+        around.open = 1;
         for (let k = 1; k < reactive.layers.length; k++) {
           stepInside(rules, reactive.layers[k], reactive.body, dt);
         }
@@ -200,11 +229,21 @@ export class ReactionSystem extends System {
         links.push(link);
         linked.push(index);
       });
+      const seen: number[] = [];
+      scene.sights.forEach((sight, index) => {
+        const link = radiantLink(sight.a.body, sight.b.body, sight.area);
+        if (!link) return;
+        seen.push(index, links.length);
+        links.push(link);
+      });
       for (const reactive of bodies) links.push(...layerLinks(reactive.layers));
       const conducted = conductThrough(rules, links, dt);
       linked.forEach((index, k) => {
         scene.contacts[index].heat += conducted[k] / span;
       });
+      for (let k = 0; k < seen.length; k += 2) {
+        scene.sights[seen[k]].heat += conducted[seen[k + 1]] / span;
+      }
       for (const contact of scene.contacts) {
         contact.liquid += wick(rules, contact.a.body, contact.b.body, contact, dt) / span;
       }

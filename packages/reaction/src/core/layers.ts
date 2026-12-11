@@ -138,7 +138,13 @@ export function layerLinks(layers: readonly Body[]): HeatLink[] {
     const resistance =
       (a.thickness ?? 0) / 2 / a.conductivity + (b.thickness ?? 0) / 2 / b.conductivity;
     if (!(resistance > 0)) continue;
-    links.push({ a, b, conductance: Math.min(a.area, b.area) / resistance, share: 0 });
+    links.push({
+      a,
+      b,
+      conductance: Math.min(a.area, b.area) / resistance,
+      share: 0,
+      via: 'conduction',
+    });
   }
   return links;
 }

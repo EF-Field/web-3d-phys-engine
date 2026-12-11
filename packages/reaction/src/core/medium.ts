@@ -11,6 +11,9 @@ export interface Medium {
   // K: what the carrier's surface exchanges radiation with (walls, ground, sky); a gas is
   // nearly transparent to it
   surroundings: number;
+  // Share of the carrier's surface that sees the surroundings. The rest faces other carriers,
+  // and exchanges radiation with them through links
+  open: number;
   // Pa
   pressure: number;
   // m/s, relative to the carrier
@@ -30,6 +33,7 @@ export function createAir(substanceCount: number): Medium {
   return {
     temperature: 293.15,
     surroundings: 293.15,
+    open: 1,
     pressure: 101325,
     speed: 0,
     density: 1.2,
