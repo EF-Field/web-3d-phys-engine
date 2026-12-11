@@ -262,6 +262,11 @@ export class PropWorld {
    * Steps the world on by `dt` in equal steps no longer than STEP (at most MAX_STEPS of them),
    * each carrying every pusher its share of the way to its center; returns the seconds stepped.
    */
+  /** The seconds a step through `dt` simulates: `dt`, up to the most steps a call runs. */
+  span(dt: number): number {
+    return dt <= 0 ? 0 : Math.min(dt, MAX_STEPS * STEP);
+  }
+
   step(dt: number): number {
     if (dt <= 0) return 0;
     const physics = this.physics;

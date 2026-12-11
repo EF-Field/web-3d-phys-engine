@@ -1,5 +1,6 @@
 import type { RigidPropAir } from '../../../components/physics/RigidPropsComponent';
 import type { Vec3 } from '../../../types/types';
+import type { AirFlowGrid } from '../airFlow';
 import type { AirSource } from '../propAir';
 
 /**
@@ -114,6 +115,43 @@ export interface SweepInput {
   dt: number;
 }
 
+/**
+ * The scene's air flow (AirFlowComponent) as a call reads it: its grid, and a buffer the main
+ * thread writes the flow into just before each call (`flowViews`). The buffer is kept while the
+ * grid keeps its size.
+ */
+export interface FlowInput extends AirFlowGrid {
+  buffer: SharedArrayBuffer;
+  wind: Vec3;
+  ambientDensity: number;
+}
+
+/** The flow buffer's parts: the face velocities, then the cells' densities. */
+export interface FlowViews {
+  u: Float32Array;
+  v: Float32Array;
+  w: Float32Array;
+  density: Float32Array;
+}
+
+function flowSizes({ nx, ny, nz }: AirFlowGrid): [number, number, number, number] {
+  return [(nx + 1) * ny * nz, nx * (ny + 1) * nz, nx * ny * (nz + 1), nx * ny * nz];
+}
+
+export function flowBytes(grid: AirFlowGrid): number {
+  return 4 * flowSizes(grid).reduce((a, b) => a + b, 0);
+}
+
+export function flowViews(buffer: SharedArrayBuffer, grid: AirFlowGrid): FlowViews {
+  const [u, v, w, density] = flowSizes(grid);
+  return {
+    u: new Float32Array(buffer, 0, u),
+    v: new Float32Array(buffer, 4 * u, v),
+    w: new Float32Array(buffer, 4 * (u + v), w),
+    density: new Float32Array(buffer, 4 * (u + v + w), density),
+  };
+}
+
 export interface PropInput {
   // Seconds since the last call
   dt: number;
@@ -122,8 +160,9 @@ export interface PropInput {
   pushers: PusherState[];
   fields: FieldChange[];
   commands: PropCommand[];
-  // The moving air now
+  // The moving air now: the wakes, and the scene's air flow when it has one
   air: AirSource[];
+  flow: FlowInput | undefined;
   blasts: BlastInput[];
   pulls: PullInput[];
   sweeps: SweepInput[];
@@ -191,6 +230,7 @@ export function emptyInput(): PropInput {
     fields: [],
     commands: [],
     air: [],
+    flow: undefined,
     blasts: [],
     pulls: [],
     sweeps: [],

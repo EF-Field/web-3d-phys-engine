@@ -4,8 +4,8 @@ import type { RigidPropKind } from '../../components/physics/RigidPropsComponent
 /** What the air acts on: a prop kind's size, weight and shape. */
 export type AirShape = Pick<RigidPropKind, 'halfExtents' | 'mass' | 'air'>;
 
-// Air density, kg/m³
-const AIR_DENSITY = 1.2;
+// kg/m³ of air at sea level, where nothing says otherwise
+export const AIR_DENSITY = 1.2;
 // Force coefficients: a flat plate across the flow (pressure on its face), along it (skin
 // friction), and a compact body's drag
 const PLATE_NORMAL = 1.2;
@@ -91,7 +91,7 @@ export function airAt(
  *
  * A plate lying on a surface (`ground`: the surface's normal, when one lies within a chord under
  * it) is also drawn off it by the air running over it along the surface: still, the plate stays
- * put; a gust lifts it.
+ * put; a gust lifts it. `density` is the air's, kg/m³.
  *
  * Drag can at most bring the prop to the air's speed: over `dt` the force never changes its
  * velocity by more than the difference, which keeps a light leaf in a strong gust from
@@ -108,6 +108,7 @@ export function aeroForce(
   outOffset: vec3,
   scratch: { normal: vec3; along: vec3; axis: vec3 },
   ground?: ReadonlyVec3,
+  density = AIR_DENSITY,
 ): void {
   const [hx, hy, hz] = kind.halfExtents;
   // Relative flow, metres a second
@@ -123,12 +124,8 @@ export function aeroForce(
     const area = 4 * hx * hz;
     const alongSpeed = vec3.length(along);
     // Pressure on the face along the normal, friction along the plate
-    vec3.scale(
-      outForce,
-      normal,
-      0.5 * AIR_DENSITY * PLATE_NORMAL * area * across * Math.abs(across),
-    );
-    vec3.scaleAndAdd(outForce, outForce, along, 0.5 * AIR_DENSITY * PLATE_SKIN * area * alongSpeed);
+    vec3.scale(outForce, normal, 0.5 * density * PLATE_NORMAL * area * across * Math.abs(across));
+    vec3.scaleAndAdd(outForce, outForce, along, 0.5 * density * PLATE_SKIN * area * alongSpeed);
     if (alongSpeed > 0) {
       // The chord along the flow: the plate's extent in that direction
       const u = vec3.transformQuat(scratch.axis, X, rotation);
@@ -141,17 +138,12 @@ export function aeroForce(
     if (ground) {
       const into = vec3.dot(flow, ground);
       const over = Math.max(0, speed * speed - into * into);
-      vec3.scaleAndAdd(
-        outForce,
-        outForce,
-        ground,
-        0.5 * AIR_DENSITY * GROUND_SUCTION * area * over,
-      );
+      vec3.scaleAndAdd(outForce, outForce, ground, 0.5 * density * GROUND_SUCTION * area * over);
     }
   } else {
     // A convex body's mean cross-section is a quarter of its surface
     const area = 2 * (hx * hy + hy * hz + hx * hz);
-    vec3.scale(outForce, flow, 0.5 * AIR_DENSITY * BODY_DRAG * area * speed);
+    vec3.scale(outForce, flow, 0.5 * density * BODY_DRAG * area * speed);
   }
   // Newtons, then world units
   vec3.scale(outForce, outForce, unit);

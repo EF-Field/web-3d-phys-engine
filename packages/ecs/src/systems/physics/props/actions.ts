@@ -3,8 +3,9 @@ import { quat, vec3 } from 'gl-matrix';
 import { createNoise4D } from 'simplex-noise';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
-import { type AirSource, airAt, type BlastWave, type Turbulence } from '../propAir';
-import type { PropInput, PullInput, SweepInput } from './protocol';
+import { type AirFlowSample, airFlowDensity, airFlowVelocity } from '../airFlow';
+import { AIR_DENSITY, type AirSource, airAt, type BlastWave, type Turbulence } from '../propAir';
+import { flowViews, type PropInput, type PullInput, type SweepInput } from './protocol';
 
 // The size of the air's eddies (metres) and how fast they turn over (a second)
 const EDDY_SIZE = 0.3;
@@ -47,13 +48,16 @@ export interface PropSweep {
 }
 
 /**
- * What acts on the loose props in a call, for PropPiles and PropBodies: the moving air — every
- * wake point at its velocity, and the blast waves running — the pulls dealt and the blades
+ * What acts on the loose props in a call, for PropPiles and PropBodies: the moving air — the
+ * scene's air flow, every wake point at its velocity, and the blast waves running — the pulls
+ * dealt and the blades
  * sweeping. The waves run on in simulated time; what each sweep strike has hit is kept while
  * the strike goes on.
  */
 export class PropActions {
   sources: AirSource[] = [];
+  flow: AirFlowSample | undefined;
+  private readonly flowAt = vec3.create();
   waves: RunningWave[] = [];
   readonly pulls: PropPull[] = [];
   readonly sweeps: PropSweep[] = [];
@@ -69,6 +73,8 @@ export class PropActions {
     const dt = input.dt;
     this.time += dt;
     this.sources = input.air;
+    const flow = input.flow;
+    this.flow = flow && { ...flow, ...flowViews(flow.buffer, flow) };
     for (const wave of this.waves) {
       wave.front += wave.speed * dt;
       wave.peak = wave.start * Math.min(1, wave.width / wave.front);
@@ -97,9 +103,19 @@ export class PropActions {
     }
   }
 
-  /** The air's velocity at `point` (airAt over the sources and waves). */
+  /**
+   * The air's velocity at `point`: the scene's flow, which resolves its own eddies, and on it
+   * the wakes and waves (airAt), their turbulence with them.
+   */
   air(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Turbulence, swirl: vec3): vec3 {
-    return airAt(out, point as Vec3, this.sources, this.waves, turbulence, eddies, swirl);
+    airAt(out, point as Vec3, this.sources, this.waves, turbulence, eddies, swirl);
+    if (this.flow) vec3.add(out, out, airFlowVelocity(this.flowAt, this.flow, point));
+    return out;
+  }
+
+  /** kg/m³ of the air at `point`. */
+  density(point: Vec3 | vec3): number {
+    return this.flow ? airFlowDensity(this.flow, point) : AIR_DENSITY;
   }
 
   /** The turbulent field of eddies EDDY_SIZE metres across, turning over at EDDY_RATE. */

@@ -53,6 +53,7 @@ import { paramDefaults } from '@renderer/params/schema';
 import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
 import type { CameraConfig, StageSetup } from '../app/boot';
 import { hgrpLeafLook, leafPaletteColors } from './hgrp/proceduralLooks';
+import { BenchLeaves } from './reactionLeaves';
 import { ReactionStatusPanel } from './reactionStatus';
 import {
   createReactionControls,
@@ -175,6 +176,8 @@ interface Bench {
   views: View[];
   // The specimen and its copies drawn as leaves, while the specimen is one
   leaves: InstanceBatch;
+  // Loose leaves the bench's air moves (prop physics)
+  looseLeaves: BenchLeaves;
   // The floor's cells and the two batches its layer is drawn in: liquid, and what froze
   floor: ReactionSurfaceComponent;
   // The panel's power supply, holding the specimen against the earth
@@ -259,6 +262,7 @@ export async function createReactionStage(
     pile,
     views,
     leaves,
+    looseLeaves: new BenchLeaves(world, views[0].opaque),
     electricSource,
     floor,
     floorWater,
@@ -462,6 +466,11 @@ function resetSpecimen(bench: Bench): void {
   const box = bodyBox(bench.reactive.extent, [0, 0, 0]);
   bench.unitsPerMeter = BLOCK_SIZE / Math.max(...box.size);
   bench.startHeight = box.size[1];
+  bench.looseLeaves.reset(bench.unitsPerMeter, FLOOR, {
+    origin: FLOOR_ORIGIN,
+    size: [FLOOR_CELLS[0] * FLOOR_CELL, FLOOR_CELLS[1] * FLOOR_CELL],
+    thickness: FLOOR_SLAB,
+  });
   arrange(bench);
   bench.status.show(
     bench.views.filter(
@@ -568,6 +577,7 @@ class BenchViewSystem extends System {
     const { rules, unitsPerMeter: scale } = bench;
     if (!bench.scene.paused) bench.time += deltaTime * bench.scene.timeScale;
     const wind = bench.scene.windDirection[0] * bench.scene.medium.speed;
+    bench.looseLeaves.update(bench.scene.air, scale, [0, FLOOR, 0]);
     // Bodies shrink and grow: the neighbour stays against the specimen's side
     arrange(bench);
     const leafy = SPECIMENS[bench.settings.specimen].leaf === true;

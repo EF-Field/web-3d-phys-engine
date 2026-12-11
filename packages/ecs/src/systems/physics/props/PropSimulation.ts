@@ -40,8 +40,10 @@ export class PropSimulation {
       }
     }
     this.actions.take(input);
-    this.piles.update(this.actions, input.dt);
-    this.bodies.update(this.actions, input.dt);
+    // What acts over the call acts over the time it simulates, not the time asked for
+    const span = world.span(input.dt);
+    this.piles.update(this.actions, span);
+    this.bodies.update(this.actions, span);
     const start = performance.now();
     const stepped = world.step(input.dt);
     const stepMs = performance.now() - start;

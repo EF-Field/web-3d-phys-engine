@@ -1,4 +1,5 @@
 import { encodeInstanceEmission, MESH_INSTANCE, MESH_INSTANCE_FLOATS } from '@renderer/frame/types';
+import { AirFlowComponent, type AirFlowField } from '../../../components/physics/AirFlowComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
 import { InstanceRenderComponent } from '../../../components/rendering/InstanceRenderComponent';
 import { SystemPriorities } from '../../../constants/systemPriorities';
@@ -11,6 +12,10 @@ import {
   emptyInput,
   type FieldOutput,
   fieldOutput,
+  type FlowInput,
+  flowBytes,
+  type FlowViews,
+  flowViews,
   outputBytes,
   type PropInput,
   type PropOutput,
@@ -57,6 +62,9 @@ export class PropWorldSystem extends System {
   private nextField = 0;
   private pending: PropInput = emptyInput();
   private running: Promise<void> | undefined;
+  // The scene's air flow, and the buffer it is handed over in (kept while its grid keeps its size)
+  private airFlow: AirFlowField | undefined;
+  private flowBuffer: { buffer: SharedArrayBuffer; views: FlowViews; size: string } | undefined;
   private result: PropOutput | undefined;
   /**
    * Simulated seconds the props moved on by in the result taken this frame: a long call is
@@ -91,6 +99,9 @@ export class PropWorldSystem extends System {
       PropActionSystem.systemName,
       this.priority,
     )?.actions;
+    this.airFlow = this.world
+      .getEntitiesWithComponents([AirFlowComponent])[0]
+      ?.getComponent<AirFlowComponent>(AirFlowComponent.componentName).field;
     const input = this.pending;
     input.dt += deltaTime;
     this.syncFields();
@@ -213,7 +224,38 @@ export class PropWorldSystem extends System {
     if (!backend || this.running) return;
     const input = this.pending;
     this.pending = emptyInput();
+    input.flow = this.writeFlow();
     this.running = this.call(backend, input);
+  }
+
+  // The air flow as it is now, written into its buffer: no call is out, so nothing reads it
+  private writeFlow(): FlowInput | undefined {
+    const field = this.airFlow;
+    if (!field) {
+      this.flowBuffer = undefined;
+      return undefined;
+    }
+    const size = `${field.nx}x${field.ny}x${field.nz}`;
+    if (this.flowBuffer?.size !== size) {
+      const buffer = new SharedArrayBuffer(flowBytes(field));
+      this.flowBuffer = { buffer, views: flowViews(buffer, field), size };
+    }
+    const { buffer, views } = this.flowBuffer;
+    views.u.set(field.u);
+    views.v.set(field.v);
+    views.w.set(field.w);
+    views.density.set(field.density);
+    return {
+      unit: field.unit,
+      origin: [...field.origin],
+      cellSize: field.cellSize,
+      nx: field.nx,
+      ny: field.ny,
+      nz: field.nz,
+      buffer,
+      wind: [...field.wind],
+      ambientDensity: field.ambientDensity,
+    };
   }
 
   private async call(backend: PropBackend, input: PropInput): Promise<void> {

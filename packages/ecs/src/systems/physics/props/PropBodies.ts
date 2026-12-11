@@ -140,6 +140,7 @@ export class PropBodies {
       this.offset,
       this.scratch,
       ground,
+      actions.density(this.point),
     );
     const f = this.force;
     const o = this.offset;

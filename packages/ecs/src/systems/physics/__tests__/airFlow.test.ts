@@ -1,0 +1,110 @@
+import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
+import { vec3 } from 'gl-matrix';
+import { describe, expect, it } from 'vitest';
+import { AirFlowComponent, type AirFlowField } from '../../../components/physics/AirFlowComponent';
+import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
+import { createRigidProps } from '../../../entities/rigidProps';
+import { airFlowDensity, airFlowVelocity } from '../airFlow';
+import { propTestWorld } from './propTestWorld';
+
+// A grid of `n`³ cells of `cell` metres at `origin` (world units), its faces set by `velocity`
+// (m/s, at a face's center in metres from the grid's corner)
+function grid(
+  n: number,
+  cell: number,
+  unit: number,
+  origin: [number, number, number],
+  velocity: (axis: number, p: [number, number, number]) => number,
+): AirFlowField {
+  const faces = (axis: number) => {
+    const size = [n, n, n];
+    size[axis]++;
+    const out = new Float64Array(size[0] * size[1] * size[2]);
+    for (let k = 0; k < size[2]; k++) {
+      for (let j = 0; j < size[1]; j++) {
+        for (let i = 0; i < size[0]; i++) {
+          const p: [number, number, number] = [
+            (i + 0.5) * cell,
+            (j + 0.5) * cell,
+            (k + 0.5) * cell,
+          ];
+          p[axis] -= 0.5 * cell;
+          out[i + size[0] * (j + size[1] * k)] = velocity(axis, p);
+        }
+      }
+    }
+    return out;
+  };
+  return {
+    unit,
+    origin,
+    cellSize: cell,
+    nx: n,
+    ny: n,
+    nz: n,
+    u: faces(0),
+    v: faces(1),
+    w: faces(2),
+    density: new Float64Array(n ** 3).fill(1.1),
+    wind: [2, 0, 0],
+    ambientDensity: 1.2,
+  };
+}
+
+describe('the air flow as the props read it', () => {
+  it('interpolates a linear flow exactly inside the grid, in world units', () => {
+    const unit = 4;
+    const origin: [number, number, number] = [1, -2, 0.5];
+    const field = grid(6, 0.1, unit, origin, (axis, p) => [0.5 + p[1], -p[0], 2 * p[2]][axis]);
+    const out = vec3.create();
+    const at: [number, number, number] = [0.27, 0.31, 0.33];
+    airFlowVelocity(out, field, [
+      origin[0] + at[0] * unit,
+      origin[1] + at[1] * unit,
+      origin[2] + at[2] * unit,
+    ]);
+    expect(out[0]).toBeCloseTo((0.5 + at[1]) * unit, 6);
+    expect(out[1]).toBeCloseTo(-at[0] * unit, 6);
+    expect(out[2]).toBeCloseTo(2 * at[2] * unit, 6);
+    expect(airFlowDensity(field, [origin[0] + 0.1, origin[1] + 0.1, origin[2] + 0.1])).toBe(1.1);
+  });
+
+  it('is the wind and the ambient air beyond the grid', () => {
+    const field = grid(4, 0.1, 2, [0, 0, 0], () => 5);
+    const out = airFlowVelocity(vec3.create(), field, [-1, 0.2, 0.2]);
+    expect([...out]).toEqual([4, 0, 0]);
+    expect(airFlowDensity(field, [0.2, 5, 0.2])).toBe(1.2);
+  });
+
+  it('holds a falling leaf up in a rising flow', async () => {
+    const heights: number[] = [];
+    for (const rising of [0, 3]) {
+      const t = await propTestWorld();
+      const air = t.world.createEntity('object');
+      const flow = new AirFlowComponent();
+      flow.field = grid(10, 0.5, 1, [-2.5, 0, -2.5], (axis) => (axis === 1 ? rising : 0));
+      air.addComponent(flow);
+      t.world.addEntity(air);
+      const entity = createRigidProps(t.world, {
+        label: 'leaves',
+        unit: 1,
+        kinds: [
+          {
+            id: 'leaf',
+            halfExtents: [0.04, 0.001, 0.025],
+            mass: 0.001,
+            air: 'plate',
+            material: GLTF_DEFAULT_MATERIAL,
+          },
+        ],
+        props: [{ kind: 0, position: [0, 2, 0], rotation: [0, 0, 0, 1] }],
+      });
+      const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+      await t.run(1.5);
+      heights.push(t.bodies(field)[0].translation().y);
+    }
+    // Still air lets it fall to the floor; air rising faster than it falls carries it up
+    expect(heights[0]).toBeLessThan(0.1);
+    expect(heights[1]).toBeGreaterThan(2);
+  });
+});
