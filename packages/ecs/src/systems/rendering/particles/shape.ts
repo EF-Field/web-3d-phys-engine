@@ -43,26 +43,53 @@ function radiusIn(radius: number, thickness: number, u: number, dims: number): n
   return Math.pow(a + u * (Math.pow(radius, dims) - a), 1 / dims);
 }
 
+// Where along an arc or a radius (0..1) a particle is born, by the shape's mode for it: drawn at
+// random, walked by the phase (loop / ping-pong; the phase counts whole passes), or spread evenly
+// over the emission; snapped down to multiples of `spread` (0: continuous)
+function modeFraction(
+  mode: VfxShape['arcMode'] | undefined,
+  random: number,
+  index: number,
+  count: number,
+  phase: number,
+  spread: number,
+): number {
+  let f: number;
+  switch (mode) {
+    case 'loop':
+      f = phase - Math.floor(phase);
+      break;
+    case 'pingPong': {
+      const g = phase - 2 * Math.floor(phase / 2);
+      f = g < 1 ? g : 2 - g;
+      break;
+    }
+    case 'burstSpread':
+      f = count > 0 ? index / count : 0;
+      break;
+    default:
+      f = random;
+  }
+  return spread > 0 ? Math.floor(f / spread) * spread : f;
+}
+
 function arcAngle(
   shape: VfxShape,
   randoms: Float32Array,
   base: number,
   index: number,
   count: number,
-  time: number,
+  phase: number,
 ) {
-  switch (shape.arcMode) {
-    case 'loop':
-      return shape.arc * (time - Math.floor(time));
-    case 'pingPong': {
-      const f = time - 2 * Math.floor(time / 2);
-      return shape.arc * (f < 1 ? f : 2 - f);
-    }
-    case 'burstSpread':
-      return count > 0 ? (shape.arc * index) / count : 0;
-    default:
-      return shape.arc * randoms[base + Salt.ShapeA];
-  }
+  const f = modeFraction(
+    shape.arcMode,
+    randoms[base + Salt.ShapeA],
+    index,
+    count,
+    phase,
+    shape.arcSpread ?? 0,
+  );
+  return shape.arc * f;
 }
 
 function randomUnit(out: vec3, u: number, v: number): vec3 {
@@ -131,8 +158,8 @@ function sampleMesh(
 /**
  * Writes the birth position (out[0..2]) and start direction (out[3..5]) of one particle, in
  * the system's space. `index` / `count` place the particle within its emission (burst spread),
- * `arcTime` drives the loop / ping-pong arc modes (one revolution per second, Unity's default
- * arc speed).
+ * `arcPhase` / `radiusPhase` drive the loop / ping-pong modes of the arc and of an edge's
+ * radius: the passes made so far, at the shape's speed.
  */
 export function sampleShape(
   resolved: ResolvedShape | undefined,
@@ -140,7 +167,8 @@ export function sampleShape(
   base: number,
   index: number,
   count: number,
-  arcTime: number,
+  arcPhase: number,
+  radiusPhase: number,
   out: Float32Array,
 ): void {
   if (!resolved) {
@@ -166,7 +194,7 @@ export function sampleShape(
     }
     case 'cone':
     case 'coneVolume': {
-      const theta = arcAngle(shape, randoms, base, index, count, arcTime);
+      const theta = arcAngle(shape, randoms, base, index, count, arcPhase);
       const r = radiusIn(shape.radius, shape.radiusThickness, ub, 2);
       const c = Math.cos(theta);
       const s = Math.sin(theta);
@@ -200,17 +228,22 @@ export function sampleShape(
       break;
     }
     case 'circle': {
-      const theta = arcAngle(shape, randoms, base, index, count, arcTime);
+      const theta = arcAngle(shape, randoms, base, index, count, arcPhase);
       const r = radiusIn(shape.radius, shape.radiusThickness, ub, 2);
       vec3.set(d, Math.cos(theta), Math.sin(theta), 0);
       vec3.scale(p, d, r);
       break;
     }
     case 'edge': {
-      const f =
-        shape.arcMode === 'random'
-          ? ub
-          : arcAngle(shape, randoms, base, index, count, arcTime) / TAU;
+      // An edge has no arc: its own radius mode places the point along it
+      const f = modeFraction(
+        shape.radiusMode,
+        ub,
+        index,
+        count,
+        radiusPhase,
+        shape.radiusSpread ?? 0,
+      );
       vec3.set(p, (2 * f - 1) * shape.radius, 0, 0);
       vec3.set(d, 0, 1, 0);
       break;
@@ -220,7 +253,7 @@ export function sampleShape(
       vec3.set(d, 0, 0, 1);
       break;
     case 'donut': {
-      const theta = arcAngle(shape, randoms, base, index, count, arcTime);
+      const theta = arcAngle(shape, randoms, base, index, count, arcPhase);
       const rx = Math.cos(theta);
       const ry = Math.sin(theta);
       const phi = TAU * ub;

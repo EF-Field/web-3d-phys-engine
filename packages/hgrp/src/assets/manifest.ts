@@ -82,6 +82,8 @@ export const HGRP_ASSET_KINDS = {
   vfxPack: /^_vfx\/packs\/(?!index\.json$)[^/]+\.json$/,
   vfxMesh: /^_vfx\/meshes\/[^/]+\.glb$/,
   vfxTexture: /^_vfx\/textures\/[^/]+\.(?:png|ktx2)$/,
+  // An effect's vertex animation textures as their texels (formats/preset.ts rawTextures)
+  vfxVat: /^_vfx\/vat\/[^/]+\.bin$/,
   vfxTriggers: inCharacter(String.raw`vfx\.json`),
   // The world side of a character (hgrp-cook battle, formats/battle.ts): skills and their
   // timelines, montages, mount points, body type, movement data

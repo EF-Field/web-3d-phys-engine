@@ -108,7 +108,10 @@ export class SkeletalAnimationSystem extends System {
           rootMotionOf(posing, contributions, motion);
           if (proxy) vec3.scale(motion.translation, motion.translation, proxy.transfer.scale);
         }
-        if (frame) rootFrameOf(contributions, frame);
+        if (frame) {
+          rootFrameOf(contributions, frame);
+          if (proxy) vec3.scale(frame.translation, frame.translation, proxy.transfer.scale);
+        }
         if (animation) animation.current = graph.current(clips);
       } else if (animation) {
         animation.current = undefined;

@@ -31,7 +31,6 @@ const SystemGroup = {
   SKILLS: 13,
   // Effects simulated on the frame's final transforms
   EFFECTS: 14,
-  CAMERA: 15,
   // Hand the frame's final state to GPU work
   GPU_HANDOFF: 16,
   PRESENT: 19,
@@ -86,7 +85,11 @@ export const SystemPriorities = {
   SKELETON_POSE: base(SystemGroup.POSE) + 30, // Compose the local pose into world matrices and joint palettes
 
   SKILL_CAST: base(SystemGroup.SKILLS) + 0, // Report the skill the action just played casts (SkillCastComponent)
+  // The cameras are placed on the frame's final poses before anything is placed on them
+  FOLLOW_CAMERA: base(SystemGroup.SKILLS) + 2, // Place follow cameras on their targets' final transforms
+  SKILL_CAMERA: base(SystemGroup.SKILLS) + 4, // Let a followed character's skill camera take over (or blend back to) the follow camera's view
   SKILL_SPAWNS: base(SystemGroup.SKILLS) + 10, // Spawn, move and retire the entities the cast skill's timeline brings (they cast skills too)
+  CAMERA_SHAKE: base(SystemGroup.SKILLS) + 12, // Shake the active camera's view with the impulses the casts set off, the camera placed
   CLIP_EFFECTS: base(SystemGroup.SKILLS) + 20, // Spawn what the playing clip brings, before the sockets place it
   SKILL_EFFECTS: base(SystemGroup.SKILLS) + 30, // Spawn and place what the cast skill's timeline brings
   ANIMATION_DRIVEN: base(SystemGroup.SKILLS) + 40, // Decide state from what the clips wrote this frame (parameters): visibility, toggles
@@ -100,9 +103,6 @@ export const SystemPriorities = {
   ENTITY_VFX: base(SystemGroup.EFFECTS) + 20, // Evaluate entity render VFX on the frame's final transforms
   LIGHT_GROUPS: base(SystemGroup.EFFECTS) + 30, // Step light group cross-fades into the member lights' weights
   DRIFT_FIELDS: base(SystemGroup.EFFECTS) + 40, // Show as much of the drift fields as the weather asks, on its wind
-
-  FOLLOW_CAMERA: base(SystemGroup.CAMERA) + 0, // Place follow cameras on their targets' final transforms
-  SKILL_CAMERA: base(SystemGroup.CAMERA) + 10, // Let a followed character's skill camera take over (or blend back to) the follow camera's view
 
   CLOTH: base(SystemGroup.GPU_HANDOFF) + 0, // Hand the bone cloth the frame's final pose and transform (simulated on the GPU)
   FACTORY_RENDER: base(SystemGroup.GPU_HANDOFF) + 10, // Turn the factories' layouts and belt items into instance batches

@@ -12,11 +12,6 @@ import {
 const montage = (clip: string, length: number, loop = false): HGRPMontage => ({
   kind: 'clip',
   clips: { main: { clip, folder: 'laevat', length, humanoid: true, loop } },
-  transitionDuration: 0,
-  fixedDuration: false,
-  autoBlendOut: false,
-  blendOutTime: 0,
-  layerIndex: 0,
 });
 
 const animation = (
@@ -29,20 +24,16 @@ const animation = (
   start,
   end,
   montage: name,
-  withStep: false,
   blendDuration,
-  blendOut: 0,
-  duration: 0,
   playbackSpeed,
   startTime,
-  exitToIdle: false,
 });
 
 const cache = (start: number, end: number, skillId: string): HGRPSkillAction => ({
   kind: 'comboCache',
   start,
   end,
-  mappings: [{ cmdType: 0, skillId }],
+  mappings: [{ command: 'attack', skill: skillId }],
 });
 
 const skill = (
@@ -53,26 +44,22 @@ const skill = (
   frameRate: 30,
   durationFrame,
   exclusiveFrame,
-  canMove: false,
-  canCastInAir: false,
-  characterReturnToIdle: true,
-  dontInterruptCombo: undefined,
-  blackboard: null,
-  dummy: { canDummyCast: false, positionOffset: { x: 0, y: 0, z: 0 } },
+  blackboard: {},
+  dummyAim: null,
   actions,
-  otherActions: {},
-  nestedEffects: 0,
 });
 
 // Shaped after laevat's attack1 / attack2 and normal skill, bounda's attack3 branch, and
 // sweetpie's combo cache to another character's normal skill
 const BATTLE = {
   bundle: {
-    normalAttackList: ['a1', 'a2'],
-    normalSkillId: 'sk',
-    allNormalAttackId: ['a1', 'a2', 'a2_1'],
-    allActiveSkillId: ['sk'],
-    allPassiveSkillId: [],
+    attacks: ['a1', 'a2'],
+    skill: 'sk',
+    comboSkill: null,
+    ultimate: null,
+    dodge: null,
+    held: ['a1', 'a2', 'a2_1', 'sk'],
+    plunge: null,
   },
   modes: [],
   modeBuffs: {},
@@ -180,34 +167,34 @@ describe('hgrpCombat', () => {
   it('refuses a montage a skill lacks', () => {
     const broken = {
       ...BATTLE,
-      bundle: { normalAttackList: ['a1'] },
+      bundle: { attacks: ['a1'], held: [] },
       montages: {},
     } as unknown as HGRPBattle;
     expect(() => hgrpCombat(broken, (clip) => clip.clip)).toThrow(/no montage Attack01/);
   });
 });
 
-const blackboard = (key: string, value: number) => ({
-  key,
-  valueDouble: value,
-  valueStr: '',
-  isDynamic: false,
+const blackboard = (key: string, value: number, dynamic = false) => ({
+  [key]: { value, dynamic },
 });
-const fixed = (value: number) => ({ useBlackboardKey: false, value, blackboardKey: '' });
+const fixed = (value: number) => value;
 
 // Shaped after liino's ultimate (a loop the player moves in, ended early by the skill key's end
 // skill) and lizhiyan's (a finisher on the ultimate key while its field lives)
 const ULT_BATTLE = {
   templateId: 'chr_test',
   bundle: {
-    normalAttackList: ['a1'],
-    normalSkillId: 'sk',
-    ultimateSkillId: 'ult',
-    comboSkillId: 'cs',
+    attacks: ['a1'],
+    skill: 'sk',
+    ultimate: 'ult',
+    comboSkill: 'cs',
+    dodge: null,
+    held: [],
+    plunge: null,
   },
   modes: [],
   modeBuffs: {},
-  entityBlackboard: [],
+  entityBlackboard: {},
   skills: {
     a1: skill(30, 10, [animation(0, 30, 'Attack01')]),
     sk: skill(60, 30, [animation(0, 60, 'Skill01')]),
@@ -232,15 +219,12 @@ const ULT_BATTLE = {
           kind: 'receiveMoveInput',
           start: 60,
           end: 240,
-          data: {
-            duration: fixed(15),
-            speedType: 0,
-            speed: fixed(3),
-            speedScale: fixed(1),
-            faceToMoveDir: true,
-            overrideRotateSpeed: true,
-            rotateSpeed: fixed(180),
-          },
+          duration: 15,
+          speed: { kind: 'fixed', value: 3 },
+          speedScale: 1,
+          faceMove: true,
+          turnSpeed: 180,
+          withRootMotion: false,
         },
         {
           kind: 'listen',
@@ -248,9 +232,16 @@ const ULT_BATTLE = {
           end: 240,
           listeners: [
             {
-              event: 9,
+              event: 'onAddedBuff',
               conditions: [
-                { type: 'CheckBuffStackNumAdvanced+Data', buffSettings: { buffIdList: ['ends'] } },
+                {
+                  kind: 'buffStack',
+                  of: { kind: 'owner' },
+                  buffs: ['ends'],
+                  tags: [],
+                  compare: 'gt',
+                  value: 0,
+                },
               ],
               actions: [{ kind: 'jump', start: 0, end: 0, dest: 255, conditions: [] }],
             },
@@ -258,7 +249,7 @@ const ULT_BATTLE = {
         },
         { kind: 'allowNext', start: 30, end: 240, skills: ['sk_end'] },
       ]),
-      blackboard: [blackboard('duration_aura', 60)],
+      blackboard: blackboard('duration_aura', 60),
     },
     ult2: skill(90, 80, [
       animation(0, 90, 'Attack02'),
@@ -367,12 +358,12 @@ describe('hgrpCombatPlan', () => {
       ...ULT_BATTLE,
       modes: [
         {
-          modeId: 'm',
-          modeLayer: 0,
-          overrideNormalAttackList: true,
-          normalAttackList: ['a1'],
-          overrideCmdMapping: false,
-          cmdMapping: { _keyData: [], _valueData: [] },
+          id: 'm',
+          layer: 0,
+          attacks: ['a1'],
+          commands: null,
+          model: null,
+          locomotion: false,
         },
       ],
     } as unknown as HGRPBattle;
@@ -397,15 +388,15 @@ describe('hgrpCombatPlan', () => {
       ...ULT_BATTLE,
       modes: [
         {
-          modeId: 'm',
-          modeLayer: 0,
-          overrideNormalAttackList: true,
-          normalAttackList: ['a1'],
-          overrideCmdMapping: false,
-          cmdMapping: { _keyData: [], _valueData: [] },
+          id: 'm',
+          layer: 0,
+          attacks: ['a1'],
+          commands: null,
+          model: null,
+          locomotion: false,
         },
       ],
-      modeBuffs: { ring: { modes: ['m'], lifeType: 1, duration: fixed(15) } },
+      modeBuffs: { ring: { modes: ['m'], endless: true } },
     } as unknown as HGRPBattle;
     expect(modeHooks(hgrpCombatPlan(ring, { mode: { id: 'm', seconds: 30 } }))).toEqual([
       {
@@ -420,15 +411,15 @@ describe('hgrpCombatPlan', () => {
   it('maps the table’s keys while its mode is on, and pauses it where a timeline creates its pause buff', () => {
     const ring = {
       ...ULT_BATTLE,
-      bundle: { ...ULT_BATTLE.bundle, allActiveSkillId: ['sk', 'sk_ult', 'ult'] },
+      bundle: { ...ULT_BATTLE.bundle, held: ['sk', 'sk_ult', 'ult'] },
       modes: [
         {
-          modeId: 'm',
-          modeLayer: 0,
-          overrideNormalAttackList: false,
-          normalAttackList: [],
-          overrideCmdMapping: false,
-          cmdMapping: { _keyData: [], _valueData: [] },
+          id: 'm',
+          layer: 0,
+          attacks: null,
+          commands: null,
+          model: null,
+          locomotion: false,
         },
       ],
       skills: {
@@ -455,18 +446,18 @@ describe('hgrpCombatPlan', () => {
   it('opens the table’s mode where the ultimate creates the buff switching it', () => {
     const henshin = {
       ...ULT_BATTLE,
-      bundle: { ...ULT_BATTLE.bundle, allActiveSkillId: ['ult'] },
+      bundle: { ...ULT_BATTLE.bundle, held: ['ult'] },
       modes: [
         {
-          modeId: 'm',
-          modeLayer: 0,
-          overrideNormalAttackList: true,
-          normalAttackList: ['a1'],
-          overrideCmdMapping: false,
-          cmdMapping: { _keyData: [], _valueData: [] },
+          id: 'm',
+          layer: 0,
+          attacks: ['a1'],
+          commands: null,
+          model: null,
+          locomotion: false,
         },
       ],
-      modeBuffs: { base: { modes: ['m'], lifeType: 0, duration: fixed(10) } },
+      modeBuffs: { base: { modes: ['m'], endless: false } },
       skills: {
         ...ULT_BATTLE.skills,
         ult: {
@@ -491,18 +482,18 @@ describe('hgrpCombatPlan', () => {
   it('opens a mode where a timeline creates its endless buff, and closes it where one finishes it', () => {
     const floating = {
       ...ULT_BATTLE,
-      bundle: { ...ULT_BATTLE.bundle, allNormalAttackId: ['fa'], allActiveSkillId: ['sk', 'ult'] },
+      bundle: { ...ULT_BATTLE.bundle, held: ['fa', 'sk', 'ult'] },
       modes: [
         {
-          modeId: 'float',
-          modeLayer: 'float',
-          overrideNormalAttackList: true,
-          normalAttackList: ['fa'],
-          overrideCmdMapping: false,
-          cmdMapping: { _keyData: [], _valueData: [] },
+          id: 'float',
+          layer: 'float',
+          attacks: ['fa'],
+          commands: null,
+          model: null,
+          locomotion: false,
         },
       ],
-      modeBuffs: { b: { modes: ['float'], lifeType: 1, duration: fixed(10) } },
+      modeBuffs: { b: { modes: ['float'], endless: true } },
       skills: {
         ...ULT_BATTLE.skills,
         sk: skill(60, 30, [
@@ -517,10 +508,12 @@ describe('hgrpCombatPlan', () => {
             end: 60,
             conditions: [
               {
-                type: 'CheckBuffStackNumAdvanced+Data',
-                buffSettings: { buffIdList: ['b'] },
-                compareType: 4,
-                value: fixed(0),
+                kind: 'buffStack',
+                of: { kind: 'owner' },
+                buffs: ['b'],
+                tags: [],
+                compare: 'eq',
+                value: 0,
               },
             ],
             then: [{ kind: 'createBuff', start: 0, end: 60, buffs: ['b'] }],
@@ -599,20 +592,19 @@ describe('hgrpCombatPlan', () => {
 // section of its own timeline, one shot each, and the mode's attack list goes from one to the
 // next by the attacks counted, the last ending the mode
 describe('a timeline in sections', () => {
-  const angle = (compare: number, value: number) => ({
-    type: 'CompareFloat+Data',
-    valueA: { useBlackboardKey: true, value: 0, blackboardKey: 'move_input_angle' },
+  const angle = (compare: 'lt' | 'gt', value: number) => ({
+    kind: 'compare',
+    a: { key: 'move_input_angle' },
     compare,
-    valueB: fixed(value),
+    b: value,
   });
-  // LT 0, GT 2 as the enum table numbers them
   const sectioned = (name: string) =>
     skill(120, 999, [
       {
         kind: 'branch',
         start: 0,
         end: 3,
-        conditions: [angle(2, -45), angle(0, 45)],
+        conditions: [angle('gt', -45), angle('lt', 45)],
         then: [{ kind: 'jump', start: 0, end: 3, dest: 30, conditions: [] }],
         else: [{ kind: 'jump', start: 0, end: 3, dest: 60, conditions: [] }],
       },
@@ -624,8 +616,7 @@ describe('a timeline in sections', () => {
     ] as HGRPSkillAction[]);
   const battle = {
     ...BATTLE,
-    enums: { CompareType: { LT: 0, LE: 1, GT: 2, GE: 3, Equals: 4 } },
-    bundle: { ...BATTLE.bundle, normalAttackList: ['f1', 'f2'], allNormalAttackId: ['f1', 'f2'] },
+    bundle: { ...BATTLE.bundle, attacks: ['f1', 'f2'], held: ['f1', 'f2', 'sk'] },
     skills: { ...BATTLE.skills, f1: sectioned('Attack01'), f2: sectioned('Attack02') },
   } as unknown as HGRPBattle;
 
@@ -646,18 +637,18 @@ describe('a timeline in sections', () => {
   it('goes on along a mode’s attack list from the attack it starts with', () => {
     const moded = {
       ...battle,
-      bundle: { ...battle.bundle, normalAttackList: ['a1'], allNormalAttackId: ['a1', 'f1', 'f2'] },
+      bundle: { ...battle.bundle, attacks: ['a1'], held: ['a1', 'f1', 'f2', 'sk'] },
       modes: [
         {
-          modeId: 'float',
-          modeLayer: 'float',
-          overrideNormalAttackList: true,
-          normalAttackList: ['f1', 'f2'],
-          overrideCmdMapping: true,
-          cmdMapping: { _keyData: [0], _valueData: ['f1'] },
+          id: 'float',
+          layer: 'float',
+          attacks: ['f1', 'f2'],
+          commands: [{ command: 'attack', skill: 'f1' }],
+          model: null,
+          locomotion: false,
         },
       ],
-      modeBuffs: { b: { modes: ['float'], lifeType: 1, duration: fixed(10) } },
+      modeBuffs: { b: { modes: ['float'], endless: true } },
       skills: {
         ...battle.skills,
         sk: skill(60, 30, [
@@ -676,13 +667,7 @@ describe('a timeline in sections', () => {
 describe('the plunge', () => {
   const battle = {
     ...ULT_BATTLE,
-    bundle: { ...ULT_BATTLE.bundle, plungingAttackStartId: 'pl', plungingAttackEndId: 'pl_end' },
-    plungingAttack: {
-      startDuration: 0.6,
-      endDuration: 2,
-      enableOverridePlungingAttackDownSpeed: 1,
-      overridePlungingAttackDownSpeed: 20,
-    },
+    bundle: { ...ULT_BATTLE.bundle, plunge: { start: 'pl', end: 'pl_end', speed: 20 } },
     skills: {
       ...ULT_BATTLE.skills,
       pl: skill(1500, 1500, [animation(0, 30, 'Attack01'), animation(30, 1500, 'Skill01_end')]),
@@ -705,7 +690,10 @@ describe('the plunge', () => {
     const casts = hgrpCombatCasts(battle);
     expect(casts.pl_2).toEqual({ skill: 'pl', cast: 'pl', offset: 1 });
     expect(casts.pl_end).toEqual({ skill: 'pl_end', cast: 'pl_end', offset: 0 });
-    const plain = { ...battle, plungingAttack: null } as unknown as HGRPBattle;
+    const plain = {
+      ...battle,
+      bundle: { ...battle.bundle, plunge: { start: 'pl', end: 'pl_end', speed: null } },
+    } as unknown as HGRPBattle;
     expect(hgrpCombatPlan(plain, {}).plunge?.dive).toEqual({});
   });
   it('lands in a blast at each hit of the end skill', () => {
@@ -747,7 +735,7 @@ describe('prop strikes', () => {
           { kind: 'damage', start: 60, end: 60 },
         ]),
         // A reach the run time widens: its authored value
-        blackboard: [{ ...blackboard('radius', 5), isDynamic: true }],
+        blackboard: blackboard('radius', 5, true),
       },
     },
   } as unknown as HGRPBattle;
@@ -785,21 +773,35 @@ describe('prop strikes', () => {
       frequency: 1,
       duration: 0.2,
       signal: 'shake',
+      legacy: true,
+      shake2D: true,
+      randomize: true,
+      repeat: 'loop',
+      envelope: {
+        attack: 0,
+        sustain: 0.1,
+        decay: 0.1,
+        attackShape: null,
+        decayShape: null,
+        holdForever: false,
+        scaleWithImpact: false,
+      },
       radius: 100,
-      mountPoint: 0,
-      offset: { x: 0, y: 0, z: 0 },
+      dissipation: { mode: 'exponential', distance: 100 },
+      mount: 'None',
+      offset: [0, 0, 0],
     });
     // The slam's hit searches around the point the cast keeps as `triggerpos`
     const selector = {
       kind: 'findTarget',
       start: 60,
       end: 61,
-      data: { center: 4, centerContextKey: 'triggerpos' },
+      key: 'hit',
+      search: { center: { kind: 'context', key: 'triggerpos' } },
     };
     const shaking = {
       ...battle,
       templateId: 'chr_test',
-      enums: { ...battle.enums, ActionTargetType: { ActionSource: 0, ContextTarget: 4 } },
       skills: {
         ...battle.skills,
         // An attack's hit that shakes lightly, a skill's slam that shakes hard

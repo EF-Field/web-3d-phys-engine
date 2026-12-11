@@ -188,8 +188,8 @@ export class HGRPOutlineStage {
       }
       const mvpKey = mvpBindingKey(renderable, geometry);
       if (mvpKey !== boundMvpKey) {
-        // Same uniformKey as the base draw: updateMVPUniforms rewrites identical values
-        // (allowed by the uniformKey contract) and returns the shared bind group.
+        // Same uniformKey as the base draw: updateMVPUniforms returns the shared bind group,
+        // its data already uploaded this frame.
         const mvpBindGroup = this.mvpUniformManager.updateMVPUniforms(
           renderable,
           geometry,

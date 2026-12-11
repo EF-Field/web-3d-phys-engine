@@ -7,7 +7,7 @@ import type { ShaderModule } from './shaders/types/shader';
 import type { DrawItem } from '../renderer/frame/DrawListBuilder';
 
 /** The forward walk a material's main draw joins. */
-export type DrawWalk = 'opaque' | 'transparent' | 'distortion' | 'afterDistortion';
+export type DrawWalk = 'opaque' | 'transparent' | 'distortion' | 'afterDistortion' | 'late';
 
 /** Where a family material's draws go in the forward pass. */
 export interface MaterialDrawRoute {

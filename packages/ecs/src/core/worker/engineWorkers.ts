@@ -17,6 +17,6 @@ export function createEngineWorkers(): WorkerPool<EngineServices> {
   const cores = navigator.hardwareConcurrency ?? 4;
   return new WorkerPool<EngineServices>(
     () => new EngineWorker(),
-    Math.min(4, Math.floor(cores / 2)),
+    Math.max(2, Math.min(4, Math.floor(cores / 2))),
   );
 }

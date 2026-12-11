@@ -19,8 +19,8 @@ import { GeometryCacheItem } from './types/geometry';
 
 export const PARTICLE_TRANSFORM_BIND_GROUP_LAYOUT_ID = 'particleTransformBindGroupLayout';
 
-// core/particle_instance.wgsl ParticleBatchUniforms: mat4 + three vec4
-const BATCH_UNIFORM_FLOATS = 28;
+// core/particle_instance.wgsl ParticleBatchUniforms: mat4 + four vec4
+const BATCH_UNIFORM_FLOATS = 32;
 
 // Shader-side codes of ParticleBatchUniforms.pivot_mode.w / flip_alignment.w
 // (core/particle_expand.wgsl PARTICLE_MODE_* / PARTICLE_ALIGN_*)
@@ -162,6 +162,10 @@ export function packBatchUniforms(batch: ParticleBatch, out: Float32Array): Floa
   out[25] = batch.velocityScale;
   out[26] = batch.sheetTiles[0];
   out[27] = batch.sheetTiles[1];
+  out[28] = batch.screenSize?.[0] ?? 0;
+  out[29] = batch.screenSize?.[1] ?? 0;
+  out[30] = batch.screenSize ? 1 : 0;
+  out[31] = 0;
   return out;
 }
 

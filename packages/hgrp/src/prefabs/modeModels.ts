@@ -38,8 +38,7 @@ export async function attachHGRPModeModels(
   if (!host || !model || host.tryGetComponent(ModeModelsComponent)) return;
   const keys = new Map<string, string[]>();
   for (const mode of battle.modes) {
-    if (!mode.overrideModelKey || typeof mode.modelKey !== 'string' || !mode.modelKey) continue;
-    keys.set(mode.modelKey, [...(keys.get(mode.modelKey) ?? []), mode.modeId]);
+    if (mode.model) keys.set(mode.model, [...(keys.get(mode.model) ?? []), mode.id]);
   }
   if (keys.size === 0) return;
 

@@ -154,8 +154,11 @@ export function hgrpVariantCastsShadow(variant: HGRPShaderVariant): boolean {
 // before the first distortion draw, so distortion draws never see
 // each other. 'afterDistortion': a transparent material that sets
 // _RenderTransparentAfterDistortion, drawn in the pass's transparentAfterDistortion list, over
-// the distorted image and out of its reach. 'main': every other material, in the forward walk.
-export type HGRPRenderPhase = 'main' | 'distortion' | 'afterDistortion';
+// the distorted image and out of its reach. 'late': a transparent material that sets
+// _RenderTransparentAfterDOF, queued after depth of field; with no depth-of-field pass here, it
+// keeps its place as the last transparent queue, after the distortion pass. 'main': every
+// other material, in the forward walk.
+export type HGRPRenderPhase = 'main' | 'distortion' | 'afterDistortion' | 'late';
 
 const HGRP_DISTORTION_VARIANTS: ReadonlySet<string> = new Set(['VFXRefract', 'VFXRadialBlur']);
 
@@ -163,9 +166,9 @@ export function hgrpRenderPhase(material: HGRPMaterialDescriptor): HGRPRenderPha
   if (HGRP_DISTORTION_VARIANTS.has(material.variant)) {
     return 'distortion';
   }
-  return material.alphaMode === 'blend' && material.floats._RenderTransparentAfterDistortion === 1
-    ? 'afterDistortion'
-    : 'main';
+  if (material.alphaMode !== 'blend') return 'main';
+  if (material.floats._RenderTransparentAfterDOF === 1) return 'late';
+  return material.floats._RenderTransparentAfterDistortion === 1 ? 'afterDistortion' : 'main';
 }
 
 // Why nothing is shown for a shader's materials, when it is one of those.

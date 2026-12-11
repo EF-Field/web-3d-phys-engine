@@ -126,6 +126,10 @@ export class ParticleSystemSimulation {
   // Emitter
   private time = 0; // system seconds since the effect started (simulationSpeed applied)
   private delay = 0;
+  // The shape's arc / radius passes at emitter time `shapePhaseAt` (loop and ping-pong modes)
+  private arcPhase = 0;
+  private radiusPhase = 0;
+  private shapePhaseAt = 0;
   private readonly own: EmitterState = { rate: 0, distance: 0 };
   // The emission rate scalars an animation clip keys now (EffectPose.emissionAt), written by
   // the effect before each step; NaN keeps the authored curve's
@@ -203,6 +207,9 @@ export class ParticleSystemSimulation {
   reset(): void {
     this.random.reset(this.baseSeed);
     this.time = 0;
+    this.arcPhase = 0;
+    this.radiusPhase = 0;
+    this.shapePhaseAt = 0;
     this.own.rate = 0;
     this.own.distance = 0;
     this.count = 0;
@@ -256,6 +263,7 @@ export class ParticleSystemSimulation {
 
     this.update(sysDt, e0);
     if (input.emitting && e1 > 0 && !this.subEmitter) this.emit(e0, e1, input, this.own, false);
+    if (e1 > 0) this.advanceShapePhase(e1);
     if (this.trailPaths) this.layTrails(this.trailPaths, this.def.trails!);
   }
 
@@ -395,6 +403,28 @@ export class ParticleSystemSimulation {
     for (let i = 0; i < steps; i++) this.step(dt, still);
     this.trailPaths?.shift(-this.time);
     this.time = 0;
+    // The passes made while prewarming stand at the new start
+    this.shapePhaseAt = 0;
+  }
+
+  // The shape's speeds are passes per second; a shape that states none makes one
+  private arcSpeed(tn: number): number {
+    const speed = this.shape?.shape.arcSpeed;
+    return speed ? evalCurve(speed, tn, 0.5) : 1;
+  }
+
+  private radiusSpeed(tn: number): number {
+    const speed = this.shape?.shape.radiusSpeed;
+    return speed ? evalCurve(speed, tn, 0.5) : 1;
+  }
+
+  // Carries the shape's passes from where they stand up to emitter time `e`
+  private advanceShapePhase(e: number): void {
+    const from = Math.max(this.shapePhaseAt, 0);
+    const tn = this.normalizedTime(from);
+    this.arcPhase += this.arcSpeed(tn) * (e - from);
+    this.radiusPhase += this.radiusSpeed(tn) * (e - from);
+    this.shapePhaseAt = e;
   }
 
   // Emitter normalized time of emitter time e: the position within the current loop
@@ -894,7 +924,18 @@ export class ParticleSystemSimulation {
     this.age[i] = Math.min(remaining, this.lifetime[i] * 0.999999);
 
     const speed = evalCurve(def.startSpeed, tn, rnd[s + Salt.Speed]);
-    sampleShape(this.shape, rnd, s, index, count, at, shapeOut);
+    // A sub-emitter's emission is timed by its parent particle's age
+    const from = sub ? 0 : this.shapePhaseAt;
+    sampleShape(
+      this.shape,
+      rnd,
+      s,
+      index,
+      count,
+      (sub ? 0 : this.arcPhase) + this.arcSpeed(tn) * (at - from),
+      (sub ? 0 : this.radiusPhase) + this.radiusSpeed(tn) * (at - from),
+      shapeOut,
+    );
     const rSize = rnd[s + Salt.Size];
     for (let k = 0; k < 3; k++) {
       this.startSize[p + k] = def.startSize.separate

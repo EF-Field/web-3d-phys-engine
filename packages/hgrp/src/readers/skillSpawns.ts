@@ -1,5 +1,4 @@
 import { quat, type ReadonlyVec3 } from 'gl-matrix';
-import { mirrorRotation, unityVector } from '../frames';
 import type {
   BezierMidPoint,
   ProjectileMotion,
@@ -16,76 +15,48 @@ import type {
 import type {
   LoadedSkillEffect,
   SkillEffectAction,
+  SkillEffectMount,
 } from '@ecs/components/rendering/SkillEffectsComponent';
 import type {
+  HGRPAbilityEntity,
   HGRPBattle,
+  HGRPBezierPoint,
+  HGRPCondition,
+  HGRPDirection,
+  HGRPEffect,
+  HGRPLaunchPoint,
+  HGRPSearch,
   HGRPSkillAction,
+  HGRPTarget,
   HGRPTimelineAction,
-  HGRPVector3,
+  HGRPValue,
 } from '../formats/battle';
-import { type UnityAnimationCurve, unityCurve } from '../formats/curve';
 import type { HGRPEntityLibraryFile } from '../formats/entities';
 import { animatorParamWrite } from './animator';
+import { CameraImpulseReader } from './cameraImpulse';
 import {
-  type EffectActionCfg,
-  EffectActionReader,
-  type EffectActionData,
+  curveOf,
   type HGRPMounts,
-  HGRPEnums,
+  keyOf,
   ROOT_MOUNTS,
-  SELF_SOURCES,
+  type Skip,
   Skips,
-} from './effectActions';
+  SkillValues,
+  targetName,
+} from './context';
+import { EffectActionReader, SELF_TARGETS } from './effectActions';
 
 // What a controlled character's skills bring into the world besides their effects
-// (`<actor>/battle.json`): the ability entities their SpawnAbilityEntity actions bear and the
-// projectiles their LaunchProjectile actions launch, read into SkillSpawnSystem's terms
-// (SkillSpawnsComponent), with what those cast in turn — their skills' effects and spawns, a
-// projectile's main and launch effects — in the library the whole chain shares.
+// (`<actor>/battle.json`): the ability entities their spawn actions bear and the projectiles
+// their launches launch, read into SkillSpawnSystem's terms (SkillSpawnsComponent), with what
+// those cast in turn — their skills' effects and spawns, a projectile's main and launch
+// effects — in the library the whole chain shares.
 //
 // A spawned entity shows the model the entity library (`_entities/`) gives it, which its skills'
 // Animator writes drive; their effects still stand on its root, and an action that mounts
 // anything else on it is left out. Whatever the viewer
 // cannot stand for (a target it has no entity for, a value from a blackboard, a move it does not
 // simulate, ...) is left out and counted by reason, never guessed.
-
-// Enums the export carries as bare indices, in their declared order
-// SpawnAbilityEntity.BornRotation
-const BORN_ROTATION = [
-  'Default',
-  'SelfToActionOwner',
-  'SelfToActionSource',
-  'SourceForward',
-  'CameraForward',
-  'SelfToContextTarget',
-  'SourceForwardXYZ',
-] as const;
-// AbilityEntityRootComponentData.lifeType: AbilityEntityLifeType { Limited, Infinity }
-const LIFE_INFINITY = 1;
-// AbilityEntityTemplateData.moveType: AbilityEntityMoveType
-// The entity a following entity keeps to (followMountPointConfig.baseType), from 1
-const FOLLOW_BASE = [undefined, 'Source', 'MainCharacter', 'AbilityEntityTarget'] as const;
-const ENTITY_MOVE_TYPE = [
-  'ControlledBySkill',
-  'Surrounding',
-  'FollowMountPoint',
-  'StraightLineMoveTo',
-  'GameplayAbilityEntity',
-  'EaseFollow',
-] as const;
-// ProjectileComponentData.MoveModeData.moveType / parabolaDef
-const PROJECTILE_MOVE_TYPE = [
-  'StraightLine',
-  'Parabola',
-  'Bezier2D',
-  'Bezier3D',
-  'Surround',
-] as const;
-const PARABOLA_DEF = ['BySpeedAndGravity', 'ByVertexAndDynamicDuration'] as const;
-
-// SkillData.DEFAULT_DUMMY_POSITION_OFFSET, taken when a skill's own offset is (near) zero
-const DEFAULT_DUMMY_OFFSET: HGRPVector3 = { x: 0, y: 0, z: 4 };
-const DUMMY_EPSILON = 1e-5;
 
 // The skill a projectile casts while it flies: its main and launch effects
 const projectileSkill = (id: string) => `projectile:${id}`;
@@ -100,201 +71,8 @@ export interface HGRPSkillSpawns {
   entityModels: Map<string, string>;
 }
 
-interface BlackboardValue {
-  useBlackboardKey: boolean | number;
-  value: number;
-  blackboardKey?: string;
-}
-
-// A skill's blackboard entry (SkillData.blackboard): its value as the skill data sets it; a
-// dynamic one is set at run time (by level, potential, ...)
-interface BlackboardEntry {
-  key: string;
-  valueDouble: number;
-  isDynamic: boolean;
-}
-
-interface SelectorData {
-  finderData?: {
-    $type: string;
-    positionOffset: HGRPVector3;
-    rotationOffset: HGRPVector3 & { w: number };
-    snapToNavmesh?: boolean | number;
-  };
-  validatorData?: { $type: string; query?: TagQuery }[];
-  postProcessorData?: { $type: string }[];
-}
-
-// DirectionSettings: a DirectionType from a source to a target — the action's own, or those
-// named when `customSourceAndTarget`
-interface DirectionSettings {
-  directionType: number;
-  source?: TargetSettings;
-  target?: TargetSettings;
-  sourceMountPoint: number;
-  targetMountPoint: number;
-  customSourceAndTarget: boolean;
-  clampToXZ: boolean;
-  invertDirection: boolean;
-}
-
-interface TargetSettings {
-  targetSource: number;
-  targetGroupKey: string;
-  centerType: number;
-  centerContextKey: string;
-  centerToGround: boolean;
-  selectorOwner: number;
-  ownerContextKey: string;
-  selectorData?: SelectorData;
-  enableAdvancedDirection: boolean;
-  advancedDirection: DirectionSettings;
-  selectorDirection: number;
-  target: number;
-  targetContextKey: string;
-}
-
-// FindTargetActionData: a selector and what it is read against, as TargetSettings names them
-// for an InstantSearch
-interface FindTargetData {
-  targetGroupKey: string;
-  center: number;
-  centerContextKey: string;
-  useCenterEntityMountPoint: boolean;
-  centerToGround: boolean;
-  selectorOwner: number;
-  selectorOwnerContextKey: string;
-  selectorData?: SelectorData;
-  selectorDirection: number;
-  target: number;
-  contextKey: string;
-  useAdvancedDirectionSetting: boolean;
-  advancedSelectorDirection: DirectionSettings;
-}
-
-interface ConvertTargetData {
-  convertFrom: TargetSettings;
-  targetGroupKey: string;
-  operationType: number;
-  excludeTarget: number;
-}
-
-// The selector of a find, whichever action holds it
-interface Selector {
-  key: string;
-  center: number;
-  centerKey: string;
-  centerToGround: boolean;
-  owner: number;
-  ownerKey: string;
-  data: SelectorData | undefined;
-  direction: number;
-  target: number;
-  targetKey: string;
-  advancedDirection: DirectionSettings | undefined;
-  centerMount: boolean;
-}
-
-interface CheckEntityNumData {
-  checkTarget: TargetSettings;
-  minNum: number;
-  containsHittableTarget: boolean | number;
-  compareType: number;
-}
-
-// ConvertToTargetContext.Data.OperationType.None: the targets are kept as they are
-const CONVERT_NONE = 0;
-
-// OwnerSpawnedEntityFinder's spawnedObjectType for ability entities
-const SPAWNED_ABILITY_ENTITY = 512;
-
-// A TagValidator's query. Its type enum is not exported; type 0 over one tag can only ask that
-// the entity carry it, whether it means any or all
-interface TagQuery {
-  queryType: number;
-  tags: { tagId: number }[];
-}
-const TAG_QUERY_ANY_OR_ALL = 0;
-
-interface SpawnData {
-  bornAt: TargetSettings;
-  bornMountPoint: number;
-  bornPosOffset: HGRPVector3;
-  useBornPosOffsetDirection: boolean;
-  attachToClosestMeshPoint: boolean;
-  yRotateFromBoneToCurPos: boolean;
-  bornRotation: number;
-  useAdvancedDirectionSetting: boolean;
-  advancedDirectionSetting: DirectionSettings;
-  clampToXZPlane: boolean;
-  applyBornRotationOffset: boolean;
-  bornRotationOffset: HGRPVector3 & { w: number };
-  overrideDuration: boolean;
-  duration: BlackboardValue;
-}
-
-interface LaunchData {
-  emitPos: TargetSettings;
-  overrideEmitBone: boolean;
-  emitMountPoint: number;
-  useWeaponMp: boolean;
-  emitPosOffsetForward: number;
-  emitPosFixedOffset: HGRPVector3;
-  emitPosRandomOffset: HGRPVector3;
-  targetSettings: TargetSettings;
-  overrideHitBone: boolean;
-  hitMountPoint: number;
-  useWeaponHitMp: boolean;
-  hitBoneOffsetForward: number;
-  hitBoneFixedOffset: HGRPVector3;
-  hitBoneRandomOffset: HGRPVector3;
-  castSkillOnLaunch: boolean;
-  castSkillOnHit: boolean;
-  castSkillOnBlock: boolean;
-  castSkillOnReach: boolean;
-  castSkillOnFinish: boolean;
-}
-
-interface BezierPointData {
-  usePresetPoint: boolean | number;
-  xRatioRange: { x: BlackboardValue; y: BlackboardValue };
-  yzAngleRange: { x: BlackboardValue; y: BlackboardValue };
-  yzRadiusRange: { x: BlackboardValue; y: BlackboardValue };
-  scaledYzRadius: boolean | number;
-}
-
-interface MoveModeData {
-  moveType: number;
-  parabolaDef: number;
-  speed: BlackboardValue;
-  speedCurve: UnityAnimationCurve;
-  useSpeedScaleWithDistance: boolean | number;
-  speedScaleWithDistance: UnityAnimationCurve;
-  travelDuration: BlackboardValue;
-  vertexYOffset: BlackboardValue;
-  gravity: BlackboardValue;
-  bezierMidPoint1: BezierPointData;
-  bezierMidPoint2: BezierPointData;
-}
-
-interface ProjectileData {
-  finishDuration: BlackboardValue;
-  finishDistance: BlackboardValue;
-  finishOnReach: boolean | number;
-  keepMoveOnReach: boolean | number;
-  useSegmentMove: boolean | number;
-  moveSegments: { moveModeId: string }[];
-  moveModeDict: { _keyData: string[]; _valueData: MoveModeData[] };
-  mainEffectFinishType: number;
-  mainEffects: EffectActionCfg[];
-  launchEffects: EffectActionCfg[];
-  reachEffects: EffectActionCfg[];
-  hitEffects: EffectActionCfg[];
-  blockEffects: EffectActionCfg[];
-  finishEffects: EffectActionCfg[];
-}
-
 type Host = 'character' | 'spawned';
+type Action<K extends HGRPSkillAction['kind']> = Extract<HGRPSkillAction, { kind: K }>;
 
 /**
  * Reads the spawn actions of `skills` (the skills `character`'s actions cast) on a character
@@ -317,7 +95,7 @@ export function resolveHGRPSkillSpawns(
     if (!skill) continue;
     const actions = reader.readSkill(id, 'character');
     if (actions.length > 0) bySkill.set(id, actions);
-    if (skill.dummy?.canDummyCast) aims.set(id, dummyAim(skill.dummy.positionOffset));
+    if (skill.dummyAim) aims.set(id, skill.dummyAim);
   }
   const library = reader.resolveSpawned(loaded);
   return {
@@ -326,50 +104,94 @@ export function resolveHGRPSkillSpawns(
   };
 }
 
-// A no-target cast's aim offset, mirrored into the engine's frame
-function dummyAim(offset: HGRPVector3): ReadonlyVec3 {
-  const near = Math.hypot(offset.x, offset.y, offset.z) <= DUMMY_EPSILON;
-  const { x, y, z } = near ? DEFAULT_DUMMY_OFFSET : offset;
-  return [-x, y, z];
-}
-
 class SpawnReader {
   readonly skips = new Skips();
   readonly entityModels = new Map<string, string>();
   // The model of the entity casting each queued skill, and the skill being read
   private readonly skillModels = new Map<string, string>();
   private reading: string | undefined;
-  private readonly enums: HGRPEnums;
   private readonly effects: EffectActionReader;
   // Skills spawned hosts cast, waiting to be read, and those read
   private readonly pending: string[] = [];
   private readonly queued = new Set<string>();
-  private readonly projectiles = new Map<string, ProjectileTemplate | string>();
+  private readonly projectiles = new Map<string, ProjectileTemplate | Skip>();
   private readonly projectileEffects = new Map<string, SkillEffectAction[]>();
   // The skills of the entities that stand for effects played on a target point, and how long
   private readonly pointEffects = new Map<string, SkillEffectAction[]>();
   private readonly pointDurations = new Map<string, number>();
+  // By skill, the values its casts start with: the blackboard keys its own actions write
+  private readonly values = new Map<string, Map<string, number>>();
+  private readonly impulses: CameraImpulseReader;
+  // How deep the action being read sits in runtime branches
+  private inBranch = 0;
+  // The numbers of the skill whose actions are being read, and the keys its actions write
+  private skillValues: SkillValues | undefined;
+  private written = new Map<string, number>();
 
   constructor(
     private readonly battle: HGRPBattle,
     private readonly characterMounts: HGRPMounts,
     private readonly entities: HGRPEntityLibraryFile | undefined,
   ) {
-    this.enums = new HGRPEnums(battle);
-    this.effects = new EffectActionReader(battle, ROOT_MOUNTS, SELF_SOURCES.spawned, this.skips);
+    this.effects = new EffectActionReader(ROOT_MOUNTS, SELF_TARGETS.spawned, this.skips);
+    this.impulses = new CameraImpulseReader(battle);
   }
 
   readSkill(id: string, host: Host): SkillSpawnAction[] {
     const skill = this.battle.skills[id];
     if (!skill) return [];
     this.reading = id;
-    this.blackboard = Array.isArray(skill.blackboard)
-      ? (skill.blackboard as BlackboardEntry[])
-      : [];
-    return skill.actions.flatMap((action) => {
+    this.skillValues = new SkillValues(skill);
+    // A key every write of which is read: one written at run time otherwise keeps its value
+    // a run-time one
+    const written = new Map<string, number>();
+    const unread = new Set<string>();
+    const visit = (action: HGRPTimelineAction) => {
+      if (action.kind === 'setValue') {
+        if (typeof this.setValueOperand(action) === 'string') unread.add(action.key);
+        written.set(action.key, skill.blackboard[action.key]?.value ?? 0);
+      } else if (action.kind === 'branch') {
+        action.then.forEach(visit);
+        action.else.forEach(visit);
+      }
+    };
+    skill.actions.forEach(visit);
+    for (const key of unread) written.delete(key);
+    this.written = written;
+    if (written.size > 0) this.values.set(id, written);
+    const actions = skill.actions.flatMap((action) => {
       const read = this.read(action, skill.frameRate, host);
       return read ? [read] : [];
     });
+    return this.withoutUnfilledContexts(actions);
+  }
+
+  // A cast's context starts empty and only its own finds and keeps fill it, so an action standing
+  // on a key none of them writes (its search left out, or one a caster hands down) can never run;
+  // likewise a find centered there. Dropped until what is left writes every key it stands on.
+  private withoutUnfilledContexts(actions: SkillSpawnAction[]): SkillSpawnAction[] {
+    for (;;) {
+      const written = new Set<string>();
+      const collect = (action: SkillSpawnAction) => {
+        if (action.kind === 'find' || action.kind === 'keep') written.add(action.key);
+        if (action.kind === 'branch') [...action.then, ...action.else].forEach(collect);
+      };
+      actions.forEach(collect);
+      let dropped = false;
+      const keep = (list: readonly SkillSpawnAction[]): SkillSpawnAction[] =>
+        list.flatMap((action): SkillSpawnAction[] => {
+          if (action.kind === 'branch') {
+            return [{ ...action, then: keep(action.then), else: keep(action.else) }];
+          }
+          const unfilled = standsOn(action).find((key) => !written.has(key));
+          if (unfilled === undefined) return [action];
+          dropped = true;
+          this.skips.add('stands on a context no read action of its cast fills');
+          return [];
+        });
+      actions = keep(actions);
+      if (!dropped) return actions;
+    }
   }
 
   // The library: what every queued skill does on a spawned host, read until no more are queued
@@ -400,7 +222,7 @@ class SpawnReader {
     for (const [skill, actions] of this.projectileEffects) effects.set(skill, actions);
     for (const [skill, actions] of this.pointEffects) effects.set(skill, actions);
     for (const [skill, duration] of this.pointDurations) durations.set(skill, duration);
-    return { spawns, effects, loaded, durations, models: new Map() };
+    return { spawns, effects, loaded, durations, models: new Map(), values: this.values };
   }
 
   private queue(skill: string): void {
@@ -421,37 +243,22 @@ class SpawnReader {
       case 'projectile':
         return this.launch(action, start, host);
       case 'finishOwner': {
-        const owner = (action.data as { owner: TargetSettings }).owner;
-        const name = this.enums.nameOf('TargetSource', owner.targetSource);
-        if (name !== 'Owner' && name !== 'Context') return this.skips.add(`finishes ${name}`);
-        return { kind: 'finish', start, of: targetSourceAnchor(name, owner.targetGroupKey)! };
+        const { of } = action;
+        if (of.kind !== 'owner' && of.kind !== 'context') {
+          return this.skips.add(`finishes ${targetName(of)}`);
+        }
+        return { kind: 'finish', start, of: anchorOf(of)! };
       }
-      case 'findTarget': {
-        const data = action.data as unknown as FindTargetData;
-        return this.find(
-          {
-            key: data.targetGroupKey,
-            center: data.center,
-            centerKey: data.centerContextKey,
-            centerToGround: data.centerToGround,
-            owner: data.selectorOwner,
-            ownerKey: data.selectorOwnerContextKey,
-            data: data.selectorData,
-            direction: data.selectorDirection,
-            target: data.target,
-            targetKey: data.contextKey,
-            advancedDirection: data.useAdvancedDirectionSetting
-              ? data.advancedSelectorDirection
-              : undefined,
-            centerMount: data.useCenterEntityMountPoint,
-          },
-          start,
-        );
-      }
+      case 'findTarget':
+        return this.find(action.key, action.search, start);
       case 'convertTarget':
-        return this.convert(action.data as unknown as ConvertTargetData, start);
+        return this.convert(action, start);
       case 'branch':
         return this.branch(action, frameRate, host, start);
+      case 'setValue':
+        return this.setValue(action, start);
+      case 'cameraImpulse':
+        return this.shake(action, start, host);
       case 'effect':
         return this.pointEffect(action, frameRate, start);
       case 'animatorParam': {
@@ -466,50 +273,72 @@ class SpawnReader {
     }
   }
 
-  // An EffectAction played on a target point rather than on the host (TargetSource Target or
-  // Context): an entity stands at the point for as long as the effect plays, the effect on its
+  // A camera impulse: a 2D shake shakes the view wherever the camera is; another starts at the
+  // host's mount point
+  private shake(
+    action: Action<'cameraImpulse'>,
+    start: number,
+    host: Host,
+  ): SkillSpawnAction | undefined {
+    const impulse = this.impulses.read(action);
+    if (typeof impulse === 'string') return this.skips.add(impulse);
+    if (action.shake2D) return { kind: 'shake', start, impulse, at: 'view' };
+    const found = this.mountsOf('owner', host).mount(action.mount);
+    if (typeof found === 'string') return this.skips.add(`a camera impulse from ${found}`);
+    return {
+      kind: 'shake',
+      start,
+      impulse,
+      at: {
+        anchor: 'owner',
+        mount: found,
+        offset: action.offset,
+        offsetIn: { kind: 'mount' },
+        grounded: false,
+      },
+    };
+  }
+
+  // An effect played on a target point rather than on the host (the cast's target or a context
+  // target): an entity stands at the point for as long as the effect plays, the effect on its
   // root. An effect on the host inside a branch the runtime decides is left out:
   // SkillEffectSystem plays the host's timeline, which has no branches.
   private pointEffect(
-    action: Extract<HGRPSkillAction, { kind: 'effect' }>,
+    action: Action<'effect'>,
     frameRate: number,
     start: number,
   ): SkillSpawnAction | undefined {
-    const data = action.data as unknown as EffectActionData & { targetSettings: TargetSettings };
-    const target = this.enums.nameOf('TargetSource', data.targetSettings.targetSource);
-    if (target !== 'Target' && target !== 'Context') {
+    const { target, source, effect } = action;
+    if (target.kind !== 'target' && target.kind !== 'context') {
       if (this.inBranch > 0) this.skips.add('an effect on the host inside a runtime branch');
       return undefined;
     }
-    const source = this.enums.nameOf('TargetSource', data.effectSource.targetSource);
-    if (source !== 'Owner' && source !== 'Source')
-      return this.skips.add(`an effect from ${source}`);
-    const cfg = data.effectActionCfg;
-    if (!action.effect) return this.skips.add('no effect name');
-    if (this.enums.nameOf('EffectMoveType', cfg.moveType) !== 'Stationary') {
-      return this.skips.add('an effect following a target point');
+    if (source.kind !== 'owner' && source.kind !== 'source') {
+      return this.skips.add(`an effect from ${targetName(source)}`);
     }
-    const anchor = targetSourceAnchor(target, data.targetSettings.targetGroupKey)!;
+    if (!effect.name) return this.skips.add('no effect name');
+    if (effect.move !== 'stationary') return this.skips.add('an effect following a target point');
+    const anchor = anchorOf(target)!;
     // A point has no rotation: the effect looks along world +z unless it looks from its source
     let facing: SkillSpawnDirection;
-    const directionRef = this.enums.nameOf('EffectDirectionType', cfg.directionRef);
-    switch (directionRef) {
-      case 'Target':
+    switch (effect.direction) {
+      case 'target':
         facing = { kind: 'world' };
         break;
-      case 'SourceToTarget':
+      case 'sourceToTarget':
         facing = { kind: 'between', from: 'source', to: anchor };
         break;
-      case 'TargetToSource':
+      case 'targetToSource':
         facing = { kind: 'between', from: anchor, to: 'source' };
         break;
       default:
-        return this.skips.add(`an effect on a point looking ${directionRef}`);
+        return this.skips.add(`an effect on a point looking ${effect.direction}`);
     }
     const duration = (action.end - action.start) / frameRate;
-    const read = this.effects.readCfg(action.effect, { ...cfg, grounded: false }, 0, duration);
+    const read = this.effects.readEffect({ ...effect, grounded: false }, 0, duration);
     if (!read) return undefined;
-    const skill = `effect:${action.effect}@${data.targetSettings.targetGroupKey}:${action.start}`;
+    const key = target.kind === 'context' ? target.key : '';
+    const skill = `effect:${effect.name}@${key}:${action.start}`;
     this.pointEffects.set(skill, [
       { ...read, placement: { ...read.placement, direction: 'rotationMount' } },
     ]);
@@ -524,7 +353,7 @@ class SpawnReader {
         mount: undefined,
         offset: [0, 0, 0],
         offsetIn: { kind: 'world' },
-        grounded: cfg.grounded,
+        grounded: effect.grounded,
       },
       facing,
       clampToXZ: true,
@@ -532,20 +361,28 @@ class SpawnReader {
     };
   }
 
-  // How deep the action being read sits in runtime branches
-  private inBranch = 0;
-  // The blackboard of the skill whose actions are being read
-  private blackboard: BlackboardEntry[] = [];
+  // A blackboard write on a key of the skill's own blackboard, by a value the skill data sets
+  private setValue(action: Action<'setValue'>, start: number): SkillSpawnAction | undefined {
+    const operand = this.setValueOperand(action);
+    if (typeof operand === 'string') return this.skips.add(operand);
+    if (!this.written.has(action.key)) return undefined;
+    return { kind: 'value', start, key: action.key, operation: action.operation!, operand };
+  }
+
+  // A blackboard write's operand, or why it cannot be had
+  private setValueOperand(action: Action<'setValue'>): number | Skip {
+    if (!action.operation) return 'a blackboard operation the cook does not name';
+    if (action.computed) return 'a blackboard value computed from a target';
+    return this.valueOf(action.value) ?? 'a blackboard value set from a run-time one';
+  }
 
   // A value of an action, or of the skill's blackboard when it names a key whose value the
   // skill data sets; undefined when it is set at run time
-  private valueOf(value: BlackboardValue): number | undefined {
-    if (!value.useBlackboardKey) return value.value;
-    const entry = this.blackboard.find((e) => e.key === value.blackboardKey);
-    return entry && !entry.isDynamic ? entry.valueDouble : undefined;
+  private valueOf(value: HGRPValue): number | undefined {
+    return this.skillValues!.of(value);
   }
 
-  // IfElseAction: its conditions on the runtime's state, its sides read; a condition decided by
+  // A branch: its conditions on the runtime's state, its sides read; a condition decided by
   // who the host is picks a side here
   private branch(
     action: Extract<HGRPTimelineAction, { kind: 'branch' }>,
@@ -580,310 +417,243 @@ class SpawnReader {
   }
 
   // A branch condition: one the runtime decides, one decided here, or why it cannot be had
-  private condition(
-    condition: { type: string } & Record<string, unknown>,
-    host: Host,
-  ): SkillCondition | boolean | string {
-    switch (condition.type) {
-      case 'CheckEntityNum+Data': {
-        const data = condition as unknown as CheckEntityNumData;
-        if (data.containsHittableTarget) return 'hittable targets';
-        const compare = COMPARE[this.enums.nameOf('CompareType', data.compareType)];
-        if (!compare) return `compare ${data.compareType}`;
-        const of = this.counted(data.checkTarget);
+  private condition(condition: HGRPCondition, host: Host): SkillCondition | boolean | Skip {
+    switch (condition.kind) {
+      case 'entityCount': {
+        if (condition.hittable) return 'hittable targets';
+        const compare = compareOf(condition.compare);
+        if (!compare) return `compare ${condition.compare}`;
+        const of = this.counted(condition.of);
         if (typeof of === 'string') return of;
-        return { of, compare, than: data.minNum };
+        return { of, compare, than: condition.than };
       }
-      case 'CompareFloat+Data': {
+      case 'compare': {
         // Decided here when both sides are values the skill data sets
-        const data = condition as unknown as {
-          valueA: BlackboardValue;
-          valueB: BlackboardValue;
-          compare: number;
-        };
-        const a = this.valueOf(data.valueA);
-        const b = this.valueOf(data.valueB);
-        const compare = COMPARE[this.enums.nameOf('CompareType', data.compare)];
-        if (!compare) return `compare ${data.compare}`;
+        const a = this.valueOf(condition.a);
+        const b = this.valueOf(condition.b);
+        const compare = compareOf(condition.compare);
+        if (!compare) return `compare ${condition.compare}`;
         // A value of the character's blackboard, which a spawned entity is handed on its birth
         // (assignEntityBlackboard): the runtime reads it on the character
-        const key = data.valueA.useBlackboardKey ? data.valueA.blackboardKey : undefined;
-        if (key && this.battle.entityBlackboard.some((e) => e.key === key) && b !== undefined) {
+        const key = keyOf(condition.a);
+        if (key && key in this.battle.entityBlackboard && b !== undefined) {
           return { blackboard: key, compare, than: b };
+        }
+        // A value the skill's own actions write: the runtime reads it on the cast
+        if (key && this.written.has(key) && b !== undefined) {
+          return { value: key, compare, than: b };
         }
         if (a === undefined || b === undefined) return 'a value set at run time';
         return compareValues(a, compare, b);
       }
-      case 'CheckMainCharacterCondition+Data': {
+      case 'distance': {
+        if (condition.targetRadius) return 'a distance to a target radius';
+        if (condition.hittable) return 'a distance to hittable objects';
+        const from = anchorOf(condition.from);
+        const to = anchorOf(condition.to);
+        if (!from) return `a distance from ${targetName(condition.from)}`;
+        if (!to) return `a distance to ${targetName(condition.to)}`;
+        return {
+          distance: { from, to },
+          compare: condition.lessThan ? 'lt' : 'ge',
+          than: condition.distance,
+        };
+      }
+      case 'mainCharacter': {
         // As the cook decides it (MAIN_CHARACTER_SOURCES in hgrp-cook battle)
-        const source = (condition.checkTarget as TargetSettings).targetSource;
-        const name = this.enums.nameOf('TargetSource', source);
-        if (name === 'Source' || name === 'MainCharacter') return true;
-        if (name === 'Owner') return host === 'character';
-        return `main character ${name}`;
+        const { of } = condition;
+        if (of.kind === 'source' || of.kind === 'mainCharacter') return true;
+        if (of.kind === 'owner') return host === 'character';
+        return `main character ${targetName(of)}`;
       }
       default:
-        return condition.type.split('+')[0];
+        return condition.kind === 'other' ? condition.name : condition.kind;
     }
   }
 
-  // What a CheckEntityNum counts
-  private counted(target: TargetSettings): Extract<SkillCondition, { of: unknown }>['of'] | string {
-    const source = this.enums.nameOf('TargetSource', target.targetSource);
-    if (source === 'InstantSearch') {
-      const owner = actionTargetAnchor(
-        this.enums.nameOf('ActionTargetType', target.selectorOwner),
-        target.ownerContextKey,
-      );
-      const finder = this.finder(target.selectorData, owner);
+  // What an entity count counts
+  private counted(target: HGRPTarget): Extract<SkillCondition, { of: unknown }>['of'] | Skip {
+    if (target.kind === 'search') {
+      const finder = this.finder(target.search, anchorOf(target.search.owner));
       return typeof finder === 'string' ? finder : { kind: 'find', finder };
     }
-    const anchor = targetSourceAnchor(source, target.targetGroupKey);
-    return anchor ? { kind: 'anchor', anchor } : `count of ${source}`;
+    const anchor = anchorOf(target);
+    return anchor ? { kind: 'anchor', anchor } : `count of ${targetName(target)}`;
   }
 
-  // An advanced direction setting: the direction type from the source to the target — the caller's,
-  // or those the settings name; or why it cannot be had
-  private advancedDirection(
-    settings: DirectionSettings,
+  // A direction from `source` to `target` (or between those it names in their place), or why
+  // it cannot be had
+  private direction(
+    direction: HGRPDirection,
     source: SkillSpawnAnchor,
     target: SkillSpawnAnchor,
-  ): SkillSpawnDirection | string {
-    if (settings.sourceMountPoint || settings.targetMountPoint) return 'a direction between mounts';
+  ): SkillSpawnDirection | Skip {
+    if (direction.betweenMounts) return 'a direction between mounts';
     let from = source;
     let to = target;
-    if (settings.customSourceAndTarget) {
-      const anchorOf = (named: TargetSettings | undefined) =>
-        named &&
-        targetSourceAnchor(
-          this.enums.nameOf('TargetSource', named.targetSource),
-          named.targetGroupKey,
-        );
-      const a = anchorOf(settings.source);
-      const b = anchorOf(settings.target);
+    if (direction.between) {
+      const a = anchorOf(direction.between.from);
+      const b = anchorOf(direction.between.to);
       if (!a || !b) return 'a direction between searched targets';
       from = a;
       to = b;
     }
-    const name = this.enums.nameOf('DirectionType', settings.directionType);
-    if (settings.invertDirection) [from, to] = [to, from];
-    const direction = selectorDirection(name, from, to);
-    if (!direction) return `a direction ${name}`;
-    if (settings.invertDirection && direction.kind !== 'between') return `an inverted ${name}`;
-    return direction;
+    if (direction.invert) [from, to] = [to, from];
+    const read = selectorDirection(direction.type, from, to);
+    if (!read) return `a direction ${direction.type}`;
+    if (direction.invert && read.kind !== 'between') return `an inverted ${direction.type}`;
+    return read;
   }
 
-  // FindTargetAction (and an InstantSearch kept by ConvertToTargetContext)
-  private find(selector: Selector, start: number): SkillSpawnAction | undefined {
-    if (selector.centerMount) return this.skips.add('find around a mount of its center');
-    const anchorOf = (value: number, key: string) =>
-      actionTargetAnchor(this.enums.nameOf('ActionTargetType', value), key);
-    const center = anchorOf(selector.center, selector.centerKey);
-    const owner = anchorOf(selector.owner, selector.ownerKey);
-    const finder = this.finder(selector.data, owner);
+  // A search whose targets are kept under `key`
+  private find(key: string, search: HGRPSearch, start: number): SkillSpawnAction | undefined {
+    if (search.centerMount !== null) return this.skips.add('find around a mount of its center');
+    const center = anchorOf(search.center);
+    const owner = anchorOf(search.owner);
+    const finder = this.finder(search, owner);
     if (typeof finder === 'string') return this.skips.add(finder);
-    const target = anchorOf(selector.target, selector.targetKey);
+    const target = anchorOf(search.target);
     if (!center || !owner || !target) return this.skips.add('find on a current target');
-    let direction: SkillSpawnDirection | string;
-    if (selector.advancedDirection) {
-      direction = this.advancedDirection(selector.advancedDirection, owner, target);
-    } else {
-      const directionName = this.enums.nameOf('DirectionType', selector.direction);
-      direction = selectorDirection(directionName, owner, target) ?? `find along ${directionName}`;
-    }
+    const direction = this.direction(search.direction, owner, target);
     if (typeof direction === 'string') return this.skips.add(direction);
     return {
       kind: 'find',
       start,
-      key: selector.key,
+      key,
       center,
-      grounded: selector.centerToGround,
+      grounded: search.centerToGround,
       direction,
       finder,
     };
   }
 
-  // ConvertToTargetContext with no operation: the targets kept as they are
-  private convert(data: ConvertTargetData, start: number): SkillSpawnAction | undefined {
-    if (data.operationType !== CONVERT_NONE) return this.skips.add('converted targets');
-    const from = data.convertFrom;
-    const source = this.enums.nameOf('TargetSource', from.targetSource);
-    if (source === 'InstantSearch') {
-      return this.find(
-        {
-          key: data.targetGroupKey,
-          center: from.centerType,
-          centerKey: from.centerContextKey,
-          centerToGround: from.centerToGround,
-          owner: from.selectorOwner,
-          ownerKey: from.ownerContextKey,
-          data: from.selectorData,
-          direction: from.selectorDirection,
-          target: from.target,
-          targetKey: from.targetContextKey,
-          advancedDirection: from.enableAdvancedDirection ? from.advancedDirection : undefined,
-          centerMount: false,
-        },
-        start,
-      );
-    }
-    const anchor = targetSourceAnchor(source, from.targetGroupKey);
-    if (!anchor) return this.skips.add(`keeps ${source}`);
-    return { kind: 'keep', start, key: data.targetGroupKey, from: anchor };
+  // Targets kept as they are under a key
+  private convert(action: Action<'convertTarget'>, start: number): SkillSpawnAction | undefined {
+    if (!action.keeps) return this.skips.add('converted targets');
+    const { from } = action;
+    if (from.kind === 'search') return this.find(action.key, from.search, start);
+    const anchor = anchorOf(from);
+    if (!anchor) return this.skips.add(`keeps ${targetName(from)}`);
+    return { kind: 'keep', start, key: action.key, from: anchor };
   }
 
   // A selector's finder in SkillSpawnSystem's terms; validators and post-processors are kept
   // only where they say what the finder is. `owner` is the selector's owner.
   private finder(
-    selector: SelectorData | undefined,
+    search: HGRPSearch,
     owner: SkillSpawnAnchor | undefined,
-  ): SkillTargetFinder | string {
-    const type = selector?.finderData?.$type ?? '';
-    const name = type.split(',')[0].split('+').slice(-2)[0];
-    const validators = (selector?.validatorData ?? []).map(
-      (v) => v.$type.split(',')[0].split('+').slice(-2)[0],
-    );
-    const filtered = validators.length > 0 || (selector?.postProcessorData ?? []).length > 0;
-    switch (name) {
-      case 'FixedPointFinder': {
-        const finder = selector!.finderData!;
+  ): SkillTargetFinder | Skip {
+    const { finder, validators, postProcessors } = search;
+    const filtered = validators.length > 0 || postProcessors.length > 0;
+    switch (finder.kind) {
+      case 'fixedPoint':
         if (finder.snapToNavmesh) return 'a fixed point snapped to the navmesh';
         if (filtered) return 'a fixed point filtered';
-        const { x, y, z, w } = finder.rotationOffset;
-        return {
-          kind: 'point',
-          offset: unityVector(finder.positionOffset),
-          rotation: mirrorRotation(quat.fromValues(x, y, z, w)),
-        };
-      }
-      case 'CharacterTeamFinder':
+        return { kind: 'point', offset: finder.offset, rotation: finder.rotation };
+      case 'team':
         if (
           validators.length === 1 &&
-          validators[0] === 'MainCharacterValidator' &&
-          !selector?.postProcessorData?.length
+          validators[0].kind === 'mainCharacter' &&
+          postProcessors.length === 0
         ) {
           return { kind: 'mainCharacter' };
         }
         return 'the squad, filtered';
-      case 'MainTargetFinder':
-      case 'AllEnemyFinder':
+      case 'mainTarget':
+      case 'allEnemies':
         return filtered ? 'enemies, filtered' : { kind: 'hostile' };
-      case 'HitBoxFinder': {
-        const faction = (selector!.finderData as unknown as { factionTarget: number })
-          .factionTarget;
-        if (this.enums.nameOf('FactionTarget', faction) !== 'Anti') return 'allies in a hit box';
+      case 'hitBox':
+        if (finder.faction !== 'anti') return 'allies in a hit box';
         return { kind: 'hostile' };
-      }
-      case 'OwnerSpawnedEntityFinder': {
-        const type = (selector!.finderData as unknown as { spawnedObjectType: number })
-          .spawnedObjectType;
-        if (type !== SPAWNED_ABILITY_ENTITY) return `spawned objects of type ${type}`;
-        if (selector?.postProcessorData?.length) return 'spawned entities, post-processed';
+      case 'spawned': {
+        if (finder.objects.length !== 1 || finder.objects[0] !== 'abilityEntity') {
+          return `spawned objects of type ${finder.objects.join(' | ')}`;
+        }
+        if (postProcessors.length > 0) return 'spawned entities, post-processed';
         if (!owner) return 'entities spawned by a current target';
         const tags: number[] = [];
-        for (const [index, validator] of (selector?.validatorData ?? []).entries()) {
-          const query = validator.query;
-          if (validators[index] !== 'TagValidator' || !query) {
-            return `spawned entities filtered by ${validators[index]}`;
+        for (const validator of validators) {
+          if (validator.kind !== 'tags') {
+            const name = validator.kind === 'other' ? validator.name : validator.kind;
+            return `spawned entities filtered by ${name}`;
           }
-          if (query.queryType !== TAG_QUERY_ANY_OR_ALL || query.tags.length !== 1) {
+          // The query type is not exported; type 0 over one tag can only ask that the entity
+          // carry it, whether it means any or all
+          if (validator.queryType !== 0 || validator.tags.length !== 1) {
             return 'spawned entities by a tag query';
           }
-          tags.push(query.tags[0].tagId);
+          tags.push(validator.tags[0]);
         }
         return { kind: 'spawned', by: owner, tags };
       }
-      default:
-        return `a ${name || 'missing'} finder`;
+      case 'none':
+        return 'a missing finder';
+      case 'other':
+        return `a ${finder.name} finder`;
     }
   }
 
-  // SpawnAbilityEntity
-  private spawn(
-    action: Extract<HGRPSkillAction, { kind: 'spawn' }>,
-    start: number,
-    host: Host,
-  ): SkillSpawnAction | undefined {
+  // An ability entity born
+  private spawn(action: Action<'spawn'>, start: number, host: Host): SkillSpawnAction | undefined {
     const template = this.battle.abilityEntities[action.entity];
     if (!template) return this.skips.add('ability entity template not in the export');
-    const data = action.data as unknown as SpawnData;
-    const root = (template.root ?? template.data) as {
-      lifeType: number;
-      duration: number;
-      durationBB: BlackboardValue;
-    };
-    // The lifetime is durationBB, unless it is a plain zero, which leaves `duration`
-    if (root.lifeType !== LIFE_INFINITY && root.durationBB.useBlackboardKey) {
+    if (typeof template.lifetime === 'object') {
       return this.skips.add('entity lifetime from a blackboard');
     }
-    let lifetime =
-      root.lifeType === LIFE_INFINITY
-        ? Infinity
-        : root.durationBB.value !== 0
-          ? root.durationBB.value
-          : root.duration;
-    if (data.overrideDuration) {
-      const duration = this.valueOf(data.duration);
+    let lifetime = template.lifetime === 'endless' ? Infinity : template.lifetime;
+    if (action.lifetime !== null) {
+      const duration = this.valueOf(action.lifetime);
       if (duration === undefined)
         return this.skips.add('entity lifetime from a dynamic blackboard value');
       lifetime = duration;
     }
-    if (data.useBornPosOffsetDirection) return this.skips.add('born offset along a direction');
-    if (data.attachToClosestMeshPoint) return this.skips.add('born on the closest mesh point');
-    if (data.yRotateFromBoneToCurPos) return this.skips.add('born turned from a bone');
-    const at = this.bornAt(data, host);
+    if (action.offsetAlongDirection) return this.skips.add('born offset along a direction');
+    if (action.onClosestMeshPoint) return this.skips.add('born on the closest mesh point');
+    if (action.turnedFromBone) return this.skips.add('born turned from a bone');
+    const at = this.bornAt(action, host);
     if (typeof at === 'string') return this.skips.add(at);
-    const rotation = data.useAdvancedDirectionSetting
-      ? 'Advanced'
-      : BORN_ROTATION[data.bornRotation];
     let facing: SkillSpawnDirection;
-    switch (rotation) {
-      case 'Advanced': {
-        // From the action's source to its target
-        const direction = this.advancedDirection(data.advancedDirectionSetting, 'source', 'target');
-        if (typeof direction === 'string') return this.skips.add(`born facing ${direction}`);
-        facing = direction;
-        break;
+    if ('direction' in action.facing) {
+      // From the action's source to its target
+      const direction = this.direction(action.facing.direction, 'source', 'target');
+      if (typeof direction === 'string') return this.skips.add(`born facing ${direction}`);
+      facing = direction;
+    } else {
+      switch (action.facing.rotation) {
+        case 'default':
+          facing = { kind: 'world' };
+          break;
+        case 'selfToActionOwner':
+          facing = { kind: 'toward', anchor: 'owner' };
+          break;
+        case 'selfToActionSource':
+          facing = { kind: 'toward', anchor: 'source' };
+          break;
+        case 'sourceForward':
+        case 'sourceForwardXYZ':
+          facing = { kind: 'forward', of: 'source' };
+          break;
+        case 'cameraForward':
+          facing = { kind: 'camera' };
+          break;
+        default:
+          return this.skips.add(`born rotation ${action.facing.rotation}`);
       }
-      case 'Default':
-        facing = { kind: 'world' };
-        break;
-      case 'SelfToActionOwner':
-        facing = { kind: 'toward', anchor: 'owner' };
-        break;
-      case 'SelfToActionSource':
-        facing = { kind: 'toward', anchor: 'source' };
-        break;
-      case 'SourceForward':
-      case 'SourceForwardXYZ':
-        facing = { kind: 'forward', of: 'source' };
-        break;
-      case 'CameraForward':
-        facing = { kind: 'camera' };
-        break;
-      default:
-        return this.skips.add(`born rotation ${rotation ?? data.bornRotation}`);
     }
-    const { x, y, z, w } = data.bornRotationOffset;
 
     // TODO(hgrp): laevat E's fireball (abilityentity_chr_0016_laevat_normal_skill,
     // ControlledBySkill with canMove) does not match the reference renders yet, cause not
     // diagnosed: how a ControlledBySkill entity that canMove moves is not known from the data.
-    const { moveType: moveIndex, followMountPointConfig: followConfig } = template.data as {
-      moveType: number;
-      followMountPointConfig: { baseType: number; mountPoint: number; followSelfRotation: number };
-    };
-    const moveType = ENTITY_MOVE_TYPE[moveIndex];
     let follows: SkillSpawnFollow | undefined;
-    if (moveType === 'FollowMountPoint') {
-      const follow = this.follows(followConfig);
+    if (template.move === 'followMountPoint') {
+      const follow = this.follows(template);
       if (typeof follow === 'string') this.skips.add(`entity follows ${follow} (spawned standing)`);
       else follows = follow;
-    } else if (moveType !== 'ControlledBySkill') {
-      this.skips.add(`entity moves ${moveType} (spawned standing)`);
+    } else if (template.move !== 'controlledBySkill') {
+      this.skips.add(`entity moves ${template.move} (spawned standing)`);
     }
-    const skill = action.skill || undefined;
-    if ((template.data as { hasModel: number | boolean }).hasModel) {
+    const skill = action.skill ?? undefined;
+    if (template.hasModel) {
       const shown = this.entities?.entities[action.entity];
       if (!shown) this.skips.add('entity model not in the asset set (spawned without it)');
       else {
@@ -900,130 +670,122 @@ class SpawnReader {
       at,
       facing,
       clampToXZ:
-        data.clampToXZPlane ||
-        (data.useAdvancedDirectionSetting && data.advancedDirectionSetting.clampToXZ),
-      rotationOffset: data.applyBornRotationOffset
-        ? mirrorRotation(quat.fromValues(x, y, z, w))
+        action.clampToXZ || ('direction' in action.facing && action.facing.direction.clampToXZ),
+      rotationOffset: action.rotationOffset
+        ? quat.fromValues(...action.rotationOffset)
         : quat.create(),
     };
   }
 
-  // The source's mount a FollowMountPoint entity keeps to, or why it keeps to none the viewer has
-  private follows(config: {
-    baseType: number;
-    mountPoint: number;
-    followSelfRotation: number;
-  }): SkillSpawnFollow | string {
-    const base = FOLLOW_BASE[config.baseType];
+  // The source's mount a following entity keeps to, or why it keeps to none the viewer has
+  private follows(template: HGRPAbilityEntity): SkillSpawnFollow | Skip {
+    const follow = template.follow!;
     // The viewer's main character is the source at the root of the chain
-    if (base !== 'Source' && base !== 'MainCharacter') return base ?? `base ${config.baseType}`;
-    const mount = this.characterMounts.mount(this.enums.nameOf('MountPoint', config.mountPoint));
+    if (follow.base !== 'source' && follow.base !== 'mainCharacter') return follow.base;
+    const mount = this.characterMounts.mount(follow.mount);
     if (typeof mount === 'string') return mount;
-    return { mount, rotation: Boolean(config.followSelfRotation) };
+    return { mount, rotation: follow.rotation };
   }
 
-  // Where SpawnAbilityEntity.bornAt puts it: a target entity's mount plus the offset turned by
-  // the mount, a target point plus the offset, or a fixed point found around a center
-  private bornAt(data: SpawnData, host: Host): SkillSpawnPoint | string {
-    const { bornAt } = data;
-    const offset = unityVector(data.bornPosOffset);
-    const source = this.enums.nameOf('TargetSource', bornAt.targetSource);
-    if (source === 'InstantSearch') {
-      const finder = bornAt.selectorData?.finderData;
-      if (!finder || !finder.$type.includes('FixedPointFinder')) return 'born at a searched point';
-      const p = finder.positionOffset;
-      const r = finder.rotationOffset;
-      if (p.x || p.y || p.z || r.x || r.y || r.z) return 'born at a fixed point off its center';
-      const center = this.enums.nameOf('ActionTargetType', bornAt.centerType);
-      const anchor = actionTargetAnchor(center, bornAt.centerContextKey);
-      if (!anchor) return `born around ${center}`;
+  // Where a spawn puts the entity: a target entity's mount plus the offset turned by the mount,
+  // a target point plus the offset, or a fixed point found around a center
+  private bornAt(action: Action<'spawn'>, host: Host): SkillSpawnPoint | Skip {
+    const { at, offset } = action;
+    if (at.kind === 'search') {
+      const { finder, center, centerToGround } = at.search;
+      if (finder.kind !== 'fixedPoint') return 'born at a searched point';
+      const [rx, ry, rz] = finder.rotation;
+      if (finder.offset.some((v) => v !== 0) || rx || ry || rz) {
+        return 'born at a fixed point off its center';
+      }
+      const anchor = anchorOf(center);
+      if (!anchor) return `born around ${targetName(center)}`;
       return {
         anchor,
         mount: undefined,
         offset,
         offsetIn: { kind: 'world' },
-        grounded: bornAt.centerToGround,
+        grounded: centerToGround,
       };
     }
-    const anchor = targetSourceAnchor(source, bornAt.targetGroupKey);
-    if (!anchor) return `born at ${source}`;
-    if (typeof anchor === 'object') {
-      const mountName = this.enums.nameOf('MountPoint', data.bornMountPoint);
-      if (mountName !== 'None' && mountName !== 'ModelRoot')
-        return `born on a context target's ${mountName}`;
+    const anchor = anchorOf(at);
+    if (!anchor) return `born at ${targetName(at)}`;
+    if (typeof anchor === 'object' && action.mount !== 'None' && action.mount !== 'ModelRoot') {
+      return `born on a context target's ${action.mount}`;
     }
     if (anchor === 'target' || typeof anchor === 'object') {
       return { anchor, mount: undefined, offset, offsetIn: { kind: 'world' }, grounded: false };
     }
-    const mount = this.mountsOf(anchor, host).mount(
-      this.enums.nameOf('MountPoint', data.bornMountPoint),
-    );
+    const mount = this.mountsOf(anchor, host).mount(action.mount);
     if (typeof mount === 'string') return `born on ${mount}`;
     return { anchor, mount, offset, offsetIn: { kind: 'mount' }, grounded: false };
   }
 
-  // LaunchProjectile
+  // A projectile launched
   private launch(
-    action: Extract<HGRPSkillAction, { kind: 'projectile' }>,
+    action: Action<'projectile'>,
     start: number,
     host: Host,
   ): SkillSpawnAction | undefined {
-    const projectile = this.projectile(action.projectile);
+    const projectile = this.projectile(action.projectile, this.handed(action.handed));
     if (typeof projectile === 'string') return this.skips.add(projectile);
-    const template = this.battle.projectiles[action.projectile];
-    const data = action.data as unknown as LaunchData;
-    if (data.castSkillOnLaunch || data.castSkillOnHit || data.castSkillOnBlock) {
+    const { casts } = action;
+    if (casts.launch || casts.hit || casts.block) {
       this.skips.add('projectile skills on launch / hit / block not cast');
     }
-    if (data.castSkillOnReach || data.castSkillOnFinish) {
-      this.skips.add('projectile skills on reach / finish not cast');
-    }
-    if (isNonZero(data.emitPosRandomOffset) || isNonZero(data.hitBoneRandomOffset)) {
-      this.skips.add('random emit / hit offset left out');
-    }
+    if (casts.reach || casts.finish) this.skips.add('projectile skills on reach / finish not cast');
+    if (action.from.random || action.to.random) this.skips.add('random emit / hit offset left out');
 
-    // A projectile's launch point: from the emit target's mount, the fixed offset in the look along
-    // its direction type
-    if (data.useWeaponMp) return this.skips.add('emits from a world weapon');
-    let emitMount = data.emitMountPoint;
-    if (!data.overrideEmitBone) {
-      if (template.useWeaponEmitMountPoint) return this.skips.add('emits from a world weapon');
-      emitMount = template.emitMountPoint;
-    }
-    const from = this.launchPoint(
-      data.emitPos,
-      emitMount,
-      data.emitPosFixedOffset,
-      data.emitPosOffsetForward,
-      host,
-    );
+    // A point searched for at the launch is kept under a name of its own, then launched at
+    const searches: SkillSpawnAction[] = [];
+    // Null: the search is left out, and says why
+    const pointOf = (end: HGRPLaunchPoint, key: string): SkillSpawnPoint | Skip | null => {
+      let anchor: SkillSpawnAnchor | undefined;
+      if (end.at.kind === 'search') {
+        const find = this.find(key, end.at.search, start);
+        if (!find) return null;
+        searches.push(find);
+        anchor = { context: key };
+      } else {
+        anchor = anchorOf(end.at);
+        if (!anchor) return `at ${targetName(end.at)}`;
+      }
+      return this.launchPoint(anchor, end, host);
+    };
+    const from = pointOf(action.from, '#launch-from');
+    if (from === null) return undefined;
     if (typeof from === 'string') return this.skips.add(`emits ${from}`);
-    if (data.useWeaponHitMp) return this.skips.add('aims at a world weapon');
-    const hitMount = data.overrideHitBone ? data.hitMountPoint : template.hitMountPoint;
-    const to = this.launchPoint(
-      data.targetSettings,
-      hitMount,
-      data.hitBoneFixedOffset,
-      data.hitBoneOffsetForward,
-      host,
-    );
+    const to = pointOf(action.to, '#launch-to');
+    if (to === null) return undefined;
     if (typeof to === 'string') return this.skips.add(`aims ${to}`);
-    return { kind: 'projectile', start, projectile, from, to };
+    const launched: SkillSpawnAction = { kind: 'projectile', start, projectile, from, to };
+    if (searches.length === 0) return launched;
+    return { kind: 'branch', start, when: [], then: [...searches, launched], else: [] };
   }
 
+  // The values a launch hands its projectile's blackboard, those the skill data sets
+  private handed(pairs: Action<'projectile'>['handed']): Map<string, number> {
+    const handed = new Map<string, number>();
+    for (const pair of pairs) {
+      const value = pair.value === null ? undefined : this.valueOf(pair.value);
+      if (value !== undefined) handed.set(pair.key, value);
+    }
+    return handed;
+  }
+
+  // A launch's end on its anchor: from the anchor's mount (or a weapon it carries), the fixed
+  // offset in the look along its direction type
   private launchPoint(
-    target: TargetSettings,
-    mountPoint: number,
-    offset: HGRPVector3,
-    direction: number,
+    anchor: SkillSpawnAnchor,
+    end: HGRPLaunchPoint,
     host: Host,
-  ): SkillSpawnPoint | string {
-    const source = this.enums.nameOf('TargetSource', target.targetSource);
-    const anchor = targetSourceAnchor(source, target.targetGroupKey);
-    if (!anchor) return `at ${source}`;
-    if (typeof anchor === 'object' && isNonZero(offset)) return 'offset from a context target';
+  ): SkillSpawnPoint | Skip {
+    const { mount: ref, offset } = end;
+    const offsetSet = offset.some((v) => v !== 0);
+    if (typeof anchor === 'object' && offsetSet) return 'offset from a context target';
     // The offset goes with a target entity's mount; a target point stands alone
     if (anchor === 'target' || typeof anchor === 'object') {
+      if ('weapon' in ref) return 'a weapon of a target';
       return {
         anchor,
         mount: undefined,
@@ -1032,102 +794,94 @@ class SpawnReader {
         grounded: false,
       };
     }
-    const mount = this.mountsOf(anchor, host).mount(this.enums.nameOf('MountPoint', mountPoint));
-    if (typeof mount === 'string') return `from ${mount}`;
-    if (!isNonZero(offset)) {
-      return { anchor, mount, offset: [0, 0, 0], offsetIn: { kind: 'world' }, grounded: false };
+    let mount: SkillEffectMount | undefined;
+    let weapon: SkillSpawnPoint['weapon'];
+    if ('weapon' in ref) {
+      weapon = { index: ref.weapon, point: ref.point };
+    } else {
+      const found = this.mountsOf(anchor, host).mount(ref.point);
+      if (typeof found === 'string') return `from ${found}`;
+      mount = found;
     }
-    const along = directionOf(this.enums.nameOf('DirectionType', direction));
-    if (!along) return `offset along ${this.enums.nameOf('DirectionType', direction)}`;
-    return {
-      anchor,
-      mount,
-      offset: unityVector(offset),
-      offsetIn: { kind: 'look', along },
-      grounded: false,
-    };
+    const at = { anchor, mount, ...(weapon && { weapon }), grounded: false };
+    if (!offsetSet) return { ...at, offset: [0, 0, 0], offsetIn: { kind: 'world' } };
+    const along = directionOf(end.along);
+    if (!along) return `offset along ${end.along}`;
+    return { ...at, offset, offsetIn: { kind: 'look', along } };
   }
 
   // A projectile template in SkillSpawnSystem's terms, its main and launch effects read as the
   // timeline of the skill it casts; or why it is left out
-  private projectile(id: string): ProjectileTemplate | string {
-    const known = this.projectiles.get(id);
+  private projectile(id: string, handed: ReadonlyMap<string, number>): ProjectileTemplate | Skip {
+    const key = `${id}|${JSON.stringify([...handed].sort())}`;
+    const known = this.projectiles.get(key);
     if (known) return known;
-    const resolved = this.readProjectile(id);
-    this.projectiles.set(id, resolved);
+    const resolved = this.readProjectile(id, handed);
+    this.projectiles.set(key, resolved);
     return resolved;
   }
 
-  private readProjectile(id: string): ProjectileTemplate | string {
+  // `handed`: the projectile's blackboard values its launch sets, by key
+  private readProjectile(
+    id: string,
+    handed: ReadonlyMap<string, number>,
+  ): ProjectileTemplate | Skip {
     const template = this.battle.projectiles[id];
     if (!template) return 'projectile template not in the export';
-    const data = template.data as unknown as ProjectileData;
-    if (data.useSegmentMove) return 'projectile moves in segments';
-    const modes = data.moveModeDict;
-    const modeId = data.moveSegments[0]?.moveModeId;
-    const mode = modes._valueData[modes._keyData.indexOf(modeId)] ?? modes._valueData[0];
+    if (template.segmented) return 'projectile moves in segments';
+    const mode = template.motion;
     if (!mode) return 'projectile has no move mode';
-    const values = [mode.speed, data.finishDuration, data.finishDistance];
-    const kind = PROJECTILE_MOVE_TYPE[mode.moveType];
+    const values = [mode.speed, template.finishDuration, template.finishDistance];
+    // A value is the template's, or one its launch hands it
+    const num = (value: HGRPValue) => (typeof value === 'number' ? value : handed.get(value.key)!);
     let motion: ProjectileMotion;
-    switch (kind) {
-      case 'StraightLine':
+    switch (mode.type) {
+      case 'straightLine':
         motion = { kind: 'straight' };
         break;
-      case 'Parabola':
-        if (PARABOLA_DEF[mode.parabolaDef] === 'BySpeedAndGravity') {
-          values.push(mode.gravity);
-          motion = { kind: 'parabola', by: 'speedAndGravity', gravity: mode.gravity.value };
+      case 'parabola': {
+        const parabola = mode.parabola!;
+        if (parabola.by === 'speedAndGravity') {
+          values.push(parabola.gravity);
+          motion = { kind: 'parabola', by: 'speedAndGravity', gravity: num(parabola.gravity) };
         } else {
-          values.push(mode.travelDuration, mode.vertexYOffset);
+          values.push(parabola.travelDuration, parabola.vertexYOffset);
           motion = {
             kind: 'parabola',
             by: 'vertexAndDuration',
-            travelDuration: mode.travelDuration.value,
-            vertexYOffset: mode.vertexYOffset.value,
+            travelDuration: num(parabola.travelDuration),
+            vertexYOffset: num(parabola.vertexYOffset),
           };
         }
         break;
-      case 'Bezier2D':
-      case 'Bezier3D': {
-        const points =
-          kind === 'Bezier2D'
-            ? [mode.bezierMidPoint1]
-            : [mode.bezierMidPoint1, mode.bezierMidPoint2];
-        if (points.some((point) => point.usePresetPoint))
-          return 'projectile curves through a preset point';
-        for (const point of points) {
-          values.push(
-            point.xRatioRange.x,
-            point.xRatioRange.y,
-            point.yzAngleRange.x,
-            point.yzAngleRange.y,
-            point.yzRadiusRange.x,
-            point.yzRadiusRange.y,
-          );
-        }
-        motion = { kind: 'bezier', mids: points.map(bezierMid) };
+      }
+      case 'bezier2D':
+      case 'bezier3D': {
+        const points = mode.bezier;
+        if (points.some((point) => point.preset)) return 'projectile curves through a preset point';
+        for (const point of points) values.push(...point.ratio, ...point.angle, ...point.radius);
+        motion = { kind: 'bezier', mids: points.map((point) => bezierMid(point, num)) };
         break;
       }
       default:
-        return `projectile moves ${kind ?? mode.moveType}`;
+        return `projectile moves ${mode.type}`;
     }
-    if (values.some((value) => value.useBlackboardKey)) return 'projectile value from a blackboard';
-    let speedCurve;
-    let speedScaleWithDistance;
-    try {
-      speedCurve = unityCurve(mode.speedCurve, `${id} speedCurve`);
-      speedScaleWithDistance = mode.useSpeedScaleWithDistance
-        ? unityCurve(mode.speedScaleWithDistance, `${id} speedScaleWithDistance`)
-        : undefined;
-    } catch (error) {
-      return (error as Error).message;
+    if (values.some((value) => typeof value === 'object' && !handed.has(value.key))) {
+      return 'projectile value from a blackboard its launch does not set';
     }
-    if (data.mainEffectFinishType !== 0) {
+    const speedCurve = curveOf(mode.speedCurve, `${id} speedCurve`);
+    if (typeof speedCurve === 'string') return speedCurve;
+    const speedScaleWithDistance = mode.speedScaleWithDistance
+      ? curveOf(mode.speedScaleWithDistance, `${id} speedScaleWithDistance`)
+      : undefined;
+    if (typeof speedScaleWithDistance === 'string') return speedScaleWithDistance;
+    if (template.mainEffectsFinishEarly) {
       this.skips.add('projectile main effects finish early (finished with the flight)');
     }
-    for (const list of ['reachEffects', 'hitEffects', 'blockEffects', 'finishEffects'] as const) {
-      if (data[list].length > 0) this.skips.add(`projectile ${list} (no target entity to meet)`);
+    for (const list of ['reach', 'hit', 'block', 'finish'] as const) {
+      if (template.effects[list].length > 0) {
+        this.skips.add(`projectile ${list} effects (no target entity to meet)`);
+      }
     }
     const skill = projectileSkill(id);
     // The main effects are held while it flies and let go when it finishes (its own finish rule
@@ -1140,31 +894,31 @@ class SpawnReader {
       unpackRotation: false,
     };
     const effects = [
-      ...data.mainEffects.map((cfg) => this.projectileEffect(cfg, Infinity, held)),
-      ...data.launchEffects.map((cfg) => this.projectileEffect(cfg, 0, once)),
+      ...template.effects.main.map((effect) => this.projectileEffect(effect, Infinity, held)),
+      ...template.effects.launch.map((effect) => this.projectileEffect(effect, 0, once)),
     ].flatMap((effect) => (effect ? [effect] : []));
     this.projectileEffects.set(skill, effects);
     return {
       id,
       motion,
-      speed: mode.speed.value,
+      speed: num(mode.speed),
       speedCurve,
       speedScaleWithDistance,
-      finishOnReach: Boolean(data.finishOnReach),
-      keepMoveOnReach: Boolean(data.keepMoveOnReach),
-      finishDuration: data.finishDuration.value,
-      finishDistance: data.finishDistance.value,
+      finishOnReach: template.finishOnReach,
+      keepMoveOnReach: template.keepMoveOnReach,
+      finishDuration: num(template.finishDuration),
+      finishDistance: num(template.finishDistance),
       skill,
     };
   }
 
   private projectileEffect(
-    cfg: EffectActionCfg,
+    effect: HGRPEffect,
     end: number,
     release: SkillEffectAction['release'],
   ): SkillEffectAction | undefined {
-    if (!cfg.effectName) return undefined;
-    const read = this.effects.readCfg(cfg.effectName, cfg, 0, end);
+    if (!effect.name) return undefined;
+    const read = this.effects.readEffect(effect, 0, end);
     return read && { ...read, release };
   }
 
@@ -1173,37 +927,20 @@ class SpawnReader {
   }
 }
 
-// TargetSource -> what it stands on: the host's own skill's target point, its owner, the
-// character (the source of the chain, the main character the player controls), or the targets
-// kept under `key`
-function targetSourceAnchor(name: string, key: string): SkillSpawnAnchor | undefined {
-  switch (name) {
-    case 'Target':
+// A target -> what it stands on: the host's own skill's target point, its owner, the character
+// (the source of the chain, the main character the player controls), or the targets kept under
+// a context key
+function anchorOf(target: HGRPTarget): SkillSpawnAnchor | undefined {
+  switch (target.kind) {
+    case 'target':
       return 'target';
-    case 'Context':
-      return { context: key };
-    case 'Owner':
+    case 'context':
+      return { context: target.key };
+    case 'owner':
       return 'owner';
-    case 'Source':
-    case 'MainCharacter':
+    case 'source':
+    case 'mainCharacter':
       return 'source';
-    default:
-      return undefined;
-  }
-}
-
-// ActionTargetType -> anchor
-function actionTargetAnchor(name: string, key: string): SkillSpawnAnchor | undefined {
-  switch (name) {
-    case 'ContextTarget':
-      return { context: key };
-    case 'ActionSource':
-    case 'MainCharacter':
-      return 'source';
-    case 'ActionOwner':
-      return 'owner';
-    case 'InputTarget':
-      return 'target';
     default:
       return undefined;
   }
@@ -1211,25 +948,29 @@ function actionTargetAnchor(name: string, key: string): SkillSpawnAnchor | undef
 
 // A selector's DirectionType between its owner and its target -> direction
 function selectorDirection(
-  name: string,
+  type: string,
   owner: SkillSpawnAnchor,
   target: SkillSpawnAnchor,
 ): SkillSpawnDirection | undefined {
-  switch (name) {
-    case 'SourceForward':
+  switch (type) {
+    case 'sourceForward':
       return { kind: 'forward', of: owner };
-    case 'TargetForward':
+    case 'targetForward':
       return { kind: 'forward', of: target };
-    case 'SourceToTarget':
+    case 'sourceToTarget':
       return { kind: 'between', from: owner, to: target };
-    case 'TargetToSource':
+    case 'targetToSource':
       return { kind: 'between', from: target, to: owner };
-    case 'CameraForward':
+    case 'cameraForward':
       return { kind: 'camera' };
     default:
       return undefined;
   }
 }
+
+const COMPARES: readonly string[] = ['lt', 'le', 'gt', 'ge', 'eq'];
+const compareOf = (compare: string) =>
+  COMPARES.includes(compare) ? (compare as SkillCondition['compare']) : undefined;
 
 function compareValues(a: number, compare: SkillCondition['compare'], b: number): boolean {
   switch (compare) {
@@ -1246,45 +987,50 @@ function compareValues(a: number, compare: SkillCondition['compare'], b: number)
   }
 }
 
-const COMPARE: Record<string, SkillCondition['compare'] | undefined> = {
-  LT: 'lt',
-  LE: 'le',
-  GT: 'gt',
-  GE: 'ge',
-  Equals: 'eq',
-};
-
-// DirectionType -> direction
-function directionOf(name: string): SkillSpawnDirection | undefined {
-  switch (name) {
-    case 'SourceForward':
+// A launch offset's DirectionType -> direction
+function directionOf(type: string): SkillSpawnDirection | undefined {
+  switch (type) {
+    case 'sourceForward':
       return { kind: 'forward', of: 'source' };
-    case 'OwnerForward':
+    case 'ownerForward':
       return { kind: 'forward', of: 'owner' };
-    case 'SourceToTarget':
+    case 'sourceToTarget':
       return { kind: 'between', from: 'source', to: 'target' };
-    case 'TargetToSource':
+    case 'targetToSource':
       return { kind: 'between', from: 'target', to: 'source' };
-    case 'OwnerToTarget':
+    case 'ownerToTarget':
       return { kind: 'between', from: 'owner', to: 'target' };
-    case 'OwnerToSource':
+    case 'ownerToSource':
       return { kind: 'between', from: 'owner', to: 'source' };
-    case 'CameraForward':
+    case 'cameraForward':
       return { kind: 'camera' };
     default:
       return undefined;
   }
 }
 
-function bezierMid(point: BezierPointData): BezierMidPoint {
+function bezierMid(point: HGRPBezierPoint, num: (value: HGRPValue) => number): BezierMidPoint {
   return {
-    ratio: [point.xRatioRange.x.value, point.xRatioRange.y.value],
-    angle: [point.yzAngleRange.x.value, point.yzAngleRange.y.value],
-    radius: [point.yzRadiusRange.x.value, point.yzRadiusRange.y.value],
-    scaledRadius: Boolean(point.scaledYzRadius),
+    ratio: [num(point.ratio[0]), num(point.ratio[1])],
+    angle: [num(point.angle[0]), num(point.angle[1])],
+    radius: [num(point.radius[0]), num(point.radius[1])],
+    scaledRadius: point.scaledRadius,
   };
 }
 
-function isNonZero({ x, y, z }: HGRPVector3): boolean {
-  return x !== 0 || y !== 0 || z !== 0;
+// The context keys an action needs a target in to run at all
+function standsOn(action: SkillSpawnAction): string[] {
+  const keyOf = (anchor: SkillSpawnAnchor) => (typeof anchor === 'object' ? [anchor.context] : []);
+  switch (action.kind) {
+    case 'entity':
+      return keyOf(action.at.anchor);
+    case 'projectile':
+      return [...keyOf(action.from.anchor), ...keyOf(action.to.anchor)];
+    case 'shake':
+      return action.at === 'view' ? [] : keyOf(action.at.anchor);
+    case 'find':
+      return keyOf(action.center);
+    default:
+      return [];
+  }
 }

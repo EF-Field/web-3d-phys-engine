@@ -130,7 +130,7 @@ describe('shape sampling', () => {
   it('emits on a sphere surface, outward', () => {
     const shape = resolveShape(base, undefined);
     for (let s = 1; s < 50; s++) {
-      sampleShape(shape, draw(), 0, 0, 1, 0, out);
+      sampleShape(shape, draw(), 0, 0, 1, 0, 0, out);
       expect(Math.hypot(out[0], out[1], out[2])).toBeCloseTo(2, 4);
       expect(out[0] * out[3] + out[1] * out[4] + out[2] * out[5]).toBeCloseTo(2, 4);
     }
@@ -142,7 +142,7 @@ describe('shape sampling', () => {
       undefined,
     );
     for (let s = 1; s < 50; s++) {
-      sampleShape(shape, draw(), 0, 0, 1, 0, out);
+      sampleShape(shape, draw(), 0, 0, 1, 0, 0, out);
       expect(out[2]).toBeCloseTo(0, 5);
       expect(Math.hypot(out[0], out[1] - 1)).toBeLessThanOrEqual(1 + 1e-5);
       expect(out[5]).toBeCloseTo(1, 5);
@@ -154,11 +154,32 @@ describe('shape sampling', () => {
       { ...base, type: 'circle', radius: 1, arcMode: 'burstSpread' },
       undefined,
     );
-    sampleShape(shape, draw(), 0, 1, 4, 0, out);
+    sampleShape(shape, draw(), 0, 1, 4, 0, 0, out);
     // a quarter turn, mirrored into the engine frame (x negated)
     expect(out[0]).toBeCloseTo(0, 5);
     expect(out[1]).toBeCloseTo(1, 5);
-    sampleShape(shape, draw(), 0, 0, 4, 0, out);
+    sampleShape(shape, draw(), 0, 0, 4, 0, 0, out);
+    expect(out[0]).toBeCloseTo(-1, 5);
+  });
+
+  it('walks a looping arc by its phase, snapped to the spread', () => {
+    const shape = resolveShape(
+      { ...base, type: 'circle', radius: 1, arcMode: 'loop', arcSpread: 0.25 },
+      undefined,
+    );
+    // 1.3 passes: three tenths of the way round, snapped down to the quarter turn
+    sampleShape(shape, draw(), 0, 0, 1, 1.3, 0, out);
+    expect(out[0]).toBeCloseTo(0, 5);
+    expect(out[1]).toBeCloseTo(1, 5);
+  });
+
+  it('places an edge point by the radius mode, not the arc mode', () => {
+    const shape = resolveShape(
+      { ...base, type: 'edge', radius: 2, arcMode: 'loop', radiusMode: 'pingPong' },
+      undefined,
+    );
+    // 1.25 passes ping-ponged: on the way back, three quarters along the edge (x mirrored)
+    sampleShape(shape, draw(), 0, 0, 1, 0, 1.25, out);
     expect(out[0]).toBeCloseTo(-1, 5);
   });
 });

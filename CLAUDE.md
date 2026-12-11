@@ -55,12 +55,19 @@ pnpm --filter @web-3d-phys-engine/hgrp exec vitest run src/render   # HGRP mater
 pnpm --filter @web-3d-phys-engine/renderer test       # everything (green)
 pnpm --filter @web-3d-phys-engine/animation test      # pose graph, humanoid solver, face rig
 pnpm --filter @web-3d-phys-engine/web-client test     # hgrp gameplay data resolution
+pnpm --filter @web-3d-phys-engine/web-client test:assets   # every local HGRP character loaded and taken under control (HGRP_CHARACTERS=a,b narrows)
 pnpm --filter @web-3d-phys-engine/hgrp test           # the asset set, formats and readers
 pnpm --filter @web-3d-phys-engine/factory test        # factory simulation: layout, graph, tick
 pnpm --filter @web-3d-phys-engine/reaction test       # reaction core: enthalpy, ledger, states, fire
 pnpm --filter @web-3d-phys-engine/ecs test:gpu        # the GPU factory tick against the CPU reference
 pnpm --filter @web-3d-phys-engine/reaction test:gpu   # the surface kernels against the CPU step
 ```
+
+`test:assets` boots the HGRP stage in Chromium on the machine's own GPU (`vitest.assets.config.ts`;
+SwiftShader loses its device compiling the character shaders) against the gitignored converted set,
+and for every character does what entering control mode does — the model, every clip its
+locomotion and skills play, every skill effect, their pipelines compiled — failing on anything the
+stage throws or logs as an error. It is skipped without a set. Run it after a re-cook.
 
 Tests that load a converted glb (clip sampling, root motion, gait speeds, the humanoid binding)
 live in renderer's `assets/__tests__/`: they need the glTF import, which is the renderer's, and
@@ -205,7 +212,8 @@ Seven source packages plus an asset submodule:
   manifest (`assets/`: the file-kind table, `HGRPAssetSet` — the one way a cooked file is
   located and read — the character sources, the weapon library and the roster), what a set's
   characters share (`content.ts`: `HGRPContent` — the set, the weapon library, `HGRPEffects`,
-  the battle and gameplay setting reads), the cooked files' types (`formats/`), the pure readers
+  the battle and gameplay setting reads), the cooked files' types (`formats/`; the battle contract a
+  set delivers is described in `packages/hgrp/docs/battle-contract.md`), the pure readers
   that translate them into engine vocabulary (`readers/`: combat, movement, squad, skill
   timelines, effect actions, skill spawns and cameras, locomotion sets, Animator controllers),
   the prefabs that assemble entities from that data (`prefabs/`: character, weapon, Animator

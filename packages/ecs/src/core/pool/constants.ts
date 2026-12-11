@@ -79,6 +79,7 @@ import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraT
 import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
 import { CameraControlComponent } from '../../components/rendering/camera/CameraControlComponent';
 import { SkillCameraComponent } from '../../components/rendering/camera/SkillCameraComponent';
+import { CameraShakeComponent } from '../../components/rendering/camera/CameraShakeComponent';
 import { RenderComponent } from '../../components/rendering/render/RenderComponent';
 import { MaterialComponent } from '../../components/rendering/render/MaterialComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
@@ -158,6 +159,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   ClipEffectsComponent,
   SkillEffectsComponent,
   SkillCameraComponent,
+  CameraShakeComponent,
   UltimateShowComponent,
   AnimatorStateComponent,
   AnimCurvesComponent,

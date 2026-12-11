@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { HGRPSkill, HGRPTimelineAction } from '../../formats/battle';
+import type { HGRPCondition, HGRPSkill, HGRPTimelineAction } from '../../formats/battle';
 import { playedHGRPSkill } from '../skillTimeline';
 
 const animation = (start: number, end: number, montage: string): HGRPTimelineAction => ({
@@ -7,19 +7,15 @@ const animation = (start: number, end: number, montage: string): HGRPTimelineAct
   start,
   end,
   montage,
-  withStep: false,
   blendDuration: 0,
-  blendOut: 0,
-  duration: 0,
   playbackSpeed: 1,
   startTime: 0,
-  exitToIdle: false,
 });
 
 const jump = (
   start: number,
   dest: number,
-  conditions: { type: string }[] = [],
+  conditions: HGRPCondition[] = [],
 ): HGRPTimelineAction => ({ kind: 'jump', start, end: start + 1, dest, conditions });
 
 const skill = (actions: HGRPTimelineAction[], durationFrame: number, exclusiveFrame = 0) =>
@@ -27,15 +23,9 @@ const skill = (actions: HGRPTimelineAction[], durationFrame: number, exclusiveFr
     frameRate: 30,
     durationFrame,
     exclusiveFrame,
-    canMove: false,
-    canCastInAir: false,
-    characterReturnToIdle: true,
-    dontInterruptCombo: undefined,
-    blackboard: null,
-    dummy: { canDummyCast: false, positionOffset: { x: 0, y: 0, z: 0 } },
+    blackboard: {},
+    dummyAim: null,
     actions,
-    otherActions: {},
-    nestedEffects: 0,
   }) as HGRPSkill;
 
 describe('playedHGRPSkill', () => {
@@ -47,7 +37,17 @@ describe('playedHGRPSkill', () => {
         kind: 'branch',
         start: 0,
         end: 0,
-        conditions: [{ type: 'CheckDistanceCondition+Data' }],
+        conditions: [
+          {
+            kind: 'distance',
+            from: { kind: 'source' },
+            to: { kind: 'target' },
+            distance: 3,
+            lessThan: true,
+            targetRadius: false,
+            hittable: false,
+          },
+        ],
         then: [jump(0, 414)],
         else: [],
       },

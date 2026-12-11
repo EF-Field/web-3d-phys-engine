@@ -406,6 +406,8 @@ export class ParticleEffectSimulation {
           flip: [...renderer.flip],
           lengthScale: renderer.lengthScale,
           velocityScale: renderer.velocityScale,
+          screenSize:
+            mode === 'billboard' ? [renderer.minParticleSize, renderer.maxParticleSize] : undefined,
           sheetTiles: sheet ? [Math.max(1, sheet.tilesX), Math.max(1, sheet.tilesY)] : [1, 1],
           vertexStreams: [...renderer.vertexStreams],
           count: 0,

@@ -63,9 +63,7 @@ const SETTINGS: HGRPMovementSettings = { settings: { Default: DEFAULT } };
 
 // purrche's CharacterMovementComponentData.movementData multipliers
 const PURRCHE = {
-  movement: {
-    data: { _walkSpeedMultiplier: 0.88, _runSpeedMultiplier: 0.88, _sprintSpeedMultiplier: 0.88 },
-  },
+  movement: { speedMultipliers: { walk: 0.88, run: 0.88, sprint: 0.88 }, body: null },
 } as unknown as HGRPBattle;
 
 describe('hgrpMovementTuning', () => {

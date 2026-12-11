@@ -16,6 +16,12 @@ fn hgrp_vfx_view_metres(world_position: vec3<f32>) -> f32 {
     return -(mvp.view_matrix * vec4<f32>(world_position, 1.0)).z / hgrp_vfx_units_per_metre();
 }
 
+// The polar UV set: uv0 about its centre as (angle from +v, turned to 0..1, radius × 2)
+fn hgrp_vfx_polar_uv(uv0: vec2<f32>) -> vec2<f32> {
+    let c = uv0 - vec2<f32>(0.5);
+    return vec2<f32>((atan2(c.x, c.y) + PI) / (2.0 * PI), length(c) * 2.0);
+}
+
 fn hgrp_vfx_rotate(uv: vec2<f32>, m: vec4<f32>) -> vec2<f32> {
     // HLSL mul(row vector, float2x2(m.xy, m.zw)) about the UV centre
     let c = uv - vec2<f32>(0.5);

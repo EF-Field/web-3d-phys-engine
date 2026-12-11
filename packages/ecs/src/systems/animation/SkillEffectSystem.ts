@@ -1,13 +1,16 @@
 import { mat3, mat4, quat, vec3, type ReadonlyMat4, type ReadonlyVec3 } from 'gl-matrix';
+import { lookRotation as viewRotation } from '@animation/camera/pose';
 import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
 import { CharacterMovementComponent } from '../../components/movement/CharacterMovementComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
+import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
+import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
 import { ParticleEffectComponent } from '../../components/rendering/ParticleEffectComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import {
   type LoadedSkillEffect,
   type SkillEffectAction,
-  type SkillEffectMount,
+  type SkillEffectFrame,
   type SkillEffectPlacement,
   SkillEffectsComponent,
   type SpawnedSkillEffect,
@@ -15,6 +18,7 @@ import {
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
+import { carriedWeaponFrame } from '../combat/carriedWeapon';
 import { addEffectEntity } from './effectEntity';
 
 const FORWARD: ReadonlyVec3 = [0, 0, 1];
@@ -45,10 +49,14 @@ interface HostFrame {
  * the system places it every frame from the host's composed pose; what it does not follow stays
  * where the effect was put.
  *
- * Runs after the pose is composed, before the particles are simulated.
+ * An effect placed on the camera ('camera' frame) stands in the active camera's view as the
+ * camera systems placed it this frame.
+ *
+ * Runs after the pose is composed and the cameras are placed, before the particles are simulated.
  */
 export class SkillEffectSystem extends System {
   private readonly frame = mat4.create();
+  private readonly view = mat4.create();
   private readonly point = vec3.create();
   private readonly vector = vec3.create();
   private readonly along = vec3.create();
@@ -62,6 +70,7 @@ export class SkillEffectSystem extends System {
   }
 
   update(deltaTime: number): void {
+    this.placeView();
     for (const host of this.world.getEntitiesWithComponents([
       SkillEffectsComponent,
       SkillCastComponent,
@@ -271,16 +280,45 @@ export class SkillEffectSystem extends System {
     return out;
   }
 
-  private forwardOf(at: HostFrame, mount: SkillEffectMount, out: vec3): vec3 {
+  private forwardOf(at: HostFrame, mount: SkillEffectFrame, out: vec3): vec3 {
     const frame = this.mountFrame(at, mount, this.forward);
     return vec3.normalize(out, vec3.set(out, frame[8], frame[9], frame[10]));
   }
 
-  // World matrix of a mount: host world × posed node × local
-  private mountFrame(at: HostFrame, mount: SkillEffectMount, out: mat4): mat4 {
+  // World matrix of a mount: host world × posed node × local, or the camera's view frame
+  private mountFrame(at: HostFrame, mount: SkillEffectFrame, out: mat4): mat4 {
+    if (mount === 'camera') return mat4.copy(out, this.view);
+    if ('weapon' in mount) {
+      return (
+        carriedWeaponFrame(this.world, at.host, mount.weapon, mount.point, out) ??
+        mat4.copy(out, at.world)
+      );
+    }
     const node = at.pose.subarray(mount.node * 16, mount.node * 16 + 16);
     mat4.multiply(out, at.world, node);
     return mat4.multiply(out, out, mount.local);
+  }
+
+  // The active camera's view frame: at its position, looking along +Z at its target, +Y up
+  private placeView(): void {
+    const [camera] = this.world.getEntitiesWithComponents([
+      ActiveCameraTag,
+      Camera3DComponent,
+      Transform3DComponent,
+    ]);
+    if (!camera) {
+      mat4.identity(this.view);
+      return;
+    }
+    const lens = camera.getComponent<Camera3DComponent>(Camera3DComponent.componentName);
+    const position = camera
+      .getComponent<Transform3DComponent>(Transform3DComponent.componentName)
+      .getPosition();
+    const target = lens.getTarget();
+    const up = lens.getUp();
+    vec3.set(this.point, target[0] - position[0], target[1] - position[1], target[2] - position[2]);
+    viewRotation(this.rotation, this.point, [up[0], up[1], up[2]]);
+    mat4.fromRotationTranslation(this.view, this.rotation, [position[0], position[1], position[2]]);
   }
 
   private effectOf(spawned: SpawnedSkillEffect): ParticleEffectComponent | undefined {

@@ -13,7 +13,8 @@ export default defineConfig({
     environment: 'node',
     globals: true,
     include: ['src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
-    exclude: ['node_modules', 'dist', '.idea', '.git', '.cache'],
+    // The asset suites run in a browser (vitest.assets.config.ts)
+    exclude: ['node_modules', 'dist', '.idea', '.git', '.cache', 'src/**/*.assets.test.ts'],
     testTimeout: 10000,
   },
   resolve: {
@@ -22,7 +23,10 @@ export default defineConfig({
       { find: /^@ecs$/, replacement: resolve(import.meta.dirname, '../ecs/src') },
       { find: /^@renderer\/(.*)/, replacement: resolve(import.meta.dirname, '../renderer/src/$1') },
       { find: /^@renderer$/, replacement: resolve(import.meta.dirname, '../renderer/src') },
-      { find: /^@animation\/(.*)/, replacement: resolve(import.meta.dirname, '../animation/src/$1') },
+      {
+        find: /^@animation\/(.*)/,
+        replacement: resolve(import.meta.dirname, '../animation/src/$1'),
+      },
       { find: /^@animation$/, replacement: resolve(import.meta.dirname, '../animation/src') },
       { find: /^@factory\/(.*)/, replacement: resolve(import.meta.dirname, '../factory/src/$1') },
       { find: /^@factory$/, replacement: resolve(import.meta.dirname, '../factory/src') },

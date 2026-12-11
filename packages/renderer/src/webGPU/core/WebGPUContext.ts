@@ -152,7 +152,7 @@ export class WebGPUContext {
     this.limits = device.limits;
 
     // handle device lost
-    this.device.lost.then(this.handleDeviceLost);
+    this.device.lost.then((info) => this.handleDeviceLost(info));
 
     // WebGPU validation/OOM errors surface asynchronously; without a handler they are easy to
     // miss and a failing draw silently blanks the frame.

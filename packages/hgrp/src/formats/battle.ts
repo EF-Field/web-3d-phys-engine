@@ -1,6 +1,36 @@
-// `<character>/battle.json` (hgrp-cook battle): the world side of a character, cooked from
-// the export's `battle/` folder. Raw data stays in the export's own field names (`data`, `bundle`,
-// `movement.data`); the viewer interprets it where it is consumed.
+// `<character>/battle.json` (hgrp-cook battle): the world side of a character — what its skills
+// do on their timelines, what they spawn, where its effects mount — cooked from the export's
+// `battle/` folder into the engine's terms. The file carries only what the readers act on, every
+// field typed:
+//
+// - enums travel as names (lower camel case of the export's own: `sourceToTarget`), never as
+//   numbers;
+// - positions and rotations are in the engine's frame (the x mirror of frames.ts applied by the
+//   cook), as `[x, y, z]` and `[x, y, z, w]`;
+// - a number a skill's blackboard may hold instead is an `HGRPValue`;
+// - timeline positions are frames of the skill's clock (`HGRPSkill.frameRate`), exact integers
+//   the readers turn into seconds; durations the data authors in seconds stay seconds.
+//
+// What the engine does not model is not dropped where it changes what an action does: the field
+// that says so stays (a flag, a name), and the reader leaves the action out with the reason.
+
+import type { UnityCurveKeys } from './curve';
+
+/** The battle.json schema these types describe; the cook writes the same number. */
+export const HGRP_BATTLE_SCHEMA = 7;
+
+/** A position or direction in the engine's frame. */
+export type HGRPVec3 = [number, number, number];
+/** A rotation quaternion in the engine's frame. */
+export type HGRPQuat = [number, number, number, number];
+
+/** A number, or the key of the skill's blackboard entry holding it. */
+export type HGRPValue = number | { key: string };
+
+/** A curve; `weighted` when its keys weight their tangents, which the engine does not evaluate. */
+export interface HGRPCurve extends UnityCurveKeys {
+  weighted?: true;
+}
 
 // An Animator parameter write: the parameter by Animator.StringToHash (unsigned), its value
 export interface HGRPAnimatorParameterWrite {
@@ -9,304 +39,426 @@ export interface HGRPAnimatorParameterWrite {
   value: number | boolean;
 }
 
+/**
+ * Whom or where an action refers to, resolved per cast: the entity casting the skill (`owner`),
+ * the character at the root of the spawn chain (`source`), the main character, the cast's input
+ * target (`target`), the targets kept under a context key, a search made on the spot, or one the
+ * engine has no name for.
+ */
+export type HGRPTarget =
+  | { kind: 'owner' }
+  | { kind: 'source' }
+  | { kind: 'mainCharacter' }
+  | { kind: 'target' }
+  | { kind: 'context'; key: string }
+  | { kind: 'search'; search: HGRPSearch }
+  | { kind: 'other'; name: string };
+
+/** A target that is not a search (a search's own center, owner and target). */
+export type HGRPPlainTarget = Exclude<HGRPTarget, { kind: 'search' }>;
+
+/** A mount: a MountPoint of the host by name, or a WeaponMountPoint of a weapon it carries. */
+export type HGRPMountRef = { point: string } | { weapon: number; point: string };
+
+/**
+ * A direction (DirectionType `type`) from a source to a target: the caller's pair, or `between`
+ * when it names its own; `invert` swaps them. `betweenMounts` when it runs between mount points
+ * rather than the entities, `clampToXZ` when it is flattened.
+ */
+export interface HGRPDirection {
+  type: string;
+  between: { from: HGRPTarget; to: HGRPTarget } | null;
+  betweenMounts: boolean;
+  invert: boolean;
+  clampToXZ: boolean;
+}
+
+/** What a selector finds. */
+export type HGRPFinder =
+  | { kind: 'fixedPoint'; offset: HGRPVec3; rotation: HGRPQuat; snapToNavmesh: boolean }
+  | { kind: 'team' }
+  | { kind: 'mainTarget' }
+  | { kind: 'allEnemies' }
+  | { kind: 'hitBox'; faction: string }
+  // Objects the selector's owner spawned, of these ObjectTypes (names)
+  | { kind: 'spawned'; objects: string[] }
+  | { kind: 'none' }
+  | { kind: 'other'; name: string };
+
+/** What a selector keeps of what it found. */
+export type HGRPValidator =
+  | { kind: 'mainCharacter' }
+  // A tag query: its type (not exported by name) over these tag ids
+  | { kind: 'tags'; queryType: number; tags: number[] }
+  | { kind: 'other'; name: string };
+
+/**
+ * A search for targets made on the spot: around `center` (on the ground when `centerToGround`;
+ * on its mount point `centerMount`, by name), by a selector owned by `owner`, looking along
+ * `direction` toward `target`.
+ */
+export interface HGRPSearch {
+  center: HGRPPlainTarget;
+  centerMount: string | null;
+  centerToGround: boolean;
+  owner: HGRPPlainTarget;
+  target: HGRPPlainTarget;
+  direction: HGRPDirection;
+  finder: HGRPFinder;
+  validators: HGRPValidator[];
+  // The selector's post-processors, by name
+  postProcessors: string[];
+}
+
+export type HGRPCompare = 'lt' | 'le' | 'gt' | 'ge' | 'eq';
+
+/** A condition an action's branch, jump or listener is gated by. */
+export type HGRPCondition =
+  | {
+      kind: 'entityCount';
+      of: HGRPTarget;
+      // Counting hittable targets only
+      hittable: boolean;
+      compare: HGRPCompare | string;
+      than: number;
+    }
+  | { kind: 'compare'; a: HGRPValue; compare: HGRPCompare | string; b: HGRPValue }
+  | {
+      kind: 'distance';
+      from: HGRPTarget;
+      to: HGRPTarget;
+      distance: number;
+      lessThan: boolean;
+      // Counting the target's radius, or measuring to hittable objects
+      targetRadius: boolean;
+      hittable: boolean;
+    }
+  | { kind: 'mainCharacter'; of: HGRPTarget }
+  // How many stacks of these buffs (by id, or by tag) `of` holds, compared with `value`
+  | {
+      kind: 'buffStack';
+      of: HGRPTarget;
+      buffs: string[];
+      tags: number[];
+      compare: HGRPCompare | string;
+      value: HGRPValue;
+    }
+  // Whether the event's context names one of these buffs (by id, or by tag)
+  | { kind: 'buffInContext'; buffs: string[]; tags: number[] }
+  | { kind: 'skillCameraFree' }
+  | { kind: 'other'; name: string };
+
+/**
+ * An effect played by an action or a projectile: what it is (`asset`: the export's resolution of
+ * `name` — a VFX prefab, an entity VFX, or none), where it mounts and how it moves, turns,
+ * offsets and lets go.
+ */
+export interface HGRPEffect {
+  name: string | null;
+  asset: 'prefab' | 'entityVfx' | null;
+  // BattleEffectType, EffectMoveType
+  type: string;
+  move: string;
+  mount: HGRPMountRef;
+  // EffectRotType, and the mount it turns with
+  rotation: string;
+  rotationMount: HGRPMountRef;
+  // EffectDirectionType it looks along; reversed
+  direction: string;
+  directionReversed: boolean;
+  useTargetRotation: boolean;
+  offset: HGRPVec3;
+  // OffsetDir the offset runs along; reversed
+  offsetAlong: string;
+  offsetReversed: boolean;
+  selfRotation: HGRPQuat;
+  scale: HGRPVec3;
+  // The offset, rotation or scale comes from a blackboard
+  fromBlackboard: boolean;
+  grounded: boolean;
+  followGrounded: boolean;
+  // Anchored to the camera's viewport
+  viewport: boolean;
+  release: {
+    byAction: boolean;
+    interruptTime: number;
+    unpackPosition: boolean;
+    unpackRotation: boolean;
+    // Seconds after the release the effect stops following its mount's point, its rotation
+    positionDelay: number;
+    rotationDelay: number;
+  };
+}
+
+/** A launch's end: `offset` from `mount` of `at`, along the DirectionType `along`. */
+export interface HGRPLaunchPoint {
+  at: HGRPTarget;
+  mount: HGRPMountRef;
+  offset: HGRPVec3;
+  along: string;
+  // The data scatters it at random
+  random: boolean;
+}
+
 // One timeline action of a skill, on the skill's frame clock (`HGRPSkill.frameRate`). Frames
 // are [start, end): an action is active while start <= frame < end.
-export type HGRPSkillAction =
+export type HGRPSkillAction = { start: number; end: number } & (
   | {
       kind: 'animation';
-      start: number;
-      end: number;
       // Montage name in `HGRPBattle.montages`
       montage: string;
-      // PlayAnimationWithStep: the montage plays in steps the skill drives
-      withStep: boolean;
       blendDuration: number;
-      blendOut: number;
-      duration: number;
       playbackSpeed: number;
       startTime: number;
-      exitToIdle: boolean;
     }
   | {
-      // ComboCacheAction: a command given in this window is held and cast when the skill allows
+      // A command given in this window is held and cast when the skill allows: the command
+      // (BattleCommandType) and the skill it casts
       kind: 'comboCache';
-      start: number;
-      end: number;
-      // ComboCacheAction.Data.mappingDataList verbatim: `cmdType` (BattleCommandType), `skillId`, ...
-      mappings: { cmdType: number; skillId: string; [field: string]: unknown }[];
+      mappings: { command: string; skill: string }[];
     }
   | {
-      // AllowNextSkillAction: these skills may interrupt this one in this window
+      // These skills may interrupt this one in this window
       kind: 'allowNext';
-      start: number;
-      end: number;
       skills: string[];
     }
   | {
       kind: 'effect';
-      start: number;
-      end: number;
-      // effectActionCfg.effectName: a `_vfx` library effect (or entity VFX, see HGRPBattle.effects)
-      effect: string | undefined;
-      // EffectAction.EffectActionData verbatim, minus the action header fields
-      data: Record<string, unknown>;
+      effect: HGRPEffect;
+      // Where it plays and whose it is
+      target: HGRPTarget;
+      source: HGRPTarget;
     }
   | {
-      // CharWeaponVisibleAction: from `start` the weapon `data.weaponIndex` (or every weapon,
-      // `data.includeAllWeapons`) shows or hides, `data.visible`
+      // From `start` the weapon `weapon` (or every weapon) shows or hides
       kind: 'weaponVisible';
-      start: number;
-      end: number;
-      data: Record<string, unknown>;
+      weapon: number | 'all';
+      visible: boolean;
     }
   | {
-      // CharWeaponAnimationAction: at `start` the weapon `weapon`'s own Animator gets `set`; at
-      // `end` it gets `onEnd`, and `onInterrupt` when the cast stops before `end`
+      // At `start` the weapon `weapon`'s own Animator gets `set`; at `end` it gets `onEnd`, and
+      // `onInterrupt` when the cast stops before `end`
       kind: 'weaponAnimation';
-      start: number;
-      end: number;
       weapon: number;
       set: HGRPAnimatorParameterWrite;
       onEnd: HGRPAnimatorParameterWrite | null;
       onInterrupt: HGRPAnimatorParameterWrite | null;
     }
   | {
-      // SetAnimatorParamAction: a write to the caster's own Animator at `start`, and `onEnd`
-      // at `end`
+      // A write to the caster's own Animator at `start`, and `onEnd` at `end`
       kind: 'animatorParam';
-      start: number;
-      end: number;
       set: HGRPAnimatorParameterWrite;
       onEnd: HGRPAnimatorParameterWrite | null;
     }
   | {
-      // ModifyWeaponMountPoint: from `start` to `end` the weapon `weapon` mounts on these
-      // MountPoints (enum values) in the idle / fight state; null leaves that state's own
+      // From `start` to `end` the weapon `weapon` mounts on these MountPoints in the idle /
+      // fight state; null leaves that state's own
       kind: 'weaponMount';
-      start: number;
-      end: number;
       weapon: number;
-      idle: number | null;
-      fight: number | null;
+      idle: string | null;
+      fight: string | null;
     }
   | {
-      // DamageAction: the hit frames
+      // The hit frames
       kind: 'damage';
-      start: number;
-      end: number;
     }
   | {
-      // CameraImpulseAction: a camera shake an impact sets off. `amplitude` is its gain (its sign
-      // the first swing's way), `frequency` its rate's, `signal` the shake curve's asset name,
-      // `radius` metres within which it reaches the camera; it starts at a mount point offset
+      // A camera shake an impact sets off (a Cinemachine impulse definition). `amplitude` is its
+      // gain (its sign the first swing's way), `frequency` its rate's, `signal` the shake's key
+      // in `HGRPBattle.cameraSignals` (null: none); `legacy` for the legacy impulse kind, the one
+      // these fields describe. `shake2D` shakes the view wherever the camera is; otherwise it
+      // starts at `offset` from the mount point `mount` and reaches the camera in full within
+      // `radius` metres, fading over `dissipation.distance` further. `repeat` loops a fixed
+      // signal over the envelope or stretches it to fit (null: a mode the cook does not name);
+      // `randomize` starts a noise anywhere along it.
       kind: 'cameraImpulse';
-      start: number;
-      end: number;
       amplitude: number;
       frequency: number;
       duration: number;
-      signal: string;
+      signal: string | null;
+      legacy: boolean;
+      shake2D: boolean;
+      randomize: boolean;
+      repeat: 'stretch' | 'loop' | null;
+      // Seconds; a shape (0..1 of its stretch) of null eases exponentially
+      envelope: {
+        attack: number;
+        sustain: number;
+        decay: number;
+        attackShape: UnityCurveKeys | null;
+        decayShape: UnityCurveKeys | null;
+        holdForever: boolean;
+        scaleWithImpact: boolean;
+      };
       radius: number;
-      mountPoint: number;
-      offset: { x: number; y: number; z: number };
+      dissipation: { mode: 'linear' | 'soft' | 'exponential' | null; distance: number };
+      mount: string;
+      offset: HGRPVec3;
     }
   | {
-      // SpawnAbilityEntity: an ability entity (`HGRPBattle.abilityEntities`) is born, casting
-      // `skill` ('' casts none)
+      // An ability entity (`HGRPBattle.abilityEntities`) is born, casting `skill` (null: none),
+      // on the mount point `mount` of `at`, `offset` from it
       kind: 'spawn';
-      start: number;
-      end: number;
       entity: string;
-      skill: string;
-      data: Record<string, unknown>;
+      skill: string | null;
+      at: HGRPTarget;
+      mount: string;
+      offset: HGRPVec3;
+      // The offset runs along a direction; born on the closest mesh point; turned from a bone
+      offsetAlongDirection: boolean;
+      onClosestMeshPoint: boolean;
+      turnedFromBone: boolean;
+      // Which way it faces: a born rotation by name, or a direction
+      facing: { rotation: string } | { direction: HGRPDirection };
+      clampToXZ: boolean;
+      rotationOffset: HGRPQuat | null;
+      // Its lifetime, overriding the template's
+      lifetime: HGRPValue | null;
     }
   | {
-      // LaunchProjectile: a projectile (`HGRPBattle.projectiles`) is launched
+      // A projectile (`HGRPBattle.projectiles`) is launched from one point to another
       kind: 'projectile';
-      start: number;
-      end: number;
       projectile: string;
-      data: Record<string, unknown>;
+      from: HGRPLaunchPoint;
+      to: HGRPLaunchPoint;
+      // The values the launch hands the projectile's blackboard: a number, a key of the skill's
+      // blackboard, or null for one that is not a number
+      handed: { key: string; value: HGRPValue | null }[];
+      // The skills the projectile casts on launch, hit, block, reach, finish
+      casts: { launch: boolean; hit: boolean; block: boolean; reach: boolean; finish: boolean };
     }
   | {
-      // FinishOwnerAction: the entity `data.owner` names is finished
+      // The entity `of` names is finished
       kind: 'finishOwner';
-      start: number;
-      end: number;
-      data: Record<string, unknown>;
+      of: HGRPTarget;
     }
   | {
-      // AnimatedCameraAction: the skill camera `key` (`HGRPBattle.cameras`) takes the view
+      // The skill camera `key` (`HGRPBattle.cameras`) takes the view for `duration` seconds,
+      // easing out over `easeOut`; the yaw it leaves the view at
       kind: 'camera';
-      start: number;
-      end: number;
       key: string;
-      // AnimatedCameraAction verbatim, minus the action header fields: duration, easeOut,
-      // easeOutTime, followPosition, followRotation, horizontalInheritType, ...
-      data: Record<string, unknown>;
+      duration: number;
+      easeOut: number;
+      followPosition: boolean;
+      followRotation: boolean;
+      yaw:
+        | { kind: 'previous' }
+        | { kind: 'animated' }
+        | { kind: 'custom'; degrees: number }
+        | { kind: 'other'; value: number };
     }
   | {
-      // UltimateShowAction: from `start` to `end` the camera sees only the caster and its
-      // effects (UltimateShowComponent)
+      // From `start` to `end` the camera sees only the caster and its effects
       kind: 'ultimateShow';
-      start: number;
-      end: number;
     }
   | {
-      // FindTargetAction: the targets a selector finds are kept under `data.targetGroupKey`
+      // The targets a search finds are kept under `key`
       kind: 'findTarget';
-      start: number;
-      end: number;
-      data: Record<string, unknown>;
+      key: string;
+      search: HGRPSearch;
     }
   | {
-      // ConvertToTargetContext: the targets `data.convertFrom` names are kept under
-      // `data.targetGroupKey`
+      // The targets `from` names are kept under `key`, as they are (`keeps`) or transformed
       kind: 'convertTarget';
-      start: number;
-      end: number;
-      data: Record<string, unknown>;
+      key: string;
+      from: HGRPTarget;
+      keeps: boolean;
     }
   | {
-      // MarkCanInterrupt: from `start` the skill can be interrupted (by movement, another
-      // skill) even within its exclusive time (Skill.canInterrupt)
+      // From `start` the skill can be interrupted (by movement, another skill) even within its
+      // exclusive time
       kind: 'canInterrupt';
-      start: number;
-      end: number;
     }
   | {
-      // JumpToAction: the timeline goes on from `dest` when every condition holds (none: always)
+      // The timeline goes on from `dest` when every condition holds (none: always)
       kind: 'jump';
-      start: number;
-      end: number;
       dest: number;
-      conditions: ({ type: string } & Record<string, unknown>)[];
+      conditions: HGRPCondition[];
     }
   | {
-      // ChangeSkillAction: from `start` the slot casts `skill` — for `duration` seconds
-      // ('specificTime'), for good ('infinite'), or until the action's window ends
-      // ('finishByAction'); then it casts `revertTo` again (null: what it cast before)
+      // From `start` the slot casts `skill` — for `duration` seconds ('specificTime'), for good
+      // ('infinite'), or until the action's window ends ('finishByAction'); then it casts
+      // `revertTo` again (null: what it cast before)
       kind: 'changeSkill';
-      start: number;
-      end: number;
       slot: 'NormalSkill' | 'ComboSkill' | 'UltimateSkill';
       skill: string;
       lifeTime: 'specificTime' | 'infinite' | 'finishByAction';
-      duration: HGRPBlackboardValue;
+      duration: HGRPValue;
       revertTo: string | null;
     }
   | {
-      // ReceiveMoveInputAction: from `start` to `end` the caster moves the way the player asks
-      // (`data`: speedType, speed, speedCurve, faceToMoveDir, rotateSpeed, ... verbatim)
+      // From `start` to `end` the caster moves the way the player asks, for `duration` seconds,
+      // at `speed` (a value, or a curve over the share of the duration) × `speedScale`, facing
+      // its move when `faceMove`, turning at `turnSpeed` degrees per second when it overrides
+      // the rate; `withRootMotion` steers the clips' own travel instead
       kind: 'receiveMoveInput';
-      start: number;
-      end: number;
-      data: Record<string, unknown>;
+      duration: HGRPValue;
+      speed:
+        | { kind: 'fixed'; value: HGRPValue }
+        | { kind: 'curve'; curve: HGRPCurve }
+        | { kind: 'other'; type: number };
+      speedScale: HGRPValue;
+      faceMove: boolean;
+      turnSpeed: HGRPValue | null;
+      withRootMotion: boolean;
     }
   | {
-      // EventListenerAction: from `start` to `end`, each listener's actions run when the caster
-      // hears its ability event (AbilitySystem.Event value) and its conditions hold
+      // From `start` to `end`, each listener's actions run when the caster hears its ability
+      // event (AbilitySystem.Event, by name) and its conditions hold
       kind: 'listen';
-      start: number;
-      end: number;
       listeners: {
-        event: number;
-        conditions: ({ type: string } & Record<string, unknown>)[];
+        event: string;
+        conditions: HGRPCondition[];
         actions: HGRPTimelineAction[];
       }[];
     }
   | {
-      // CreateBuffAction: the buffs created on the caster
       kind: 'createBuff';
-      start: number;
-      end: number;
       buffs: string[];
     }
   | {
-      // FinishBuffAction: the caster's buffs finished
       kind: 'finishBuff';
-      start: number;
-      end: number;
       buffs: string[];
     }
   | {
-      // IfElseAction the cook cannot decide: `then` runs when every condition holds, `else`
+      // The skill's blackboard value `key` changed by `operation` (null: one the cook does not
+      // name) with `value`, or with a value computed from a target (`computed`)
+      kind: 'setValue';
+      key: string;
+      operation: 'assign' | 'add' | 'multiply' | 'divide' | 'floor' | 'ceil' | 'round' | null;
+      value: HGRPValue;
+      computed: boolean;
+    }
+  | {
+      // A branch the cook cannot decide: `then` runs when every condition holds, `else`
       // otherwise, at once at `start`
       kind: 'branch';
-      start: number;
-      end: number;
-      conditions: ({ type: string } & Record<string, unknown>)[];
+      conditions: HGRPCondition[];
       then: HGRPTimelineAction[];
       else: HGRPTimelineAction[];
-    };
+    }
+);
 
-// An action taken from the succeed (or fail) actions of an IfElse that only asks whether the
-// caster is the main character: decided for the character the player controls
+// Actions taken from a branch the cook decided (one that only asks whether the caster is the
+// main character) carry `mainCharacterBranch`
 export type HGRPTimelineAction = HGRPSkillAction & { mainCharacterBranch?: true };
 
-// A number an action holds, or the key of the skill's blackboard entry holding it
-export interface HGRPBlackboardValue {
-  useBlackboardKey: boolean;
-  value: number;
-  blackboardKey: string;
-}
-
-// A blackboard entry (a skill's, or the entity's defaults)
-export interface HGRPBlackboardEntry {
-  key: string;
-  valueDouble: number;
-  valueStr: string;
-  isDynamic: boolean | number;
-}
-
-// A mode of the character (AbilitySystemData.modeConfig.modes) verbatim: modeId, modeLayer,
-// overrideNormalAttackList / normalAttackList, overrideCmdMapping / cmdMapping
-// (BattleCommandType -> skill id), overrideModelKey / modelKey, applyAnimBool / animBoolName, ...
-export interface HGRPMode {
-  modeId: string;
-  modeLayer: string;
-  overrideNormalAttackList: boolean | number;
-  normalAttackList: string[];
-  overrideCmdMapping: boolean | number;
-  cmdMapping: { _keyData: number[]; _valueData: string[] };
-  // The stand and the dashes (forward, back, left, right) of the mode's own Animator states,
-  // where it has them
-  locomotion?: {
-    stand: HGRPMontageClip;
-    dashes: Partial<Record<'f' | 'b' | 'l' | 'r', HGRPMontageClip>>;
-  } | null;
-  [field: string]: unknown;
-}
-
-// A Unity Vector3 as the export writes it
-export interface HGRPVector3 {
-  x: number;
-  y: number;
-  z: number;
-}
-
 export interface HGRPSkill {
-  // Timeline frames per second (SkillData.get_duration: durationFrame / 30)
+  // Timeline frames per second
   frameRate: number;
   durationFrame: number;
-  // The time the skill takes no interruption for, in frames of the time it has played
-  // (Skill.canInterrupt: the duration timer's passed time), not of the timeline's position
+  // The time the skill takes no interruption for, a frame of the cooked timeline (like an
+  // action's), not a count of frames played
   exclusiveFrame: number;
-  canMove: boolean;
-  canCastInAir: boolean;
-  characterReturnToIdle: boolean;
-  dontInterruptCombo: boolean | undefined;
-  blackboard: unknown;
-  // Where a cast with no target aims: when `canDummyCast`, at `positionOffset` in the caster's root
-  // frame
-  dummy: { canDummyCast: boolean; positionOffset: HGRPVector3 };
-  // The top-level timeline actions of the kinds above, those of the main character's branches
-  // and the branches left to the runtime, by start frame
+  // The skill's blackboard: each entry's value as the skill data sets it; a dynamic one is set
+  // at run time (by level, potential, ...)
+  blackboard: Record<string, { value: number; dynamic: boolean }>;
+  // Where a cast with no target aims, in the caster's root frame; null when it cannot cast
+  // without one
+  dummyAim: HGRPVec3 | null;
+  // The timeline actions above, those of the main character's branches and the branches left
+  // to the runtime, by start frame
   actions: HGRPTimelineAction[];
-  // Every other top-level action type, with its count (not carried)
-  otherActions: Record<string, number>;
-  // EffectActions inside branching actions other than IfElse (Switch, ...), not carried
-  nestedEffects: number;
 }
 
 export interface HGRPMontageClip {
@@ -323,11 +475,24 @@ export interface HGRPMontage {
   kind: 'clip' | 'sequence';
   // `main` for a clip montage; `start` / `loop` / `end` for a sequence
   clips: Record<string, HGRPMontageClip>;
-  transitionDuration: number;
-  fixedDuration: boolean;
-  autoBlendOut: boolean;
-  blendOutTime: number;
-  layerIndex: number;
+}
+
+/** A mode of the character: what it maps while it is on. */
+export interface HGRPMode {
+  id: string;
+  layer: string;
+  // The attack list it plays (null: it keeps the character's)
+  attacks: string[] | null;
+  // The skills it maps commands (BattleCommandType names) to (null: it keeps the character's)
+  commands: { command: string; skill: string }[] | null;
+  // The model it draws the character with (null: the character's own)
+  model: string | null;
+  // The stand and the dashes (forward, back, left, right) of the mode's own Animator states,
+  // where it has them
+  locomotion: {
+    stand: HGRPMontageClip;
+    dashes: Partial<Record<'f' | 'b' | 'l' | 'r', HGRPMontageClip>>;
+  } | null;
 }
 
 // A MountPoint placed on the converted glb (hgrp-cook vfx-mounts `place`)
@@ -338,41 +503,87 @@ export interface HGRPMountSocket {
   socket: number[];
 }
 
-export interface HGRPPlungingAttack {
-  startDuration: number;
-  endDuration: number;
-  enableOverridePlungingAttackDownSpeed: boolean | number;
-  overridePlungingAttackDownSpeed: number;
+/**
+ * A camera shake's raw signal: a fixed signal's curves over `duration` seconds (null: that axis
+ * stays), or a noise's octaves.
+ */
+export type HGRPCameraSignal =
+  | {
+      kind: 'fixed';
+      duration: number;
+      x: UnityCurveKeys | null;
+      y: UnityCurveKeys | null;
+      z: UnityCurveKeys | null;
+    }
+  | { kind: 'noise'; position: HGRPNoiseOctave[]; orientation: HGRPNoiseOctave[] };
+
+export type HGRPNoiseOctave = Record<
+  'x' | 'y' | 'z',
+  { frequency: number; amplitude: number; constant: boolean }
+>;
+
+/** An ability entity template. */
+export interface HGRPAbilityEntity {
+  // Seconds, a key of the spawning skill's blackboard, or for as long as it is not finished
+  lifetime: HGRPValue | 'endless';
+  // AbilityEntityMoveType
+  move: string;
+  // What a `followMountPoint` entity keeps to: the base entity (by name), its MountPoint, and
+  // whether it turns with it
+  follow: { base: string; mount: string; rotation: boolean } | null;
+  hasModel: boolean;
+  // The gameplay tags it is born with, by id
+  tags: number[];
 }
 
-// The battle.json schema this reader reads; the cook writes the same number
-export const HGRP_BATTLE_SCHEMA = 5;
+/** A projectile's move. */
+export interface HGRPProjectileMotion {
+  // ProjectileMoveType
+  type: string;
+  speed: HGRPValue;
+  speedCurve: HGRPCurve;
+  speedScaleWithDistance: HGRPCurve | null;
+  parabola:
+    | { by: 'speedAndGravity'; gravity: HGRPValue }
+    | { by: 'vertexAndDuration'; travelDuration: HGRPValue; vertexYOffset: HGRPValue }
+    | null;
+  // The middle points of a Bezier move (one for 2D, two for 3D)
+  bezier: HGRPBezierPoint[];
+}
 
-export const HGRP_BUFF_LIMITED = 0;
-export const HGRP_BUFF_INFINITY = 1;
+export interface HGRPBezierPoint {
+  preset: boolean;
+  ratio: [HGRPValue, HGRPValue];
+  angle: [HGRPValue, HGRPValue];
+  radius: [HGRPValue, HGRPValue];
+  scaledRadius: boolean;
+}
+
+/** A projectile template. */
+export interface HGRPProjectile {
+  // It moves in segments (only the first's motion is here)
+  segmented: boolean;
+  motion: HGRPProjectileMotion | null;
+  finishDuration: HGRPValue;
+  finishDistance: HGRPValue;
+  finishOnReach: boolean;
+  keepMoveOnReach: boolean;
+  // Its main effects finish before its flight does
+  mainEffectsFinishEarly: boolean;
+  effects: Record<'main' | 'launch' | 'reach' | 'hit' | 'block' | 'finish', HGRPEffect[]>;
+}
 
 export interface HGRPBattle {
   schemaVersion: typeof HGRP_BATTLE_SCHEMA;
   // The entity template's id (`chr_0038_purrche`): the key of per-character gameplay settings
-  // (AIFollowSetting.followSetting)
   templateId: string;
-  bodyType: {
-    value: number;
-    // BodyType enum name (`Lady`)
-    name: string;
-    // The `_common/<clipSet>` locomotion set
-    clipSet: string;
-    // BodyTypeConfigTable entry (camera offsets, `_bodyScale`)
-    config: Record<string, unknown>;
-  };
-  // CharacterMovementComponentData: `data` = movementData (per-character multipliers), and the
-  // collision proxy. The MovementSetting itself is `_global/movement.json`.
+  // The `_common/<clipSet>` locomotion set of the character's body type
+  clipSet: string;
+  // The per-character gait speed multipliers and the collision body (metres); null without
   movement: {
-    data: Record<string, unknown>;
-    proxyShape: { height: number; radius: number };
+    speedMultipliers: { walk: number; run: number; sprint: number };
+    body: { height: number; radius: number } | null;
   } | null;
-  // MountPoint enum name -> model node name ('' when the template leaves it unset)
-  mountPoints: Record<string, string>;
   // The mount points on the converted glb: the model root (MountPoint.None / ModelRoot), and each
   // that names a node; null with the reason in `unplaced` where the glb lacks the node (the
   // template is the world model's). Null when the cook found no converted glb.
@@ -381,52 +592,32 @@ export interface HGRPBattle {
     byMountPoint: Record<string, HGRPMountSocket | null>;
     unplaced: Record<string, string>;
   } | null;
-  // The enums the effect actions' numbers are read through, by C# name: name -> value
-  enums: Record<string, Record<string, number>>;
-  // AbilitySystemData.skillDataBundle verbatim: normalAttackList, normalSkillId, dodgeSkillId,
-  // ultimateSkillId, comboSkillId, defaultCmdMapping, ...
-  bundle: Record<string, unknown>;
+  // The skills the character's commands and lists start from
+  bundle: {
+    attacks: string[];
+    skill: string | null;
+    comboSkill: string | null;
+    ultimate: string | null;
+    dodge: string | null;
+    // Every attack, active and passive skill the character holds
+    held: string[];
+    // The plunging attack's start and end skills, and its own fall speed (null: the world's)
+    plunge: { start: string; end: string; speed: number | null } | null;
+  };
   modes: HGRPMode[];
-  // The entity blackboard's defaults (AbilitySystemData.entityBlackboard)
-  entityBlackboard: HGRPBlackboardEntry[];
-  // The plunging attack's settings (the bundle names its skills); null for a template without
-  plungingAttack: HGRPPlungingAttack | null;
-  // The buffs that switch modes while they last, by id: the modes, the buff's lifetime
-  // (Buff.LifeType: HGRP_BUFF_LIMITED or HGRP_BUFF_INFINITY) and its template's duration
-  modeBuffs: Record<string, { modes: string[]; lifeType: number; duration: HGRPBlackboardValue }>;
+  // The entity blackboard's defaults
+  entityBlackboard: Record<string, number>;
+  // The buffs that switch modes while they last, by id: the modes, and whether the buff lasts
+  // until it is finished
+  modeBuffs: Record<string, { modes: string[]; endless: boolean }>;
   skills: Record<string, HGRPSkill>;
   // The montages the skills' animation actions play
   montages: Record<string, HGRPMontage>;
-  // Montages named by skills of another character, which this AnimationConfig does not have
-  missingMontages: string[];
-  // AbilityEntityTemplateData by id: its own fields verbatim (`data`: lifeType, duration, moveType,
-  // hasModel, modelKey, ...), the gameplay tags it is born with (bornTag, by id), its
-  // AbilityEntityRootComponentData and its skills' ids
-  abilityEntities: Record<
-    string,
-    {
-      data: Record<string, unknown>;
-      tags: number[];
-      root: Record<string, unknown> | null;
-      skills: string[];
-    }
-  >;
-  // ProjectileTemplateData by id: its mount points and its ProjectileComponentData verbatim
-  // (move modes, finish rules, effect lists), minus the collider shapes
-  projectiles: Record<
-    string,
-    {
-      useWeaponEmitMountPoint: boolean | number;
-      emitMountPoint: number;
-      weaponIndex: number;
-      weaponMountPoint: number;
-      hitMountPoint: number;
-      data: Record<string, unknown>;
-    }
-  >;
-  // Skill camera key (skillCameraConfig) -> its clip and the cooked track, a path in the
-  // character folder; a key the export names no clip for is not here
+  abilityEntities: Record<string, HGRPAbilityEntity>;
+  projectiles: Record<string, HGRPProjectile>;
+  // Skill camera key -> its clip and the cooked track, a path in the character folder; a key the
+  // export names no clip for is not here
   cameras: Record<string, { clip: string; track: string }>;
-  // Effect name -> the export's resolution (`{prefab}` / `{entityVfx}`, null: no asset)
-  effects: Record<string, unknown>;
+  // The shake signals the skills' camera impulses name, by key
+  cameraSignals: Record<string, HGRPCameraSignal>;
 }

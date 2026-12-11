@@ -277,6 +277,9 @@ export interface ParticleBatch {
   flip: [number, number, number];
   lengthScale: number;
   velocityScale: number;
+  // mode === 'billboard': the smallest and largest a particle is drawn, in fractions of the
+  // viewport height at its depth; absent: drawn at its own size
+  screenSize?: [number, number];
   // Texture-sheet grid; [1, 1] when the system has no texture-sheet animation
   sheetTiles: [number, number];
   // The renderer's vertex streams (Unity's ParticleSystemRenderer stream list, in order): what
