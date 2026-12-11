@@ -85,6 +85,27 @@ describe('aeroForce', () => {
     );
     expect((vec3.length(force) / LEAF.mass) * (1 / 60)).toBeLessThanOrEqual(1000 + 1e-6);
   });
+
+  it('draws a leaf lying on the ground off it by the wind over it, not by its own sliding', () => {
+    const lift = (velocity: [number, number, number], air: [number, number, number]) => {
+      const force = vec3.create();
+      aeroForce(
+        LEAF,
+        quat.create(),
+        velocity,
+        air,
+        UNIT,
+        1 / 60,
+        force,
+        vec3.create(),
+        scratch,
+        [0, 1, 0],
+      );
+      return force[1];
+    };
+    expect(lift([0, 0, 0], [3 * UNIT, 0, 0])).toBeGreaterThan(LEAF.mass * 9.81 * UNIT);
+    expect(lift([3 * UNIT, 0, 0], [0, 0, 0])).toBe(0);
+  });
 });
 
 describe('throwVelocity', () => {

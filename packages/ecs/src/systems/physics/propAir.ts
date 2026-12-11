@@ -91,7 +91,8 @@ export function airAt(
  *
  * A plate lying on a surface (`ground`: the surface's normal, when one lies within a chord under
  * it) is also drawn off it by the air running over it along the surface: still, the plate stays
- * put; a gust lifts it. `density` is the air's, kg/m³.
+ * put; a gust lifts it. The air's own speed over the ground draws it, not its speed relative to
+ * the plate. `density` is the air's, kg/m³.
  *
  * Drag can at most bring the prop to the air's speed: over `dt` the force never changes its
  * velocity by more than the difference, which keeps a light leaf in a strong gust from
@@ -136,8 +137,11 @@ export function aeroForce(
       vec3.scale(outOffset, along, (-CENTER_OF_PRESSURE * chord * unit) / alongSpeed);
     }
     if (ground) {
-      const into = vec3.dot(flow, ground);
-      const over = Math.max(0, speed * speed - into * into);
+      // The flow over the plate along the surface: the air's own across the ground, not the
+      // plate's sliding (a leaf skating over still air is not drawn off the ground)
+      const wind = vec3.scale(scratch.axis, air, 1 / unit);
+      const into = vec3.dot(wind, ground);
+      const over = Math.max(0, vec3.squaredLength(wind) - into * into);
       vec3.scaleAndAdd(outForce, outForce, ground, 0.5 * density * GROUND_SUCTION * area * over);
     }
   } else {
