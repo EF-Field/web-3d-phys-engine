@@ -397,12 +397,13 @@ export class AirField<K = unknown> {
     read: (name: string) => Float32Array,
     frames: { span: number; ties: ReadonlyMap<K, AirTie> }[],
   ): void {
+    const { cells } = this.air;
+    const heat = read('tieHeat');
+    for (let c = 0; c < cells; c++) this.air.ledger.heat += heat[c];
     let span = 0;
     for (const f of frames) span += f.span;
     if (!(span > 0)) return;
-    const { cells } = this.air;
     const integral = read('tieTime');
-    const heat = read('tieHeat');
     // Per body and cell: ∫G·(T_body − T_ref) dt, and ∫G dt
     const tied = new Map<K, Map<number, { drive: number; weight: number }>>();
     for (const f of frames) {

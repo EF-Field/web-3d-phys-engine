@@ -55,7 +55,8 @@ export function relaxation(x: number): [number, number] {
 /**
  * The cells' exchange with the bodies tied to them over `dt`: each cell relaxes exactly toward
  * the conductance-weighted temperature of its bodies at the rate its heat capacity allows,
- * never past it. The heat goes into the cells' enthalpy and is summed, with ∫T dt, into `sums`.
+ * never past it. The heat goes into the cells' enthalpy, booked as heat the bodies gave, and is
+ * summed, with ∫T dt, into `sums`.
  */
 export function relaxTies(air: Air, ties: CellTies, dt: number, sums: TieSums): void {
   for (let c = 0; c < air.cells; c++) {
@@ -70,6 +71,7 @@ export function relaxTies(air: Air, ties: CellTies, dt: number, sums: TieSums): 
     const [settled, mean] = relaxation((conductance * dt) / capacity);
     const heat = capacity * (target - temperature) * settled;
     air.enthalpy[c] += heat;
+    air.ledger.heat += heat;
     sums.heat[c] += heat;
     sums.integral[c] += (target + (temperature - target) * mean) * dt;
   }

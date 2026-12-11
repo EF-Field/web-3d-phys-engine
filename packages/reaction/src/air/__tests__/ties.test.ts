@@ -70,5 +70,6 @@ describe('ties between bodies and the air', () => {
     }
     expect(got).toBeLessThan(0);
     expect(airTotals(air).enthalpy - start).toBeCloseTo(-got, 4);
+    expect(air.ledger.heat).toBeCloseTo(-got, 6);
   });
 });

@@ -380,7 +380,8 @@ describe('the air on the GPU', () => {
     expect(got).toBeLessThan(-1);
     expect(temperature).toBeLessThan(973.15);
     const { energy } = books(mirror);
-    expect(Math.abs(energy - start.energy + got)).toBeLessThan(0.05 * Math.abs(got));
+    expect(Math.abs(energy - start.energy)).toBeLessThan(0.05 * Math.abs(got));
+    expect(Math.abs(mirror.ledger.heat + got)).toBeLessThan(0.05 * Math.abs(got));
   });
 
   it('draws gas out of the cells as the reference does, at the cells’ own state', async () => {
