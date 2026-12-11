@@ -209,26 +209,27 @@ export class ReactionStatusPanel {
   // One line per body and one for the air: enough to follow an experiment over the picture
   private summary({ name, reactive }: StatusBody): string {
     const { body } = reactive;
-    if (!(body.mass > 0)) return `<div class="line none"><b>${name}</b> holds nothing</div>`;
+    if (!(reactive.mass > 0)) return `<div class="line none"><b>${name}</b> holds nothing</div>`;
     const states = this.rules.states
       .filter((state) => (body.states & state.bit) !== 0)
       .map((state) => `<span class="chip">${state.def.id}</span>`)
       .join('');
     const doing = this.activities(body).slice(0, COMPACT_ACTIVITIES).join('');
-    return `<div class="line"><b>${name}</b> ${celsius(body.temperature)} · ${grams(body.mass)} ${states}</div>${doing}`;
+    return `<div class="line"><b>${name}</b> ${layerTemperatures(reactive)} · ${grams(reactive.mass)} ${states}</div>${doing}`;
   }
 
   private card({ name, reactive }: StatusBody): string {
     const { rules } = this;
     const { body } = reactive;
-    if (!(body.mass > 0)) {
+    if (!(reactive.mass > 0)) {
       return `<div class="card empty"><h4>${name}</h4><div class="none">holds nothing</div></div>`;
     }
     const holds: string[] = [];
     for (const substance of rules.substances) {
       const parts: string[] = [];
       for (let phase = 0; phase < substance.phases.length; phase++) {
-        const mass = phaseMassOf(body, substance.index, phase);
+        let mass = 0;
+        for (const layer of reactive.layers) mass += phaseMassOf(layer, substance.index, phase);
         if (mass > 0) parts.push(`${substance.phases[phase]} ${grams(mass)}`);
       }
       if (parts.length) holds.push(row(substance.id, parts.join(' · ')));
@@ -259,7 +260,7 @@ export class ReactionStatusPanel {
     }
     if (heat.length) heat.push(row('net', signedWatts(net)));
 
-    return `<div class="card"><h4>${name}</h4><div>${celsius(body.temperature)} · ${grams(body.mass)}</div>
+    return `<div class="card"><h4>${name}</h4><div>${layerTemperatures(reactive)} · ${grams(reactive.mass)}</div>
       <h5>holds</h5>${holds.join('')}
       <h5>states</h5>${states || '<span class="none">none</span>'}
       <h5>happening</h5>${doing.join('') || '<div class="none">nothing</div>'}
@@ -280,7 +281,8 @@ export class ReactionStatusPanel {
     let total = 0;
     let given = 0;
     for (const { name, reactive } of this.bodies) {
-      const held = reactive.body.masses[index];
+      let held = 0;
+      for (const layer of reactive.layers) held += layer.masses[index];
       total += held;
       given += reactive.body.effluent.gas[index];
       if (held > 0) parts.push(`${name} ${grams(held)}`);
@@ -467,4 +469,11 @@ function watts(value: number): string {
 function signedWatts(value: number): string {
   const text = `${value > 0 ? '+' : ''}${watts(value)}`;
   return `<span class="${value > 0 ? 'hot' : 'cold'}">${text}</span>`;
+}
+
+// A thick body's temperatures from its surface to its middle; a thin one's one temperature
+function layerTemperatures(reactive: ReactiveBodyComponent): string {
+  const held = reactive.layers.filter((layer) => layer.mass > 0);
+  if (held.length < 2) return celsius((held[0] ?? reactive.body).temperature);
+  return `${celsius(held[0].temperature)} surface → ${celsius(held[held.length - 1].temperature)} middle`;
 }

@@ -351,17 +351,9 @@ export function stepBody(
         }
       }
       if (!(mass > 0)) continue;
-      let converted = -mass * heldEnthalpy(rules, body, reaction.reactant);
-      body.masses[reaction.reactant] -= mass;
-      for (const product of reaction.products) {
-        const produced = mass * product.yield;
-        body.masses[product.substance] += produced;
-        converted += produced * stableEnthalpy(rules.substances[product.substance], T);
-      }
       const released = mass * def.heat;
       const kept = released * def.retained;
-      dH += converted + kept;
-      ledger.reaction += converted + kept;
+      dH += convert(rules, body, reaction, mass, T);
       ledger.released += released - kept;
       ledger.massIn += mass * reaction.oxygen;
       ledger.massOut += mass * reaction.exhaust;
@@ -438,6 +430,102 @@ export function stepBody(
     scatter(rules, body);
     body.states = 0;
   }
+}
+
+/**
+ * Turn `mass` of a reaction's reactant into its products at temperature `T`. Returns the J the
+ * body's enthalpy changes by: what the products hold more than the reactant did, and the share
+ * of the reaction's heat that stays in the body.
+ */
+function convert(
+  rules: Rules,
+  body: Body,
+  reaction: Rules['reactions'][number],
+  mass: number,
+  T: number,
+): number {
+  let converted = -mass * heldEnthalpy(rules, body, reaction.reactant);
+  body.masses[reaction.reactant] -= mass;
+  for (const product of reaction.products) {
+    const produced = mass * product.yield;
+    body.masses[product.substance] += produced;
+    converted += produced * stableEnthalpy(rules.substances[product.substance], T);
+  }
+  const change = converted + mass * reaction.def.heat * reaction.def.retained;
+  body.ledger.reaction += change;
+  return change;
+}
+
+// Sub-steps a layer under a surface may take in a step
+const MAX_INSIDE_STEPS = 32;
+
+/**
+ * Advance a layer under a body's surface by `dt` seconds. Nothing reaches it but heat, through
+ * its links, so only the reactions that need no oxygen run, each at the layer's own
+ * temperature: wood under a charred surface goes on breaking down. The gas it makes leaves
+ * through `surface`, which takes it with the enthalpy it has: there it meets the air, and the
+ * flame.
+ */
+export function stepInside(rules: Rules, layer: Body, surface: Body, dt: number): void {
+  if (!(layer.mass > 0)) return;
+  let remaining = dt;
+  for (let i = 0; i < MAX_INSIDE_STEPS && remaining > 0; i++) {
+    equilibrate(rules, layer);
+    const T = layer.temperature;
+    let power = 0;
+    for (const reaction of rules.reactions) {
+      if (!runsInside(reaction, layer)) continue;
+      power +=
+        rateConstant(reaction.def.kinetics, T) *
+        layer.masses[reaction.reactant] *
+        reaction.def.heat *
+        reaction.def.retained;
+    }
+    if (power === 0) break;
+    let h = remaining;
+    if (Number.isFinite(layer.heatCapacity)) {
+      h = Math.min(h, (MAX_TEMPERATURE_STEP * layer.heatCapacity) / Math.abs(power));
+    }
+    h = Math.min(remaining, Math.max(h, dt / MAX_INSIDE_STEPS));
+    let dH = 0;
+    for (const reaction of rules.reactions) {
+      if (!runsInside(reaction, layer)) continue;
+      const held = settledMass(layer, reaction.reactant);
+      const mass = held * -Math.expm1(-rateConstant(reaction.def.kinetics, T) * h);
+      if (mass > 0) dH += convert(rules, layer, reaction, mass, T);
+    }
+    layer.enthalpy += dH;
+    remaining -= h;
+  }
+  equilibrate(rules, layer);
+  const T = layer.temperature;
+  for (const substance of rules.substances) {
+    const gas = Math.min(
+      phaseMassOf(layer, substance.index, substance.gas),
+      layer.masses[substance.index],
+    );
+    if (!(gas > 0)) continue;
+    const carried = gas * phaseEnthalpy(substance, substance.gas, T);
+    layer.masses[substance.index] -= gas;
+    layer.enthalpy -= carried;
+    layer.ledger.outflow -= carried;
+    layer.ledger.massOut += gas;
+    surface.masses[substance.index] += gas;
+    surface.enthalpy += carried;
+    surface.ledger.inflow += carried;
+    surface.ledger.massIn += gas;
+  }
+  equilibrate(rules, layer);
+  measure(rules, layer);
+}
+
+function runsInside(reaction: Rules['reactions'][number], layer: Body): boolean {
+  return (
+    reaction.oxygen === 0 &&
+    layer.masses[reaction.reactant] > 0 &&
+    (layer.states & reaction.all) === reaction.all &&
+    (layer.states & reaction.none) === 0
+  );
 }
 
 interface Front {

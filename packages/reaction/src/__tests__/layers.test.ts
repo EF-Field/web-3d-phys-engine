@@ -5,7 +5,7 @@ import { conductThrough } from '../core/contact';
 import { layerBody, layerLinks, layerThicknesses } from '../core/layers';
 import { createAir } from '../core/medium';
 import { compileRules } from '../core/rules';
-import { stepBody } from '../core/step';
+import { stepBody, stepInside, surfaceCoupling, type Source } from '../core/step';
 
 const rules = compileRules(STANDARD_CONTENT);
 
@@ -127,5 +127,60 @@ describe('a thick body in layers', () => {
     expect(layered / expected).toBeLessThan(1.3);
     expect(lumped / expected).toBeGreaterThan(3);
     expect(layers[layers.length - 1].temperature).toBeLessThan(255);
+  });
+});
+
+describe('thick wood on fire', () => {
+  const char = rules.substance('char').index;
+  const wood = rules.substance('wood').index;
+
+  /** Hold a body on an 800 °C heater for a while and let it burn; when its flame stood. */
+  function burn(mass: number, area: number | undefined, heated: number, seconds: number) {
+    const layers = [
+      createBody(rules, { parts: [{ substance: 'wood', mass }], temperature: 293.15, area }),
+    ];
+    const medium = createAir(rules.substances.length);
+    const dt = 1 / 60;
+    let cut = 0;
+    let lit = Infinity;
+    let out = 0;
+    for (let t = 0; t < seconds; t += dt) {
+      const sources: Source[] =
+        t < heated ? [{ kind: 'bath', temperature: 1073.15, conductance: 60 }] : [];
+      const surface = layers[0];
+      if (surface.area > 0) {
+        const exchange = surfaceCoupling(rules, surface, medium, sources) / surface.area;
+        if (!(exchange < cut * 1.5) || !(exchange * 1.5 > cut)) cut = exchange;
+      }
+      layerBody(rules, layers, cut);
+      stepBody(rules, layers[0], medium, sources, dt);
+      for (let k = 1; k < layers.length; k++) stepInside(rules, layers[k], layers[0], dt);
+      conductThrough(rules, layerLinks(layers), dt);
+      if (layers[0].flame.power > 0) {
+        lit = Math.min(lit, t);
+        out = t;
+      }
+    }
+    const held = (index: number) => layers.reduce((sum, layer) => sum + layer.masses[index], 0);
+    return { lit, out, wood: held(wood), char: held(char), middle: layers[layers.length - 1] };
+  }
+
+  it('burns a twig for a minute and more, from the outside in, and leaves its char', () => {
+    // As one lump at one temperature the same twig was gone in 26 s at 11 kW
+    const twig = burn(0.02, 1.2e-2, 20, 240);
+    expect(twig.lit).toBeLessThan(20);
+    expect(twig.out - twig.lit).toBeGreaterThan(50);
+    expect(twig.out - twig.lit).toBeLessThan(180);
+    expect(twig.wood).toBeLessThan(1e-4);
+    expect(twig.char).toBeGreaterThan(3e-3);
+    expect(twig.char).toBeLessThanOrEqual(4e-3);
+  });
+
+  it('lights a block at its surface while its middle is still cold', () => {
+    // As one lump the block had to be hot all through before any of it burnt: it never lit
+    const block = burn(0.5, undefined, 30, 30);
+    expect(block.lit).toBeLessThan(20);
+    expect(block.middle.temperature).toBeLessThan(320);
+    expect(block.wood).toBeGreaterThan(0.45);
   });
 });

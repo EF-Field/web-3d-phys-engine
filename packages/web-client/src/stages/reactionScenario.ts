@@ -63,6 +63,11 @@ export const SPECIMENS: Record<string, Specimen> = {
       area: 1.2e-2,
     },
   },
+  log: {
+    label: '木块',
+    description: '500 g 木质，20 °C',
+    props: { parts: [{ substance: 'wood', mass: 0.5 }], temperature: 293.15 },
+  },
   iron: {
     label: '铁块',
     description: '50 g 铁，20 °C',
@@ -265,6 +270,22 @@ export const SCENARIOS: readonly Scenario[] = [
     description: '风使火焰倾斜、对流散热加强：看蔓延变快还是被吹灭',
     settings: { specimen: 'leaf', pile: 6, sourceOn: true, sourceCelsius: 700, wind: 5 },
     timeScale: 1,
+  },
+  {
+    id: 'twig-ignite',
+    title: '点燃树枝',
+    group: '火',
+    description: '表层先着火成炭，里面的木头隔着炭层继续热解；烧一分多钟，留下一段炭',
+    settings: { specimen: 'twig', sourceOn: true, sourceCelsius: 800, sourceContact: 60 },
+    timeScale: 1,
+  },
+  {
+    id: 'log-ignite',
+    title: '点燃木块',
+    group: '火',
+    description: '厚的木头只有表面一薄层热到就着火，里面还是凉的；能烧很久',
+    settings: { specimen: 'log', sourceOn: true, sourceCelsius: 800, sourceContact: 60 },
+    timeScale: 5,
   },
   {
     id: 'twig-hot-iron',

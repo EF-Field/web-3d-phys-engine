@@ -11,7 +11,7 @@ import {
   type HeatLink,
   type Touching,
 } from '../core/contact';
-import { layerLinks } from '../core/layers';
+import { layerBody, layerLinks } from '../core/layers';
 import {
   type Box,
   bodyBox,
@@ -29,7 +29,7 @@ import {
   settleGas,
 } from '../core/gas';
 import type { Medium } from '../core/medium';
-import { stepBody } from '../core/step';
+import { stepBody, stepInside, surfaceCoupling } from '../core/step';
 import { footprint, restOn, settleWithAir, shedOnto, standIn } from '../surface/coupling';
 import { stepSurface } from '../surface/step';
 import { settleSurface } from '../surface/surface';
@@ -43,6 +43,9 @@ const MAX_STEP = 0.25;
 const MAX_STEPS = 64;
 // m: how deep into the air over it the ground's layer reaches
 const GROUND_AIR = 1e-3;
+// Factor the exchange at a body's surface changes by before its layers are cut anew
+const RECUT = 1.5;
+
 function touchingOf(contact: {
   share: number;
   conductance: number;
@@ -146,10 +149,35 @@ export class ReactionSystem extends System {
     // between steps rather than between bodies' whole spans
     for (let i = 0; i < steps; i++) {
       if (gas) sampleGas(rules, gas, medium);
+      // W/K each body's surface exchanges through what touches it
+      const touched = new Map<ReactiveBodyComponent, number>();
+      for (const contact of scene.contacts) {
+        const link = contactLink(touchingOf(contact));
+        if (!link) continue;
+        touched.set(contact.a, (touched.get(contact.a) ?? 0) + link.conductance);
+        touched.set(contact.b, (touched.get(contact.b) ?? 0) + link.conductance);
+      }
       bodies.forEach((reactive, index) => {
         const { box } = placed[index];
         const around = air ? sampleAir(rules, air, box, this.around!) : medium;
+        const surface = reactive.body;
+        if (surface.area > 0) {
+          const exchange =
+            (surfaceCoupling(rules, surface, around, reactive.sources) +
+              (touched.get(reactive) ?? 0)) /
+            surface.area;
+          // Cut anew only when the exchange has changed in earnest: every new cut mixes a
+          // little of each layer into its neighbours
+          const cut = reactive.layerExchange;
+          if (!(exchange < cut * RECUT) || !(exchange * RECUT > cut)) {
+            reactive.layerExchange = exchange;
+          }
+        }
+        layerBody(rules, reactive.layers, reactive.layerExchange);
         stepBody(rules, reactive.body, around, reactive.sources, dt);
+        for (let k = 1; k < reactive.layers.length; k++) {
+          stepInside(rules, reactive.layers[k], reactive.body, dt);
+        }
         // What runs off falls on what lies under the body, and past that on the ground
         let left = 1;
         for (const caught of catches) {

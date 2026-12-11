@@ -180,8 +180,12 @@ Seven source packages plus an asset submodule:
   contact laws (`medium.ts`), irreversible reactions as table rows (`process.ts`), states derived
   from the quantities with enter / exit thresholds (`state.ts`) and the step (`step.ts`:
   sub-stepped, every flow booked in the body's ledger). `content/standard.ts` is the first table.
+  A thick body is several such carriers, layers from its surface to its middle with heat links
+  between them (`layers.ts`; the system cuts them by the exchange at the surface, and only the
+  outermost meets the world).
   `solver/` holds the grid kernels as CPU references (conservative exchange, Jacobi,
-  virtual-pipe flow), `surface/` the ground as a carrier (a grid of cells holding a layer of
+  virtual-pipe flow) and the step of a network of carriers of one conserved quantity
+  (`network.ts`: what heat contacts, layers and the conductor network settle through), `surface/` the ground as a carrier (a grid of cells holding a layer of
   liquid over a slab; `coupling.ts`: bodies shed onto the cells under them and stand in the
   layer through the body contact laws) and `electric/` the conductor network (charge, Joule
   heat by energy, breakdown arcs).

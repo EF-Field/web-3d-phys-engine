@@ -15,6 +15,8 @@ export class ReactiveBodyComponent extends Component {
   // The body and, where it is thick, the layers under it: outermost first. The world touches
   // the outermost; the rest only pass heat and make up what it loses
   layers: Body[];
+  // W/(m²·K) at the surface the layers were cut for
+  layerExchange = 0;
   sources: Source[] = [];
   // Where it rests, in meters: the middle of its underside. What it touches and whose flame
   // reaches it follow from this and its size
@@ -35,6 +37,7 @@ export class ReactiveBodyComponent extends Component {
 
   set body(body: Body) {
     this.layers = [body];
+    this.layerExchange = 0;
   }
 
   /** The room the whole of it takes, layers and all. */
