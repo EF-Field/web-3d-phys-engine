@@ -3,6 +3,7 @@ import type { Rules } from '../core/rules';
 import { settleAir, type Air } from '../air/air';
 import { airStableStep } from '../air/step';
 import { type AirDraw, type AirDrawn, gatherDraws, gatherUses, shareDrawn } from '../air/draws';
+import { gatherPushes, type Push } from '../air/momentum';
 import type { AirTie } from '../air/ties';
 import { evenStep } from '../solver/pipes';
 import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
@@ -51,6 +52,7 @@ export class AirField<K = unknown> {
   }[] = [];
   // Draws not sent yet, and what the read-backs say the bodies got and they have not taken
   private draws: [K, AirDraw][] = [];
+  private pushes: Push[] = [];
   private drawn = new Map<K, AirDrawn>();
   private covered = 0;
   // J into each tied body, read back and not yet taken
@@ -77,6 +79,7 @@ export class AirField<K = unknown> {
     this.stepped = [];
     this.log = [];
     this.draws = [];
+    this.pushes = [];
     this.owed = 0;
     this.epoch++;
   }
@@ -95,6 +98,14 @@ export class AirField<K = unknown> {
    */
   addDraws(draws: ReadonlyMap<K, AirDraw>): void {
     for (const entry of draws) this.draws.push(entry);
+  }
+
+  /**
+   * N·s given to the air at the start of the next frame (added to what is not sent yet). The
+   * mirror's flow shows them once a copy taken after that frame comes back.
+   */
+  addPushes(pushes: Iterable<Push>): void {
+    for (const push of pushes) this.pushes.push(push);
   }
 
   /** What each drawing body got, kg and J, over the frames read back since the last call. */
@@ -201,6 +212,13 @@ export class AirField<K = unknown> {
         }
       }
       this.draws = [];
+    }
+    if (this.pushes.length > 0) {
+      const gained = gatherPushes(air, this.pushes);
+      ['pushX', 'pushY', 'pushZ'].forEach((name, axis) => {
+        write.set(name, Float32Array.from(gained.subarray(axis * cells, (axis + 1) * cells)));
+      });
+      this.pushes = [];
     }
     if (steps > 0 || draws.length > 0) {
       this.log.push({ frame, span: steps * dt, ties: this.ties, draws });

@@ -1,3 +1,4 @@
+import { pushAir, type Push } from '../../air/momentum';
 import type { FieldJob } from '@renderer/frame/fields';
 import { FieldStage } from '@renderer/webGPU/renderer/compute/fields/FieldStage';
 import { HeadlessCompute } from '@renderer/webGPU/renderer/compute/HeadlessCompute';
@@ -156,6 +157,40 @@ describe('the air on the GPU', () => {
     const start = books(room());
     expect(Math.abs(mass - start.mass)).toBeLessThan(1e-6);
     expect(Math.abs(energy - start.energy)).toBeLessThan(2);
+  });
+
+  it('carries a push on as the reference does', async () => {
+    const id = ++entity;
+    const reference = room();
+    const mirror = room();
+    const field = new AirField(rules, mirror);
+    field.owed = 0.05;
+    await frame(field, id, reference);
+
+    const push = {
+      box: { center: [0.75, 1, 0.75], size: [0.3, 0.4, 0.3] },
+      impulse: [0.4, 0.1, 0],
+    };
+    pushAir(reference, [push as Push]);
+    field.addPushes([push as Push]);
+    for (let i = 0; i < 8; i++) {
+      field.owed = 0.05;
+      await frame(field, id, reference);
+    }
+    await bringBack(field, id);
+
+    // The pushed air moves on, and air comes back beside it to fill in behind
+    expect(mirror.u[3 + 7 * (4 + 8 * 3)]).toBeGreaterThan(0.2);
+    let fastest = 0;
+    for (const value of reference.u) fastest = Math.max(fastest, Math.abs(value));
+    for (const axis of ['u', 'v', 'w'] as const) {
+      for (let i = 0; i < reference[axis].length; i++) {
+        expect(Math.abs(mirror[axis][i] - reference[axis][i])).toBeLessThan(2e-3 * fastest);
+      }
+    }
+    for (let c = 0; c < mirror.cells; c++) {
+      expect(Math.abs(mirror.temperature[c] - reference.temperature[c])).toBeLessThan(0.02);
+    }
   });
 
   it('raises a heated closed box as a whole and keeps its books', async () => {

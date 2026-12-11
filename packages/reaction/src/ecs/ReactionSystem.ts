@@ -4,6 +4,7 @@ import { airOverlap, depositIntoAir, drainFallen, giveToAir, sampleAir } from '.
 import type { Air } from '../air/air';
 import { drawFromAir, type AirDraw, type AirDrawn } from '../air/draws';
 import type { AirTie } from '../air/ties';
+import { pushAir } from '../air/momentum';
 import { advanceAir } from '../air/step';
 import { drainLiquid } from '../core/body';
 import {
@@ -449,6 +450,11 @@ export class ReactionSystem extends System {
         bodies.forEach(({ body }, index) => {
           depositIntoAir(air, flameBox(body.flame, placed[index].box), body);
         });
+        if (scene.pushes.length > 0) {
+          if (airField) airField.addPushes(scene.pushes);
+          else pushAir(air, scene.pushes);
+          scene.pushes = [];
+        }
         if (airField) airField.addDraws(draws);
         else {
           for (const [reactive, drawn] of drawFromAir(rules, air, draws)) {

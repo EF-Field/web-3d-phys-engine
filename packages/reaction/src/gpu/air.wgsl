@@ -340,6 +340,39 @@ fn settle(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // ---- The flow -----------------------------------------------------------------------------
 
+// The frame's pushes onto the faces the cell holds (air/momentum.ts): a face between two cells
+// moves by the mean of what the two gained; the boundary's faces are the walls' and the
+// atmosphere's
+@compute @workgroup_size(64)
+fn push(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let c = coords(i);
+    let n = size();
+    if (c.x + 1u < n.x) {
+        add_field(F_EAST, i, 0.5 * (field(F_PUSH_X, i) + field(F_PUSH_X, i + 1u)));
+    }
+    if (c.y + 1u < n.y) {
+        add_field(F_TOP, i, 0.5 * (field(F_PUSH_Y, i) + field(F_PUSH_Y, i + n.x)));
+    }
+    if (c.z + 1u < n.z) {
+        add_field(F_NORTH, i, 0.5 * (field(F_PUSH_Z, i) + field(F_PUSH_Z, i + n.x * n.y)));
+    }
+}
+
+@compute @workgroup_size(64)
+fn clear_push(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    set_field(F_PUSH_X, i, 0.0);
+    set_field(F_PUSH_Y, i, 0.0);
+    set_field(F_PUSH_Z, i, 0.0);
+}
+
 // 1/s: the expansion a cell's pressure above the atmosphere's asks of it over the step
 fn expansion(i: u32) -> f32 {
     let pressure = field(F_PRESSURE, i);

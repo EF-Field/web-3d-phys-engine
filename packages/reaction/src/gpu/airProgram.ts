@@ -54,6 +54,10 @@ const FIELDS = [
   // the reference) the frame's uses give it, served in full
   'useShare',
   'useHeat',
+  // m/s the frame's pushes give the cell's air, as a mean over the cell, by axis
+  'pushX',
+  'pushY',
+  'pushZ',
   // The bodies tied to each cell: ΣG (W/K) and ΣG·(T − T_ref) (W)
   'tieConductance',
   'tieWeighted',
@@ -191,7 +195,7 @@ export function airProgram(rules: Rules, air: Air): FieldProgram {
       ...FIELDS,
     ],
     params,
-    begin: ['take_deposits', 'settle'],
+    begin: ['take_deposits', 'settle', 'push', 'clear_push'],
     step: [
       'deposit',
       'settle',

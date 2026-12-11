@@ -193,7 +193,9 @@ Seven source packages plus an asset submodule:
   heat by energy, breakdown arcs).
   `air/` holds the air as a carrier with a place (a 3D grid of well-mixed cells and the flow
   between them; set as the scene's `air`, every body and the ground sample the cells they lie in
-  and settle with those: `sampleAir` / `depositIntoAir` / `giveToAir`, then `advanceAir`).
+  and settle with those: `sampleAir` / `depositIntoAir` / `giveToAir`, then `advanceAir`; its flow is the scene's medium
+  field: `air/momentum.ts` gives it impulses, `Push`, and reads its velocity at a point, and
+  `core/drag.ts` is the force it puts on what it flows past).
   `ecs/` holds the components and the system (`ReactionSystem`, logic, `SystemPriorities.REACTION`;
   who touches whom and whose flame reaches whom it finds each update from where the bodies
   rest, `core/geometry.ts`)

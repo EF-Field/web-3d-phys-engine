@@ -109,7 +109,7 @@ function sampleField(
 }
 
 /** m/s at a point given in cell units (cell (x, y, z) spans [x, x + 1) …). */
-function velocityAt(air: Air, x: number, y: number, z: number): [number, number, number] {
+export function velocityAt(air: Air, x: number, y: number, z: number): [number, number, number] {
   const { nx, ny, nz } = air;
   return [
     sampleField(air.u, nx + 1, ny, nz, x, y - 0.5, z - 0.5),

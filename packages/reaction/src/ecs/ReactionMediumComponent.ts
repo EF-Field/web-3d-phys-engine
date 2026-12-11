@@ -1,3 +1,4 @@
+import type { Push } from '../air/momentum';
 import { FieldSimulationComponent } from '@ecs/components/rendering/FieldSimulationComponent';
 import { Component } from '@ecs/core/ecs/Component';
 import type { Air } from '../air/air';
@@ -73,6 +74,8 @@ export class ReactionMediumComponent extends Component {
   sights: BodySight[] = [];
   gas: GasVolume | undefined = undefined;
   air: Air | undefined = undefined;
+  // N·s the world gives the air before its next step: a blade's sweep, a blast
+  pushes: Push[] = [];
   // The GPU takes the air's step (see `airSimulation`)
   airOnGpu = false;
   // The air as the GPU steps it, `air` its mirror; the system's, see `simulatedAir`
