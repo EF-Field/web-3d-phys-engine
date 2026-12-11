@@ -1,3 +1,4 @@
+import { type AirSettings, hgrpAir, setHGRPAir } from '../../stages/hgrp/air';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import { AnimGraphComponent } from '@ecs/components/rendering/AnimGraphComponent';
 import { ActiveCameraTag } from '@ecs/components/rendering/camera/ActiveCameraTag';
@@ -981,6 +982,15 @@ export function selectScenery(world: World, id: HGRPSceneryId | 'none'): Promise
   const scenery = HGRP_SCENERY.find((entry) => entry.id === id);
   if (scenery && 'look' in scenery) selectLookPreset(scenery.look);
   return selectHGRPScenery(world, id);
+}
+
+/** The stage's air as cells that carry momentum (AIR_PARAMS). */
+export function stageAir(): AirSettings {
+  return hgrpAir();
+}
+
+export function setStageAir<K extends keyof AirSettings>(name: K, value: AirSettings[K]): void {
+  if (connectedWorld) setHGRPAir(connectedWorld, name, value);
 }
 
 /** The cubes' settings (CUBE_PARAMS) and how many are out. */

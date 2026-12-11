@@ -379,6 +379,11 @@ const en = {
     snow: 'Snow',
   },
   physics: {
+    air: 'Air momentum',
+    airMomentum: 'Moves stir the air',
+    airCell: 'Cell size (m)',
+    airExtent: 'Extent (m)',
+    airHeight: 'Height (m)',
     cubes: 'Cubes',
     density: 'Density (kg/m³)',
     color: 'Colour',
@@ -835,6 +840,11 @@ const zh: Messages = {
     snow: '积雪',
   },
   physics: {
+    air: '空气动量',
+    airMomentum: '动作搅动空气',
+    airCell: '气格边长（米）',
+    airExtent: '范围（米）',
+    airHeight: '高度（米）',
     cubes: '方块',
     density: '密度 (kg/m³)',
     color: '颜色',

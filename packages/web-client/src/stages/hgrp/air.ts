@@ -1,0 +1,88 @@
+import { MotionImpulsesComponent } from '@ecs/components/combat/MotionImpulsesComponent';
+import { AirFlowComponent } from '@ecs/components/physics/AirFlowComponent';
+import { SystemPriorities } from '@ecs/constants/systemPriorities';
+import type { Entity } from '@ecs/core/ecs/Entity';
+import type { World } from '@ecs/core/ecs/World';
+import { createAirGrid } from '@reaction/air/air';
+import { STANDARD_CONTENT } from '@reaction/content/standard';
+import { STANDARD_PRESSURE } from '@reaction/core/constants';
+import { createAir } from '@reaction/core/medium';
+import { compileRules } from '@reaction/core/rules';
+import { AirMomentumSystem } from '@reaction/ecs/AirMomentumSystem';
+import { airSimulation, ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
+import { ReactionSystem } from '@reaction/ecs/ReactionSystem';
+import { type ParamSchema, type ParamValues, paramDefaults } from '@renderer/params/schema';
+import { hgrpStage } from './characters';
+
+// The stage's air as cells that carry momentum: what the characters' moves give it (a blade's
+// sweep, a landing) moves it, and the loose props feel its flow. Off, the props keep to their
+// own strikes and wakes alone.
+export const AIR_PARAMS = {
+  airMomentum: { type: 'bool', default: false },
+  // Metres: a cell's edge, the grid's side along the ground (centred on the stage) and its height
+  airCell: { type: 'f32', default: 0.25, min: 0.1, max: 0.5, step: 0.05, commit: 'release' },
+  airExtent: { type: 'f32', default: 12, min: 4, max: 24, step: 1, commit: 'release' },
+  airHeight: { type: 'f32', default: 3, min: 2, max: 6, step: 0.5, commit: 'release' },
+} as const satisfies ParamSchema;
+
+export type AirSettings = ParamValues<typeof AIR_PARAMS>;
+
+const AIR = 'hgrp:air';
+// The settings outlive the air they build: it is built anew on every change
+const settings: AirSettings = paramDefaults(AIR_PARAMS);
+
+function airOf(world: World): Entity | undefined {
+  return world
+    .getEntitiesWithComponents([ReactionMediumComponent])
+    .find((entity) => entity.getLabel() === AIR);
+}
+
+export function hgrpAir(): AirSettings {
+  return { ...settings };
+}
+
+/** Changes a setting of the stage's air and builds the air anew by them. */
+export function setHGRPAir<K extends keyof AirSettings>(
+  world: World,
+  name: K,
+  value: AirSettings[K],
+): void {
+  settings[name] = value;
+  const old = airOf(world);
+  if (old) world.removeEntity(old);
+  if (!settings.airMomentum) return;
+  if (!world.getSystem(AirMomentumSystem.systemName, SystemPriorities.RENDER)) {
+    world.addSystem(new AirMomentumSystem());
+    world.addSystem(new ReactionSystem());
+  }
+  const rules = compileRules(STANDARD_CONTENT);
+  const { airCell: cellSize, airExtent, airHeight } = settings;
+  const side = Math.max(1, Math.round(airExtent / cellSize));
+  const scene = new ReactionMediumComponent({
+    rules,
+    medium: createAir(rules.substances.length),
+  });
+  scene.air = createAirGrid(rules, {
+    size: [side, Math.max(1, Math.round(airHeight / cellSize)), side],
+    cellSize,
+    origin: [(-side * cellSize) / 2, 0, (-side * cellSize) / 2],
+    open: { sides: true, top: true },
+    atmosphere: {
+      temperature: 293.15,
+      pressure: STANDARD_PRESSURE,
+      composition: { nitrogen: 0.79, oxygen: 0.21 },
+    },
+  });
+  scene.airOnGpu = true;
+  scene.placement = { unit: hgrpStage.globalScale, offset: [0, hgrpStage.groundY, 0] };
+  const motion = new MotionImpulsesComponent();
+  motion.enabled = true;
+  motion.unit = hgrpStage.globalScale;
+  const entity = world.createEntity('object');
+  entity.setLabel(AIR);
+  entity.addComponent(scene);
+  entity.addComponent(motion);
+  entity.addComponent(new AirFlowComponent());
+  entity.addComponent(airSimulation(scene));
+  world.addEntity(entity);
+}

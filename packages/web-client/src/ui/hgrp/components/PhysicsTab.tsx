@@ -4,6 +4,7 @@ import { PROCEDURAL_SHAPE_PARAMS } from '@renderer/material/procedural';
 import { LEAF_FALL_PARAMS, type LeafFallSettings } from '../../../stages/hgrp/leafFall';
 import { LEAF_PALETTES } from '../../../stages/hgrp/proceduralLooks';
 import { Button } from '@radix-ui/themes';
+import { AIR_PARAMS, type AirSettings } from '../../../stages/hgrp/air';
 import { CUBE_PARAMS, type CubeSettings } from '../../../stages/hgrp/props';
 import {
   addCubes,
@@ -13,6 +14,8 @@ import {
   leafLook,
   removeCubes,
   setCube,
+  setStageAir,
+  stageAir,
   setLeafFall,
   stageWeather,
 } from '../store';
@@ -43,6 +46,23 @@ export function PhysicsTab() {
   const [count, setCount] = useState(20);
 
   const sections: SectionDefinition[] = [
+    {
+      id: 'air',
+      title: t.air,
+      render: () => (
+        <div className="hgrp-field-list">
+          <ParamFields
+            schema={AIR_PARAMS}
+            values={stageAir()}
+            labels={t}
+            onChange={(name, value) => {
+              setStageAir(name as keyof AirSettings, value as never);
+              bump();
+            }}
+          />
+        </div>
+      ),
+    },
     ...(cube
       ? [
           {
