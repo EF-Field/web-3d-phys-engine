@@ -465,6 +465,7 @@ function resetSpecimen(bench: Bench): void {
   applySettings(bench);
   const box = bodyBox(bench.reactive.extent, [0, 0, 0]);
   bench.unitsPerMeter = BLOCK_SIZE / Math.max(...box.size);
+  bench.scene.placement = { unit: bench.unitsPerMeter, offset: [0, FLOOR, 0] };
   bench.startHeight = box.size[1];
   bench.looseLeaves.reset(bench.unitsPerMeter, FLOOR, {
     origin: FLOOR_ORIGIN,
@@ -577,7 +578,7 @@ class BenchViewSystem extends System {
     const { rules, unitsPerMeter: scale } = bench;
     if (!bench.scene.paused) bench.time += deltaTime * bench.scene.timeScale;
     const wind = bench.scene.windDirection[0] * bench.scene.medium.speed;
-    bench.looseLeaves.update(bench.scene.air, scale, [0, FLOOR, 0]);
+    bench.looseLeaves.update();
     // Bodies shrink and grow: the neighbour stays against the specimen's side
     arrange(bench);
     const leafy = SPECIMENS[bench.settings.specimen].leaf === true;

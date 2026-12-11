@@ -36,6 +36,7 @@ import {
 import type { HGRPLocomotionSlot } from '@hgrp/formats/clips';
 import type { HGRPMontageClip } from '@hgrp/formats/battle';
 import { type HGRPCombat, hgrpCombat } from '@hgrp/readers/combat';
+import { hgrpMotionBody } from '@hgrp/readers/motion';
 import { hgrpBody, hgrpMovementTuning } from '@hgrp/readers/movement';
 import { attachHGRPModeModels } from '@hgrp/prefabs/modeModels';
 import { attachHGRPSkillVfx, hasHGRPSkillVfx, setHGRPSkillCamera } from '@hgrp/prefabs/skills';
@@ -321,6 +322,7 @@ async function controlOptions(
       hooks: combat.hooks,
       moves: combat.moves,
       dives: combat.plunge && new Map([[combat.plunge.skill, combat.plunge.dive]]),
+      body: hgrpMotionBody(character.weapon?.type),
     },
     clip: (name) => {
       const clip = byName.get(name);

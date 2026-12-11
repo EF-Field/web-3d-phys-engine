@@ -1,5 +1,6 @@
 import type { SkillKey } from '@animation/locomotion/graph';
 import { Component } from '../../core/ecs/Component';
+import type { MotionEffect } from './MotionImpulsesComponent';
 import type { StrikeEffect } from './PropStrikesComponent';
 import type { SkillSlotChange } from './SkillSlotsComponent';
 
@@ -22,9 +23,10 @@ export interface CombatModeDef {
 /**
  * What a character's combat is in: a cast of a skill (id: the skill), a combat mode (id: the
  * mode), a change of the skill a key casts (id: the key), a pause of a mode's clock (id: the
- * mode) or a strike on the loose props (id: the strike's kind).
+ * mode), a strike on the loose props (id: the strike's kind) or a move that gives the world
+ * momentum (id: the move's kind).
  */
-export type CombatStateKind = 'cast' | 'mode' | 'key' | 'pause' | 'strike';
+export type CombatStateKind = 'cast' | 'mode' | 'key' | 'pause' | 'strike' | 'impulse';
 
 /**
  * Why a state ended: it ran its course (`completed`: a cast played out), something cut it
@@ -65,7 +67,9 @@ export type CombatAction =
   // change's lifetime
   | { kind: 'changeKey'; change: SkillSlotChange }
   // Strikes the loose props (PropStrikesComponent) while it lasts
-  | { kind: 'strike'; effect: StrikeEffect; lifetime: CombatLifetime };
+  | { kind: 'strike'; effect: StrikeEffect; lifetime: CombatLifetime }
+  // Gives the world momentum (MotionSourceComponent) while it lasts
+  | { kind: 'impulse'; effect: MotionEffect; lifetime: CombatLifetime };
 
 export interface CombatHook {
   on: CombatEvent;

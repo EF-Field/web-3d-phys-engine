@@ -1,4 +1,4 @@
-import { AirFlowComponent, type AirFlowField } from '@ecs/components/physics/AirFlowComponent';
+import { AirFlowComponent } from '@ecs/components/physics/AirFlowComponent';
 import { ColliderComponent } from '@ecs/components/physics/ColliderComponent';
 import {
   type RigidProp,
@@ -11,34 +11,8 @@ import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createRigidProps, scatterProps } from '@ecs/entities/rigidProps';
 import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
-import type { Air } from '@reaction/air/air';
 import type { Vec3 } from '@reaction/core/geometry';
 import { hgrpLeafLook } from './hgrp/proceduralLooks';
-
-/**
- * The reaction air as the loose props read it (AirFlowComponent): the grid laid in the world at
- * `offset` plus its origin, `unit` world units a metre. Its arrays are the air's own.
- */
-export function airFlowOf(air: Air, unit: number, offset: Vec3): AirFlowField {
-  return {
-    unit,
-    origin: [
-      offset[0] + air.origin[0] * unit,
-      offset[1] + air.origin[1] * unit,
-      offset[2] + air.origin[2] * unit,
-    ],
-    cellSize: air.cellSize,
-    nx: air.nx,
-    ny: air.ny,
-    nz: air.nz,
-    u: air.u,
-    v: air.v,
-    w: air.w,
-    density: air.density,
-    wind: air.wind,
-    ambientDensity: air.reservoir.mass / air.reservoir.volume,
-  };
-}
 
 // Small dry leaves, 2.4 × 1.6 cm, 30 mg
 const LEAF: RigidPropKind = {
@@ -133,11 +107,9 @@ export class BenchLeaves {
   }
 
   /**
-   * Hands the props the air's flow as it is now (none while the air has no place) and lets the
-   * leaves due fall.
+   * Lets the leaves due fall.
    */
-  update(air: Air | undefined, unit: number, offset: Vec3): void {
-    this.flow.field = air && airFlowOf(air, unit, offset);
+  update(): void {
     const props = this.world.getSystem<PropWorldSystem>(
       PropWorldSystem.systemName,
       SystemPriorities.RENDER,

@@ -19,6 +19,10 @@ import {
   type CombatModeDef,
   CombatStatesComponent,
 } from '../components/combat/CombatStatesComponent';
+import {
+  MotionSourceComponent,
+  type MotionSourceProps,
+} from '../components/combat/MotionImpulsesComponent';
 import { PropStrikesComponent } from '../components/combat/PropStrikesComponent';
 import {
   type SkillDive,
@@ -92,6 +96,8 @@ export interface ControlledCharacterOptions {
     hooks?: readonly CombatHook[];
     moves?: ReadonlyMap<string, readonly SkillMoveWindow[]>;
     dives?: ReadonlyMap<string, SkillDive>;
+    // The character as what moves, for the momentum its moves give the world
+    body?: MotionSourceProps;
   };
   // A squad member: how it moves following the squad's leader (at the same gait speeds) and
   // how fast it keeps up by its distance. With `leader` it starts following that leader
@@ -117,6 +123,7 @@ const CONTROL_COMPONENTS = [
   SkillSlotsComponent,
   CombatStatesComponent,
   PropStrikesComponent,
+  MotionSourceComponent,
   SkillMovesComponent,
   SquadFollowerComponent,
   SquadComponent,
@@ -237,6 +244,7 @@ export function takeCharacterControl(
       world.createComponent(CombatStatesComponent, { modes: combat.modes, hooks: combat.hooks }),
     );
     entity.addComponent(world.createComponent(PropStrikesComponent, undefined));
+    if (combat.body) entity.addComponent(new MotionSourceComponent(combat.body));
     if (combat.moves || combat.dives) {
       entity.addComponent(
         world.createComponent(SkillMovesComponent, {

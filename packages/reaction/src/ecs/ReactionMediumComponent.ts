@@ -10,6 +10,7 @@ import type { Medium } from '../core/medium';
 import type { Rules } from '../core/rules';
 import { AirField } from '../gpu/AirField';
 import type { ReactiveBodyComponent } from './ReactiveBodyComponent';
+import type { WorldPlacement } from './worldFlow';
 
 export interface ReactionMediumProps {
   rules: Rules;
@@ -74,6 +75,8 @@ export class ReactionMediumComponent extends Component {
   sights: BodySight[] = [];
   gas: GasVolume | undefined = undefined;
   air: Air | undefined = undefined;
+  // Where this world's metres lie in the scene, for what the scene reads of the air and gives it
+  placement: WorldPlacement = { unit: 1, offset: [0, 0, 0] };
   // N·s the world gives the air before its next step: a blade's sweep, a blast
   pushes: Push[] = [];
   // The GPU takes the air's step (see `airSimulation`)

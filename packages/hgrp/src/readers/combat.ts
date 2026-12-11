@@ -4,6 +4,7 @@ import type {
   CombatHook,
   CombatModeDef,
 } from '@ecs/components/combat/CombatStatesComponent';
+import type { MotionEffect } from '@ecs/components/combat/MotionImpulsesComponent';
 import type { StrikeCenter, StrikeEffect } from '@ecs/components/combat/PropStrikesComponent';
 import type { SkillDive, SkillMoveWindow } from '@ecs/components/combat/SkillMovesComponent';
 import type {
@@ -36,6 +37,7 @@ import {
   HGRP_PROP_STRIKES,
   hgrpImpactBlast,
 } from './propStrikes';
+import { HGRP_ATTACK_MOTION, HGRP_SLAM } from './motion';
 import { HGRP_ULTIMATE_STATES, type HGRPUltimateState } from './ultimateStates';
 
 // A character's attacks and skills as its skill data gives them (battle.json): every skill its
@@ -509,6 +511,7 @@ export function hgrpCombatPlan(
     if (allowed.length > 0) allows.set(id, allowed);
   }
   hooks.push(...strikeHooks(battle, base, attackLists, plunge?.end, notes));
+  hooks.push(...motionHooks(battle, attackLists, plunge?.end));
 
   return {
     combo,
@@ -530,6 +533,32 @@ export function hgrpCombatPlan(
 
 function marker(skill: string, at: number): CombatEvent {
   return { kind: 'marker', skill, at };
+}
+
+// The momentum the skills give the world: every attack's hit is a sweep of the blade through the
+// air for as long as the hit lasts, and the plunging attack's landing a slam
+function motionHooks(
+  battle: HGRPBattle,
+  attacks: readonly string[][],
+  landing: string | undefined,
+): CombatHook[] {
+  const effects = new Map<string, MotionEffect>(
+    attacks.flat().map((id) => [id, HGRP_ATTACK_MOTION]),
+  );
+  if (landing) effects.set(landing, HGRP_SLAM);
+  return [...effects].flatMap(([id, effect]) => {
+    const skill = battle.skills[id];
+    if (!skill) return [];
+    const { frameRate } = skillOf(battle, id);
+    return actionsOf(skill, 'damage').map((hit): CombatHook => ({
+      on: marker(id, hit.start / frameRate),
+      action: {
+        kind: 'impulse',
+        effect,
+        lifetime: { kind: 'window', until: hit.end / frameRate },
+      },
+    }));
+  });
 }
 
 // The strikes the skills deal to the loose props: the attacks' sweeps (HGRP_ATTACK_SWEEP), the

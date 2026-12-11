@@ -1,0 +1,102 @@
+import { Component } from '../../core/ecs/Component';
+import type { Vec3 } from '../../types/types';
+
+/**
+ * What a move of a cast gives the world around it as momentum (MotionImpulseSystem works it
+ * out from what moves, how heavy and how fast):
+ * - `sweep`: while it lasts, the caster's weapon blade gives the air it sweeps through `share`
+ *   of its own speed, up to the momentum the weapon itself has;
+ * - `slam`: once, the caster lands: `share` of its kinetic energy goes out along the ground as
+ *   a wave of air within `radius` metres.
+ */
+export type MotionEffect =
+  | { kind: 'sweep'; share: number }
+  | { kind: 'slam'; share: number; radius: number };
+
+/** A move going on, and whether a one-off effect has been dealt. */
+export interface MotionMove {
+  effect: MotionEffect;
+  dealt: boolean;
+}
+
+export interface MotionSourceProps {
+  // kg and m³ of the character, kg of the weapon it wields
+  mass: number;
+  volume: number;
+  weaponMass: number;
+}
+
+/**
+ * A character as what moves: its mass and volume, its weapon's mass, and the moves of its casts
+ * going on now (a combat hook opens each as a state of the cast, CombatAction `impulse`).
+ */
+export class MotionSourceComponent extends Component {
+  static componentName = 'MotionSource';
+
+  mass = 0;
+  volume = 0;
+  weaponMass = 0;
+  active: MotionMove[] = [];
+
+  constructor(props: MotionSourceProps) {
+    super(MotionSourceComponent.componentName);
+    this.assign(props);
+  }
+
+  recreate(props: MotionSourceProps): void {
+    this.reset();
+    this.assign(props);
+  }
+
+  reset(): void {
+    super.reset();
+    this.mass = 0;
+    this.volume = 0;
+    this.weaponMass = 0;
+    this.active = [];
+  }
+
+  private assign(props: MotionSourceProps): void {
+    this.mass = props.mass;
+    this.volume = props.volume;
+    this.weaponMass = props.weaponMass;
+  }
+}
+
+/**
+ * Momentum given to the world this frame, lengths in world units and the impulse in N·s:
+ * - `box`: the air of an axis-aligned box takes `impulse`;
+ * - `ring`: the air within `radius` of `center` on the ground, `height` high, takes `impulse`
+ *   outward along the ground, spread evenly around.
+ */
+export type MotionImpulse =
+  | { shape: 'box'; center: Vec3; size: Vec3; impulse: Vec3 }
+  | { shape: 'ring'; center: Vec3; radius: number; height: number; impulse: number };
+
+/**
+ * The momentum the characters' moves give the world, on the scene's entity (one per world):
+ * MotionImpulseSystem adds to `records` each frame while `enabled`, and whatever carries
+ * momentum (the reaction air) takes them out. `unit` is the world units a metre takes.
+ */
+export class MotionImpulsesComponent extends Component {
+  static componentName = 'MotionImpulses';
+
+  enabled = false;
+  unit = 1;
+  records: MotionImpulse[] = [];
+
+  constructor() {
+    super(MotionImpulsesComponent.componentName);
+  }
+
+  recreate(): void {
+    this.reset();
+  }
+
+  reset(): void {
+    super.reset();
+    this.enabled = false;
+    this.unit = 1;
+    this.records = [];
+  }
+}

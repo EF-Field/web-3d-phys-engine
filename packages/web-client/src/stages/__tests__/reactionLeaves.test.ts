@@ -6,7 +6,7 @@ import { airDensityAt, airVelocityAt, pushAir } from '@reaction/air/momentum';
 import { advanceAir } from '@reaction/air/step';
 import type { vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
-import { airFlowOf } from '../reactionLeaves';
+import { airFlowOf } from '@reaction/ecs/worldFlow';
 
 describe('the reaction air as the props read it', () => {
   it('is the air the reaction engine reads, at every point, in world units', () => {
@@ -33,7 +33,7 @@ describe('the reaction air as the props read it', () => {
     for (let i = 0; i < 10; i++) advanceAir(rules, air, 1 / 60);
     const unit = 3;
     const offset: [number, number, number] = [0.4, -0.7, 1.1];
-    const flow = airFlowOf(air, unit, offset);
+    const flow = airFlowOf(air, { unit, offset });
     const out = [0, 0, 0] as unknown as vec3;
     let moving = 0;
     for (let i = 0; i < 400; i++) {

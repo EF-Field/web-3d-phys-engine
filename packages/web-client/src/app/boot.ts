@@ -21,6 +21,7 @@ import { Input3DSystem } from '@ecs/systems/interaction/Input3DSystem';
 import { CharacterMovementSystem } from '@ecs/systems/movement/CharacterMovementSystem';
 import { CollisionWorldSystem } from '@ecs/systems/physics/CollisionWorldSystem';
 import { FootIKSystem } from '@ecs/systems/animation/FootIKSystem';
+import { MotionImpulseSystem } from '@ecs/systems/combat/MotionImpulseSystem';
 import { PropActionSystem } from '@ecs/systems/physics/PropActionSystem';
 import { RootFrameSystem } from '@ecs/systems/movement/RootFrameSystem';
 import { LocomotionAnimSystem } from '@ecs/systems/movement/LocomotionAnimSystem';
@@ -136,6 +137,7 @@ export async function bootApp({
   world.addSystem(new WeatherExposureSystem());
   world.addSystem(new DriftFieldSystem());
   world.addSystem(new SocketSystem());
+  world.addSystem(new MotionImpulseSystem());
   world.addSystem(new PropEmitterSystem());
   world.addSystem(new PropActionSystem());
   world.addSystem(new PropWorldSystem(() => new PooledPropBackend(game.workers)));
