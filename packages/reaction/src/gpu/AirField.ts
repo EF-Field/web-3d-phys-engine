@@ -2,6 +2,7 @@ import { fieldOf, type FieldJob, type FieldProgram } from '@renderer/frame/field
 import type { Rules } from '../core/rules';
 import { settleAir, type Air } from '../air/air';
 import { airStableStep } from '../air/step';
+import { type AirDraw, type AirDrawn, gatherDraws, shareDrawn } from '../air/draws';
 import type { AirTie } from '../air/ties';
 import { evenStep } from '../solver/pipes';
 import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
@@ -41,7 +42,16 @@ export class AirField<K = unknown> {
   // The ties as set for the frames to come, and those of each frame stepped since the frame
   // the last copy came back for: what the copy's sums cover
   private ties: ReadonlyMap<K, AirTie> = new Map();
-  private tieFrames: { frame: number; span: number; ties: ReadonlyMap<K, AirTie> }[] = [];
+  // and the draws each frame sent
+  private log: {
+    frame: number;
+    span: number;
+    ties: ReadonlyMap<K, AirTie>;
+    draws: [K, AirDraw][];
+  }[] = [];
+  // Draws not sent yet, and what the read-backs say the bodies got and they have not taken
+  private draws: [K, AirDraw][] = [];
+  private drawn = new Map<K, AirDrawn>();
   private covered = 0;
   // J into each tied body, read back and not yet taken
   private exchanged = new Map<K, number>();
@@ -65,7 +75,8 @@ export class AirField<K = unknown> {
     this.sent = undefined;
     this.pending = [];
     this.stepped = [];
-    this.tieFrames = [];
+    this.log = [];
+    this.draws = [];
     this.owed = 0;
     this.epoch++;
   }
@@ -76,6 +87,21 @@ export class AirField<K = unknown> {
    */
   setTies(ties: ReadonlyMap<K, AirTie>): void {
     this.ties = ties;
+  }
+
+  /**
+   * Gas the bodies take out of the cells over the next frame (added to what is not sent yet):
+   * the GPU takes it at the cells' state as it stands then, and `takeDrawn` says what they got.
+   */
+  addDraws(draws: ReadonlyMap<K, AirDraw>): void {
+    for (const entry of draws) this.draws.push(entry);
+  }
+
+  /** What each drawing body got, kg and J, over the frames read back since the last call. */
+  takeDrawn(): Map<K, AirDrawn> {
+    const drawn = this.drawn;
+    this.drawn = new Map();
+    return drawn;
   }
 
   /** J that went into each tied body over the steps read back since the last call. */
@@ -132,12 +158,26 @@ export class AirField<K = unknown> {
       dt = evenStep(this.owed, airStableStep(air, lead));
       steps = dt > 0 ? Math.min(MAX_STEPS, Math.round(this.owed / dt)) : 0;
       this.owed = Math.max(0, this.owed - steps * dt);
-      if (steps > 0) {
-        this.stepped.push({ frame, time: steps * dt });
-        this.tieFrames.push({ frame, span: steps * dt, ties: this.ties });
-      }
+      if (steps > 0) this.stepped.push({ frame, time: steps * dt });
     }
     if (steps > 0) this.writeTies(write);
+    const draws = this.draws;
+    if (draws.length > 0) {
+      const demand = gatherDraws(
+        air,
+        draws.map(([, draw]) => draw),
+      );
+      for (let k = 0; k < count; k++) {
+        write.set(
+          gasField('draw', k),
+          Float32Array.from(demand.subarray(k * cells, (k + 1) * cells)),
+        );
+      }
+      this.draws = [];
+    }
+    if (steps > 0 || draws.length > 0) {
+      this.log.push({ frame, span: steps * dt, ties: this.ties, draws });
+    }
     if (steps > 0 || write.size > 0) this.worked = frame;
     else if (this.seen > this.worked) return undefined;
 
@@ -145,6 +185,8 @@ export class AirField<K = unknown> {
     const clear = [
       ...Array.from({ length: count }, (_, k) => gasField('edge', k)),
       ...Array.from({ length: count }, (_, k) => gasField('short', k)),
+      ...Array.from({ length: count }, (_, k) => gasField('drawn', k)),
+      ...Array.from({ length: count }, (_, k) => gasField('drawnHeat', k)),
       ...AIR_TOTALS,
     ];
     return {
@@ -250,12 +292,61 @@ export class AirField<K = unknown> {
     write.set('tieWeighted', weighted);
   }
 
+  // What the ties and draws of the frames a copy covers gave each body
+  private receiveLog(read: (name: string) => Float32Array, frame: number): void {
+    const frames = this.log.filter((f) => f.frame >= this.covered && f.frame < frame);
+    this.log = this.log.filter((f) => f.frame >= frame);
+    this.covered = frame;
+    this.receiveDraws(
+      read,
+      frames.flatMap((f) => f.draws),
+    );
+    this.receiveTies(read, frames);
+  }
+
+  // As `shareDrawn`, the kernels' sums of what they took made absolute; the mirror's books
+  // take it as the CPU's `drawFromAir` does
+  private receiveDraws(read: (name: string) => Float32Array, draws: [K, AirDraw][]): void {
+    if (draws.length === 0) return;
+    const { air, references } = this;
+    const { cells, gases, ledger } = air;
+    const demand = gatherDraws(
+      air,
+      draws.map(([, draw]) => draw),
+    );
+    const taken = new Float64Array(demand.length);
+    const heat = new Float64Array(demand.length);
+    gases.forEach((s, k) => {
+      const mass = read(gasField('drawn', k));
+      const relative = read(gasField('drawnHeat', k));
+      for (let c = 0; c < cells; c++) {
+        const i = k * cells + c;
+        taken[i] = mass[c];
+        heat[i] = relative[c] + mass[c] * references[k];
+        ledger.deposited[s] -= taken[i];
+        ledger.depositedEnthalpy -= heat[i];
+        if (demand[i] > taken[i]) ledger.unmet[s] += demand[i] - taken[i];
+      }
+    });
+    for (const [key, got] of shareDrawn(air, draws, demand, taken, heat)) {
+      const into = this.drawn.get(key);
+      if (!into) {
+        this.drawn.set(key, got);
+        continue;
+      }
+      into.enthalpy += got.enthalpy;
+      for (const [substance, mass] of got.masses) {
+        into.masses.set(substance, (into.masses.get(substance) ?? 0) + mass);
+      }
+    }
+  }
+
   // What the ties of the frames a copy covers gave each body: as `tieExchange`, with each
   // body's conductance into a cell averaged over the frames by their time
-  private receiveTies(read: (name: string) => Float32Array, frame: number): void {
-    const frames = this.tieFrames.filter((f) => f.frame >= this.covered && f.frame < frame);
-    this.tieFrames = this.tieFrames.filter((f) => f.frame >= frame);
-    this.covered = frame;
+  private receiveTies(
+    read: (name: string) => Float32Array,
+    frames: { span: number; ties: ReadonlyMap<K, AirTie> }[],
+  ): void {
     let span = 0;
     for (const f of frames) span += f.span;
     if (!(span > 0)) return;
@@ -328,7 +419,7 @@ export class AirField<K = unknown> {
     // Then the changes the copy does not hold yet: those sent since, and those not yet sent
     this.pending = this.pending.filter((deposit) => deposit.frame >= frame);
     this.stepped = this.stepped.filter((stepped) => stepped.frame >= frame);
-    this.receiveTies(read, frame);
+    this.receiveLog(read, frame);
     const later = [...this.pending.map((deposit) => deposit.change), ...(unsent ? [unsent] : [])];
     for (const change of later) {
       // As the deposit kernel takes them: a cell gives up no more than it holds, and the copy

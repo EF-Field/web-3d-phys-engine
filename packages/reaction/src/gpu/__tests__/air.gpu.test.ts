@@ -13,6 +13,7 @@ import {
 import { depositIntoAir, sampleAir } from '../../air/coupling';
 import { stepAir } from '../../air/step';
 import { type AirTie, createTieSums, gatherTies, tieExchange } from '../../air/ties';
+import { type AirDraw, drawFromAir } from '../../air/draws';
 import { STANDARD_CONTENT } from '../../content/standard';
 import { createBody } from '../../core/body';
 import { bodyBox, flameBox } from '../../core/geometry';
@@ -380,5 +381,59 @@ describe('the air on the GPU', () => {
     expect(temperature).toBeLessThan(973.15);
     const { energy } = books(mirror);
     expect(Math.abs(energy - start.energy + got)).toBeLessThan(0.05 * Math.abs(got));
+  });
+
+  it('draws gas out of the cells as the reference does, at the cells’ own state', async () => {
+    const id = ++entity;
+    const small = { size: [4, 4, 4] as [number, number, number], cellSize: 0.035 };
+    const reference = room(small);
+    const mirror = room(small);
+    const oxygen = rules.substance('oxygen');
+    const start = books(mirror);
+    const field = new AirField<string>(rules, mirror);
+    await compute.run({ fields: [field.frame(id)!] });
+    const a = cellOf(mirror, 1, 1, 1);
+    const b = cellOf(mirror, 2, 1, 1);
+    // A hot cell the mirror does not know of yet, and a flame drawing more oxygen than b holds
+    heat(mirror, a, 20);
+    heat(reference, a, 20);
+    const held = reference.masses[oxygen.index * reference.cells + b];
+    const per = (kg: [number, number]) =>
+      new Map<string, AirDraw>([
+        ['flame', { cells: [a, b], masses: new Map([[oxygen.index, kg]]) }],
+        ['char', { cells: [b], masses: new Map([[oxygen.index, [kg[1]]]]) }],
+      ]);
+    const expected = new Map<string, { mass: number; enthalpy: number }>();
+    for (let i = 0; i < 6; i++) {
+      field.addDraws(per([1e-6, held / 4]));
+      field.owed = 0.05;
+      const job = field.frame(id)!;
+      await compute.run({ fields: [job] });
+      settleAir(rules, reference);
+      const share = 1 / Math.max(1, job.steps);
+      for (let s = 0; s < Math.max(1, job.steps); s++) {
+        const got = drawFromAir(rules, reference, per([1e-6 * share, (held / 4) * share]));
+        for (const [key, d] of got) {
+          const e = expected.get(key) ?? { mass: 0, enthalpy: 0 };
+          e.mass += d.masses.get(oxygen.index)!;
+          e.enthalpy += d.enthalpy;
+          expected.set(key, e);
+        }
+        if (job.steps > 0) stepAir(rules, reference, job.params.dt as number);
+      }
+    }
+    await bringBack(field, id);
+
+    expectSame(mirror, reference);
+    const drawn = field.takeDrawn();
+    for (const key of ['flame', 'char']) {
+      const got = drawn.get(key)!;
+      const want = expected.get(key)!;
+      expect(got.masses.get(oxygen.index)! / want.mass).toBeCloseTo(1, 3);
+      expect(got.enthalpy / want.enthalpy).toBeCloseTo(1, 3);
+    }
+    const { mass, energy } = books(mirror);
+    expect(Math.abs(mass - start.mass)).toBeLessThan(1e-9);
+    expect(Math.abs(energy - start.energy)).toBeLessThan(0.05);
   });
 });

@@ -128,8 +128,27 @@ fn give(i: u32, s: u32, change: f32) {
     set_field(F_MASS0 + s, i, mass);
 }
 
-// The frame's deposits (`add`), spread over its steps as rates; a frame with no steps takes
-// them at once. The energy is the cell's as a whole, which `settle` splits again
+// A body's draw of gas `s` out of cell `i`: a share of what the cell holds, at the cell's own
+// temperature, never more than it holds (air/draws.ts). What was taken is summed for read-back
+fn draw_gas(i: u32, s: u32, demand: f32) {
+    let mass = field(F_MASS0 + s, i);
+    let taken = min(demand, max(mass, 0.0));
+    if (!(taken > 0.0)) {
+        return;
+    }
+    let temperature = field(F_TEMPERATURE, i);
+    var heat = 0.0;
+    if (temperature > 0.0) {
+        heat = taken * GAS_CP[s] * (temperature - p.reference);
+    }
+    set_field(F_MASS0 + s, i, mass - taken);
+    add_field(F_HEAT, i, -heat);
+    add_field(F_DRAWN0 + s, i, taken);
+    add_field(F_DRAWN_HEAT0 + s, i, heat);
+}
+
+// The frame's deposits (`add`) and draws (`draw`), spread over its steps as rates; a frame with
+// no steps takes them at once. The energy is the cell's as a whole, which `settle` splits again
 @compute @workgroup_size(64)
 fn take_deposits(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
@@ -146,6 +165,14 @@ fn take_deposits(@builtin(global_invocation_id) id: vec3<u32>) {
             set_field(F_RATE0 + s, i, change / steps);
         }
         set_field(F_ADD0 + s, i, 0.0);
+        let demand = field(F_DRAW0 + s, i);
+        if (p.steps == 0) {
+            draw_gas(i, s, demand);
+            set_field(F_DRAW_RATE0 + s, i, 0.0);
+        } else {
+            set_field(F_DRAW_RATE0 + s, i, demand / steps);
+        }
+        set_field(F_DRAW0 + s, i, 0.0);
     }
     let heat = field(F_ADD_HEAT, i);
     if (p.steps == 0) {
@@ -171,6 +198,21 @@ fn deposit(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     add_field(F_HEAT, i, field(F_RATE_HEAT, i));
+}
+
+// The step's share of the frame's draws
+@compute @workgroup_size(64)
+fn draw(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    for (var s = 0u; s < GASES; s++) {
+        let demand = field(F_DRAW_RATE0 + s, i);
+        if (demand > 0.0) {
+            draw_gas(i, s, demand);
+        }
+    }
 }
 
 // The bodies tied to the cell: it relaxes exactly toward their conductance-weighted temperature

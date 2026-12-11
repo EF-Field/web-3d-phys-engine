@@ -18,7 +18,20 @@ const source = files['./air.wgsl'];
  * Per-gas fields: kg, the kept copy, kg crossed the boundary, a frame's deposit and its share
  * per step, what one lacked.
  */
-const PER_GAS = ['mass', 'old', 'edge', 'add', 'rate', 'short'] as const;
+// `draw` is what the frame's bodies take, `drawRate` its share per step; `drawn` / `drawnHeat`
+// sum what was taken (kg, J from the reference) until read
+const PER_GAS = [
+  'mass',
+  'old',
+  'edge',
+  'add',
+  'rate',
+  'short',
+  'draw',
+  'drawRate',
+  'drawn',
+  'drawnHeat',
+] as const;
 
 /**
  * Sums since last read: what crossed the boundary and fell to the ground, J the ties gave the
@@ -173,6 +186,8 @@ export function airProgram(rules: Rules, air: Air): FieldProgram {
     begin: ['take_deposits', 'settle'],
     step: [
       'deposit',
+      'settle',
+      'draw',
       'settle',
       'tie',
       'settle',
