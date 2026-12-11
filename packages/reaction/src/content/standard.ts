@@ -166,8 +166,10 @@ export const STANDARD_CONTENT: ReactionContent = {
     {
       id: 'smoldering',
       observable: { kind: 'reactionPower', reaction: 'charOxidation' },
-      enter: 2e3,
-      exit: 5e2,
+      // A glowing ember gives off 100 kW per kg and more. Ash with a trace of char in it, kept
+      // hot by something else, oxidises at a few kW per kg: that is not glowing
+      enter: 2e4,
+      exit: 1e4,
     },
     {
       id: 'charred',

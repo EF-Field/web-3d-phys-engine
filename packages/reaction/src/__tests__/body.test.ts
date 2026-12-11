@@ -501,15 +501,19 @@ describe('a body in a closed box', () => {
     expect(startOxygen).toBeGreaterThan(0.005);
     expect(gas.masses[oxygen.index]).toBeLessThan(startOxygen * 0.25);
     expect(gas.masses[rules.substance('smoke').index]).toBeGreaterThan(0.004);
-    // Fuel is left over, in the body or as unburnt gas: the fire ended for want of oxygen
+    // Fuel is left over, in the body, as the dust its char fell to once it stopped glowing, or
+    // as unburnt gas: the fire ended for want of oxygen
+    const char = rules.substance('char').index;
     const fuel =
       body.masses[rules.substance('wood').index] +
-      body.masses[rules.substance('char').index] +
+      body.masses[char] +
+      body.effluent.solid[char] +
       gas.masses[rules.substance('volatiles').index];
     expect(fuel).toBeGreaterThan(0.0005);
     // What still glows is fed by the last of the oxygen reaching the char through thin air
     expect(body.flows.released).toBeLessThan(5);
-    expect(gas.mass + body.mass).toBeCloseTo(startMass, 9);
+    const dust = body.effluent.solid.reduce((sum, mass) => sum + mass, 0);
+    expect(gas.mass + body.mass + dust).toBeCloseTo(startMass, 9);
   });
 });
 
