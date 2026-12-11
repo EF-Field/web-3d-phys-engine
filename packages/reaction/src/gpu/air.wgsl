@@ -173,6 +173,42 @@ fn deposit(@builtin(global_invocation_id) id: vec3<u32>) {
     add_field(F_HEAT, i, field(F_RATE_HEAT, i));
 }
 
+// The bodies tied to the cell: it relaxes exactly toward their conductance-weighted temperature
+// (relative to the reference, `tie_weighted` / `tie_conductance`) at the rate its heat capacity
+// allows, never past it (air/ties.ts). The heat and ∫(T − T_ref) dt are summed for read-back
+@compute @workgroup_size(64)
+fn tie(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let temperature = field(F_TEMPERATURE, i);
+    if (!(temperature > 0.0)) {
+        return;
+    }
+    let rise = temperature - p.reference;
+    let conductance = field(F_TIE_CONDUCTANCE, i);
+    let capacity = field(F_CAPACITY, i);
+    if (!(conductance > 0.0) || !(capacity > 0.0)) {
+        add_field(F_TIE_TIME, i, rise * p.dt);
+        return;
+    }
+    let toward = field(F_TIE_WEIGHTED, i) / conductance;
+    let x = conductance * p.dt / capacity;
+    // 1 − e^(−x) and its mean over the step, kept accurate where x is small (an f32 e^(−x)
+    // rounds to 1 there)
+    var settled = x * (1.0 - 0.5 * x);
+    var mean = 1.0 - 0.5 * x;
+    if (x >= 1e-3) {
+        settled = 1.0 - exp(-x);
+        mean = settled / x;
+    }
+    let heat = capacity * (toward - rise) * settled;
+    add_field(F_HEAT, i, heat);
+    add_field(F_TIE_HEAT, i, heat);
+    add_field(F_TIE_TIME, i, (toward + (rise - toward) * mean) * p.dt);
+}
+
 // The cell's vapour and droplets in equilibrium, and its temperature, pressure, density and
 // heat capacity (settleAir): the droplet mass d is the root of (w − d) = m_sat(T(d)), bracketed
 // and halved to, with T(d) − T_ref = (E + d·L_ref) / (C − d·Δcp)

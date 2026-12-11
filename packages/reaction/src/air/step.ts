@@ -1,6 +1,15 @@
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
 import { settleAir, type Air } from './air';
+import {
+  type AirTie,
+  type CellTies,
+  createTieSums,
+  gatherTies,
+  relaxTies,
+  type TieSums,
+  tieExchange,
+} from './ties';
 
 const GRAVITY = 9.81;
 // Share of a cell's volume that may leave it in one transport sub-step: below 1 no cell is
@@ -512,7 +521,16 @@ export function airStableStep(air: Air, lead = 0): number {
  * makes it carry each cell's expansion, the gases and heat moved by the flow and by mixing,
  * and the gas laws (and condensation) on what results.
  */
-export function stepAir(rules: Rules, air: Air, dt: number): void {
+export function stepAir(
+  rules: Rules,
+  air: Air,
+  dt: number,
+  ties?: { cells: CellTies; sums: TieSums },
+): void {
+  if (ties) {
+    relaxTies(air, ties.cells, dt, ties.sums);
+    settleAir(rules, air);
+  }
   buoy(air, dt);
   advectVelocity(air, dt);
   setWalls(air);
@@ -526,10 +544,21 @@ export function stepAir(rules: Rules, air: Air, dt: number): void {
 
 /**
  * Advance the air by `dt` seconds in as many equal steps as its velocities allow, after bodies
- * and surfaces have written into its cells.
+ * and surfaces have written into its cells, the bodies tied to it (`ties`) exchanging heat with
+ * its cells every step. Returns the J that went into each tied body.
  */
-export function advanceAir(rules: Rules, air: Air, dt: number): void {
+export function advanceAir<K>(
+  rules: Rules,
+  air: Air,
+  dt: number,
+  ties?: ReadonlyMap<K, AirTie>,
+): Map<K, number> {
   settleAir(rules, air);
   const steps = Math.max(1, Math.ceil(dt / airStableStep(air)));
-  for (let i = 0; i < steps; i++) stepAir(rules, air, dt / steps);
+  const tied =
+    ties && ties.size > 0
+      ? { cells: gatherTies(air, ties.values()), sums: createTieSums(air) }
+      : undefined;
+  for (let i = 0; i < steps; i++) stepAir(rules, air, dt / steps, tied);
+  return tied ? tieExchange(ties!, tied.sums, air.cells) : new Map();
 }

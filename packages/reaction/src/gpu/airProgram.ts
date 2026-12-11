@@ -20,8 +20,11 @@ const source = files['./air.wgsl'];
  */
 const PER_GAS = ['mass', 'old', 'edge', 'add', 'rate', 'short'] as const;
 
-/** Sums since last read: what crossed the boundary and fell to the ground, what deposits lacked. */
-export const AIR_TOTALS = ['edgeHeat', 'fallen', 'fallenHeat'] as const;
+/**
+ * Sums since last read: what crossed the boundary and fell to the ground, J the ties gave the
+ * cells and ∫(T − T_ref) dt over them.
+ */
+export const AIR_TOTALS = ['edgeHeat', 'fallen', 'fallenHeat', 'tieHeat', 'tieTime'] as const;
 
 const FIELDS = [
   'heat',
@@ -32,6 +35,9 @@ const FIELDS = [
   'oldDropHeat',
   'addHeat',
   'rateHeat',
+  // The bodies tied to each cell: ΣG (W/K) and ΣG·(T − T_ref) (W)
+  'tieConductance',
+  'tieWeighted',
   ...AIR_TOTALS,
   // Derived by `settle`
   'temperature',
@@ -167,6 +173,8 @@ export function airProgram(rules: Rules, air: Air): FieldProgram {
     begin: ['take_deposits', 'settle'],
     step: [
       'deposit',
+      'settle',
+      'tie',
       'settle',
       'means',
       'buoy',

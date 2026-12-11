@@ -12,6 +12,7 @@ import {
 } from '../../air/air';
 import { depositIntoAir, sampleAir } from '../../air/coupling';
 import { stepAir } from '../../air/step';
+import { type AirTie, createTieSums, gatherTies, tieExchange } from '../../air/ties';
 import { STANDARD_CONTENT } from '../../content/standard';
 import { createBody } from '../../core/body';
 import { bodyBox, flameBox } from '../../core/geometry';
@@ -312,5 +313,72 @@ describe('the air on the GPU', () => {
     const { mass, energy } = books(mirror);
     expect(Math.abs(mass - start.mass)).toBeLessThan(1e-6);
     expect(Math.abs(energy - start.energy)).toBeLessThan(2);
+  });
+
+  it('solves a stiff tie as the reference does, and gives each body what its cells gave', async () => {
+    const id = ++entity;
+    const small = { size: [4, 4, 4] as [number, number, number], cellSize: 0.035 };
+    const reference = room(small);
+    const mirror = room(small);
+    const field = new AirField<string>(rules, mirror);
+    await compute.run({ fields: [field.frame(id)!] });
+    // Two bodies in the middle cells, ≈ 0.1 W/K into cells of ≈ 0.05 J/K: τ ≈ 0.5 s
+    const a = cellOf(mirror, 1, 1, 1);
+    const b = cellOf(mirror, 2, 1, 1);
+    const ties = new Map<string, AirTie>([
+      ['hot', { cells: [a, b], conductances: [0.08, 0.04], temperature: 973.15 }],
+      ['cool', { cells: [b], conductances: [0.05], temperature: 283.15 }],
+    ]);
+    field.setTies(ties);
+    const tied = { cells: gatherTies(reference, ties.values()), sums: createTieSums(reference) };
+    for (let i = 0; i < 10; i++) {
+      field.owed = 0.1;
+      const job = field.frame(id)!;
+      await compute.run({ fields: [job] });
+      settleAir(rules, reference);
+      for (let s = 0; s < job.steps; s++) stepAir(rules, reference, job.params.dt as number, tied);
+    }
+    await bringBack(field, id);
+
+    expectSame(mirror, reference);
+    const got = field.takeExchanged();
+    const expected = tieExchange(ties, tied.sums, reference.cells);
+    for (const key of ['hot', 'cool']) {
+      expect(got.get(key)! / expected.get(key)!).toBeCloseTo(1, 2);
+    }
+  });
+
+  it('keeps a stiff tie bounded and its books whole through stale copies', async () => {
+    const id = ++entity;
+    const mirror = room({ size: [4, 4, 4], cellSize: 0.035 });
+    const start = books(mirror);
+    const field = new AirField<string>(rules, mirror);
+    const cell = cellOf(mirror, 1, 1, 1);
+    // A body heavier than its cell, booked from what comes back, frames behind the GPU
+    const capacity = 2;
+    let temperature = 973.15;
+    let got = 0;
+    for (let i = 0; i < 240; i++) {
+      field.setTies(new Map([['body', { cells: [cell], conductances: [0.1], temperature }]]));
+      field.owed += 1 / 60;
+      const job = field.frame(id);
+      if (job) await compute.run({ fields: [job] });
+      if (i % 3 === 0) await new Promise((resolve) => setTimeout(resolve));
+      for (const into of field.takeExchanged().values()) {
+        got += into;
+        temperature += into / capacity;
+      }
+      for (const t of mirror.temperature) {
+        expect(t).toBeGreaterThan(285);
+        expect(t).toBeLessThan(980);
+      }
+    }
+    field.setTies(new Map());
+    await bringBack(field, id);
+    for (const into of field.takeExchanged().values()) got += into;
+    expect(got).toBeLessThan(-1);
+    expect(temperature).toBeLessThan(973.15);
+    const { energy } = books(mirror);
+    expect(Math.abs(energy - start.energy + got)).toBeLessThan(0.05 * Math.abs(got));
   });
 });

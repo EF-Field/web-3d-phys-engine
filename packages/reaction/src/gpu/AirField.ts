@@ -2,6 +2,7 @@ import { fieldOf, type FieldJob, type FieldProgram } from '@renderer/frame/field
 import type { Rules } from '../core/rules';
 import { settleAir, type Air } from '../air/air';
 import { airStableStep } from '../air/step';
+import type { AirTie } from '../air/ties';
 import { evenStep } from '../solver/pipes';
 import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
 
@@ -24,7 +25,7 @@ interface Conserved {
  * taken before the changes of the frames since, so those are put on top of it again before it
  * replaces the mirror (the scheme of `SurfaceField`).
  */
-export class AirField {
+export class AirField<K = unknown> {
   // s of the air's time the GPU has not been asked for
   owed = 0;
 
@@ -37,6 +38,13 @@ export class AirField {
   // s each frame had the GPU step, of the frames the mirror's copy does not cover yet: the
   // GPU's velocities run that far ahead of the mirror's
   private stepped: { frame: number; time: number }[] = [];
+  // The ties as set for the frames to come, and those of each frame stepped since the frame
+  // the last copy came back for: what the copy's sums cover
+  private ties: ReadonlyMap<K, AirTie> = new Map();
+  private tieFrames: { frame: number; span: number; ties: ReadonlyMap<K, AirTie> }[] = [];
+  private covered = 0;
+  // J into each tied body, read back and not yet taken
+  private exchanged = new Map<K, number>();
   private frames = 0;
   private worked = 0;
   private seen = 0;
@@ -57,8 +65,24 @@ export class AirField {
     this.sent = undefined;
     this.pending = [];
     this.stepped = [];
+    this.tieFrames = [];
     this.owed = 0;
     this.epoch++;
+  }
+
+  /**
+   * The bodies tied to the air from the next frame on (see `air/ties.ts`): the GPU solves their
+   * exchange with each cell as it stands every step, and `takeExchanged` says what they got.
+   */
+  setTies(ties: ReadonlyMap<K, AirTie>): void {
+    this.ties = ties;
+  }
+
+  /** J that went into each tied body over the steps read back since the last call. */
+  takeExchanged(): Map<K, number> {
+    const exchanged = this.exchanged;
+    this.exchanged = new Map();
+    return exchanged;
   }
 
   /** The frame's job: the mirror's changes and the time owed. */
@@ -74,6 +98,7 @@ export class AirField {
       for (const name of program.fields) write.set(name, new Float32Array(cells));
       this.upload(write);
       this.sent = this.conserved();
+      this.covered = frame;
     } else {
       const change = this.changeSince(this.sent);
       if (change) {
@@ -107,8 +132,12 @@ export class AirField {
       dt = evenStep(this.owed, airStableStep(air, lead));
       steps = dt > 0 ? Math.min(MAX_STEPS, Math.round(this.owed / dt)) : 0;
       this.owed = Math.max(0, this.owed - steps * dt);
-      if (steps > 0) this.stepped.push({ frame, time: steps * dt });
+      if (steps > 0) {
+        this.stepped.push({ frame, time: steps * dt });
+        this.tieFrames.push({ frame, span: steps * dt, ties: this.ties });
+      }
     }
+    if (steps > 0) this.writeTies(write);
     if (steps > 0 || write.size > 0) this.worked = frame;
     else if (this.seen > this.worked) return undefined;
 
@@ -206,6 +235,69 @@ export class AirField {
     write.get('phi')!.set(air.pressure);
   }
 
+  // The ties summed per cell into the kernels' fields, temperatures from the reference
+  private writeTies(write: Map<string, Float32Array>): void {
+    const { cells } = this.air;
+    const conductance = new Float32Array(cells);
+    const weighted = new Float32Array(cells);
+    for (const tie of this.ties.values()) {
+      tie.cells.forEach((c, k) => {
+        conductance[c] += tie.conductances[k];
+        weighted[c] += tie.conductances[k] * (tie.temperature - this.reference);
+      });
+    }
+    write.set('tieConductance', conductance);
+    write.set('tieWeighted', weighted);
+  }
+
+  // What the ties of the frames a copy covers gave each body: as `tieExchange`, with each
+  // body's conductance into a cell averaged over the frames by their time
+  private receiveTies(read: (name: string) => Float32Array, frame: number): void {
+    const frames = this.tieFrames.filter((f) => f.frame >= this.covered && f.frame < frame);
+    this.tieFrames = this.tieFrames.filter((f) => f.frame >= frame);
+    this.covered = frame;
+    let span = 0;
+    for (const f of frames) span += f.span;
+    if (!(span > 0)) return;
+    const { cells } = this.air;
+    const integral = read('tieTime');
+    const heat = read('tieHeat');
+    // Per body and cell: ∫G·(T_body − T_ref) dt, and ∫G dt
+    const tied = new Map<K, Map<number, { drive: number; weight: number }>>();
+    for (const f of frames) {
+      for (const [key, tie] of f.ties) {
+        let perCell = tied.get(key);
+        if (!perCell) tied.set(key, (perCell = new Map()));
+        tie.cells.forEach((c, k) => {
+          const entry = perCell!.get(c) ?? { drive: 0, weight: 0 };
+          entry.drive += tie.conductances[k] * (tie.temperature - this.reference) * f.span;
+          entry.weight += tie.conductances[k] * f.span;
+          perCell!.set(c, entry);
+        });
+      }
+    }
+    const given = new Float64Array(cells);
+    const conductance = new Float64Array(cells);
+    const got = new Map<K, number>();
+    for (const [key, perCell] of tied) {
+      let into = 0;
+      for (const [c, { drive, weight }] of perCell) {
+        const part = drive - (weight / span) * integral[c];
+        into -= part;
+        given[c] += part;
+        conductance[c] += weight;
+      }
+      got.set(key, into);
+    }
+    for (const [key, perCell] of tied) {
+      let into = got.get(key)!;
+      for (const [c, { weight }] of perCell) {
+        into -= ((heat[c] - given[c]) * weight) / conductance[c];
+      }
+      this.exchanged.set(key, (this.exchanged.get(key) ?? 0) + into);
+    }
+  }
+
   // A copy of the GPU's state, taken ahead of frame `frame`'s deposits and steps
   private receive(state: Float32Array, frame: number): void {
     const { air, program, references, sent } = this;
@@ -236,6 +328,7 @@ export class AirField {
     // Then the changes the copy does not hold yet: those sent since, and those not yet sent
     this.pending = this.pending.filter((deposit) => deposit.frame >= frame);
     this.stepped = this.stepped.filter((stepped) => stepped.frame >= frame);
+    this.receiveTies(read, frame);
     const later = [...this.pending.map((deposit) => deposit.change), ...(unsent ? [unsent] : [])];
     for (const change of later) {
       // As the deposit kernel takes them: a cell gives up no more than it holds, and the copy
