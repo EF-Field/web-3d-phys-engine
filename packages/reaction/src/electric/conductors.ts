@@ -1,5 +1,6 @@
 import { phaseMassOf, type Body } from '../core/body';
 import type { Contact } from '../core/contact';
+import type { Extent } from '../core/geometry';
 import type { Rules } from '../core/rules';
 import type { PerPhase } from '../core/substance';
 
@@ -29,6 +30,14 @@ export interface ElectricContent {
  * when the conducting phase runs through the body: the water in wet wood, a film on a stone.
  */
 export function bodyConductivity(rules: Rules, content: ElectricContent, body: Body): number {
+  return body.volume > 0 ? bodyConduction(rules, content, body) / body.volume : 0;
+}
+
+/**
+ * S·m: each condensed phase's volume times its conductivity, summed. Over a body's volume it is
+ * the body's conductivity; parts in parallel add.
+ */
+export function bodyConduction(rules: Rules, content: ElectricContent, body: Body): number {
   if (!(body.volume > 0)) return 0;
   let conduction = 0;
   for (const substance of rules.substances) {
@@ -42,14 +51,33 @@ export function bodyConductivity(rules: Rules, content: ElectricContent, body: B
       conduction += (mass / substance.def.mechanics.density[name]!) * (table[name] ?? 0);
     }
   }
-  return conduction / body.volume;
+  return conduction;
+}
+
+/**
+ * S/m of a body cut into layers (outermost first), as one conductor: the layers in parallel, a
+ * current along the body finding the wet skin of a dry stick as it would the same water
+ * spread through it. The same parallel upper bound as within one body.
+ */
+export function layersConductivity(
+  rules: Rules,
+  content: ElectricContent,
+  layers: readonly Body[],
+): number {
+  let conduction = 0;
+  let volume = 0;
+  for (const layer of layers) {
+    conduction += bodyConduction(rules, content, layer);
+    volume += Math.max(layer.volume, 0);
+  }
+  return volume > 0 ? conduction / volume : 0;
 }
 
 /**
  * F of a body standing alone: the self-capacitance of the sphere of its volume, 4πε₀r. A body
  * near the ground or other conductors holds more (by tens of percent at a radius's distance).
  */
-export function bodyCapacitance(body: Body): number {
+export function bodyCapacitance(body: Pick<Extent, 'volume'>): number {
   const volume = Math.max(body.volume, 0);
   return 4 * Math.PI * VACUUM_PERMITTIVITY * Math.cbrt((3 * volume) / (4 * Math.PI));
 }
@@ -68,9 +96,9 @@ export interface ElectricContact {
  */
 export function electricContact(
   content: ElectricContent,
-  a: Body,
+  a: Extent,
   conductivityA: number,
-  b: Body,
+  b: Extent,
   conductivityB: number,
   contact: Pick<Contact, 'share'>,
 ): ElectricContact {
