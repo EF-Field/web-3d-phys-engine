@@ -387,7 +387,7 @@ export interface ReactionUIState {
 }
 
 /** What the bench gives the panel: its live settings and clock, and how to act on them. */
-// m: the air a stroke moves at once, a slab just over the specimen across the bench
+// m: the air a stroke moves at once, a slab on the floor beside the specimen, across the bench
 const SWING_BLADE = [0.06, 0.04, 0.12] as const;
 
 export interface ReactionBenchHooks {
@@ -414,7 +414,8 @@ export interface ReactionControls {
   setPaused(paused: boolean): void;
   setTimeScale(scale: number): void;
   togglePanel(): void;
-  // A stroke through the air over the specimen, along x and upward by the settings' angle
+  // A stroke through the air along the floor toward the specimen, tilted upward by the
+  // settings' angle
   swing(): void;
   // Simulated seconds since the experiment started, and the specimen's temperature (NaN once
   // it holds nothing): read by the panel's live readouts, never stored
@@ -477,7 +478,7 @@ export function createReactionControls(
       const impulse = settings.swingImpulse * 1e-3;
       scene.pushes.push({
         box: {
-          center: [center[0], center[1] + size[1] / 2 + SWING_BLADE[1] / 2, center[2]],
+          center: [center[0] - size[0] / 2 - SWING_BLADE[0] / 2, SWING_BLADE[1] / 2, center[2]],
           size: [...SWING_BLADE],
         },
         impulse: [impulse * Math.cos(lift), impulse * Math.sin(lift), 0],
