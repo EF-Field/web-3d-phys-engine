@@ -17,6 +17,8 @@ fn vs_main(input: VertexInput) -> StandardVertexOutput {
 }
 
 const PLUME_STEPS = 32;
+// The longest a sway of two noise values in [-0.5, 0.5] can be
+const SWAY_REACH = 0.70710678;
 
 fn plume_hash(p: vec3<f32>) -> f32 {
     var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
@@ -56,22 +58,30 @@ fn plume_density(at: vec3<f32>, aspect: f32, clock: f32) -> vec2<f32> {
     let h = p.y + 0.5;
     let grain = vec3<f32>(p.x, p.y * aspect, p.z) * shader_params.detail;
     let drift = vec3<f32>(0.0, -clock, 0.0);
+    let radius = 0.5 * mix(shader_params.base, 1.0, h);
+    // No hard start above the source and no hard end at the top of the box
+    let ends = smoothstep(0.0, 0.04, h) * (1.0 - smoothstep(0.85, 1.0, h));
+    // Beyond the column's radius and the farthest its wander reaches there is none, whatever
+    // the noise says: most of the box, and the noise is the cost of a step
+    if (ends <= 0.0 || length(p.xz) >= radius * (1.0 + SWAY_REACH * 0.5 * h)) {
+        return vec2<f32>(0.0);
+    }
     // The column wanders more the higher it is
     let sway = vec2<f32>(
         plume_noise(grain * 0.35 + drift * 0.5 + vec3<f32>(shader_params.seed, 0.0, 0.0)),
         plume_noise(grain * 0.35 + drift * 0.5 + vec3<f32>(0.0, 0.0, shader_params.seed + 7.0)),
     ) - 0.5;
-    let radius = 0.5 * mix(shader_params.base, 1.0, h);
     let wider = radius / (0.5 * shader_params.base);
     let share = 1.0 / (wider * wider);
     let off_axis = length(p.xz - sway * 0.5 * h * radius) / radius;
     // Dense on the axis, nothing at the edge
     let column = exp(-4.5 * off_axis * off_axis) * (1.0 - smoothstep(0.75, 1.0, off_axis));
+    if (column <= 0.0) {
+        return vec2<f32>(0.0);
+    }
     // Billows: the air folded in leaves holes
     let billow = plume_fbm(grain + drift + vec3<f32>(shader_params.seed));
     let holes = smoothstep(0.25, 0.75, billow + 0.35 * (1.0 - h));
-    // No hard start above the source and no hard end at the top of the box
-    let ends = smoothstep(0.0, 0.04, h) * (1.0 - smoothstep(0.85, 1.0, h));
     return vec2<f32>(share * column * holes * ends * 2.2, share * column);
 }
 

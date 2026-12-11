@@ -16,6 +16,8 @@ fn vs_main(input: VertexInput) -> StandardVertexOutput {
 }
 
 const FLAME_STEPS = 28;
+// The longest a sway of two noise values in [-0.5, 0.5] can be
+const SWAY_REACH = 0.70710678;
 
 fn flame_hash(p: vec3<f32>) -> f32 {
     var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
@@ -56,15 +58,23 @@ fn flame_density(at: vec3<f32>, aspect: f32, clock: f32) -> f32 {
     let h = p.y + 0.5;
     let grain = vec3<f32>(p.x, p.y * aspect, p.z) * shader_params.detail;
     let drift = vec3<f32>(0.0, -clock, 0.0);
+    // Wide at the base, drawn to a point at the tip
+    let width = 0.4 * pow(max(1.0 - h, 0.0), 0.65) * (0.55 + 0.45 * smoothstep(0.0, 0.15, h));
+    // Beyond the flame's width and the farthest its sway reaches there is none, whatever the
+    // noise says: most of the box, and the noise is the cost of a step
+    if (length(p.xz) >= width + SWAY_REACH * 0.45 * h) {
+        return 0.0;
+    }
     // The flame sways more the higher it is above what holds it
     let sway = vec2<f32>(
         flame_noise(grain * 0.5 + drift * 0.6 + vec3<f32>(shader_params.seed, 0.0, 0.0)),
         flame_noise(grain * 0.5 + drift * 0.6 + vec3<f32>(0.0, 0.0, shader_params.seed + 7.0)),
     ) - 0.5;
     let axis = p.xz - sway * 0.45 * h;
-    // Wide at the base, drawn to a point at the tip
-    let width = 0.4 * pow(max(1.0 - h, 0.0), 0.65) * (0.55 + 0.45 * smoothstep(0.0, 0.15, h));
     let body = 1.0 - smoothstep(width * 0.35, width, length(axis));
+    if (body <= 0.0) {
+        return 0.0;
+    }
     // Turbulence eats into it from the tip down
     let eaten = flame_fbm(grain + drift + vec3<f32>(shader_params.seed));
     return clamp(body - eaten * (0.25 + 1.1 * h), 0.0, 1.0);
