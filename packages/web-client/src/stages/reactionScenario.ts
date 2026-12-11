@@ -1,4 +1,6 @@
+import type { Air } from '@reaction/air/air';
 import type { BodyProps } from '@reaction/core/body';
+import type { Box } from '@reaction/core/geometry';
 import { paramDefaults, type ParamSchema, type ParamValues } from '@renderer/params/schema';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
@@ -343,6 +345,13 @@ export interface ReactionBenchHooks {
   scene: { paused: boolean; timeScale: number };
   restart(): void;
   apply(): void;
+  // The air as cells and the specimen's box in it, while the air has a place
+  placedAir(): PlacedAir | undefined;
+}
+
+export interface PlacedAir {
+  air: Air;
+  subject: Box;
 }
 
 /** The bench as the panel drives it. */
@@ -357,6 +366,7 @@ export interface ReactionControls {
   // Simulated seconds since the experiment started, and the specimen's temperature (NaN once
   // it holds nothing): read by the panel's live readouts, never stored
   sample(): { time: number; celsius: number };
+  placedAir(): PlacedAir | undefined;
 }
 
 export function createReactionControls(
@@ -407,5 +417,6 @@ export function createReactionControls(
       store.setState((state) => ({ panelOpen: !state.panelOpen }));
     },
     sample,
+    placedAir: hooks.placedAir,
   };
 }

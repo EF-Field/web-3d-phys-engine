@@ -1,4 +1,7 @@
+import { sampleAir } from '@reaction/air/coupling';
 import { phaseMassOf, type Body } from '@reaction/core/body';
+import { bodyBox } from '@reaction/core/geometry';
+import type { Medium } from '@reaction/core/medium';
 import type { Rules } from '@reaction/core/rules';
 import type { ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
 import type { ReactionSurfaceComponent } from '@reaction/ecs/ReactionSurfaceComponent';
@@ -72,11 +75,14 @@ export class ReactionStatusPanel {
   private readonly solids = new Map<Body, Float64Array>();
   private readonly melting = new Map<Body, Float64Array>();
   private bodies: readonly StatusBody[] = [];
+  private around: Medium | undefined;
 
   constructor(
     private readonly rules: Rules,
     private readonly scene: ReactionMediumComponent,
     private readonly ground: ReactionSurfaceComponent,
+    // The body whose surroundings the air line reports, where the air has a place
+    private readonly subject: ReactiveBodyComponent,
   ) {
     this.style = document.createElement('style');
     this.style.textContent = STYLE;
@@ -118,6 +124,11 @@ export class ReactionStatusPanel {
     this.sinceRefresh = 0;
     this.measureMelting(time - this.lastTime);
     this.lastTime = time;
+    if (!this.detailed) {
+      const medium = this.airAround();
+      this.body.innerHTML = `${this.bodies.map((entry) => this.summary(entry)).join('')}<div class="line"><b>${this.scene.air ? 'air at the specimen' : 'air'}</b> ${celsius(medium.temperature)} · O₂ ${(medium.oxygen * 100).toFixed(1)} % · wind ${medium.speed.toFixed(2)} m/s</div>`;
+      return;
+    }
     const cards = this.bodies.map((entry) => this.card(entry)).join('');
     const links = this.links();
     const lines = links.length
@@ -125,11 +136,6 @@ export class ReactionStatusPanel {
           .map((l) => `<div class="link"><b>${l.from}</b> → <b>${l.to}</b>  <i>${l.what}</i></div>`)
           .join('')
       : '<div class="none">nothing is passing between them</div>';
-    if (!this.detailed) {
-      const { medium } = this.scene;
-      this.body.innerHTML = `${this.bodies.map((entry) => this.summary(entry)).join('')}<div class="line"><b>air</b> ${celsius(medium.temperature)} · O₂ ${(medium.oxygen * 100).toFixed(1)} % · wind ${medium.speed.toFixed(1)} m/s</div>`;
-      return;
-    }
     this.body.innerHTML = `<div class="cards">${cards}${this.groundCard()}${this.airCard()}</div><div class="links"><h5>what passes (rates in simulated time)</h5>${lines}<h5>account</h5><div class="link">${this.account('water')}</div></div>`;
   }
 
@@ -324,15 +330,30 @@ export class ReactionStatusPanel {
     return `<div class="card"><h4>floor</h4>${lines.join('')}</div>`;
   }
 
+  // The air the subject sits in: its cells' mix where the air has a place, the scene's medium
+  // otherwise
+  private airAround(): Medium {
+    const { air, gas, medium, rules } = this.scene;
+    if (!air || gas) return medium;
+    this.around ??= { ...medium, vapor: new Float64Array(medium.vapor.length) };
+    const { body, base } = this.subject;
+    return sampleAir(rules, air, bodyBox(body, base), this.around);
+  }
+
   private airCard(): string {
-    const { medium, gas } = this.scene;
+    const { gas, air } = this.scene;
+    const medium = this.airAround();
     const water = this.rules.substance('water');
     const lines = [
       row('oxygen', `${(medium.oxygen * 100).toFixed(1)} %`),
       row('water vapour', `${(medium.vapor[water.index] / 1000).toFixed(2)} kPa`),
       row('wind', `${medium.speed.toFixed(1)} m/s`),
     ];
-    const kind = gas ? `closed box, ${gas.volume.toFixed(2)} m³` : 'open, boundless';
+    const kind = gas
+      ? `closed box, ${gas.volume.toFixed(2)} m³`
+      : air
+        ? 'cells, around the specimen'
+        : 'open, boundless';
     return `<div class="card"><h4>air · ${celsius(medium.temperature)}</h4><div class="none">${kind}</div>${lines.join('')}</div>`;
   }
 

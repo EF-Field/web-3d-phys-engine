@@ -15,6 +15,7 @@ import {
 } from '../../stages/reactionScenario';
 import { LazyAccordion, SliderField } from '../hgrp/components/ControlFields';
 import { ParamFields } from '../hgrp/components/ParamFields';
+import { AirSlice } from './AirSlice';
 
 // The schema's labels are the display text already
 const NO_LABELS = {};
@@ -48,6 +49,7 @@ export function ReactionApp({ controls }: Props) {
           <ScenarioPicker controls={controls} />
           <Transport controls={controls} />
           <TemperatureTrace controls={controls} />
+          <AirSlice controls={controls} />
           <Sections controls={controls} />
         </div>
       ) : (

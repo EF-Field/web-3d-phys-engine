@@ -174,3 +174,7 @@
   font-size: 11px;
   font-weight: 400;
 }
+
+.reaction-trace canvas.reaction-slice {
+  height: auto;
+}

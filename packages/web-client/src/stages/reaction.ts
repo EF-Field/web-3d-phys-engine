@@ -248,7 +248,7 @@ export async function createReactionStage(
     gpu: true,
   });
   const [floorWater, floorIce] = createFloorLayers(world, floor, scene);
-  const status = new ReactionStatusPanel(rules, scene, floor);
+  const status = new ReactionStatusPanel(rules, scene, floor, reactive);
   const bench: Bench = {
     rules,
     scene,
@@ -280,6 +280,11 @@ export async function createReactionStage(
         scene,
         restart: () => resetSpecimen(bench),
         apply: () => applySettings(bench),
+        placedAir: () =>
+          bench.scene.air && {
+            air: bench.scene.air,
+            subject: bodyBox(bench.reactive.body, bench.reactive.base),
+          },
       },
       () => {
         const { body } = bench.reactive;
