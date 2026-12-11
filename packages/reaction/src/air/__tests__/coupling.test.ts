@@ -5,7 +5,7 @@ import { bodyBox, type Vec3 } from '../../core/geometry';
 import { createAir as createMedium } from '../../core/medium';
 import { compileRules } from '../../core/rules';
 import { stepBody } from '../../core/step';
-import { airTotals, createAirGrid, type Air } from '../air';
+import { airTotals, createAirGrid, setAtmosphere, type Air } from '../air';
 import { depositIntoAir, giveToAir, sampleAir } from '../coupling';
 import { advanceAir } from '../step';
 
@@ -82,5 +82,27 @@ describe('bodies and the ground in the air', () => {
     expect(-taken).toBeCloseTo(low, 12);
     now = airTotals(air);
     expect(air.ledger.unmet[water.index]).toBeCloseTo(1 - low, 9);
+  });
+
+  it('an open grid comes to the atmosphere it is given', () => {
+    const air = createAirGrid(rules, {
+      size: [4, 4, 4],
+      cellSize: 0.25,
+      wind: [1, 0, 0],
+      atmosphere: {
+        temperature: 293.15,
+        pressure: 101325,
+        composition: { nitrogen: 0.79, oxygen: 0.21 },
+        humidity: { water: 0.3 },
+      },
+    });
+    setAtmosphere(rules, air, {
+      temperature: 313.15,
+      pressure: 101325,
+      composition: { nitrogen: 0.79, oxygen: 0.21 },
+      humidity: { water: 0.3 },
+    });
+    for (let i = 0; i < 300; i++) advanceAir(rules, air, 0.1);
+    for (let c = 0; c < air.cells; c++) expect(air.temperature[c]).toBeGreaterThan(311);
   });
 });

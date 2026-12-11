@@ -102,6 +102,14 @@ export interface AirProps {
   settlingSpeed?: number;
 }
 
+/**
+ * The atmosphere around the grid becomes another: what the open sides let in from now on. The
+ * air inside is left as it is and comes to it by its flow.
+ */
+export function setAtmosphere(rules: Rules, air: Air, atmosphere: AirProps['atmosphere']): void {
+  Object.assign(air.reservoir, createGasVolume(rules, { ...atmosphere, volume: 1 }));
+}
+
 export function createAirGrid(rules: Rules, props: AirProps): Air {
   const [nx, ny, nz] = props.size;
   if (![nx, ny, nz].every((n) => Number.isInteger(n) && n >= 1)) {

@@ -11,7 +11,7 @@ import { rgba } from '@ecs/utils/color';
 import { STANDARD_CONTENT } from '@reaction/content/standard';
 import { createBody, phaseMassOf, type Body, type BodyProps } from '@reaction/core/body';
 import { STANDARD_PRESSURE } from '@reaction/core/constants';
-import { createAirGrid } from '@reaction/air/air';
+import { type AirProps, createAirGrid, setAtmosphere } from '@reaction/air/air';
 import { createGasVolume } from '@reaction/core/gas';
 import { bodyBox, type Vec3 } from '@reaction/core/geometry';
 import { plumeReach } from '@reaction/core/plume';
@@ -449,12 +449,7 @@ function resetSpecimen(bench: Bench): void {
           cellSize: AIR_CELL,
           origin: [...FLOOR_ORIGIN],
           open: { sides: true, top: true },
-          atmosphere: {
-            temperature: settings.airCelsius + 273.15,
-            pressure: STANDARD_PRESSURE,
-            composition: { oxygen: settings.oxygen / 100, nitrogen: 1 - settings.oxygen / 100 },
-            humidity: { water: settings.humidity / 100 },
-          },
+          atmosphere: atmosphereOf(settings),
         })
       : undefined;
   applySettings(bench);
@@ -471,6 +466,16 @@ function resetSpecimen(bench: Bench): void {
   bench.time = 0;
 }
 
+// The open air the panel describes, as the air grid takes it
+function atmosphereOf(settings: ReactionSettings): AirProps['atmosphere'] {
+  return {
+    temperature: settings.airCelsius + 273.15,
+    pressure: STANDARD_PRESSURE,
+    composition: { oxygen: settings.oxygen / 100, nitrogen: 1 - settings.oxygen / 100 },
+    humidity: { water: settings.humidity / 100 },
+  };
+}
+
 // The panel's values, in the units a person reads, into the medium and the body's sources
 function applySettings(bench: Bench): void {
   const { settings, rules } = bench;
@@ -480,7 +485,10 @@ function applySettings(bench: Bench): void {
   // The panel's wind has a sign: along +x or against it
   medium.speed = Math.abs(settings.wind);
   bench.scene.windDirection = [settings.wind < 0 ? -1 : 1, 0, 0];
-  if (bench.scene.air) bench.scene.air.wind = [settings.wind, 0, 0];
+  if (bench.scene.air) {
+    bench.scene.air.wind = [settings.wind, 0, 0];
+    setAtmosphere(rules, bench.scene.air, atmosphereOf(settings));
+  }
   // Walls in a box, everything around in the open: both at the ambient temperature
   medium.surroundings = ambient;
   bench.scene.enclosure = { temperature: ambient, conductance: settings.wallLoss };
