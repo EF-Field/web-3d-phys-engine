@@ -409,22 +409,25 @@ function groupCurrents(
     const slot = new Map<number, number>();
     for (const node of members) if (node !== reference) slot.set(node, slot.size);
     const n = slot.size;
-    const matrix = new Float64Array(n * n);
+    const diagonal = new Float64Array(n);
     const rhs = new Float64Array(n);
+    const volts = new Float64Array(n);
+    const pairs: number[] = [];
+    const between: number[] = [];
     for (const [node, k] of slot) rhs[k] = -inflow[node];
     for (const e of list) {
       const { a, b, conductance: g } = edges[e];
       const ka = slot.get(a) ?? -1;
       const kb = slot.get(b) ?? -1;
-      if (ka >= 0) matrix[ka * n + ka] += g;
-      if (kb >= 0) matrix[kb * n + kb] += g;
+      if (ka >= 0) diagonal[ka] += g;
+      if (kb >= 0) diagonal[kb] += g;
       if (ka >= 0 && kb >= 0) {
-        matrix[ka * n + kb] -= g;
-        matrix[kb * n + ka] -= g;
+        pairs.push(ka, kb);
+        between.push(g);
       }
     }
-    solveCholesky(matrix, rhs, n);
-    const at = (node: number) => (node === reference ? 0 : rhs[slot.get(node)!]);
+    solveConductors(diagonal, pairs, between, rhs, volts);
+    const at = (node: number) => (node === reference ? 0 : volts[slot.get(node)!]);
     for (const e of list) currents[e] = edges[e].conductance * (at(edges[e].a) - at(edges[e].b));
   }
 }
@@ -490,31 +493,5 @@ function solveConductors(
     const turn = next / rz;
     rz = next;
     for (let i = 0; i < n; i++) direction[i] = scaled[i] + turn * direction[i];
-  }
-}
-
-/** Solves `matrix · x = rhs` in place (x into `rhs`) for a symmetric positive definite matrix. */
-function solveCholesky(matrix: Float64Array, rhs: Float64Array, n: number): void {
-  for (let j = 0; j < n; j++) {
-    let diagonal = matrix[j * n + j];
-    for (let k = 0; k < j; k++) diagonal -= matrix[j * n + k] ** 2;
-    if (!(diagonal > 0)) throw new Error('electric network: matrix is not positive definite');
-    const root = Math.sqrt(diagonal);
-    matrix[j * n + j] = root;
-    for (let i = j + 1; i < n; i++) {
-      let sum = matrix[i * n + j];
-      for (let k = 0; k < j; k++) sum -= matrix[i * n + k] * matrix[j * n + k];
-      matrix[i * n + j] = sum / root;
-    }
-  }
-  for (let i = 0; i < n; i++) {
-    let sum = rhs[i];
-    for (let k = 0; k < i; k++) sum -= matrix[i * n + k] * rhs[k];
-    rhs[i] = sum / matrix[i * n + i];
-  }
-  for (let i = n - 1; i >= 0; i--) {
-    let sum = rhs[i];
-    for (let k = i + 1; k < n; k++) sum -= matrix[k * n + i] * rhs[k];
-    rhs[i] = sum / matrix[i * n + i];
   }
 }
