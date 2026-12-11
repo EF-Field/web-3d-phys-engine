@@ -2,7 +2,7 @@ import { fieldOf, type FieldJob, type FieldProgram } from '@renderer/frame/field
 import type { Rules } from '../core/rules';
 import { settleAir, type Air } from '../air/air';
 import { airStableStep } from '../air/step';
-import { type AirDraw, type AirDrawn, gatherDraws, shareDrawn } from '../air/draws';
+import { type AirDraw, type AirDrawn, gatherDraws, gatherUses, shareDrawn } from '../air/draws';
 import type { AirTie } from '../air/ties';
 import { evenStep } from '../solver/pipes';
 import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
@@ -173,6 +173,33 @@ export class AirField<K = unknown> {
           Float32Array.from(demand.subarray(k * cells, (k + 1) * cells)),
         );
       }
+      // What the oxidant drawn is used for where it is taken, counted from the reference: the
+      // gases made come in from theirs, and the oxidant used up leaves its own behind
+      const uses = gatherUses(
+        air,
+        draws.map(([, draw]) => draw),
+      );
+      if (uses.gas >= 0) {
+        const share = new Float32Array(cells);
+        const heat = new Float32Array(cells);
+        for (let c = 0; c < cells; c++) {
+          const asked = demand[uses.gas * cells + c];
+          share[c] = asked > 0 ? uses.used[c] / asked : 0;
+          let relative = uses.heat[c] + uses.enthalpy[c] + uses.used[c] * this.references[uses.gas];
+          for (let k = 0; k < count; k++) {
+            relative -= uses.masses[k * cells + c] * this.references[k];
+          }
+          heat[c] = relative;
+        }
+        write.set('useShare', share);
+        write.set('useHeat', heat);
+        for (let k = 0; k < count; k++) {
+          write.set(
+            gasField('use', k),
+            Float32Array.from(uses.masses.subarray(k * cells, (k + 1) * cells)),
+          );
+        }
+      }
       this.draws = [];
     }
     if (steps > 0 || draws.length > 0) {
@@ -314,6 +341,10 @@ export class AirField<K = unknown> {
       air,
       draws.map(([, draw]) => draw),
     );
+    const uses = gatherUses(
+      air,
+      draws.map(([, draw]) => draw),
+    );
     const taken = new Float64Array(demand.length);
     const heat = new Float64Array(demand.length);
     gases.forEach((s, k) => {
@@ -322,12 +353,27 @@ export class AirField<K = unknown> {
       for (let c = 0; c < cells; c++) {
         const i = k * cells + c;
         taken[i] = mass[c];
-        heat[i] = relative[c] + mass[c] * references[k];
+        // What is used up in the cell left nothing but its mass, and what a use is not served
+        // does not happen
+        const carried = k === uses.gas && demand[i] > 0 ? 1 - uses.used[c] / demand[i] : 1;
+        heat[i] = relative[c] + mass[c] * carried * references[k];
         ledger.deposited[s] -= taken[i];
         ledger.depositedEnthalpy -= heat[i];
-        if (demand[i] > taken[i]) ledger.unmet[s] += demand[i] - taken[i];
+        if (demand[i] > taken[i]) ledger.unmet[s] += (demand[i] - taken[i]) * carried;
       }
     });
+    if (uses.gas >= 0) {
+      for (let c = 0; c < cells; c++) {
+        const asked = demand[uses.gas * cells + c];
+        if (!(asked > 0)) continue;
+        const served = taken[uses.gas * cells + c] / asked;
+        ledger.heat += uses.heat[c] * served;
+        ledger.depositedEnthalpy += uses.enthalpy[c] * served;
+        gases.forEach((s, k) => {
+          ledger.deposited[s] += uses.masses[k * cells + c] * served;
+        });
+      }
+    }
     for (const [key, got] of shareDrawn(air, draws, demand, taken, heat)) {
       const into = this.drawn.get(key);
       if (!into) {
@@ -335,6 +381,10 @@ export class AirField<K = unknown> {
         continue;
       }
       into.enthalpy += got.enthalpy;
+      into.draws += got.draws;
+      for (const [substance, mass] of got.asked) {
+        into.asked.set(substance, (into.asked.get(substance) ?? 0) + mass);
+      }
       for (const [substance, mass] of got.masses) {
         into.masses.set(substance, (into.masses.get(substance) ?? 0) + mass);
       }

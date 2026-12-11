@@ -2,7 +2,7 @@ import { Component } from '@ecs/core/ecs/Component';
 import type { Body } from '../core/body';
 import type { Extent, Vec3 } from '../core/geometry';
 import { wholeExtent, wholeMass } from '../core/layers';
-import type { Source } from '../core/step';
+import type { Burn, Burning, Source } from '../core/step';
 
 export interface ReactiveBodyProps {
   body: Body;
@@ -26,6 +26,12 @@ export class ReactiveBodyComponent extends Component {
   // The carrier below it: where the liquid it sheds goes
   drain: ReactiveBodyComponent | undefined = undefined;
 
+  // Its burning where the air keeps books of its own, and the askings the air has not answered
+  // yet, oldest first: what was asked, the share of it that lay beyond the air's cells, and
+  // the J the flame had given its fuel, taken out of what the burning gives the air
+  burning: Burning | undefined = undefined;
+  awaiting: { burns: Burn[]; outside: number; fed: number }[] = [];
+
   constructor(props: ReactiveBodyProps) {
     super(ReactiveBodyComponent.componentName);
     this.layers = [props.body];
@@ -38,6 +44,8 @@ export class ReactiveBodyComponent extends Component {
   set body(body: Body) {
     this.layers = [body];
     this.layerExchange = 0;
+    this.burning = undefined;
+    this.awaiting = [];
   }
 
   /** The room the whole of it takes, layers and all. */

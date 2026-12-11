@@ -3,7 +3,7 @@ import { settleDraws, settleLinks, type Carrier, type Draw } from './channel';
 import { STEFAN_BOLTZMANN } from './constants';
 import type { FlameExposure } from './flame';
 import type { Rules } from './rules';
-import { settle } from './step';
+import { settle, type Burning } from './step';
 import { phaseEnthalpy } from './substance';
 
 /** Two bodies touching. */
@@ -317,6 +317,7 @@ export function exposeToFlame(
   target: Body,
   exposure: FlameExposure,
   dt: number,
+  burning?: Burning,
 ): number {
   const { flame } = source;
   if (!(flame.power > 0) || !(target.mass > 0)) return 0;
@@ -327,7 +328,7 @@ export function exposeToFlame(
     ? target.heatCapacity * difference * -Math.expm1((-washed * dt) / target.heatCapacity)
     : washed * difference * dt;
   const radiated = exposure.view * flame.radiated * target.emissivity * dt;
-  const heat = Math.min(convected + radiated, flame.power * dt);
+  const heat = Math.min(convected + radiated, burning ? burning.flame : flame.power * dt);
   target.enthalpy += heat;
   target.ledger.flame += heat;
   target.flows.flame += heat / dt;
@@ -337,7 +338,10 @@ export function exposeToFlame(
     pilot.power += heat / dt;
     pilot.share = Math.max(pilot.share, exposure.immersed);
   }
-  source.exchange.heat -= heat;
+  if (burning) {
+    burning.flame -= heat;
+    burning.fed += heat;
+  } else source.exchange.heat -= heat;
   settle(rules, target);
   return heat;
 }

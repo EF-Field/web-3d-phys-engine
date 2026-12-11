@@ -31,6 +31,8 @@ const PER_GAS = [
   'drawRate',
   'drawn',
   'drawnHeat',
+  // kg the frame's uses of the drawn oxidant make of the gas, served in full
+  'use',
 ] as const;
 
 /**
@@ -48,6 +50,10 @@ const FIELDS = [
   'oldDropHeat',
   'addHeat',
   'rateHeat',
+  // The share of a cell's draw of the oxidant that is used up in the cell, and the J (from
+  // the reference) the frame's uses give it, served in full
+  'useShare',
+  'useHeat',
   // The bodies tied to each cell: ΣG (W/K) and ΣG·(T − T_ref) (W)
   'tieConductance',
   'tieWeighted',
@@ -134,6 +140,8 @@ function gasesWGSL(rules: Rules, air: Air): string {
     `const GASES: u32 = ${count}u;`,
     `const HAS_VAPOUR: bool = ${vapour >= 0};`,
     `const VAPOUR: u32 = ${Math.max(vapour, 0)}u;`,
+    // The gas burning takes: what is drawn of it may be used up where it is taken
+    `const OXIDANT: u32 = ${Math.max(air.gases.indexOf(rules.oxygen.index), 0)}u;`,
     `var<private> GAS_CP: array<f32, ${count}> = ${list(gases.map((g) => g.cp[g.gas]))};`,
     `var<private> GAS_MOLAR: array<f32, ${count}> = ${list(
       gases.map((g) => g.def.thermo.molarMass!),

@@ -2,10 +2,10 @@ import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { System } from '@ecs/core/ecs/System';
 import { airOverlap, depositIntoAir, drainFallen, giveToAir, sampleAir } from '../air/coupling';
 import type { Air } from '../air/air';
-import { drawFromAir, type AirDraw } from '../air/draws';
+import { drawFromAir, type AirDraw, type AirDrawn } from '../air/draws';
 import type { AirTie } from '../air/ties';
 import { advanceAir } from '../air/step';
-import { drainLiquid, type Body } from '../core/body';
+import { drainLiquid } from '../core/body';
 import {
   conductThrough,
   contactLink,
@@ -34,7 +34,15 @@ import {
   settleGas,
 } from '../core/gas';
 import { gapAccess, type Medium } from '../core/medium';
-import { airCoupling, stepBody, stepInside, surfaceCoupling, takeConvected } from '../core/step';
+import {
+  airCoupling,
+  burnYield,
+  stepBody,
+  stepInside,
+  surfaceCoupling,
+  takeConvected,
+} from '../core/step';
+import type { Rules } from '../core/rules';
 import { footprint, restOn, settleWithAir, shedOnto, standIn } from '../surface/coupling';
 import { stepSurface } from '../surface/step';
 import { settleSurface } from '../surface/surface';
@@ -79,14 +87,29 @@ function thickened(box: Box): Box {
 }
 
 /**
- * What a body took of the air's gases over its step as a draw on the cells `box` overlaps,
- * entered into `claimed` (kg per gas and cell taken in this step so far); undefined where it took nothing or lies beyond the grid. The intake
- * leaves the body's account: the J it was reckoned to bring is charged to the heat the body
- * gives the air, and what the air says the gas held when it left its cells is given back.
+ * What a body asks of the air after its step, as a draw on the cells `box` overlaps: the gas
+ * it took in (its account is cleared of it: the J the intake was reckoned to bring is charged
+ * to the heat the body gives the air, and what the air says the gas held when it left its
+ * cells is given back), and the oxygen for what it asked to burn, to be used where it is
+ * taken. Each draw is entered in `reactive.awaiting`; undefined where there is nothing to ask
+ * or the box lies beyond the grid, and what was asked to burn there is granted.
  */
-function drawOf(air: Air, box: Box, body: Body, claimed: Float64Array): AirDraw | undefined {
-  const { exchange } = body;
-  if (!air.gases.some((s) => exchange.intake[s] > 0)) return undefined;
+function drawOf(
+  rules: Rules,
+  air: Air,
+  box: Box,
+  reactive: ReactiveBodyComponent,
+): AirDraw | undefined {
+  const { exchange } = reactive.body;
+  const burning = reactive.burning!;
+  const burns = burning.asked.splice(0);
+  // With nothing burning, what the flame gave its fuel was the air's
+  if (burns.length === 0) {
+    exchange.heat -= burning.fed;
+    burning.fed = 0;
+  }
+  const takes = air.gases.some((s) => exchange.intake[s] > 0);
+  if (!takes && burns.length === 0) return undefined;
   let overlap = airOverlap(air, box);
   const total = overlap.inside + overlap.outside;
   const inside = total > 0 ? overlap.inside / total : 1;
@@ -94,28 +117,84 @@ function drawOf(air: Air, box: Box, body: Body, claimed: Float64Array): AirDraw 
   if (overlap.cells.length === 0) {
     overlap = airOverlap(air, { center: box.center, size: [1e-6, 1e-6, 1e-6] });
   }
-  if (overlap.cells.length === 0 || !(overlap.inside > 0)) return undefined;
+  if (overlap.cells.length === 0 || !(overlap.inside > 0)) {
+    burning.granted.push(...burns);
+    return undefined;
+  }
+  const { cells } = overlap;
+  // From each cell in proportion to what it holds, as far as the copy here knows
+  const split = (s: number, wanted: number): number[] => {
+    const left = cells.map((c) => Math.max(0, air.masses[s * air.cells + c]));
+    const held = left.reduce((sum, mass) => sum + mass, 0);
+    return cells.map((_, k) =>
+      held > 0 ? (wanted * left[k]) / held : (wanted * overlap.volumes[k]) / overlap.inside,
+    );
+  };
   const masses = new Map<number, number[]>();
   for (const s of air.gases) {
     const wanted = exchange.intake[s] * inside;
-    if (!(wanted > 0)) continue;
-    // From each cell in proportion to what it has left, as far as the copy here knows
-    const left = overlap.cells.map((c) =>
-      Math.max(0, air.masses[s * air.cells + c] - claimed[s * air.cells + c]),
-    );
-    const held = left.reduce((sum, mass) => sum + mass, 0);
-    const parts = overlap.cells.map((c, k) =>
-      held > 0 ? (wanted * left[k]) / held : (wanted * overlap.volumes[k]) / overlap.inside,
-    );
-    overlap.cells.forEach((c, k) => {
-      claimed[s * air.cells + c] += parts[k];
-    });
-    masses.set(s, parts);
+    if (wanted > 0) masses.set(s, split(s, wanted));
   }
   exchange.heat -= exchange.intakeEnthalpy;
   exchange.intake.fill(0);
   exchange.intakeEnthalpy = 0;
-  return { cells: overlap.cells, masses };
+  let use: AirDraw['use'];
+  let fed = 0;
+  if (burns.length > 0) {
+    const oxygen = rules.oxygen.index;
+    const yields = burns.map((burn) => burnYield(rules, burn));
+    const asked = yields.reduce((sum, each) => sum + each.oxygen, 0) * inside;
+    const parts = split(oxygen, asked);
+    const shares = parts.map((part) => (asked > 0 ? (part / asked) * inside : 0));
+    const gases = new Map<number, { mass: number[]; enthalpy: number[] }>();
+    // What the flame gave its fuel came out of the flame, not out of the air around it: it is
+    // taken off what the burning gives the cells
+    const given = yields.reduce((sum, each) => sum + each.heat, 0) * inside;
+    fed = Math.min(given, burning.fed);
+    burning.fed -= fed;
+    const heat = shares.map((share) => (inside > 0 ? (-fed * share) / inside : 0));
+    for (const made of yields) {
+      shares.forEach((share, k) => (heat[k] += made.heat * share));
+      if (made.gas < 0) continue;
+      let gas = gases.get(made.gas);
+      if (!gas)
+        gases.set(made.gas, (gas = { mass: cells.map(() => 0), enthalpy: cells.map(() => 0) }));
+      shares.forEach((share, k) => {
+        gas.mass[k] += made.mass * share;
+        gas.enthalpy[k] += made.enthalpy * share;
+      });
+    }
+    masses.set(
+      oxygen,
+      parts.map((part, k) => part + (masses.get(oxygen)?.[k] ?? 0)),
+    );
+    use = { substance: oxygen, heat, gases };
+  }
+  reactive.awaiting.push({ burns, outside: 1 - inside, fed });
+  return { cells, masses, use };
+}
+
+/**
+ * The air's answer to a body's draws: what its askings were served of the oxygen they wanted
+ * is granted to burn in its next step, and the rest is free again. What it carried off comes
+ * with the J it held in the cells it left.
+ */
+function receiveDrawn(rules: Rules, reactive: ReactiveBodyComponent, drawn: AirDrawn): void {
+  reactive.body.exchange.heat += drawn.enthalpy;
+  const burning = reactive.burning;
+  if (!burning) return;
+  const oxygen = rules.oxygen.index;
+  const asked = drawn.asked.get(oxygen) ?? 0;
+  const served = asked > 0 ? Math.min(1, (drawn.masses.get(oxygen) ?? 0) / asked) : 1;
+  for (const { burns, outside, fed } of reactive.awaiting.splice(0, drawn.draws)) {
+    // As far as the burning did not happen, what the flame gave its fuel is owed the air again
+    reactive.body.exchange.heat -= fed * (1 - served);
+    for (const burn of burns) {
+      const mass = burn.mass * (outside + (1 - outside) * served);
+      burning.reserved[rules.reactions[burn.reaction].reactant] -= burn.mass - mass;
+      burning.granted.push({ ...burn, mass });
+    }
+  }
 }
 
 /** Steps every reactive body through the scene's medium, at the medium's time scale. */
@@ -241,10 +320,8 @@ export class ReactionSystem extends System {
         touched.set(sight.b, (touched.get(sight.b) ?? 0) + link.conductance);
       }
       const ties = new Map<ReactiveBodyComponent, AirTie>();
-      // What the bodies stepped so far in this step took out of each cell: the next one is
-      // offered what is left
+      // What each body asks of the air's cells in this step
       const draws = new Map<ReactiveBodyComponent, AirDraw>();
-      const claimed = air ? new Float64Array(rules.substances.length * air.cells) : undefined;
       bodies.forEach((reactive, index) => {
         const { box } = placed[index];
         const around = air ? sampleAir(rules, air, box, this.around!) : medium;
@@ -254,20 +331,6 @@ export class ReactionSystem extends System {
         // A flame takes its oxygen from the cells it stands in, not from the room its fuel
         // takes up
         const reach = flameBox(reactive.body.flame, box);
-        const feeds = air ? airOverlap(air, thickened(reach)) : undefined;
-        if (air && claimed && feeds && feeds.cells.length > 0) {
-          // The part of the flame beyond the grid draws on the atmosphere, in step with the
-          // part inside: the cells have to cover only their share
-          const inside = feeds.inside / (feeds.inside + feeds.outside);
-          const supply = new Float64Array(rules.substances.length);
-          for (const s of air.gases) {
-            for (const c of feeds.cells) {
-              const i = s * air.cells + c;
-              supply[s] += Math.max(0, air.masses[i] - claimed[i]) / inside;
-            }
-          }
-          around.supply = supply;
-        }
         around.open = Math.max(0, open[index]);
         around.access = Math.max(0, access[index]);
         const surface = reactive.body;
@@ -284,9 +347,22 @@ export class ReactionSystem extends System {
           }
         }
         layerBody(rules, reactive.layers, reactive.layerExchange);
-        stepBody(rules, reactive.body, around, reactive.sources, dt);
-        if (air && claimed) {
-          const draw = drawOf(air, thickened(reach), reactive.body, claimed);
+        // Without an air that keeps books a body burns against the medium as it is offered
+        if (!air) {
+          reactive.burning = undefined;
+          reactive.awaiting.length = 0;
+        } else if (!reactive.burning) {
+          reactive.burning = {
+            granted: [],
+            asked: [],
+            reserved: new Float64Array(rules.substances.length),
+            fed: 0,
+            flame: 0,
+          };
+        }
+        stepBody(rules, reactive.body, around, reactive.sources, dt, reactive.burning);
+        if (air) {
+          const draw = drawOf(rules, air, thickened(reach), reactive);
           if (draw) draws.set(reactive, draw);
         }
         if (lies && around.tied && reactive.body.mass > 0) {
@@ -346,29 +422,26 @@ export class ReactionSystem extends System {
       });
       for (const exposure of scene.exposures) {
         exposure.heat +=
-          exposeToFlame(rules, exposure.source.body, exposure.target.body, exposure, dt) / span;
+          exposeToFlame(
+            rules,
+            exposure.source.body,
+            exposure.target.body,
+            exposure,
+            dt,
+            exposure.source.burning,
+          ) / span;
       }
       // After the flames: what a neighbour took of a flame's heat the air does not get
       if (air) {
         // The gas a body took leaves the cells as they are when the air hands it over, with
         // the J it holds there; the body's account pays for it in full and gets that back
-        bodies.forEach((reactive, index) => {
-          const { body } = reactive;
-          const burnt = draws.get(reactive)?.masses.get(rules.oxygen.index);
-          const total = burnt?.reduce((sum, mass) => sum + mass, 0) ?? 0;
-          depositIntoAir(
-            air,
-            flameBox(body.flame, placed[index].box),
-            body,
-            burnt && total > 0
-              ? { cells: draws.get(reactive)!.cells, weights: burnt.map((mass) => mass / total) }
-              : undefined,
-          );
+        bodies.forEach(({ body }, index) => {
+          depositIntoAir(air, flameBox(body.flame, placed[index].box), body);
         });
         if (airField) airField.addDraws(draws);
         else {
           for (const [reactive, drawn] of drawFromAir(rules, air, draws)) {
-            reactive.body.exchange.heat += drawn.enthalpy;
+            receiveDrawn(rules, reactive, drawn);
           }
         }
       }
@@ -434,7 +507,7 @@ export class ReactionSystem extends System {
     if (airField) {
       // What the GPU's steps read back since the last update moved between the air and the bodies
       for (const [key, drawn] of airField.takeDrawn()) {
-        (key as ReactiveBodyComponent).body.exchange.heat += drawn.enthalpy;
+        receiveDrawn(rules, key as ReactiveBodyComponent, drawn);
       }
       for (const [key, heat] of airField.takeExchanged()) {
         const reactive = key as ReactiveBodyComponent;

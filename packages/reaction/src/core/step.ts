@@ -150,6 +150,7 @@ export function stepBody(
   medium: Medium,
   sources: readonly Source[],
   dt: number,
+  burning?: Burning,
 ): void {
   const { flows, ledger } = body;
   const start = { ...ledger };
@@ -162,6 +163,22 @@ export function stepBody(
   flows.reactionRate.fill(0);
   flows.reactionPower.fill(0);
   flows.emission.fill(0);
+  if (burning) {
+    // What the air served of what was asked burns now; the air has its share of it already
+    burning.flame = 0;
+    for (const burn of burning.granted) {
+      const reaction = rules.reactions[burn.reaction];
+      burning.reserved[reaction.reactant] -= burn.mass;
+      const mass = Math.min(burn.mass, body.masses[reaction.reactant]);
+      if (!(mass > 0)) continue;
+      body.enthalpy += react(rules, body, reaction, mass, body.temperature);
+      burning.flame += mass * reaction.def.heat * (1 - reaction.def.retained);
+    }
+    burning.granted.length = 0;
+    for (let s = 0; s < burning.reserved.length; s++) {
+      if (!(burning.reserved[s] > 1e-15)) burning.reserved[s] = 0;
+    }
+  }
 
   // What can set the body's gases alight, and what lights its surface: its own flame, another
   // body's flame it stands in, a source hotter than the front
@@ -213,6 +230,8 @@ export function stepBody(
             STEFAN_BOLTZMANN *
             (flame.temperature ** 4 - T ** 4));
       feedback = Math.min(Math.max(feedback, 0), flame.power);
+      // No more than this step's burning has given off and nothing else has taken
+      if (burning) feedback = Math.min(feedback, burning.flame / remaining);
     }
 
     // Fire takes hold of a body part by part. What a source or another's flame reaches is
@@ -286,7 +305,13 @@ export function stepBody(
     h = Math.min(remaining, Math.max(h, dt / MAX_SUBSTEPS));
 
     let dH = (convection + radiation + heat + feedback) * h;
-    body.exchange.heat -= (convection + feedback) * h;
+    // What the flame gives its fuel comes out of the flame: where the air settles the burning
+    // itself, out of what the burning gives it
+    body.exchange.heat -= convection * h;
+    if (burning) {
+      burning.fed += feedback * h;
+      burning.flame -= feedback * h;
+    } else body.exchange.heat -= feedback * h;
     ledger.flame += feedback * h;
     ledger.convection += convection * h;
     ledger.radiation += radiation * h;
@@ -357,7 +382,10 @@ export function stepBody(
       const { def } = reaction;
       // What was there when the sub-step began: a reaction does not feed on what another
       // made within the same sub-step, which has no temperature or phase of its own yet
-      const held = settledMass(body, reaction.reactant);
+      const held = Math.max(
+        0,
+        settledMass(body, reaction.reactant) - (burning?.reserved[reaction.reactant] ?? 0),
+      );
       // A gas burns at the temperature of what lights it; a solid at the carrier's, and in
       // the alight part as fast as the heat arriving feeds its front
       const gasPhase = def.oxygenSupply === 'entrained';
@@ -370,42 +398,45 @@ export function stepBody(
         const perKg = front.cost / body.masses[reaction.reactant] - def.heat * def.retained;
         if (perKg > 0) mass = Math.min(held, mass + (frontPower * h) / perKg);
       }
-      if (reaction.oxygen > 0) {
-        if (medium.supply) {
-          const left = medium.supply[oxygen.index] - body.exchange.intake[oxygen.index];
-          mass = Math.min(mass, Math.max(0, left) / reaction.oxygen);
+      if (burning && reaction.oxygen > 0) {
+        // What needs oxygen is asked of the air and burns as far as the air serves it
+        if (mass > 0) {
+          burning.asked.push({ reaction: reaction.index, mass, temperature: T });
+          burning.reserved[reaction.reactant] += mass;
         }
+        continue;
+      }
+      if (reaction.oxygen > 0 && medium.supply) {
+        const left = medium.supply[oxygen.index] - body.exchange.intake[oxygen.index];
+        mass = Math.min(mass, Math.max(0, left) / reaction.oxygen);
       }
       if (!(mass > 0)) continue;
-      const released = mass * def.heat;
-      const kept = released * def.retained;
-      dH += convert(rules, body, reaction, mass, T);
-      ledger.released += released - kept;
-      ledger.massIn += mass * reaction.oxygen;
-      ledger.massOut += mass * reaction.exhaust;
+      dH += react(rules, body, reaction, mass, T);
       // The oxygen comes from the medium at the medium's temperature and reacts at the body's:
       // warming it is paid out of the heat the reaction gives the medium
       const drawn = mass * reaction.oxygen;
       const cold = phaseEnthalpy(oxygen, oxygen.gas, medium.temperature);
       body.exchange.intake[oxygen.index] += drawn;
       body.exchange.intakeEnthalpy += drawn * cold;
-      body.exchange.heat += released - kept - drawn * (phaseEnthalpy(oxygen, oxygen.gas, T) - cold);
+      body.exchange.heat +=
+        mass * def.heat * (1 - def.retained) -
+        drawn * (phaseEnthalpy(oxygen, oxygen.gas, T) - cold);
       if (reaction.exhaustSubstance >= 0) {
         const exhaust = rules.substances[reaction.exhaustSubstance];
         body.effluent.gas[exhaust.index] += mass * reaction.exhaust;
-        flows.emission[exhaust.index] += mass * reaction.exhaust;
         body.effluent.gasEnthalpy +=
           mass * reaction.exhaust * phaseEnthalpy(exhaust, exhaust.gas, T);
       }
-      flows.reactionRate[reaction.index] += mass;
-      flows.reactionPower[reaction.index] += released;
     }
 
     // Gas the body holds drifts off into the medium
     const leaving = -Math.expm1(-h / rules.content.ventTime);
     for (const substance of rules.substances) {
-      const gas = phaseMassOf(body, substance.index, substance.gas);
-      if (gas === 0) continue;
+      // What is asked of the air to burn waits for the answer
+      const gas =
+        phaseMassOf(body, substance.index, substance.gas) -
+        (burning?.reserved[substance.index] ?? 0);
+      if (!(gas > 0)) continue;
       const mass = Math.min(gas * leaving, body.masses[substance.index]);
       const carried = mass * phaseEnthalpy(substance, substance.gas, T);
       body.masses[substance.index] -= mass;
@@ -500,6 +531,81 @@ function convert(
   const change = converted + mass * reaction.def.heat * reaction.def.retained;
   body.ledger.reaction += change;
   return change;
+}
+
+/**
+ * `mass` of a reaction's reactant reacts in the body at temperature `T`: the conversion, the
+ * books and the rates. Returns the J the body's enthalpy changes by. What passes between the
+ * reaction and the medium (its oxygen, the gas it makes, the heat it gives off) is the caller's
+ * to settle.
+ */
+function react(
+  rules: Rules,
+  body: Body,
+  reaction: Rules['reactions'][number],
+  mass: number,
+  T: number,
+): number {
+  const { flows, ledger } = body;
+  const released = mass * reaction.def.heat;
+  const change = convert(rules, body, reaction, mass, T);
+  ledger.released += released * (1 - reaction.def.retained);
+  ledger.massIn += mass * reaction.oxygen;
+  ledger.massOut += mass * reaction.exhaust;
+  if (reaction.exhaustSubstance >= 0) {
+    flows.emission[reaction.exhaustSubstance] += mass * reaction.exhaust;
+  }
+  flows.reactionRate[reaction.index] += mass;
+  flows.reactionPower[reaction.index] += released;
+  return change;
+}
+
+/** kg of a reaction's reactant to burn, and the K it was asked at. */
+export interface Burn {
+  reaction: number;
+  mass: number;
+  temperature: number;
+}
+
+/**
+ * A body's burning where the air it takes oxygen from keeps books of its own: the step asks
+ * for what would burn (`asked`) and burns what an earlier asking was served (`granted`), and
+ * the reactant asked for is held back from everything else meanwhile (`reserved`, kg by
+ * substance).
+ */
+export interface Burning {
+  granted: Burn[];
+  asked: Burn[];
+  reserved: Float64Array;
+  // J the flame has given its fuel and what stands in it that no burning has been charged
+  // with yet, and J this step's burning gave off that the flame can still give
+  fed: number;
+  flame: number;
+}
+
+/**
+ * What burning `burn` takes of the air and gives it: kg of oxygen, J of heat, and of the gas
+ * it makes the kg and the J (absolute enthalpy) they hold. The oxygen is counted from zero
+ * enthalpy: what it held where it was taken stays there.
+ */
+export function burnYield(
+  rules: Rules,
+  burn: Burn,
+): { oxygen: number; heat: number; gas: number; mass: number; enthalpy: number } {
+  const reaction = rules.reactions[burn.reaction];
+  const { def } = reaction;
+  const oxygen = rules.oxygen;
+  const drawn = burn.mass * reaction.oxygen;
+  const heat =
+    burn.mass * def.heat * (1 - def.retained) -
+    drawn * phaseEnthalpy(oxygen, oxygen.gas, burn.temperature);
+  const gas = reaction.exhaustSubstance;
+  const mass = gas >= 0 ? burn.mass * reaction.exhaust : 0;
+  const enthalpy =
+    gas >= 0
+      ? mass * phaseEnthalpy(rules.substances[gas], rules.substances[gas].gas, burn.temperature)
+      : 0;
+  return { oxygen: drawn, heat, gas, mass, enthalpy };
 }
 
 // Sub-steps a layer under a surface may take in a step

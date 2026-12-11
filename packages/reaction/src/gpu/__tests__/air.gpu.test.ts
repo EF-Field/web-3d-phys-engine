@@ -436,4 +436,73 @@ describe('the air on the GPU', () => {
     expect(Math.abs(mass - start.mass)).toBeLessThan(1e-9);
     expect(Math.abs(energy - start.energy)).toBeLessThan(0.05);
   });
+
+  it('burns the oxygen a flame draws where it is taken, as far as each cell gives it', async () => {
+    const id = ++entity;
+    const small = { size: [4, 4, 4] as [number, number, number], cellSize: 0.035 };
+    const reference = room(small);
+    const mirror = room(small);
+    const oxygen = rules.substance('oxygen');
+    const smoke = rules.substance('smoke');
+    const start = books(mirror);
+    const field = new AirField<string>(rules, mirror);
+    await compute.run({ fields: [field.frame(id)!] });
+    const a = cellOf(mirror, 1, 1, 1);
+    const b = cellOf(mirror, 2, 1, 1);
+    const held = reference.masses[oxygen.index * reference.cells + b];
+    // Per kg of oxygen 1.3e7 J and 1.5 kg of smoke at 1200 K; b is asked for more than it has
+    const per = (kg: [number, number]) =>
+      new Map<string, AirDraw>([
+        [
+          'flame',
+          {
+            cells: [a, b],
+            masses: new Map([[oxygen.index, kg]]),
+            use: {
+              substance: oxygen.index,
+              heat: kg.map((mass) => mass * 1.3e7),
+              gases: new Map([
+                [
+                  smoke.index,
+                  {
+                    mass: kg.map((mass) => mass * 1.5),
+                    enthalpy: kg.map((mass) => mass * 1.5 * smoke.cp[smoke.gas] * 1200),
+                  },
+                ],
+              ]),
+            },
+          },
+        ],
+      ]);
+    let expected = 0;
+    let asked = 0;
+    for (let i = 0; i < 6; i++) {
+      field.addDraws(per([1e-6, held / 4]));
+      asked += 1e-6 + held / 4;
+      field.owed = 0.05;
+      const job = field.frame(id)!;
+      await compute.run({ fields: [job] });
+      settleAir(rules, reference);
+      const share = 1 / Math.max(1, job.steps);
+      for (let s = 0; s < Math.max(1, job.steps); s++) {
+        const got = drawFromAir(rules, reference, per([1e-6 * share, (held / 4) * share]));
+        expected += got.get('flame')!.masses.get(oxygen.index)!;
+        if (job.steps > 0) stepAir(rules, reference, job.params.dt as number);
+      }
+    }
+    await bringBack(field, id);
+
+    expectSame(mirror, reference);
+    const got = field.takeDrawn().get('flame')!;
+    expect(expected).toBeLessThan(asked);
+    expect(got.masses.get(oxygen.index)! / expected).toBeCloseTo(1, 3);
+    expect(got.asked.get(oxygen.index)! / asked).toBeCloseTo(1, 9);
+    expect(got.draws).toBe(6);
+    // What is used up where it is leaves nothing to carry off
+    expect(got.enthalpy).toBe(0);
+    expect(mirror.ledger.unmet[oxygen.index]).toBe(0);
+    const { mass, energy } = books(mirror);
+    expect(Math.abs(mass - start.mass)).toBeLessThan(1e-9);
+    expect(Math.abs(energy - start.energy)).toBeLessThan(0.5);
+  });
 });
