@@ -28,9 +28,10 @@ export class ReactiveBodyComponent extends Component {
 
   // Its burning where the air keeps books of its own, and the askings the air has not answered
   // yet, oldest first: what was asked, the share of it that lay beyond the air's cells, and
-  // the J the flame had given its fuel, taken out of what the burning gives the air
+  // the J the flame had given its fuel, taken out of what the burning gives the air, and the
+  // seconds the asking was for
   burning: Burning | undefined = undefined;
-  awaiting: { burns: Burn[]; outside: number; fed: number }[] = [];
+  awaiting: { burns: Burn[]; outside: number; fed: number; span: number }[] = [];
 
   constructor(props: ReactiveBodyProps) {
     super(ReactiveBodyComponent.componentName);

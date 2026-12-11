@@ -23,6 +23,7 @@ function burningState(): Burning {
     reserved: new Float64Array(rules.substances.length),
     fed: 0,
     flame: 0,
+    answered: 0,
   };
 }
 
@@ -59,6 +60,7 @@ describe('burning asked of the air', () => {
         granted += burn.mass;
         oxygen += burnYield(rules, burn).oxygen;
         burning.granted.push(burn);
+        burning.answered = 1 / 60;
       }
     }
     expect(flamed).toBe(true);

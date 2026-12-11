@@ -100,6 +100,7 @@ function drawOf(
   air: Air,
   box: Box,
   reactive: ReactiveBodyComponent,
+  dt: number,
 ): AirDraw | undefined {
   const { exchange } = reactive.body;
   const burning = reactive.burning!;
@@ -120,6 +121,7 @@ function drawOf(
   }
   if (overlap.cells.length === 0 || !(overlap.inside > 0)) {
     burning.granted.push(...burns);
+    burning.answered += dt;
     return undefined;
   }
   const { cells } = overlap;
@@ -171,7 +173,7 @@ function drawOf(
     );
     use = { substance: oxygen, heat, gases };
   }
-  reactive.awaiting.push({ burns, outside: 1 - inside, fed });
+  reactive.awaiting.push({ burns, outside: 1 - inside, fed, span: dt });
   return { cells, masses, use };
 }
 
@@ -187,7 +189,8 @@ function receiveDrawn(rules: Rules, reactive: ReactiveBodyComponent, drawn: AirD
   const oxygen = rules.oxygen.index;
   const asked = drawn.asked.get(oxygen) ?? 0;
   const served = asked > 0 ? Math.min(1, (drawn.masses.get(oxygen) ?? 0) / asked) : 1;
-  for (const { burns, outside, fed } of reactive.awaiting.splice(0, drawn.draws)) {
+  for (const { burns, outside, fed, span } of reactive.awaiting.splice(0, drawn.draws)) {
+    burning.answered += span;
     // As far as the burning did not happen, what the flame gave its fuel is owed the air again
     reactive.body.exchange.heat -= fed * (1 - served);
     for (const burn of burns) {
@@ -356,6 +359,7 @@ export class ReactionSystem extends System {
             reserved: new Float64Array(rules.substances.length),
             fed: 0,
             flame: 0,
+            answered: 0,
           };
         }
         stepBody(rules, reactive.body, around, reactive.sources, dt, reactive.burning);
@@ -369,7 +373,7 @@ export class ReactionSystem extends System {
             if (def.oxygenSupply === 'entrained') asking += (burn.mass * def.heat) / dt;
           }
           const reach = flameBox(flameReach(reactive.body, asking), box);
-          const draw = drawOf(rules, air, thickened(reach), reactive);
+          const draw = drawOf(rules, air, thickened(reach), reactive, dt);
           if (draw) draws.set(reactive, draw);
         }
         if (lies && around.tied && reactive.body.mass > 0) {

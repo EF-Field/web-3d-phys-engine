@@ -160,18 +160,29 @@ export function stepBody(
   flows.conduction = 0;
   flows.flame = 0;
   flows.electric = 0;
+  // While the air has not answered what was asked of it, how fast the body burns is not known
+  // anew: the rates and the flame stay as the last answer left them
+  const unanswered =
+    !!burning && !(burning.answered > 0) && burning.reserved.some((mass) => mass > 0);
+  const kept = unanswered
+    ? { rate: flows.reactionRate.slice(), power: flows.reactionPower.slice() }
+    : undefined;
   flows.reactionRate.fill(0);
   flows.reactionPower.fill(0);
   flows.emission.fill(0);
   if (burning) {
-    // What the air served of what was asked burns now; the air has its share of it already
-    burning.flame = 0;
+    // What the air served of what was asked burns now; the air has its share of it already.
+    // It is the burning of the time the answer covers, which may be several steps come at once
+    const share = burning.answered > 0 ? Math.min(1, dt / burning.answered) : 1;
+    burning.answered = 0;
+    // What the last answer's burning gave off lasts until the next answer
+    if (!unanswered) burning.flame = 0;
     for (const burn of burning.granted) {
       const reaction = rules.reactions[burn.reaction];
       burning.reserved[reaction.reactant] -= burn.mass;
       const mass = Math.min(burn.mass, body.masses[reaction.reactant]);
       if (!(mass > 0)) continue;
-      body.enthalpy += react(rules, body, reaction, mass, body.temperature);
+      body.enthalpy += react(rules, body, reaction, mass, body.temperature, share);
       burning.flame += mass * reaction.def.heat * (1 - reaction.def.retained);
     }
     burning.granted.length = 0;
@@ -470,7 +481,12 @@ export function stepBody(
     flows.reactionPower[i] *= per;
   }
   for (let i = 0; i < flows.emission.length; i++) flows.emission[i] *= per;
-  measureFlame(rules, body, medium);
+  if (kept) {
+    for (let i = 0; i < flows.reactionRate.length; i++) {
+      flows.reactionRate[i] += kept.rate[i];
+      flows.reactionPower[i] += kept.power[i];
+    }
+  } else measureFlame(rules, body, medium);
   // Nothing stays alight without a flame of its own or another's to keep it so
   if (!(body.flame.power > 0) && !(pilotTemperature > 0)) body.lit = 0;
   exposed.temperature = 0;
@@ -535,7 +551,8 @@ function convert(
 
 /**
  * `mass` of a reaction's reactant reacts in the body at temperature `T`: the conversion, the
- * books and the rates. Returns the J the body's enthalpy changes by. What passes between the
+ * books and the rates (`share` of it counts for this step's rates: the rest happened over
+ * earlier steps). Returns the J the body's enthalpy changes by. What passes between the
  * reaction and the medium (its oxygen, the gas it makes, the heat it gives off) is the caller's
  * to settle.
  */
@@ -545,6 +562,7 @@ function react(
   reaction: Rules['reactions'][number],
   mass: number,
   T: number,
+  share = 1,
 ): number {
   const { flows, ledger } = body;
   const released = mass * reaction.def.heat;
@@ -553,10 +571,10 @@ function react(
   ledger.massIn += mass * reaction.oxygen;
   ledger.massOut += mass * reaction.exhaust;
   if (reaction.exhaustSubstance >= 0) {
-    flows.emission[reaction.exhaustSubstance] += mass * reaction.exhaust;
+    flows.emission[reaction.exhaustSubstance] += mass * reaction.exhaust * share;
   }
-  flows.reactionRate[reaction.index] += mass;
-  flows.reactionPower[reaction.index] += released;
+  flows.reactionRate[reaction.index] += mass * share;
+  flows.reactionPower[reaction.index] += released * share;
   return change;
 }
 
@@ -581,6 +599,8 @@ export interface Burning {
   // with yet, and J this step's burning gave off that the flame can still give
   fed: number;
   flame: number;
+  // Seconds of asking the air has answered since the last step: what `granted` covers
+  answered: number;
 }
 
 /**

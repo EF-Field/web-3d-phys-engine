@@ -21,8 +21,11 @@ beforeAll(async () => {
   compute = await HeadlessCompute.create(() => [new FieldStage()]);
 });
 
-/** A heap of dry leaves in cells small against its fire, the lowest lit for a while. */
-async function burnHeap(gpu: boolean, id: number) {
+/**
+ * A heap of dry leaves in cells small against its fire, the lowest lit. The GPU's copies come
+ * back `every` frames, those of the frames between with them.
+ */
+async function burnHeap(gpu: boolean, id: number, every = 1) {
   const air = createAirGrid(rules, {
     size: [12, 8, 4],
     cellSize: 0.035,
@@ -67,13 +70,22 @@ async function burnHeap(gpu: boolean, id: number) {
     getEntitiesWithComponents: ([type]: { componentName: string }[]) =>
       entities.filter((entity) => entity.tryGetComponent(type)),
   } as unknown as Parameters<ReactionSystem['setWorld']>[0]);
+  const late: (() => void)[] = [];
   let hottest = 0;
   let coldest = Infinity;
   for (let i = 0; i < 540; i++) {
     system.update(1 / 60);
     const job = scene.airField?.frame(id);
+    if (job?.readback) {
+      const { done } = job.readback;
+      job.readback.done = (state) => {
+        const copy = state.slice();
+        late.push(() => done(copy));
+      };
+    }
     if (job) await compute.run({ fields: [job] });
     await new Promise((resolve) => setTimeout(resolve));
+    if (i % every === 0) for (const receive of late.splice(0)) receive();
     for (let c = 0; c < air.cells; c++) {
       hottest = Math.max(hottest, air.temperature[c]);
       coldest = Math.min(coldest, air.temperature[c]);
@@ -83,9 +95,15 @@ async function burnHeap(gpu: boolean, id: number) {
 }
 
 describe('a heap of leaves burning in the air', () => {
-  for (const gpu of [false, true]) {
-    it(`burns no oxygen the cells did not give, ${gpu ? 'on the GPU' : 'on the CPU'}`, async () => {
-      const { air, leaves, hottest, coldest } = await burnHeap(gpu, gpu ? 2 : 1);
+  const cases = [
+    { name: 'on the CPU', gpu: false, every: 1 },
+    { name: 'on the GPU', gpu: true, every: 1 },
+    // What the bodies asked is answered frames later, several frames' askings at once
+    { name: 'on the GPU with copies that come back late', gpu: true, every: 5 },
+  ];
+  cases.forEach(({ name, gpu, every }, index) => {
+    it(`burns no oxygen the cells did not give, ${name}`, async () => {
+      const { air, leaves, hottest, coldest } = await burnHeap(gpu, index + 1, every);
       // Every leaf has flamed: what is left of each is its char
       for (const leaf of leaves) expect(leaf.mass).toBeLessThan(0.4e-3);
       expect(air.ledger.unmet[rules.oxygen.index]).toBe(0);
@@ -95,5 +113,5 @@ describe('a heap of leaves burning in the air', () => {
       expect(coldest).toBeGreaterThan(290);
       for (const mass of air.masses) expect(mass).toBeGreaterThanOrEqual(0);
     });
-  }
+  });
 });
