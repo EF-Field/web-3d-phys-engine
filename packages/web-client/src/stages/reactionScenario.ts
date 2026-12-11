@@ -238,7 +238,7 @@ export const SCENARIOS: readonly Scenario[] = [
     id: 'leaf-ignite',
     title: '点燃一片干叶',
     group: '火',
-    description: '干燥、热解、起焰、炭化，最后烧尽',
+    description: '干燥、热解、起焰、炭化；撤掉热源留下一片炭，热源一直贴着炭会烧成灰散掉',
     settings: { specimen: 'leaf', sourceOn: true, sourceCelsius: 700, sourceContact: 60 },
     timeScale: 1,
   },

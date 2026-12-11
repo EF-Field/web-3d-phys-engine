@@ -185,9 +185,16 @@ export const STANDARD_CONTENT: ReactionContent = {
       enter: 0.98,
       exit: 0.9,
     },
+    {
+      // Char holds together; what it burns down to does not
+      id: 'ashen',
+      observable: { kind: 'massFraction', substance: 'ash' },
+      enter: 0.9,
+      exit: 0.8,
+    },
     // A kilovolt is what the hand feels; far below what jumps a gap
     { id: 'charged', observable: { kind: 'potential' }, enter: 1e3, exit: 1e2 },
   ],
-  // Burnt remains have no strength: once they stop glowing they fall to dust
-  scatter: { all: ['burnt'], none: ['burning', 'smoldering'] },
+  // Ash has no strength: once it stops glowing it falls to dust. Char stays as it is
+  scatter: { all: ['ashen'], none: ['burning', 'smoldering'] },
 };

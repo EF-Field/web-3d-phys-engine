@@ -338,15 +338,23 @@ describe('fire', () => {
     run(body, medium, [], 120);
     expect(active(body, 'burning')).toBe(false);
     expect(body.ledger.released).toBeGreaterThan(5e3);
-    // Burnt out and gone cold, the remains fell to dust: the body holds nothing
+    // Burnt out and gone cold, what is left of it is char: a fifth of the wood, less what
+    // glowed away
+    expect(body.masses[rules.substance('wood').index]).toBeLessThan(1e-9);
+    const char = body.masses[rules.substance('char').index];
+    expect(char).toBeGreaterThan(1.5e-4);
+    expect(char).toBeLessThanOrEqual(2e-4);
+    expect(active(body, 'burnt')).toBe(true);
+    expect(body.temperature).toBeLessThan(300);
+  });
+
+  it('burns char held on a heater down to ash, and the ash falls to dust', () => {
+    const body = leaf();
+    run(body, air(), heater, 600);
     expect(body.mass).toBe(0);
-    expect(body.temperature).toBeNaN();
-    expect(body.states).toBe(0);
     const dust = body.effluent.solid;
-    expect(dust[rules.substance('wood').index]).toBeLessThan(1e-12);
-    expect(
-      dust[rules.substance('char').index] + dust[rules.substance('ash').index],
-    ).toBeGreaterThan(1e-5);
+    expect(dust[rules.substance('char').index]).toBeLessThan(2e-5);
+    expect(dust[rules.substance('ash').index]).toBeGreaterThan(5e-6);
   });
 
   it('has to dry a wet leaf first', () => {
@@ -376,8 +384,8 @@ describe('fire', () => {
     expect(burned).toBe(false);
     expect(charred).toBe(true);
     expect(body.ledger.released).toBe(0);
-    // All of the wood became char, and char that does not glow falls apart
-    expect(body.effluent.solid[rules.substance('char').index]).toBeCloseTo(2e-4, 6);
+    // All of the wood became char, and char stays
+    expect(body.masses[rules.substance('char').index]).toBeCloseTo(2e-4, 6);
   });
 });
 
@@ -952,7 +960,7 @@ describe('bodies in space', () => {
     expect(body.lit).toBeGreaterThanOrEqual(0.3);
     expect(body.temperature).toBeLessThan(550);
     run(body, medium, [], 30);
-    expect(body.mass).toBe(0);
+    expect(body.masses[rules.substance('wood').index]).toBeLessThan(1e-9);
   });
 
   it('carries fire along a row of overlapping leaves, and not across a gap', () => {
@@ -961,8 +969,8 @@ describe('bodies in space', () => {
     for (const pitch of [0.012, 0.03]) {
       const close = row(4, pitch);
       burn(close.leaves, close.placed, 60);
-      // Every leaf burnt out and fell to dust
-      for (const body of close.leaves) expect(body.mass).toBe(0);
+      // Every leaf burnt out: no wood is left in any
+      for (const body of close.leaves) expect(body.masses[wood]).toBeLessThan(1e-9);
     }
     // A strong flame held on the first leaf burns it out in a moment: the rest still catch
     const torched = row(4, 0.012);
@@ -972,7 +980,7 @@ describe('bodies in space', () => {
 
     const apart = row(4, 0.15);
     burn(apart.leaves, apart.placed, 60);
-    expect(apart.leaves[0].mass).toBe(0);
+    expect(apart.leaves[0].masses[wood]).toBeLessThan(1e-9);
     for (const body of apart.leaves.slice(1)) {
       expect(body.masses[wood]).toBeGreaterThan(0.9e-3);
     }
