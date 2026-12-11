@@ -1,9 +1,11 @@
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { System } from '@ecs/core/ecs/System';
 import { airOverlap, depositIntoAir, drainFallen, giveToAir, sampleAir } from '../air/coupling';
+import type { Air } from '../air/air';
+import { drawFromAir, type AirDraw } from '../air/draws';
 import type { AirTie } from '../air/ties';
 import { advanceAir } from '../air/step';
-import { drainLiquid } from '../core/body';
+import { drainLiquid, type Body } from '../core/body';
 import {
   conductThrough,
   contactLink,
@@ -74,6 +76,45 @@ function placedMedium(scene: Medium, into: Medium | undefined): Medium {
 // A box with no volume (a flat layer) widened to the cell it lies in, as `sampleAir` takes it
 function thickened(box: Box): Box {
   return { center: box.center, size: box.size.map((size) => Math.max(size, 1e-6)) as Box['size'] };
+}
+
+/**
+ * What a body took of the air's gases over its step as a draw on the cells `box` overlaps;
+ * undefined where it took nothing or lies beyond the grid. The intake
+ * leaves the body's account: the J it was reckoned to bring is charged to the heat the body
+ * gives the air, and what the air says the gas held when it left its cells is given back.
+ */
+function drawOf(air: Air, box: Box, body: Body): AirDraw | undefined {
+  const { exchange } = body;
+  if (!air.gases.some((s) => exchange.intake[s] > 0)) return undefined;
+  let overlap = airOverlap(air, box);
+  const total = overlap.inside + overlap.outside;
+  const inside = total > 0 ? overlap.inside / total : 1;
+  // A body with no volume of its own lies within one cell
+  if (overlap.cells.length === 0) {
+    overlap = airOverlap(air, { center: box.center, size: [1e-6, 1e-6, 1e-6] });
+  }
+  if (overlap.cells.length === 0 || !(overlap.inside > 0)) return undefined;
+  const masses = new Map<number, number[]>();
+  for (const s of air.gases) {
+    const wanted = exchange.intake[s] * inside;
+    if (!(wanted > 0)) continue;
+    // From each cell in proportion to what it holds, as far as the copy here knows
+    let held = 0;
+    for (const c of overlap.cells) held += Math.max(0, air.masses[s * air.cells + c]);
+    masses.set(
+      s,
+      overlap.cells.map((c, k) =>
+        held > 0
+          ? (wanted * Math.max(0, air.masses[s * air.cells + c])) / held
+          : (wanted * overlap.volumes[k]) / overlap.inside,
+      ),
+    );
+  }
+  exchange.heat -= exchange.intakeEnthalpy;
+  exchange.intake.fill(0);
+  exchange.intakeEnthalpy = 0;
+  return { cells: overlap.cells, masses };
 }
 
 /** Steps every reactive body through the scene's medium, at the medium's time scale. */
@@ -283,9 +324,22 @@ export class ReactionSystem extends System {
       }
       // After the flames: what a neighbour took of a flame's heat the air does not get
       if (air) {
-        bodies.forEach(({ body }, index) => {
-          depositIntoAir(air, flameBox(body.flame, placed[index].box), body);
+        // The gas a body took leaves the cells as they are when the air hands it over, with
+        // the J it holds there; the body's account pays for it in full and gets that back
+        const draws = new Map<ReactiveBodyComponent, AirDraw>();
+        bodies.forEach((reactive, index) => {
+          const { body } = reactive;
+          const reach = flameBox(body.flame, placed[index].box);
+          const draw = drawOf(air, reach, body);
+          if (draw) draws.set(reactive, draw);
+          depositIntoAir(air, reach, body);
         });
+        if (airField) airField.addDraws(draws);
+        else {
+          for (const [reactive, drawn] of drawFromAir(rules, air, draws)) {
+            reactive.body.exchange.heat += drawn.enthalpy;
+          }
+        }
       }
       if (ground) {
         bodies.forEach((reactive, index) => {
@@ -348,6 +402,9 @@ export class ReactionSystem extends System {
     }
     if (airField) {
       // What the GPU's steps read back since the last update moved between the air and the bodies
+      for (const [key, drawn] of airField.takeDrawn()) {
+        (key as ReactiveBodyComponent).body.exchange.heat += drawn.enthalpy;
+      }
       for (const [key, heat] of airField.takeExchanged()) {
         const reactive = key as ReactiveBodyComponent;
         const at = airAround.get(reactive);
