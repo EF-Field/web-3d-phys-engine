@@ -57,7 +57,8 @@ export interface PropSweep {
 export class PropActions {
   sources: AirSource[] = [];
   flow: AirFlowSample | undefined;
-  private readonly flowAt = vec3.create();
+  // World units a second no point of the flow's grid exceeds
+  flowPeak = 0;
   waves: RunningWave[] = [];
   readonly pulls: PropPull[] = [];
   readonly sweeps: PropSweep[] = [];
@@ -75,12 +76,14 @@ export class PropActions {
     this.sources = input.air;
     const flow = input.flow;
     this.flow = flow && { ...flow, ...flowViews(flow.buffer, flow) };
+    this.flowPeak = this.flow ? peakOf(this.flow) : 0;
     for (const wave of this.waves) {
       wave.front += wave.speed * dt;
       wave.peak = wave.start * Math.min(1, wave.width / wave.front);
     }
     this.waves = this.waves.filter((wave) => wave.front - wave.width < wave.reach);
-    for (const blast of input.blasts) {
+    // A simulated air carries a blast's push itself (see air)
+    for (const blast of this.flow ? [] : input.blasts) {
       this.waves.push({
         center: vec3.clone(blast.center),
         front: 0,
@@ -104,13 +107,22 @@ export class PropActions {
   }
 
   /**
-   * The air's velocity at `point`: the scene's flow, which resolves its own eddies, and on it
-   * the wakes and waves (airAt), their turbulence with them.
+   * The air's velocity at `point`. A scene whose air is simulated has it from the flow, which
+   * the moves push and which resolves its own eddies; the wakes and blast waves stand in for
+   * that air only where there is none (airAt), or a move would blow the props twice. The wakes
+   * still take up room (PropPiles.shove) and the blades still hit: those are contact, not air.
    */
   air(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Turbulence, swirl: vec3): vec3 {
-    airAt(out, point as Vec3, this.sources, this.waves, turbulence, eddies, swirl);
-    if (this.flow) vec3.add(out, out, airFlowVelocity(this.flowAt, this.flow, point));
-    return out;
+    if (!this.flow)
+      return airAt(out, point as Vec3, this.sources, this.waves, turbulence, eddies, swirl);
+    vec3.zero(swirl);
+    return airFlowVelocity(out, this.flow, point);
+  }
+
+  /** Whether the air anywhere may move at `speed` (world units a second) or faster. */
+  mayReach(speed: number): boolean {
+    if (this.flow) return this.flowPeak >= speed;
+    return this.waves.length > 0 || this.sources.some((s) => vec3.length(s.velocity) >= speed);
   }
 
   /** kg/m³ of the air at `point`. */
@@ -200,4 +212,15 @@ function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): P
       }
     },
   };
+}
+
+// An interpolated velocity is no faster along an axis than that axis's fastest face, so no faster
+// than those three together
+function peakOf(flow: AirFlowSample): number {
+  const most = (values: ArrayLike<number>) => {
+    let m = Math.hypot(...flow.wind);
+    for (let i = 0; i < values.length; i++) m = Math.max(m, Math.abs(values[i]));
+    return m;
+  };
+  return Math.hypot(most(flow.u), most(flow.v), most(flow.w)) * flow.unit;
 }

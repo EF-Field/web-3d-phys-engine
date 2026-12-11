@@ -456,12 +456,7 @@ export class PropPiles {
   private stir(actions: PropActions, pile: PropPile, field: PropField): void {
     const unit = field.unit;
     const lift = LIFT_SPEED * unit;
-    if (
-      actions.waves.length === 0 &&
-      !actions.sources.some((s) => vec3.length(s.velocity) >= lift)
-    ) {
-      return;
-    }
+    if (!actions.mayReach(lift)) return;
     const none = () => vec3.zero(this.swirl);
     const layer = this.typicalLayer(field);
     const carried = (out: Float32Array, offset: number, position: Vec3) => {

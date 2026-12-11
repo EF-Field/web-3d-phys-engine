@@ -107,4 +107,48 @@ describe('the air flow as the props read it', () => {
     expect(heights[0]).toBeLessThan(0.1);
     expect(heights[1]).toBeGreaterThan(2);
   });
+
+  it('lifts a heap of leaves once its wind passes the lift, and not before', async () => {
+    const lifted: number[] = [];
+    for (const wind of [1, 4]) {
+      const t = await propTestWorld();
+      const air = t.world.createEntity('object');
+      const flow = new AirFlowComponent();
+      air.addComponent(flow);
+      t.world.addEntity(air);
+      const entity = createRigidProps(t.world, {
+        label: 'leaves',
+        unit: 1,
+        kinds: [
+          {
+            id: 'leaf',
+            halfExtents: [0.04, 0.001, 0.025],
+            mass: 0.001,
+            air: 'plate',
+            material: GLTF_DEFAULT_MATERIAL,
+          },
+        ],
+        props: Array.from({ length: 60 }, (_, i) => ({
+          kind: 0,
+          position: [((i % 6) - 2.5) * 0.06, 0.02 + 0.01 * Math.floor(i / 6), 0] as [
+            number,
+            number,
+            number,
+          ],
+          rotation: [0, 0, 0, 1] as [number, number, number, number],
+        })),
+      });
+      const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+      field.pile = { cellSize: 0.08, bulk: 1, highlight: false };
+      await t.run(2);
+      const piled = field.stats!.piled;
+      expect(piled).toBeGreaterThan(40);
+      flow.field = grid(10, 0.5, 1, [-2.5, 0, -2.5], (axis) => (axis === 0 ? wind : 0));
+      await t.run(0.5);
+      lifted.push(piled - field.stats!.piled);
+    }
+    // Under the lift speed the heap holds; over it its top layers go with the wind
+    expect(lifted[0]).toBe(0);
+    expect(lifted[1]).toBeGreaterThan(10);
+  });
 });
