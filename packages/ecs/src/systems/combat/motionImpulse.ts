@@ -72,3 +72,44 @@ export function slamImpulse(
     impulse: Math.sqrt(2 * energy * air),
   };
 }
+
+// The share of its own speed a body leaves the air it moves through with: a bluff body's drag
+const BODY_SHARE = 0.5;
+// m/s: faster than this an entity was placed, not moved
+const PLACED = 50;
+
+/**
+ * What a body gives the air it moves through in a step, metres: `volume` m³ standing `height`
+ * tall went from `before` to `at` (its feet). The air in the room its front went through takes
+ * a share of its speed. Undefined for a body that stood, or was put somewhere else.
+ */
+export function wakeImpulse(
+  before: ArrayLike<number>,
+  at: ArrayLike<number>,
+  volume: number,
+  height: number,
+  dt: number,
+): Extract<MotionImpulse, { shape: 'box' }> | undefined {
+  const moved: Vec3 = [at[0] - before[0], at[1] - before[1], at[2] - before[2]];
+  const distance = Math.hypot(moved[0], moved[1], moved[2]);
+  if (!(distance > 0) || !(dt > 0) || !(volume > 0) || !(height > 0)) return undefined;
+  const speed = distance / dt;
+  if (speed > PLACED) return undefined;
+  // As wide as it is deep
+  const width = Math.sqrt(volume / height);
+  const given = AIR_DENSITY * width * height * distance * speed * BODY_SHARE;
+  return {
+    shape: 'box',
+    center: [
+      0.5 * (at[0] + before[0]),
+      0.5 * (at[1] + before[1]) + 0.5 * height,
+      0.5 * (at[2] + before[2]),
+    ],
+    size: [width + Math.abs(moved[0]), height + Math.abs(moved[1]), width + Math.abs(moved[2])],
+    impulse: [
+      (given * moved[0]) / distance,
+      (given * moved[1]) / distance,
+      (given * moved[2]) / distance,
+    ],
+  };
+}

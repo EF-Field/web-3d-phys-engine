@@ -7,8 +7,8 @@ import type {
 // says when a skill hits and when a plunge lands, not how heavy anything is: the masses and the
 // shares are the engine's own, written here.
 
-// kg and m³ of a character
-const BODY = { mass: 60, volume: 0.065 };
+// kg, m³ and m of a character
+const BODY = { mass: 60, volume: 0.065, height: 1.65 };
 
 // kg of a weapon by its type. A type with no entry is not swung through the air
 const WEAPON_MASS: Readonly<Record<string, number>> = {

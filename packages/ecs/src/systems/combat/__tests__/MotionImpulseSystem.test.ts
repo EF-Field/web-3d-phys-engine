@@ -27,7 +27,7 @@ describe('MotionImpulseSystem', () => {
     scene.addComponent(out);
     world.addEntity(scene);
     const host = world.createEntity('object');
-    source = new MotionSourceComponent({ mass: 60, volume: 0.065, weaponMass: 6 });
+    source = new MotionSourceComponent({ mass: 60, volume: 0.065, height: 1.65, weaponMass: 6 });
     body = new Transform3DComponent({ position: [0, 0, 0] });
     host.addComponent(source);
     host.addComponent(body);
@@ -74,6 +74,18 @@ describe('MotionImpulseSystem', () => {
       world.updateRender(dt);
     }
     expect(total()).toBeCloseTo(90, 3);
+  });
+
+  it('gives the air a walking body goes through a share of its speed, and none where it was put', () => {
+    world.updateRender(dt);
+    body.setPosition([0.05, 0, 0]);
+    world.updateRender(dt);
+    const width = Math.sqrt(0.065 / 1.65);
+    expect(total()).toBeCloseTo(AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
+    out.records.length = 0;
+    body.setPosition([20, 0, 0]);
+    world.updateRender(dt);
+    expect(out.records).toHaveLength(0);
   });
 
   it('gives a landing the speed the character came down at', () => {

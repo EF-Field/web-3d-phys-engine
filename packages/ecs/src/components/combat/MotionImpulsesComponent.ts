@@ -20,21 +20,23 @@ export interface MotionMove {
 }
 
 export interface MotionSourceProps {
-  // kg and m³ of the character, kg of the weapon it wields
+  // kg, m³ and m (standing) of the character, kg of the weapon it wields
   mass: number;
   volume: number;
+  height: number;
   weaponMass: number;
 }
 
 /**
- * A character as what moves: its mass and volume, its weapon's mass, and the moves of its casts
- * going on now (a combat hook opens each as a state of the cast, CombatAction `impulse`).
+ * A character as what moves: its mass, volume and height (the air it walks through it carries
+ * along), its weapon's mass, and the moves of its casts going on now (a combat hook opens each as a state of the cast, CombatAction `impulse`).
  */
 export class MotionSourceComponent extends Component {
   static componentName = 'MotionSource';
 
   mass = 0;
   volume = 0;
+  height = 0;
   weaponMass = 0;
   active: MotionMove[] = [];
 
@@ -52,6 +54,7 @@ export class MotionSourceComponent extends Component {
     super.reset();
     this.mass = 0;
     this.volume = 0;
+    this.height = 0;
     this.weaponMass = 0;
     this.active = [];
   }
@@ -59,6 +62,7 @@ export class MotionSourceComponent extends Component {
   private assign(props: MotionSourceProps): void {
     this.mass = props.mass;
     this.volume = props.volume;
+    this.height = props.height;
     this.weaponMass = props.weaponMass;
   }
 }

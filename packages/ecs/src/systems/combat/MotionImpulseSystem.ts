@@ -9,7 +9,7 @@ import { WeaponBladeComponent } from '../../components/combat/WeaponBladeCompone
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
-import { slamImpulse, sweepImpulse } from './motionImpulse';
+import { slamImpulse, sweepImpulse, wakeImpulse } from './motionImpulse';
 
 // Records kept while nothing reads them
 const UNREAD = 256;
@@ -17,8 +17,8 @@ const UNREAD = 256;
 /**
  * Works out the momentum the characters' moves give the world this frame
  * (MotionImpulsesComponent.records) from the frame's final poses: what each sweeping blade
- * gives the air it went through since the last frame, and what each landing gives the air
- * around it. It keeps where the blades and the characters were for that, and how much of its
+ * gives the air it went through since the last frame, what each character's body gives the air
+ * it moves through, and what each landing gives the air around it. It keeps where the blades and the characters were for that, and how much of its
  * own momentum each sweep's weapon has given. Does nothing while the scene's component is off;
  * the records stay until their reader takes them.
  */
@@ -63,6 +63,7 @@ export class MotionImpulseSystem extends System {
     }
   }
 
+  // The characters' own motion: the air each walks through, and its landings
   private slams(deltaTime: number, metre: number, records: MotionImpulse[]): void {
     for (const entity of this.world.getEntitiesWithComponents([
       MotionSourceComponent,
@@ -92,6 +93,8 @@ export class MotionImpulseSystem extends System {
         if (record) records.push(record);
       }
       if (body) {
+        const wake = wakeImpulse(body.at, at, source.volume, source.height, deltaTime);
+        if (wake) records.push(wake);
         const now = vec3.scale(
           vec3.create(),
           vec3.subtract(vec3.create(), at, body.at),
