@@ -3,7 +3,12 @@ import { System } from '@ecs/core/ecs/System';
 import { electrify } from '../core/contact';
 import { bodyBox, type Box } from '../core/geometry';
 import { settle } from '../core/step';
-import { bodyCapacitance, bodyConductivity, electricContact } from '../electric/conductors';
+import {
+  bodyCapacitance,
+  bodyConduction,
+  electricContact,
+  layersConductivity,
+} from '../electric/conductors';
 import { cellCapacitance, layerEdges, standingEdges } from '../electric/layer';
 import { footprint } from '../surface/coupling';
 import { settleSurface } from '../surface/surface';
@@ -58,7 +63,7 @@ export class ElectricSystem extends System {
     const bodies: ReactiveBodyComponent[] = [];
     for (const entity of this.world.getEntitiesWithComponents([ReactiveBodyComponent])) {
       const reactive = entity.tryGetComponent(ReactiveBodyComponent);
-      if (reactive && reactive.body.volume > 0) bodies.push(reactive);
+      if (reactive && reactive.extent.volume > 0) bodies.push(reactive);
     }
     const sources: ElectricSourceComponent[] = [];
     for (const entity of this.world.getEntitiesWithComponents([ElectricSourceComponent])) {
@@ -94,11 +99,14 @@ export class ElectricSystem extends System {
     const network = createNetwork(firstCell + cells);
     const conductivity = new Float64Array(bodies.length);
     const boxes: Box[] = [];
+    // A body is one conductor however it is layered: its whole room and its layers in
+    // parallel; its charge is the outermost layer's, where a conductor's charge sits
+    const extents = bodies.map((reactive) => reactive.extent);
     bodies.forEach((reactive, i) => {
-      network.capacitance[i] = bodyCapacitance(reactive.body);
+      network.capacitance[i] = bodyCapacitance(extents[i]);
       network.charge[i] = reactive.body.charge;
-      conductivity[i] = bodyConductivity(rules, content, reactive.body);
-      boxes.push(bodyBox(reactive.body, reactive.base));
+      conductivity[i] = layersConductivity(rules, content, reactive.layers);
+      boxes.push(bodyBox(extents[i], reactive.base));
     });
     hold(network, earth, 0);
 
@@ -111,9 +119,9 @@ export class ElectricSystem extends System {
       touching.add(`${Math.min(a, b)}:${Math.max(a, b)}`);
       const link = electricContact(
         content,
-        contact.a.body,
+        extents[a],
         conductivity[a],
-        contact.b.body,
+        extents[b],
         conductivity[b],
         contact,
       );
@@ -126,8 +134,8 @@ export class ElectricSystem extends System {
       const box = boxes[i];
       const footprint = box.size[0] * box.size[2];
       if (!(footprint > 0) || !(conductivity[i] > 0) || !(electric.earthConductivity > 0)) return;
-      const { body } = reactive;
-      const bulk = body.volume / body.area / conductivity[i] / footprint;
+      const extent = extents[i];
+      const bulk = extent.volume / extent.area / conductivity[i] / footprint;
       const spreading = 1 / (4 * electric.earthConductivity * Math.sqrt(footprint / Math.PI));
       const resistance = bulk + spreading;
       edges.push({ a: i, b: earth, conductance: 1 / resistance, shareA: bulk / resistance });
@@ -163,7 +171,7 @@ export class ElectricSystem extends System {
         if (reactive.base[1] - ground.origin[1] > electric.reach) return;
         const under = footprint(layer, ground.origin, boxes[i]);
         edges.push(
-          ...standingEdges(content, reactive.body, conductivity[i], i, layer, firstCell, under),
+          ...standingEdges(content, extents[i], conductivity[i], i, layer, firstCell, under),
         );
       });
     }
@@ -198,10 +206,21 @@ export class ElectricSystem extends System {
 
     const { books } = electric;
     for (let i = 0; i < bodies.length; i++) {
-      const { body } = bodies[i];
-      electrify(body, network.heat[i], network.charge[i], potential(network, i), span);
+      const { layers } = bodies[i];
+      // The current runs through the layers in parallel: each takes the heat of its share of
+      // the conduction (σ·V; with no conduction at all, the surface an arc struck takes it)
+      const conduction = layers.map((layer) => bodyConduction(rules, content, layer));
+      const total = conduction.reduce((sum, value) => sum + value, 0);
+      layers.forEach((layer, k) => {
+        const share = total > 0 ? conduction[k] / total : k === 0 ? 1 : 0;
+        if (k === 0) {
+          electrify(layer, network.heat[i] * share, network.charge[i], potential(network, i), span);
+        } else if (share > 0) {
+          electrify(layer, network.heat[i] * share, 0, potential(network, i), span);
+        } else return;
+        settle(rules, layer);
+      });
       books.bodies += network.heat[i];
-      settle(rules, body);
     }
     let earthHeat = network.heat[earth];
     if (layer) {

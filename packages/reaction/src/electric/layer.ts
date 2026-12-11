@@ -1,4 +1,4 @@
-import type { Body } from '../core/body';
+import type { Extent } from '../core/geometry';
 import type { Substance } from '../core/substance';
 import { VACUUM_PERMITTIVITY, type ElectricContent } from './conductors';
 import type { ElectricEdge } from './network';
@@ -113,7 +113,7 @@ export function layerEdges(
  */
 export function standingEdges(
   content: ElectricContent,
-  body: Body,
+  body: Extent,
   conductivity: number,
   node: number,
   layer: ConductingLayer,
