@@ -1,4 +1,4 @@
-import { pushAir, type Push } from '../../air/momentum';
+import { airVelocityAt, pushAir, type Push } from '../../air/momentum';
 import type { FieldJob } from '@renderer/frame/fields';
 import { FieldStage } from '@renderer/webGPU/renderer/compute/fields/FieldStage';
 import { HeadlessCompute } from '@renderer/webGPU/renderer/compute/HeadlessCompute';
@@ -12,7 +12,7 @@ import {
   settleAir,
 } from '../../air/air';
 import { depositIntoAir, sampleAir } from '../../air/coupling';
-import { stepAir } from '../../air/step';
+import { advanceAir, stepAir } from '../../air/step';
 import { type AirTie, createTieSums, gatherTies, tieExchange } from '../../air/ties';
 import { type AirDraw, drawFromAir } from '../../air/draws';
 import { STANDARD_CONTENT } from '../../content/standard';
@@ -191,6 +191,58 @@ describe('the air on the GPU', () => {
     for (let c = 0; c < mirror.cells; c++) {
       expect(Math.abs(mirror.temperature[c] - reference.temperature[c])).toBeLessThan(0.02);
     }
+  });
+
+  it('steps a hard push as finely as its flow asks, through copies that come back late', async () => {
+    const id = ++entity;
+    const small = { size: [12, 8, 4] as [number, number, number], cellSize: 0.035 };
+    const reference = room(small);
+    const mirror = room(small);
+    const field = new AirField(rules, mirror);
+    const push: Push = {
+      box: { center: [0.21, 0.03, 0.07], size: [0.06, 0.04, 0.12] },
+      impulse: [0.05, 0, 0],
+    };
+    // m/s along the floor, the fastest over the row through the push
+    const low = (air: Air) => {
+      let most = 0;
+      for (let x = 0.02; x < 0.4; x += 0.0175) {
+        most = Math.max(most, Math.abs(airVelocityAt(air, [x, 0.003, 0.07])[0]));
+      }
+      return most;
+    };
+    const late: (() => void)[] = [];
+    let finest = Infinity;
+    for (let i = 0; i < 30; i++) {
+      if (i === 5) {
+        pushAir(reference, [push]);
+        field.addPushes([push]);
+      }
+      advanceAir(rules, reference, 1 / 60);
+      field.owed += 1 / 60;
+      const job = field.frame(id);
+      if (job?.readback) {
+        const { done } = job.readback;
+        job.readback.done = (state) => {
+          const copy = state.slice();
+          late.push(() => done(copy));
+        };
+      }
+      if (job) {
+        await compute.run({ fields: [job] });
+        if (job.steps > 0) finest = Math.min(finest, job.params.dt as number);
+      }
+      await new Promise((resolve) => setTimeout(resolve));
+      if (i % 3 === 0) for (const receive of late.splice(0)) receive();
+    }
+    for (const receive of late.splice(0)) receive();
+    await bringBack(field, id);
+
+    // A sixtieth of a second in one step would carry the push out of the grid at once
+    expect(finest).toBeLessThan(2e-3);
+    expect(low(reference)).toBeGreaterThan(0.5);
+    expect(low(mirror) / low(reference)).toBeGreaterThan(0.7);
+    expect(low(mirror) / low(reference)).toBeLessThan(1.4);
   });
 
   it('raises a heated closed box as a whole and keeps its books', async () => {
