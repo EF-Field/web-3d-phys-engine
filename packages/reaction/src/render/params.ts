@@ -11,6 +11,42 @@ export const STATE_COLOR_PARAMS = {
     default: [0.0, 0.0, 0.0],
     description: 'Light the surface gives off itself, linear, added to the lit color',
   },
+  char: {
+    type: 'f32' as const,
+    default: 0.0,
+    description: 'Share of the surface turned to char',
+    min: 0.0,
+    max: 1.0,
+  },
+  char_color: {
+    type: 'color',
+    default: [0.05, 0.05, 0.05],
+    description: 'Color of the char, linear',
+  },
+  ash: {
+    type: 'f32' as const,
+    default: 0.0,
+    description: 'How thick the ash on the char lies, 0 (none) to 1 (hides it)',
+    min: 0.0,
+    max: 1.0,
+  },
+  ash_color: {
+    type: 'color',
+    default: [0.55, 0.55, 0.55],
+    description: 'Color of the ash, linear',
+  },
+  cell: {
+    type: 'f32' as const,
+    default: 0.1,
+    description: 'Size of the blocks char checks into, in world units',
+    min: 0.001,
+    max: 10.0,
+  },
+  seed: {
+    type: 'f32' as const,
+    default: 0.0,
+    description: 'Offset of the char pattern, so two bodies do not crack alike',
+  },
 } as const satisfies ParamSchema;
 
 export const FLAME_VOLUME_PARAMS = {

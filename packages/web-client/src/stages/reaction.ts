@@ -104,11 +104,12 @@ const FLOOR = -0.4;
 const BLOCK_SIZE = 1.6;
 
 // Linear colors of the condensed phases, by substance and phase
+const ASH_COLOR: Rgb = [0.55, 0.55, 0.55];
 const LOOKS: Record<string, Partial<Record<'solid' | 'liquid', Rgb>>> = {
   water: { solid: [0.75, 0.9, 1.0], liquid: [0.1, 0.3, 0.7] },
   wood: { solid: [0.45, 0.28, 0.12] },
   char: { solid: [0.02, 0.02, 0.02] },
-  ash: { solid: [0.55, 0.55, 0.55] },
+  ash: { solid: ASH_COLOR },
   iron: { solid: [0.35, 0.36, 0.4], liquid: [0.5, 0.4, 0.35] },
 };
 
@@ -674,7 +675,7 @@ function show(
   if (!look) {
     place(opaque, size, x, y);
     place(clear, [0, 0, 0], x, y);
-    paint(opaque, rules, body);
+    paint(opaque, rules, body, size, unitsPerMeter, seed);
     return;
   }
   place(clear, size, x, y);
@@ -847,21 +848,73 @@ function writeLeaf(
   data.set([seed, 0, hue, peak], at + MESH_INSTANCE.params);
 }
 
-function paint(entity: Entity, rules: Rules, body: Body): void {
+// Char checks into blocks a few times as wide as it is deep (m: the narrowest and widest);
+// ash this many kg/m² hides the char under it
+const CHAR_CHECKS = 3;
+const CHAR_CELL: readonly [number, number] = [0.003, 0.03];
+const ASH_COVER = 0.02;
+const CHECKS_ACROSS = 10;
+
+function paint(
+  entity: Entity,
+  rules: Rules,
+  body: Body,
+  size: Rgb,
+  unitsPerMeter: number,
+  seed: number,
+): void {
   const material = entity.getComponent<MaterialComponent>(MaterialComponent.componentName);
+  const { char, depth, ash } = burntSurface(rules, body);
+  const checks = Math.min(CHAR_CELL[1], Math.max(CHAR_CELL[0], CHAR_CHECKS * depth));
+  // The bench draws a specimen to fit, whatever its size: checks to scale on a small one would
+  // be finer than a pixel, so they are drawn no finer than a share of the drawn box
+  const cell = Math.max(checks * unitsPerMeter, Math.max(...size) / CHECKS_ACROSS);
   material.material.shaderParams = {
-    color: compositionColor(rules, body),
+    color: compositionColor(rules, body, BURNT),
     glow: incandescence(body.temperature),
+    char,
+    char_color: CHAR_COLOR,
+    ash: Math.min(1, ash / ASH_COVER),
+    ash_color: ASH_COLOR,
+    cell,
+    seed,
   };
 }
 
-// Volume-weighted color of the condensed phases the body holds
-function compositionColor(rules: Rules, body: Body): Rgb {
+// Charcoal: a dark grey with a sheen, against the matt black the mean color of a mix needs
+const CHAR_COLOR: Rgb = [0.05, 0.05, 0.05];
+
+// What burning leaves of a solid: drawn as its own layer over what is left of the rest
+const BURNT = new Set(['char', 'ash']);
+
+// The share of the condensed volume that is char or the ash it burnt to, how deep that lies
+// over the surface (m), and the ash over it (kg/m²)
+function burntSurface(rules: Rules, body: Body): { char: number; depth: number; ash: number } {
+  let burnt = 0;
+  let total = 0;
+  let ash = 0;
+  for (const substance of rules.substances) {
+    for (let phase = 0; phase < substance.phases.length; phase++) {
+      const name = substance.phases[phase];
+      const density = substance.def.mechanics.density[name];
+      if (name === 'gas' || !density) continue;
+      const mass = phaseMassOf(body, substance.index, phase);
+      total += mass / density;
+      if (BURNT.has(substance.id)) burnt += mass / density;
+      if (substance.id === 'ash') ash += mass;
+    }
+  }
+  if (!(total > 0) || !(body.area > 0)) return { char: 0, depth: 0, ash: 0 };
+  return { char: burnt / total, depth: burnt / body.area, ash: ash / body.area };
+}
+
+// Volume-weighted color of the condensed phases the body holds, but for the substances left out
+function compositionColor(rules: Rules, body: Body, leftOut: ReadonlySet<string> = new Set()): Rgb {
   const color: Rgb = [0, 0, 0];
   let volume = 0;
   for (const substance of rules.substances) {
     const looks = LOOKS[substance.id];
-    if (!looks) continue;
+    if (!looks || leftOut.has(substance.id)) continue;
     for (let phase = 0; phase < substance.phases.length; phase++) {
       const name = substance.phases[phase];
       if (name === 'gas') continue;
@@ -881,7 +934,7 @@ function compositionColor(rules: Rules, body: Body): Rgb {
 // What the eye makes of thermal light spans many orders of magnitude between a dull red heat
 // and white heat; the glow keeps the black body's hue and puts its brightness on a log scale
 // between these two temperatures (K)
-const GLOW_FROM = 800;
+const GLOW_FROM = 700;
 const GLOW_FULL = 2000;
 const GLOW_PEAK = 1.8;
 const luminance = (rgb: Rgb): number => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
