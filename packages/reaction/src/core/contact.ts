@@ -187,6 +187,13 @@ export function heatCarrier(rules: Rules, body: Body): Carrier<HeatBook> {
       body.ledger[book] += amount;
       body.flows[book] += amount / dt;
     },
+    take: (quantity, amount, book, dt) => {
+      if (quantity !== 'heat') return 0;
+      body.enthalpy -= amount;
+      body.ledger[book] -= amount;
+      body.flows[book] -= amount / dt;
+      return 0;
+    },
     settle: () => {
       settle(rules, body);
     },
