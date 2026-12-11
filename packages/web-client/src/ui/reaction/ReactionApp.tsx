@@ -334,6 +334,7 @@ const AIR_FIELDS = [
   'humidity',
   'oxygen',
   'closed',
+  'placedAir',
   'boxVolume',
   'wallLoss',
 ] as const;
