@@ -5,7 +5,7 @@ import { conductThrough, radiantLink } from '../core/contact';
 import { findSights, type Box, type Placed } from '../core/geometry';
 import { createAir, gapAccess, heatTransferCoefficient } from '../core/medium';
 import { compileRules } from '../core/rules';
-import { stepBody } from '../core/step';
+import { stepBody, takeConvected } from '../core/step';
 
 const rules = compileRules(STANDARD_CONTENT);
 
@@ -104,5 +104,28 @@ describe('the air in a gap between two bodies', () => {
     };
     expect(cooled(0)).toBe(0);
     expect(cooled(0.5) / cooled(1)).toBeCloseTo(0.5, 2);
+  });
+});
+
+describe('a body whose convection the air settles', () => {
+  it('leaves convection out of its own step', () => {
+    const body = iron(600);
+    stepBody(rules, body, { ...createAir(rules.substances.length), tied: true }, [], 0.1);
+    expect(body.ledger.convection).toBe(0);
+    expect(body.ledger.radiation).toBeLessThan(0);
+  });
+
+  it('books what the air found, and no more than brings it to the air', () => {
+    const body = iron(600);
+    const before = body.enthalpy;
+    expect(takeConvected(rules, body, -50, 293.15)).toBe(-50);
+    expect(body.enthalpy).toBeCloseTo(before - 50, 9);
+    expect(body.ledger.convection).toBe(-50);
+    // Far more than the body has above the air: it stops at the air's temperature and the
+    // rest goes back with its account
+    const most = body.heatCapacity * (293.15 - body.temperature);
+    const kept = takeConvected(rules, body, most * 3, 293.15);
+    expect(kept).toBeCloseTo(most, 6);
+    expect(body.exchange.heat).toBeCloseTo(most * 2, 6);
   });
 });

@@ -17,6 +17,9 @@ export interface Medium {
   // Share of the carrier's surface the medium reaches freely. The medium in a narrow gap
   // between two carriers stands still: it carries little heat, vapour or oxygen
   access: number;
+  // The medium settles the heat its flow exchanges with the carrier's surface in its own step
+  // (`air/ties.ts`): the carrier's step leaves convection out, and is told what it got
+  tied: boolean;
   // Pa
   pressure: number;
   // m/s, relative to the carrier
@@ -38,6 +41,7 @@ export function createAir(substanceCount: number): Medium {
     surroundings: 293.15,
     open: 1,
     access: 1,
+    tied: false,
     pressure: 101325,
     speed: 0,
     density: 1.2,

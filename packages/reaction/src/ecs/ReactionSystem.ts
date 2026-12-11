@@ -1,6 +1,7 @@
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { System } from '@ecs/core/ecs/System';
-import { depositIntoAir, drainFallen, giveToAir, sampleAir } from '../air/coupling';
+import { airOverlap, depositIntoAir, drainFallen, giveToAir, sampleAir } from '../air/coupling';
+import type { AirTie } from '../air/ties';
 import { advanceAir } from '../air/step';
 import { drainLiquid } from '../core/body';
 import {
@@ -31,7 +32,7 @@ import {
   settleGas,
 } from '../core/gas';
 import { gapAccess, type Medium } from '../core/medium';
-import { stepBody, stepInside, surfaceCoupling } from '../core/step';
+import { airCoupling, stepBody, stepInside, surfaceCoupling, takeConvected } from '../core/step';
 import { footprint, restOn, settleWithAir, shedOnto, standIn } from '../surface/coupling';
 import { stepSurface } from '../surface/step';
 import { settleSurface } from '../surface/surface';
@@ -68,6 +69,11 @@ function placedMedium(scene: Medium, into: Medium | undefined): Medium {
   const medium = into ?? { ...scene, vapor: new Float64Array(scene.vapor.length) };
   medium.surroundings = scene.surroundings;
   return medium;
+}
+
+// A box with no volume (a flat layer) widened to the cell it lies in, as `sampleAir` takes it
+function thickened(box: Box): Box {
+  return { center: box.center, size: box.size.map((size) => Math.max(size, 1e-6)) as Box['size'] };
 }
 
 /** Steps every reactive body through the scene's medium, at the medium's time scale. */
@@ -171,6 +177,8 @@ export class ReactionSystem extends System {
         access[index] -= (closed * sight.area) / area;
       }
     });
+    // K of the air each tied body lay in when it was last stepped
+    const airAround = new Map<ReactiveBodyComponent, number>();
     const catches = findCatches(placed);
     // Bodies in a finite gas act on each other through it, so the gas is brought up to date
     // between steps rather than between bodies' whole spans
@@ -190,9 +198,13 @@ export class ReactionSystem extends System {
         touched.set(sight.a, (touched.get(sight.a) ?? 0) + link.conductance);
         touched.set(sight.b, (touched.get(sight.b) ?? 0) + link.conductance);
       }
+      const ties = new Map<ReactiveBodyComponent, AirTie>();
       bodies.forEach((reactive, index) => {
         const { box } = placed[index];
         const around = air ? sampleAir(rules, air, box, this.around!) : medium;
+        // The cells the body lies in settle its convection in the air's own step
+        const lies = air ? airOverlap(air, thickened(box)) : undefined;
+        around.tied = !!lies && lies.cells.length > 0;
         around.open = Math.max(0, open[index]);
         around.access = Math.max(0, access[index]);
         const surface = reactive.body;
@@ -210,8 +222,18 @@ export class ReactionSystem extends System {
         }
         layerBody(rules, reactive.layers, reactive.layerExchange);
         stepBody(rules, reactive.body, around, reactive.sources, dt);
+        if (lies && around.tied && reactive.body.mass > 0) {
+          const coupling = airCoupling(rules, reactive.body, around);
+          ties.set(reactive, {
+            cells: lies.cells,
+            conductances: lies.volumes.map((volume) => (coupling * volume) / lies.inside),
+            temperature: reactive.body.temperature,
+          });
+          airAround.set(reactive, around.temperature);
+        }
         around.open = 1;
         around.access = 1;
+        around.tied = false;
         for (let k = 1; k < reactive.layers.length; k++) {
           stepInside(rules, reactive.layers[k], reactive.body, dt);
         }
@@ -306,8 +328,15 @@ export class ReactionSystem extends System {
       }
       if (air) {
         // On the GPU the air's step is owed; the mirror keeps what was written into it
-        if (airField) airField.owed += dt;
-        else advanceAir(rules, air, dt);
+        if (airField) {
+          airField.owed += dt;
+          airField.setTies(ties);
+        } else {
+          for (const [reactive, heat] of advanceAir(rules, air, dt, ties)) {
+            const kept = takeConvected(rules, reactive.body, heat, airAround.get(reactive)!);
+            reactive.body.flows.convection += kept / dt;
+          }
+        }
         // What fell out of the air lands on the layer; the mirror is settled with the next step
         if (ground) drainFallen(air, ground.surface, ground.origin);
       }
@@ -316,6 +345,16 @@ export class ReactionSystem extends System {
       exchangeWithWalls(gas, scene.enclosure.temperature, scene.enclosure.conductance, dt);
       settleGas(rules, gas);
       if (scene.basin) drainCondensate(gas, scene.basin.body);
+    }
+    if (airField) {
+      // What the GPU's steps read back since the last update moved between the air and the bodies
+      for (const [key, heat] of airField.takeExchanged()) {
+        const reactive = key as ReactiveBodyComponent;
+        const at = airAround.get(reactive);
+        if (at === undefined) continue;
+        const kept = takeConvected(rules, reactive.body, heat, at);
+        reactive.body.flows.convection += kept / span;
+      }
     }
   }
 }

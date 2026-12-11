@@ -79,6 +79,31 @@ function rateConstant(kinetics: { A: number; Ea: number }, temperature: number):
   return kinetics.A * Math.exp(-kinetics.Ea / (GAS_CONSTANT * temperature));
 }
 
+/** W/K between a body's surface and the medium flowing past it, outside its own flame. */
+export function airCoupling(rules: Rules, body: Body, medium: Medium): number {
+  const inFlame = body.flame.power > 0 ? rules.content.flame.feedback : 0;
+  return heatTransferCoefficient(medium) * body.area * (1 - inFlame);
+}
+
+/**
+ * Book `heat` J the medium's step found for a body tied to it, the medium now at `temperature`
+ * K. A body takes no more than brings it to the medium's temperature: what is beyond that
+ * goes back to the medium with the body's account. Returns the J the body kept.
+ */
+export function takeConvected(rules: Rules, body: Body, heat: number, temperature: number): number {
+  if (!(body.mass > 0) || heat === 0) return 0;
+  let kept = heat;
+  if (Number.isFinite(body.heatCapacity)) {
+    const most = body.heatCapacity * (temperature - body.temperature);
+    kept = heat > 0 ? Math.min(heat, Math.max(most, 0)) : Math.max(heat, Math.min(most, 0));
+  }
+  body.exchange.heat += heat - kept;
+  body.enthalpy += kept;
+  body.ledger.convection += kept;
+  settle(rules, body);
+  return kept;
+}
+
 /**
  * W/K the body's temperature relaxes through at its surface: to the medium by convection and
  * radiation, to what is held against it or poured over it, to its own flame where that washes
@@ -159,7 +184,7 @@ export function stepBody(
     // The share of the surface a body's own flame washes over is in the flame, not in the air
     const inFlame = body.flame.power > 0 ? rules.content.flame.feedback : 0;
     const exchange = heatTransferCoefficient(medium) * body.area * (1 - inFlame);
-    const convection = exchange * (medium.temperature - T);
+    const convection = medium.tied ? 0 : exchange * (medium.temperature - T);
     const radiation =
       body.emissivity *
       STEFAN_BOLTZMANN *
