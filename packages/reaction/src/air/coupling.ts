@@ -97,9 +97,15 @@ export function sampleAir(rules: Rules, air: Air, box: Box, medium: Medium): Med
  * its box overlaps receive the heat it gave the medium and the gases it gave off, by their
  * share of the box, and give up what it took, each in proportion to what it holds of it. The
  * part of the box beyond the grid settles with the atmosphere, which keeps no books. Then the
- * body's account is zero.
+ * body's account is zero. With `spread`, the cells and the share each gets are those instead of
+ * the box's.
  */
-export function depositIntoAir(air: Air, box: Box, body: Body): void {
+export function depositIntoAir(
+  air: Air,
+  box: Box,
+  body: Body,
+  spread?: { cells: readonly number[]; weights: readonly number[] },
+): void {
   const { effluent, exchange } = body;
   const { cells, gases, ledger } = air;
   const overlap = airOverlap(air, box);
@@ -112,7 +118,13 @@ export function depositIntoAir(air: Air, box: Box, body: Body): void {
     overlap.volumes = centre.volumes;
     overlap.inside = centre.inside;
   }
-  const weights = overlap.volumes.map((v) => v / overlap.inside);
+  let weights = overlap.volumes.map((v) => v / overlap.inside);
+  // A flame gives its heat and its gases where it took its oxygen: a cell it found little in
+  // burnt little
+  if (spread && spread.cells.length > 0) {
+    overlap.cells = [...spread.cells];
+    weights = [...spread.weights];
+  }
   if (overlap.cells.length > 0 && inside > 0) {
     const heat = (exchange.heat + effluent.gasEnthalpy) * inside;
     ledger.heat += exchange.heat * inside;
