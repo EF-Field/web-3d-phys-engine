@@ -17,6 +17,21 @@ const HGRP_LIGHT_SPECULAR: f32 = 2.0;
 const HGRP_LIGHT_RIM: f32 = 3.0;
 const HGRP_LIGHT_FOG: f32 = 4.0;
 
+// SDF face rim metadata from hgrp_sdf_rim_info (lighting/hgrp/sdf.wgsl).
+struct HGRPSdfRimInfo {
+    cam_azimuth: f32,
+    mask_a: f32,
+    face_rim_mask: f32,
+    auto_rim_scale: f32,
+    is_sdf: bool,
+    mask_g: f32,
+    sdf_a: f32,
+}
+
+fn hgrp_no_sdf_rim() -> HGRPSdfRimInfo {
+    return HGRPSdfRimInfo(0.0, 0.0, 0.0, 1.0, false, 1.0, 1.0);
+}
+
 // What a variant's shading hands the loop. The diffuse tiers and the specular color are the
 // ones the key light already read, so an additional light differs from it only in light(N).
 struct HGRPPunctualInputs {
@@ -46,6 +61,10 @@ struct HGRPPunctualInputs {
     // The anisotropic frame stretches every light's D (hgrp-shading-model §1.15); hgrp_no_anisotropy
     // where the material has none
     anisotropy: HGRPAnisotropy,
+    // Character self-shadow (_ScreenSpaceShadowMask.y) capping AutoRim occlusion
+    character_shadow: f32,
+    // SDF face rim metadata from hgrp_sdf_rim_info
+    sdf_rim: HGRPSdfRimInfo,
 }
 
 // Distance falloff. A negative exponent (1372 of the roster's 1634 lights) selects the URP
@@ -74,7 +93,8 @@ fn hgrp_punctual_lights(shaded: vec3<f32>, s: HGRPPunctualInputs) -> vec3<f32> {
     // position is where the stage put it, so the distance converts before it is used — the same
     // rule every HGRP length follows (core/hgrp_transform.wgsl). Without it the rangeless
     // 1/(d^2+1) term would shrink with the stage's scale.
-    let inv_scale2 = 1.0 / max(hgrp_model_scale() * hgrp_model_scale(), 1e-8);
+    let scale = max(hgrp_model_scale(), scene_lighting.frame_params.z);
+    let inv_scale2 = 1.0 / max(scale * scale, 1e-8);
 
     for (var i = 0u; i < count; i = i + 1u) {
         let light = punctual_lights[i];
@@ -115,9 +135,9 @@ fn hgrp_punctual_lights(shaded: vec3<f32>, s: HGRPPunctualInputs) -> vec3<f32> {
 
         if npr_type == HGRP_LIGHT_FOG {
             // A volumetric-fog stand-in: the whole pixel lerps to the light's color, optionally
-            // weighted by how much the surface faces the light (p.w, the fog ramp bias)
-            let facing = smoothstep(-0.5, 0.5, dot(s.geom_n, l));
-            let weight = atten * (p.x * ((1.0 - p.w) + facing * p.w));
+            // weighted by how much the surface faces the light (p.z = directional, p.w = rampBias)
+            let facing = smoothstep(-0.5, 0.5, dot(s.geom_n, l) + p.w);
+            let weight = atten * (p.x * ((1.0 - p.z) + facing * p.z));
             color = mix(color, light.color_spot_scale.rgb, clamp(weight, 0.0, 1.0));
             continue;
         }
@@ -142,8 +162,18 @@ fn hgrp_punctual_lights(shaded: vec3<f32>, s: HGRPPunctualInputs) -> vec3<f32> {
             tier_lo = s.col;
             tier_hi = s.col;
         } else if npr_type == HGRP_LIGHT_RAMP {
-            // A plain diffuse light between the shade blend's two tiers, biased by p.x
-            weight = clamp(clamp(ndotl + p.x, -1.0, 1.0), 0.0, 1.0) * shadow;
+            if s.sdf_rim.is_sdf {
+                // SDF Ramp bias & dramatic term
+                let td = clamp((p.w - s.sdf_rim.sdf_a) * 5.0, 0.0, 1.0);
+                let dramatic = td * td * (3.0 - 2.0 * td);
+                let nl_sdf = clamp(ndotl + p.x, -1.0, 1.0) + p.z * (1.0 - s.sdf_rim.mask_g);
+                let tn = clamp(nl_sdf / mix(0.1, 1.0, s.sdf_rim.mask_g), 0.0, 1.0);
+                let smooth_nl = tn * tn * (3.0 - 2.0 * tn);
+                weight = max(shadow * smooth_nl, dramatic);
+            } else {
+                // A plain diffuse light between the shade blend's two tiers, biased by p.x
+                weight = clamp(clamp(ndotl + p.x, -1.0, 1.0), 0.0, 1.0) * shadow;
+            }
             tier_lo = s.shadow_d * p.y;
             tier_hi = s.albedo_d;
         } else if npr_type == HGRP_LIGHT_RIM {
@@ -190,6 +220,53 @@ fn hgrp_punctual_lights(shaded: vec3<f32>, s: HGRPPunctualInputs) -> vec3<f32> {
             ) * (spec_gate * light.shading0.z);
             color = color + scaled * (s.spec_color * lobe + coat) * weight;
         }
+    }
+    // Character auto-rim light (world/camera modes + SDF face azimuth/wide gate + face rim)
+    let rim_color = scene_lighting.char_rim_color_width.rgb;
+    if rim_color.r + rim_color.g + rim_color.b > 0.0 {
+        let rim_width = scene_lighting.char_rim_color_width.w;
+        let rim_xy = scene_lighting.char_rim_params.xy;
+        let rim_albedo = scene_lighting.char_rim_params.z;
+        let rim_mode = scene_lighting.char_rim_params.w;
+
+        // World (sin, cos, 0) for rimMode=0, camera (right*sin + up*cos) for rimMode=1,
+        // then normalize(cross(camDir, A))
+        let a_world = vec3<f32>(rim_xy.x, rim_xy.y, 0.0);
+        let a_cam = mvp.camera_right * rim_xy.x + mvp.camera_up * rim_xy.y;
+        let raw_dir = cross(cam, mix(a_world, a_cam, rim_mode));
+        let rim_dir = select(vec3<f32>(0.0), normalize(raw_dir), dot(raw_dir, raw_dir) > 1e-8);
+
+        // Grazing Fresnel smoothstep(mix(0.8, 0.2, width), mix(0.9, 0.5, width), 1 - |N.V|)
+        var rim_mask = smoothstep(
+            0.8 - 0.6 * rim_width,
+            0.9 - 0.4 * rim_width,
+            1.0 - nv_abs,
+        );
+
+        // On SDF face (_SDFLIGHTMAP), gate AutoRim by front camera azimuth & _SDFMask.a
+        if s.sdf_rim.is_sdf {
+            let front_cam = smoothstep(0.9, 1.0, abs(s.sdf_rim.cam_azimuth));
+            let narrow = front_cam * rim_mask;
+            let back_rim = select(0.0, 1.0, dot(cam, rim_dir) < -0.01);
+            let wide = max(back_rim, front_cam) * s.sdf_rim.mask_a;
+            let wide_gate = clamp(rim_width * 10.0 - 3.0, 0.0, 1.0);
+            rim_mask = mix(narrow, wide, wide_gate);
+        }
+
+        // Horizontal object-origin shadow capped by character self-shadow (lines 1188-1195)
+        let from_center_h = hgrp_horizontal(s.world_position - hgrp_object_origin());
+        let rim_shadow = min(s.character_shadow, clamp(dot(from_center_h, rim_dir) + 1.0, 0.0, 1.0));
+        let rim_tint = mix(vec3<f32>(0.25), s.albedo_d, rim_albedo);
+        let rim_ndotl = clamp(dot(rim_dir, s.n), 0.0, 1.0);
+        // SDF face suppression: autoRim *= (1 - m_RimFaceSuppression * (1 - _SDFMask.g))
+        let face_suppress = select(1.0, s.sdf_rim.auto_rim_scale, s.sdf_rim.is_sdf);
+        color = color + rim_color * (rim_mask * rim_shadow * rim_ndotl * face_suppress) * rim_tint;
+    }
+
+    // Extra SDF face rim
+    let face_rim_color = scene_lighting.char_face_rim_color_dir.rgb;
+    if s.sdf_rim.is_sdf && (face_rim_color.r + face_rim_color.g + face_rim_color.b > 0.0) {
+        color = color + face_rim_color * s.sdf_rim.face_rim_mask * s.albedo_d;
     }
     return color;
 }

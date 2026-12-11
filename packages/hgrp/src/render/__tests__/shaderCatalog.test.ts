@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   HGRP_STATIC_SUBSYSTEMS,
   HGRP_TEXTURE_SLOTS_BY_VARIANT,
+  HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID,
   HGRP_UNIMPLEMENTED_SLOTS,
   hgrpAllTextureBindings,
   hgrpApplicableSubsystems,
@@ -100,6 +101,27 @@ const REAL_PERMUTATIONS: HGRPPermutation[] = [
     variant: 'VFXAdvance',
     enabled: ['polarUv', 'screenUv', 'vfxAdvanceCutOff', 'vfxAdvanceDissolve'],
   },
+  { variant: 'VFXCaptureMesh', enabled: ['screenUv', 'vfxAdvanceMask'] },
+  { variant: 'VFXRefract', enabled: ['refractMask', 'refractPolarUv', 'refractFresnelMask'] },
+  { variant: 'VFXRadialBlur', enabled: ['radialBlurMask', 'radialBlurPolarUv', 'radialBlurSoftBlend'] },
+  {
+    variant: 'CharacterNPR_VFX',
+    enabled: ['vfxNormalMap', 'vfxEmission', 'vfxVertexOffset', 'vfxVertexOffsetMask'],
+  },
+  {
+    variant: 'VFXBaseV2',
+    enabled: ['sampleTex0', 'houdiniVatRigid', 'vfxFog', 'vfxLighting', 'vfxBright'],
+  },
+  { variant: 'VFXBaseV2', enabled: ['houdiniVatFluid'] },
+  { variant: 'VFXBaseV2', enabled: ['houdiniVatParticle'] },
+  {
+    variant: 'VFXDitherAlpha',
+    enabled: ['ditherNormalMap', 'ditherSubsurface', 'ditherSequenceFrameNormal'],
+  },
+  {
+    variant: 'VFXWaterRefract',
+    enabled: ['houdiniVat', 'waterDisturb', 'waterRefractNormal', 'waterRefractMask', 'waterRefractDissolve'],
+  },
 ];
 
 // Particle draws of the effect variants with a particle path: no TEXCOORD stream, Unity's default list, the common uv + custom
@@ -142,6 +164,9 @@ function particleShaderIds(): string[] {
         'VFXDitherAlphaNoLighting',
         'LitEffect',
         'VFXWater',
+        'VFXWaterRefract',
+        'VFXIce',
+        'CharacterNPR',
       ] as const
     )
       .flatMap((variant) => [allOff(variant), allOn(variant)])
@@ -386,6 +411,17 @@ describe('HGRP derived shader modules', () => {
     expect(module.includes).toContain(
       hgrpGroup2BindingsFragment(hgrpPermutationForShaderId(material.id)),
     );
+
+    const iceModule = derive(hgrpParticleShaderId('hgrp_vfxice_shader', ['position', 'uv']));
+    expect(iceModule.includes).toContain('core/hgrp_vfxice_particle_vertex.wgsl');
+    expect(iceModule.includes).toContain('core/particle_expand.wgsl');
+
+    const nprModule = derive(hgrpParticleShaderId('hgrp_npr_shader+ramp', ['position', 'uv']));
+    expect(nprModule.includes).toContain('core/hgrp_npr_particle_vertex.wgsl');
+    expect(nprModule.includes).toContain('core/particle_expand.wgsl');
+
+    const depthOnlyModule = derive(HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID);
+    expect(depthOnlyModule.fileName).toBe('materials/HGRPVfxTransparentDepthOnly.wgsl');
   });
 
   // No WGSL compiler runs under Node, so syntax and type errors in a hook surface only when a
@@ -415,6 +451,7 @@ describe('HGRP derived shader modules', () => {
         }),
         hgrpShaderModules().find((module) => module.id === 'hgrp_outline_shader')!,
         hgrpShaderModules().find((module) => module.id === 'hgrp_outline_dissolve_shader')!,
+        derive(HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID),
         ...particleShaderIds().map(derive),
         // The glTF material, its instanced draw, the instanced belt, icon and procedural shapes
         // splice no defines either
@@ -469,6 +506,7 @@ describe('HGRP derived shader modules', () => {
         derive(hgrpPermutationShaderId(permutation)),
       ),
       ...REAL_PERMUTATIONS.map((permutation) => derive(hgrpPermutationShaderId(permutation))),
+      derive(HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID),
     ];
     for (const module of modules) {
       expect(findRedeclarations(compose(module)), `${module.id} redeclares`).toEqual([]);

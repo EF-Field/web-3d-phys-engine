@@ -146,4 +146,62 @@ describe('light entities', () => {
     groups.lightScreen('gacha');
     expect(groups.target).toBeUndefined();
   });
+
+  it('tweens per-page HGCharacterVolume over tweenDuration atop global overrideVolume', async () => {
+    const host = addHost();
+    const groups = world.createComponent(LightGroupsComponent, {
+      groups: new Map([
+        ['light_overview', []],
+        ['light_skill', []],
+      ]),
+      target: 'light_overview',
+      targetScreen: 'overview',
+      fadeSeconds: 0.5,
+      screens: { overview: 'light_overview', skill: 'light_skill' },
+      overrideVolume: {
+        charAmbientLightBaseIntensity: 1.0,
+        charAmbientLightDirIntensity: 0.6,
+      },
+      volumes: {
+        overview: {
+          charMainLightControl: true,
+          charMainLightMode: 1,
+          charCameraFollowMainLightBias: [32, -10],
+          charEnvLightMultiplier: 0.55,
+          tweenDuration: 0.5,
+        },
+        skill: {
+          charMainLightControl: true,
+          charMainLightMode: 1,
+          charCameraFollowMainLightBias: [60, -40],
+          charEnvLightMultiplier: 0.75,
+          tweenDuration: 0.5,
+        },
+      },
+      dof: {
+        active: true,
+        focusDistance: 2.5,
+        focalLength: 50,
+        aperture: 2.8,
+        maxBlurRadius: 10,
+      },
+    }) as LightGroupsComponent;
+    host.addComponent(groups);
+
+    expect(groups.activeVolume?.cameraFollowBias).toEqual([32, -10]);
+    expect(groups.activeVolume?.ambientBaseIntensity).toBe(1.0);
+    expect(groups.activeVolume?.envLightMultiplier).toBe(0.55);
+    expect(groups.activeDof?.active).toBe(true);
+
+    groups.lightScreen('skill');
+    await world.updateRender(0.25);
+    expect(groups.activeVolume?.cameraFollowBias?.[0]).toBeCloseTo(46, 4);
+    expect(groups.activeVolume?.cameraFollowBias?.[1]).toBeCloseTo(-25, 4);
+    expect(groups.activeVolume?.envLightMultiplier).toBeCloseTo(0.65, 4);
+
+    await world.updateRender(0.25);
+    expect(groups.activeVolume?.cameraFollowBias).toEqual([60, -40]);
+    expect(groups.activeVolume?.envLightMultiplier).toBeCloseTo(0.75, 4);
+    expect(groups.activeVolume?.ambientBaseIntensity).toBe(1.0);
+  });
 });

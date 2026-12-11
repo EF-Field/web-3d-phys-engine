@@ -62,15 +62,25 @@ describe('TrailRendererSimulation', () => {
     sweep(short, 1);
     short.write(1, undefined);
     expect(short.count).toBe(3);
+    // maxDistance <= 0 means unlimited distance (do not expire moved points)
+    const unlimited = new TrailRendererSimulation(trail({ maxDistance: 0 }));
+    sweep(unlimited, 1);
+    unlimited.write(1, undefined);
+    expect(unlimited.count).toBe(10);
   });
 
   it('runs out once its duration is up, and records only inside its window', () => {
-    const sim = new TrailRendererSimulation(trail({ delay: 0.2, duration: 0.5 }));
+    const sim = new TrailRendererSimulation(trail({ delay: 0.2, duration: 0.5, timeLength: 0.4 }));
     sweep(sim, 0.6);
     const out = sim.write(0.6, undefined);
     expect(segment(out, 0, TRAIL_SEGMENT.start)).toBeCloseTo(0.2, 6);
     sweep(sim, 1);
-    expect(sim.idle(1)).toBe(true);
+    const after = sim.write(1, undefined);
+    // Recording stops past delay + duration (0.7) while existing points fade out over timeLength
+    expect(segment(after, sim.count - 1, TRAIL_SEGMENT.end)).toBeCloseTo(0.7, 6);
+    expect(sim.idle(1)).toBe(false);
+    sweep(sim, 1.2);
+    expect(sim.idle(1.2)).toBe(true);
   });
 
   it('tiles u in world units back from the head', () => {
@@ -95,6 +105,64 @@ describe('TrailRendererSimulation', () => {
     sim.step(1.1, at(1.1), false);
     sim.write(1.1, undefined);
     expect(sim.count).toBe(0);
+  });
+
+  it('subdivides curved trails via SmoothPointModule cubic Bezier smoothing', () => {
+    const sim = new TrailRendererSimulation(
+      trail({ smoothBezierRange: 0.5, smoothIntervalLevel: 2, smoothIntervalMaxCount: 4 }),
+    );
+    // 3 non-collinear points -> 2 raw segments, each split up to 4 subsegments
+    sim.step(0, mat4.fromTranslation(mat4.create(), [0, 0, 0]), true);
+    sim.step(0.1, mat4.fromTranslation(mat4.create(), [1, 1, 0]), true);
+    sim.step(0.2, mat4.fromTranslation(mat4.create(), [2, 0, 0]), true);
+    sim.write(0.2, undefined);
+    expect(sim.count).toBe(8);
+  });
+
+  it('renders static polyline from VFXTrailPointsTool', () => {
+    const sim = new TrailRendererSimulation(
+      trail({
+        staticPoints: {
+          useWorldSpace: true,
+          centerOffset: [0, 0, 0],
+          points: [
+            [0, 0, 0],
+            [1, 0, 0],
+            [2, 0, 1],
+          ],
+          isErosionLine: false,
+        },
+      }),
+    );
+    sim.step(0.1, IDENTITY, true);
+    sim.write(0.1, IDENTITY);
+    expect(sim.count).toBe(2);
+  });
+
+  it('preserves centerOffset.y and computes non-degenerate bladeDir for vertical static polylines', () => {
+    const sim = new TrailRendererSimulation(
+      trail({
+        staticPoints: {
+          useWorldSpace: true,
+          centerOffset: [0, 3, 0],
+          points: [
+            [0, 0, 0],
+            [0, 2, 0],
+          ],
+          isErosionLine: false,
+        },
+      }),
+    );
+    sim.step(0.1, IDENTITY, true);
+    const out = sim.write(0.1, IDENTITY);
+    expect(sim.count).toBe(1);
+    expect(segment(out, 0, TRAIL_SEGMENT.end + 1)).toBeCloseTo(5, 5);
+    const sx = segment(out, 0, TRAIL_SEGMENT.startTangent);
+    const sy = segment(out, 0, TRAIL_SEGMENT.startTangent + 1);
+    const sz = segment(out, 0, TRAIL_SEGMENT.startTangent + 2);
+    // Tangent along +Y; side vector must be unit length and orthogonal to tangent
+    expect(Math.hypot(sx, sy, sz)).toBeCloseTo(1, 5);
+    expect(sy).toBeCloseTo(0, 5);
   });
 });
 

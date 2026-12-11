@@ -127,15 +127,48 @@ export class EntityVfxResolver {
     if (!vfx.override) {
       return { ...renderable, vfx: undefined };
     }
-    const derived = isFamilyMaterial(renderable.material)
-      ? this.derive(
-          renderable.entityId,
-          renderable.material,
-          vfx.override,
-          `${renderable.materialKey}#vfx:${vfx.key}`,
-          report,
-        )
-      : undefined;
+    if (!isFamilyMaterial(renderable.material)) {
+      if (renderable.material.materialType === 'gltf' && vfx.override.alphaScale !== undefined) {
+        const baseColor = renderable.material.baseColorFactor ?? [1, 1, 1, 1];
+        const nextColor: [number, number, number, number] = [
+          baseColor[0],
+          baseColor[1],
+          baseColor[2],
+          baseColor[3] * vfx.override.alphaScale,
+        ];
+        const materialKey = `${renderable.materialKey}#vfx:${vfx.key}`;
+        this.graph.hold(materialKey, entityRoot(renderable.entityId));
+        return {
+          ...renderable,
+          assetId: undefined,
+          materialKey,
+          material: {
+            ...renderable.material,
+            materialKey,
+            baseColorFactor: nextColor,
+            alphaMode:
+              nextColor[3] < 1 && renderable.material.alphaMode === 'opaque'
+                ? 'blend'
+                : renderable.material.alphaMode,
+          },
+          vfx: undefined,
+        };
+      }
+      if (report) {
+        this.reportOnce(
+          `host:${renderable.materialKey}`,
+          `[EntityVfx] ${renderable.materialKey}: its material takes no material override`,
+        );
+      }
+      return { ...renderable, vfx: undefined };
+    }
+    const derived = this.derive(
+      renderable.entityId,
+      renderable.material,
+      vfx.override,
+      `${renderable.materialKey}#vfx:${vfx.key}`,
+      report,
+    );
     if (!derived) {
       if (report)
         this.reportOnce(

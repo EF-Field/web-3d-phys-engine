@@ -4,6 +4,7 @@ import { AnimCurvesComponent } from '../../components/rendering/AnimCurvesCompon
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { WindComponent } from '../../components/environment/WindComponent';
 import { ClothComponent } from '../../components/rendering/ClothComponent';
+import { ParticleEffectComponent } from '../../components/rendering/ParticleEffectComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { Entity } from '@ecs/core/ecs/Entity';
@@ -69,6 +70,8 @@ export class ClothSystem extends System {
   private readonly delta = mat4.create();
   private readonly rotation = quat.create();
   private readonly translation = vec3.create();
+  private readonly clothWorldPos = vec3.create();
+  private readonly windMotorAccum = vec3.create();
 
   constructor() {
     super('ClothSystem', SystemPriorities.CLOTH, 'render', { clock: 'presentation' });
@@ -80,6 +83,13 @@ export class ClothSystem extends System {
     const wind = this.world
       .getEntitiesWithComponents([WindComponent])[0]
       ?.getComponent<WindComponent>(WindComponent.componentName);
+    const windEffectSims = this.world
+      .getEntitiesWithComponents([ParticleEffectComponent])
+      .flatMap((e) => {
+        const sim = e.getComponent<ParticleEffectComponent>(ParticleEffectComponent.componentName)
+          .simulation;
+        return sim?.hasWindMotors ? [sim] : [];
+      });
     const entities = this.world.getEntitiesWithComponents([
       ClothComponent,
       SkeletonComponent,
@@ -102,6 +112,17 @@ export class ClothSystem extends System {
       job.wind[0] = direction[0] * speed;
       job.wind[1] = direction[1] * speed;
       job.wind[2] = direction[2] * speed;
+      if (windEffectSims.length > 0) {
+        // Sum active HGWindMotor impulses at the character's world position (in m/s, matching WindComponent).
+        mat4.getTranslation(this.clothWorldPos, this.world4);
+        vec3.set(this.windMotorAccum, 0, 0, 0);
+        for (let i = 0; i < windEffectSims.length; i++) {
+          windEffectSims[i].sampleWindMotors(this.clothWorldPos, this.windMotorAccum);
+        }
+        job.wind[0] += this.windMotorAccum[0];
+        job.wind[1] += this.windMotorAccum[1];
+        job.wind[2] += this.windMotorAccum[2];
+      }
       job.wind[3] = this.world.simulationTime;
     }
   }

@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import { mat4 } from 'gl-matrix';
 import type { SkillSlotChange } from '@ecs/components/combat/SkillSlotsComponent';
+import type { HGRPAssetSet } from '../../assets/assetSet';
 import type { HGRPBattle, HGRPMontage, HGRPSkill, HGRPSkillAction } from '../../formats/battle';
 import { hgrpClipCasts, hgrpCombat, hgrpCombatCasts, hgrpCombatPlan } from '../combat';
+import { loadHGRPSkillCameras, readSkillCameraDirectives } from '../skillCamera';
+import {
+  EffectActionReader,
+  type EffectActionCfg,
+  type EffectActionData,
+  ROOT_MOUNTS,
+  SELF_SOURCES,
+  Skips,
+  readSkillEffects,
+} from '../effectActions';
 import {
   HGRP_ATTACK_SWEEP,
   HGRP_IMPACT_PEAK,
@@ -875,5 +887,440 @@ describe('prop strikes', () => {
         },
       },
     ]);
+  });
+});
+
+describe('EffectActionReader & readSkillEffects', () => {
+  const ENUMS: Record<string, Record<string, number>> = {
+    TargetSource: {
+      Source: 0,
+      Owner: 1,
+      MainCharacter: 2,
+      Target: 3,
+      Context: 4,
+      InstantSearch: 5,
+    },
+    ActionTargetType: {
+      InputTarget: 0,
+      ContextTarget: 1,
+      ActionSource: 2,
+    },
+    BattleEffectType: {
+      Normal: 0,
+      WeaponVfx: 1,
+    },
+    EffectMoveType: {
+      Stationary: 0,
+      FollowTarget: 1,
+      FollowSource: 2,
+      FollowCamera: 3,
+      FollowSlot: 4,
+    },
+    OffsetDir: {
+      Self: 0,
+      Source: 1,
+      Target: 2,
+    },
+    EffectRotType: {
+      Stationary: 0,
+      FollowTarget: 1,
+    },
+    EffectDirectionType: {
+      World: 0,
+      Source: 1,
+      Target: 2,
+      SourceToTarget: 3,
+      TargetToSource: 4,
+      CameraForward: 5,
+    },
+    MountPoint: {
+      None: 0,
+      ModelRoot: 1,
+    },
+    CompareType: {
+      Equals: 0,
+      GT: 1,
+    },
+  };
+
+  const baseCfg = (overrides: Partial<EffectActionCfg> = {}): EffectActionCfg => ({
+    effectName: 'prefab_fx',
+    fxType: 0,
+    moveType: 0,
+    mountPoint: 0,
+    useWeaponMountPoint: false,
+    rotType: 0,
+    rotMountPoint: 0,
+    rotUseWeaponMountPoint: false,
+    directionRef: 1,
+    revertDir: false,
+    useTargetRotation: false,
+    positionOffset: { x: 0, y: 0, z: 0 },
+    usePositionOffsetBB: false,
+    offsetDir: 0,
+    offsetDirRevert: false,
+    selfRotation: { x: 0, y: 0, z: 0 },
+    useSelfRotationBB: false,
+    scale: { x: 1, y: 1, z: 1 },
+    useScaleBB: false,
+    grounded: false,
+    followGrounded: false,
+    useCameraViewportAnchor: false,
+    releaseByAction: true,
+    interruptTime: 0.2,
+    unpackFollowTargetOnRelease: false,
+    unpackFollowTargetRotOnRelease: false,
+    unpackPosDelayFrame: 0,
+    unpackRotDelayFrame: 0,
+    ...overrides,
+  });
+
+  const effectAction = (
+    start: number,
+    end: number,
+    effect: string,
+    cfgOverrides: Partial<EffectActionCfg> = {},
+    targetOverrides: Partial<EffectActionData['targetSettings']> = {},
+  ): HGRPSkillAction => ({
+    kind: 'effect',
+    start,
+    end,
+    effect,
+    data: {
+      targetSettings: { targetSource: 0, ...targetOverrides },
+      effectSource: { targetSource: 0 },
+      effectActionCfg: baseCfg({ effectName: effect, ...cfgOverrides }),
+    },
+  });
+
+  const fxBattle = {
+    ...BATTLE,
+    enums: ENUMS,
+    effects: {
+      prefab_fx: { prefab: 'effects/prefab_fx.vfx.json' },
+      entity_fx: { entityVfx: 'dissolve_glow' },
+    },
+  } as unknown as HGRPBattle;
+
+  it('un-skips entityVfxAction, FollowCamera, FollowSlot, weapon mounts, and nonSelfTarget', () => {
+    const skips = new Skips();
+    const reader = new EffectActionReader(fxBattle, ROOT_MOUNTS, SELF_SOURCES.character, skips);
+
+    // 1. Self entityVfxAction
+    const selfVfx = reader.read(
+      effectAction(0, 15, 'entity_fx') as Extract<HGRPSkillAction, { kind: 'effect' }>,
+      30,
+    );
+    expect(selfVfx).toEqual({
+      kind: 'entityVfx',
+      effect: 'dissolve_glow',
+      start: 0,
+      end: 0.5,
+      release: {
+        byAction: true,
+        interruptTime: 0.2,
+        unpackPosition: false,
+        unpackRotation: false,
+      },
+    });
+
+    // 2. Non-self entityVfxAction retains target tag so SkillEffectSystem guards against casting on host
+    const targetVfx = reader.read(
+      effectAction(0, 15, 'entity_fx', {}, { targetSource: 3 }) as Extract<
+        HGRPSkillAction,
+        { kind: 'effect' }
+      >,
+      30,
+    );
+    expect(targetVfx).toMatchObject({ kind: 'entityVfx', effect: 'dissolve_glow', target: 'target' });
+
+    // 3. FollowCamera
+    const camFx = reader.read(
+      effectAction(3, 18, 'prefab_fx', { moveType: 3 }) as Extract<
+        HGRPSkillAction,
+        { kind: 'effect' }
+      >,
+      30,
+    );
+    expect(camFx).toMatchObject({
+      effect: 'prefab_fx',
+      placement: {
+        follow: true,
+        mountRef: { kind: 'camera' },
+        rotation: 'rotationMount',
+        rotationMountRef: { kind: 'camera' },
+        direction: 'camera',
+      },
+    });
+
+    // 4. FollowSlot
+    const slotFx = reader.read(
+      effectAction(0, 10, 'prefab_fx', { moveType: 4 }) as Extract<
+        HGRPSkillAction,
+        { kind: 'effect' }
+      >,
+      30,
+    );
+    expect(slotFx).toMatchObject({
+      effect: 'prefab_fx',
+      placement: { follow: true },
+    });
+
+    // 5. Weapon mount & rotation mount
+    const weaponFx = reader.read(
+      effectAction(0, 12, 'prefab_fx', {
+        moveType: 2,
+        useWeaponMountPoint: true,
+        weaponIndex: 1,
+        weaponMountPoint: 100,
+        rotType: 1,
+        rotUseWeaponMountPoint: true,
+        rotWeaponIndex: 1,
+        rotWeaponMountPoint: 1,
+      }) as Extract<HGRPSkillAction, { kind: 'effect' }>,
+      30,
+    );
+    expect(weaponFx).toMatchObject({
+      effect: 'prefab_fx',
+      placement: {
+        follow: true,
+        mountRef: { kind: 'weapon', weaponIndex: 1, mountPoint: 100 },
+        rotation: 'rotationMount',
+        rotationMountRef: { kind: 'weapon', weaponIndex: 1, mountPoint: 1 },
+      },
+    });
+
+    // 6. InstantSearch with FixedPointFinder, Context, & SourceToTarget direction
+    const searchFx = reader.read(
+      effectAction(
+        6,
+        24,
+        'prefab_fx',
+        { moveType: 0, directionRef: 3 },
+        {
+          targetSource: 5,
+          centerType: 1,
+          centerContextKey: 'AimCtx',
+          centerToGround: true,
+          selectorData: {
+            finderData: {
+              $type: 'Beyond.Gameplay.Core.FixedPointFinder',
+              positionOffset: { x: 1, y: 0, z: 3 },
+            },
+          },
+        },
+      ) as Extract<HGRPSkillAction, { kind: 'effect' }>,
+      30,
+    );
+    expect(searchFx).toMatchObject({
+      effect: 'prefab_fx',
+      placement: {
+        follow: false,
+        mountRef: {
+          kind: 'target',
+          anchor: { context: 'AimCtx' },
+          finderOffset: new Float32Array([-1, 0, 3]),
+          grounded: true,
+        },
+        direction: 'sourceToTarget',
+      },
+    });
+    expect(skips.counts.size).toBe(0);
+  });
+
+  it('traverses nested branch EffectActions for character and spawned hosts', () => {
+    const readerChar = new EffectActionReader(fxBattle, ROOT_MOUNTS, SELF_SOURCES.character);
+    const readerSpawned = new EffectActionReader(fxBattle, ROOT_MOUNTS, SELF_SOURCES.spawned);
+
+    const elseOwnerAction: HGRPSkillAction = {
+      kind: 'effect',
+      start: 15,
+      end: 30,
+      effect: 'entity_fx',
+      data: {
+        targetSettings: { targetSource: 1 },
+        effectSource: { targetSource: 1 },
+        effectActionCfg: baseCfg({ effectName: 'entity_fx' }),
+      },
+    };
+    const dynCamAction: HGRPSkillAction = {
+      kind: 'effect',
+      start: 30,
+      end: 45,
+      effect: 'prefab_fx',
+      data: {
+        targetSettings: { targetSource: 1 },
+        effectSource: { targetSource: 1 },
+        effectActionCfg: baseCfg({ effectName: 'prefab_fx', moveType: 3 }),
+      },
+    };
+
+    const branchedSkill: HGRPSkill = {
+      ...skill(60, 10, [
+        {
+          kind: 'branch',
+          start: 0,
+          end: 60,
+          conditions: [{ type: 'CheckMainCharacterCondition+Data', checkTarget: { targetSource: 1 } }],
+          then: [effectAction(0, 15, 'prefab_fx')],
+          else: [elseOwnerAction],
+        },
+        {
+          kind: 'branch',
+          start: 0,
+          end: 60,
+          conditions: [
+            {
+              type: 'CompareFloat+Data',
+              valueA: { useBlackboardKey: true, value: 0, blackboardKey: 'dyn' },
+              valueB: { useBlackboardKey: false, value: 1 },
+              compare: 0,
+            },
+          ],
+          then: [],
+          else: [dynCamAction],
+        },
+      ]),
+      blackboard: [{ key: 'dyn', valueDouble: 0, isDynamic: true }],
+    };
+
+    // Character host evaluates CheckMainCharacterCondition(Owner) -> true (then); empty primary then falls back to else
+    const charEffects = readSkillEffects(fxBattle, branchedSkill, readerChar, 'character');
+    expect(charEffects).toHaveLength(2);
+    expect(charEffects[0]).toMatchObject({ effect: 'prefab_fx', start: 0, end: 0.5 });
+    expect(charEffects[1]).toMatchObject({
+      effect: 'prefab_fx',
+      start: 1,
+      placement: { mountRef: { kind: 'camera' } },
+    });
+
+    // Spawned host evaluates CheckMainCharacterCondition(Owner) -> false (else -> Owner entity_fx)
+    const spawnedEffects = readSkillEffects(fxBattle, branchedSkill, readerSpawned, 'spawned');
+    expect(spawnedEffects).toHaveLength(2);
+    expect(spawnedEffects[0]).toMatchObject({
+      kind: 'entityVfx',
+      effect: 'dissolve_glow',
+      start: 0.5,
+      end: 1,
+    });
+    expect(spawnedEffects[1]).toMatchObject({
+      effect: 'prefab_fx',
+      start: 1,
+      placement: { mountRef: { kind: 'camera' } },
+    });
+  });
+});
+
+describe('skillCamera flags & otherActions', () => {
+  it('reads AnimatedCameraAction flags (easeIn, hideAllRendererEffect, pitch/zoom inherit) and directives', async () => {
+    const camTrack = {
+      schemaVersion: 1,
+      clip: 'ult_cam',
+      sampleRate: 30,
+      frameCount: 2,
+      position: [0, 1, 3, 0, 1, 2],
+      rotation: [0, 0, 0, 1, 0, 0, 0, 1],
+      fov: [45, 35],
+    };
+    const camBattle = {
+      ...BATTLE,
+      cameras: {
+        UltCam: { clip: 'ult_cam', track: 'cameras/ult_cam.json' },
+      },
+      skills: {
+        ult: {
+          ...skill(90, 90, [
+            {
+              kind: 'camera',
+              start: 0,
+              end: 60,
+              key: 'UltCam',
+              data: {
+                duration: 2,
+                easeIn: true,
+                easeInTime: 0.25,
+                easeOut: true,
+                easeOutTime: 0.5,
+                followPosition: true,
+                followRotation: true,
+                hideAllRendererEffect: true,
+                affectedByTimeScale: true,
+                horizontalInheritType: 2,
+                outRelativeHorizontalAngle: 30,
+                verticalInheritType: 2,
+                outVerticalValue: 0.65,
+                zoomScaleInheritType: 2,
+                outZoomScale: 0.8,
+              },
+            },
+            {
+              kind: 'cameraImpulse',
+              start: 15,
+              end: 21,
+              amplitude: 0.5,
+              frequency: 2,
+              duration: 0.3,
+              signal: 'shake',
+              radius: 50,
+              mountPoint: 0,
+              offset: { x: 1, y: 2, z: 3 },
+            },
+          ]),
+          otherActions: {
+            'CameraImpulseAction+CameraImpulseActionData': 1,
+            'HitStopAction+Data': [
+              { start: 6, end: 12, data: { timeScale: 0.05, onlySelf: true } },
+            ],
+            'TimeDilationAction+Data': [
+              { start: 12, end: 27, data: { timeScale: 0.5, affectWorld: true } },
+            ],
+            'UltimateTimeAction+Data': [
+              { start: 0, end: 45, data: { timeScale: 0.1 } },
+            ],
+            'ShowHideActorAction+ShowHideActorData': [
+              { start: 15, end: 30, data: { isShow: false } },
+            ],
+          },
+        },
+      },
+    } as unknown as HGRPBattle;
+
+    const assets = {
+      file: (p: string) => p === 'aglina/cameras/ult_cam.json',
+      json: async () => camTrack,
+    } as unknown as HGRPAssetSet;
+
+    const loaded = await loadHGRPSkillCameras(assets, 'aglina', camBattle, ['ult'], {
+      node: 0,
+      local: mat4.create(),
+    });
+    const [cam] = loaded.bySkill.get('ult')!;
+    expect(cam).toMatchObject({
+      start: 0,
+      duration: 2,
+      easeIn: 0.25,
+      easeOut: 0.5,
+      hideAllRendererEffect: true,
+      affectedByTimeScale: true,
+      yaw: { kind: 'custom', degrees: 30 },
+      pitch: { kind: 'custom', value: 0.65 },
+      zoom: { kind: 'custom', scale: 0.8 },
+    });
+
+    expect(loaded.impulses.get('ult')).toEqual([
+      { start: 0.5, duration: 0.3, amplitude: 0.5, frequency: 2, radius: 50, offset: [-1, 2, 3] },
+    ]);
+    expect(loaded.timeScales.get('ult')).toEqual([
+      { kind: 'hitStop', start: 0.2, end: 0.4, timeScale: 0.05, scope: 'host', affectSelf: true },
+      { kind: 'timeDilation', start: 0.4, end: 0.9, timeScale: 0.5, scope: 'world', affectSelf: true },
+      { kind: 'ultimateTime', start: 0, end: 1.5, timeScale: 0.1, scope: 'world', affectSelf: false },
+    ]);
+    expect(loaded.actorVisibilities.get('ult')).toEqual([{ start: 0.5, end: 1, visible: false }]);
+
+    // Numeric-only otherActions counts from existing battle.json files produce empty directive maps cleanly.
+    const countsOnly = readSkillCameraDirectives(BATTLE, ['a1', 'sk']);
+    expect(countsOnly.impulses.size).toBe(0);
+    expect(countsOnly.timeScales.size).toBe(0);
+    expect(countsOnly.actorVisibilities.size).toBe(0);
   });
 });

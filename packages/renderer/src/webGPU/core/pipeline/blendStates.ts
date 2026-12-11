@@ -31,6 +31,12 @@ export function gpuBlendStateFor(state: GpuBlendState): GPUBlendState | undefine
         color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
         alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
       };
+    case 'additive-alpha':
+      // Blend SrcAlpha One: Unity additive with straight-alpha coverage scaling (VFXBaseV2)
+      return {
+        color: { srcFactor: 'src-alpha', dstFactor: 'one', operation: 'add' },
+        alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' },
+      };
     case 'replace':
       return undefined;
   }

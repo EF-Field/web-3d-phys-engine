@@ -22,7 +22,7 @@
 
 // The push the vertex entries add (core/hgrp_offset_lit_effect_mesh_vertex.wgsl), its map and
 // mask sampled on uv0 or uv1 (_OffsetUVSet) and scrolled by custom1.y
-fn hgrp_lit_effect_vertex_offset(normal_dir: vec3<f32>, texcoord0: vec4<f32>, texcoord1: vec4<f32>) -> vec3<f32> {
+fn hgrp_lit_effect_vertex_offset(normal_dir: vec3<f32>, rest_position: vec3<f32>, texcoord0: vec4<f32>, texcoord1: vec4<f32>) -> vec3<f32> {
     let p = hgrp_vfxditheralpha;
     let uv = mix(texcoord0.xy, mix(texcoord1.xy, texcoord0.zw, p.in_particle), p.offset_uv_set);
     let custom1_y = texcoord1.y * p.in_particle;

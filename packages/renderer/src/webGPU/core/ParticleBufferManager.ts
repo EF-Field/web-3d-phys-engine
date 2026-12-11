@@ -1,4 +1,4 @@
-import { mat4 } from 'gl-matrix';
+import { mat4, vec3 } from 'gl-matrix';
 import {
   FrameData,
   PARTICLE_INSTANCE_FLOATS,
@@ -19,8 +19,8 @@ import { GeometryCacheItem } from './types/geometry';
 
 export const PARTICLE_TRANSFORM_BIND_GROUP_LAYOUT_ID = 'particleTransformBindGroupLayout';
 
-// core/particle_instance.wgsl ParticleBatchUniforms: mat4 + three vec4
-const BATCH_UNIFORM_FLOATS = 28;
+// core/particle_instance.wgsl ParticleBatchUniforms: mat4 + five vec4
+export const BATCH_UNIFORM_FLOATS = 36;
 
 // Shader-side codes of ParticleBatchUniforms.pivot_mode.w / flip_alignment.w
 // (core/particle_expand.wgsl PARTICLE_MODE_* / PARTICLE_ALIGN_*)
@@ -60,6 +60,10 @@ export class ParticleBufferManager {
   @Inject(ServiceTokens.MVP_UNIFORM_MANAGER) private accessor mvpUniformManager!: MVPUniformManager;
 
   private readonly batchUniformData = new Float32Array(BATCH_UNIFORM_FLOATS);
+  private lastCamFrame = -1;
+  private hasPrevCamPos = false;
+  private readonly prevCamPos = vec3.create();
+  private readonly cameraVelocity: [number, number, number] = [0, 0, 0];
 
   /**
    * Group 1 of every particle pipeline: binding 0 is the world-space camera MVP (the mesh
@@ -129,12 +133,35 @@ export class ParticleBufferManager {
 
   /** Write the batch uniforms and return the batch's group-1 bind group. */
   updateTransformBindGroup(batch: ParticleBatch, frameData: FrameData): GPUBindGroup {
+    const frame = frameData.globalUniforms.frameCount;
+    if (frame !== this.lastCamFrame) {
+      const camPos = frameData.scene.camera.position;
+      const dt = frameData.globalUniforms.deltaTime;
+      if (this.hasPrevCamPos && frame > this.lastCamFrame && dt > 1e-6) {
+        const invDt = 1 / dt;
+        this.cameraVelocity[0] = (camPos[0] - this.prevCamPos[0]) * invDt;
+        this.cameraVelocity[1] = (camPos[1] - this.prevCamPos[1]) * invDt;
+        this.cameraVelocity[2] = (camPos[2] - this.prevCamPos[2]) * invDt;
+      } else {
+        this.cameraVelocity[0] = 0;
+        this.cameraVelocity[1] = 0;
+        this.cameraVelocity[2] = 0;
+      }
+      vec3.set(this.prevCamPos, camPos[0], camPos[1], camPos[2]);
+      this.hasPrevCamPos = true;
+      this.lastCamFrame = frame;
+    }
+
     const uniforms = this.bufferManager.createCustomBuffer(scoped(batchKey(batch), 'uniforms'), {
       type: BufferType.UNIFORM,
       size: BATCH_UNIFORM_FLOATS * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    this.device.queue.writeBuffer(uniforms, 0, packBatchUniforms(batch, this.batchUniformData));
+    this.device.queue.writeBuffer(
+      uniforms,
+      0,
+      packBatchUniforms(batch, this.batchUniformData, this.cameraVelocity),
+    );
 
     const id = scoped(batchKey(batch), 'group1');
     return this.bindGroupManager.createBindGroup(id, {
@@ -152,7 +179,11 @@ export class ParticleBufferManager {
 }
 
 /** ParticleBatchUniforms (core/particle_instance.wgsl) of one batch. */
-export function packBatchUniforms(batch: ParticleBatch, out: Float32Array): Float32Array {
+export function packBatchUniforms(
+  batch: ParticleBatch,
+  out: Float32Array,
+  cameraVelocity: readonly [number, number, number] = [0, 0, 0],
+): Float32Array {
   out.set(batch.worldMatrix ?? mat4.create(), 0);
   out.set(batch.pivot, 16);
   out[19] = MODE_CODE[batch.mode];
@@ -162,6 +193,19 @@ export function packBatchUniforms(batch: ParticleBatch, out: Float32Array): Floa
   out[25] = batch.velocityScale;
   out[26] = batch.sheetTiles[0];
   out[27] = batch.sheetTiles[1];
+  out[28] = Math.max(0, batch.minParticleSize ?? 0);
+  // Explicit 0.0 must clamp particle size to 0; undefined leaves the
+  // upper clamp disabled via bit 0 of flags.
+  const hasMax = batch.maxParticleSize !== undefined;
+  out[29] = hasMax ? Math.max(0, batch.maxParticleSize!) : 1e6;
+  out[30] = batch.cameraVelocityScale ?? 0;
+  out[31] = (hasMax ? 1 : 0) | (batch.hasOddFlip ? 2 : 0) | (batch.useTrailUV2 ? 4 : 0);
+  if (out.length >= 36) {
+    out[32] = cameraVelocity[0];
+    out[33] = cameraVelocity[1];
+    out[34] = cameraVelocity[2];
+    out[35] = 0;
+  }
   return out;
 }
 

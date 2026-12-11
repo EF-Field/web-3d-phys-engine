@@ -223,8 +223,9 @@ fn fs_main(input: HGRPVfxBaseVaryings) -> @location(0) vec4<f32> {
     let t5 = hgrp_vfxbase_texel(hgrp_vfxbase_sample_tex5(unity_uv(uv_s5 + disturb * p.sample_tex5_use_disturb), p.sample_tex5_mip_bias), p.sample_tex5_as_alpha);
     hgrp_vfxbase_feed(&roles, t5, p.sample_tex5_roles, p.sample_tex5_roles_blend, p.sample_tex5_assign);
 
+    let bright_distort = hgrp_vfxbase_bright_distort(input.world_position, sets.uv0);
     let main_uv = hgrp_vfxbase_uv(sets, p.main_uv_weights, p.main_uv_speed, p.main_uv_rotate, p.main_st, custom1.x);
-    let main_sample = textureSampleBias(main_tex, main_tex_sampler, unity_uv(main_uv + disturb * p.main_use_disturb), trunc(p.main_mip_bias));
+    let main_sample = textureSampleBias(main_tex, main_tex_sampler, unity_uv(main_uv + disturb * p.main_use_disturb + bright_distort), trunc(p.main_mip_bias));
 
     let vertex_color = mix(input.color, vec4<f32>(1.0), p.disable_vert_color);
     let tint_color = p.tint_color * vertex_color;
@@ -253,8 +254,9 @@ fn fs_main(input: HGRPVfxBaseVaryings) -> @location(0) vec4<f32> {
     );
     let view_depth = hgrp_vfx_view_metres(input.world_position);
     let edged = hgrp_vfxbase_edge_color(rimmed, input.position, view_depth);
-    rgb = edged.rgb;
-    alpha = edged.a;
+    let brightened = hgrp_vfxbase_bright_color(edged, input.world_position, sets.uv0, input.color.a);
+    rgb = hgrp_vfxbase_lighting(brightened.rgb, input.world_normal, input.world_position);
+    alpha = brightened.a;
 
     let exposure_scale = post_exposure_scale(p.ignore_post_exposure);
     rgb = clamp(
@@ -266,7 +268,11 @@ fn fs_main(input: HGRPVfxBaseVaryings) -> @location(0) vec4<f32> {
     let near_fade = hgrp_vfx_near_fade(view_depth, p.near_fade, p.use_near_fade);
     alpha = clamp(alpha * hgrp_vfxbase_soft_blend(input.position, view_depth) * near_fade, 0.0, 1.0);
 
+    let luma = dot(rgb, vec3<f32>(0.212673, 0.715152, 0.072175));
+    let graded = (vec3<f32>(luma) + (rgb - vec3<f32>(luma)) * p.vfx_params1.w) * p.vfx_params1.rgb;
+    rgb = mix(rgb, graded, p.is_scene_effect);
     let premultiplied = rgb * alpha;
-    let out_rgb = select(premultiplied, vec3<f32>(1.0 - alpha) + premultiplied, p.blend_mode == 2.0);
+    var out_rgb = select(premultiplied, vec3<f32>(1.0 - alpha) + premultiplied, p.blend_mode == 2.0);
+    out_rgb = hgrp_vfxbase_fog(out_rgb, view_depth);
     return hgrp_debug_view(vec4<f32>(out_rgb, alpha * max(0.0, 1.0 - p.blend_mode)), input.texcoord0.xy);
 }

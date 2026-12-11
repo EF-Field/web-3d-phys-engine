@@ -16,8 +16,6 @@ const HGRP_CHARACTER_PARAMS0: vec4<f32> = vec4<f32>(0.0, 0.9, 0.8, 0.8);
 const HGRP_HEMI_AXIS: vec3<f32> = vec3<f32>(0.0, 1.0, 0.0);
 // _CharacterParams7 (xyz): hemisphere bias, scale, floor
 const HGRP_HEMI_PARAMS: vec3<f32> = vec3<f32>(0.15, 1.5, 0.5);
-// _CharacterParams11.w: added to n.l before the ramp lookup
-const HGRP_RAMP_BIAS: f32 = -0.4;
 
 // Rec.709 luma weights (§0).
 const HGRP_LUMA: vec3<f32> = vec3<f32>(0.212673, 0.715152, 0.072175);
@@ -90,12 +88,46 @@ fn hgrp_hemi(n: vec3<f32>) -> f32 {
 // With a white key light the first term is a constant, so light(N) is nearly flat and the
 // shading comes from the shade blend — the hemisphere only breathes with the environment
 // intensity, which is why that intensity decides whether up-facing cloth saturates.
-fn hgrp_light(hemi_n: vec3<f32>, ambient_tint: vec3<f32>, w2: f32) -> vec3<f32> {
-    let lc = scene_lighting.light_color.rgb;
+fn hgrp_light_for(
+    hemi_n: vec3<f32>,
+    probe_ambient_tint: vec3<f32>,
+    w2: f32,
+    lc: vec3<f32>,
+    custom_tint: vec3<f32>,
+) -> vec3<f32> {
     let env_intensity = clamp(scene_lighting.light_color.w, 0.0, 1.5);
+    let tint_control = scene_lighting.char_shadow_tint.w;
+    let override_active = scene_lighting.light_dir.w;
+    // Custom shadow tint: when charShadowTintControl = 1, ambient tint
+    // comes from AutoTintColor(shadowTint) on the shadow side and lerps to white on the lit side;
+    // when charMainLightOverrideColor is active, ambient is also tinted by the override key color,
+    // and charMainLightMultiplier (_CharacterParams0.y) scales (key + ambient) together.
+    let base_tint = mix(probe_ambient_tint, custom_tint, tint_control);
+    let ambient_tint = mix(base_tint, vec3<f32>(1.0), w2 * tint_control);
+    let ambient_color = mix(vec3<f32>(1.0), lc, override_active);
     let key = mix(vec3<f32>(hgrp_luma(lc)), lc, w2);
-    return (key + ambient_tint * (hgrp_hemi(hemi_n) * env_intensity)) *
-        HGRP_CHARACTER_PARAMS0.y;
+    return (key + ambient_tint * (hgrp_hemi(hemi_n) * env_intensity) * ambient_color) *
+        scene_lighting.char_light_params.w;
+}
+
+fn hgrp_light(hemi_n: vec3<f32>, ambient_tint: vec3<f32>, w2: f32) -> vec3<f32> {
+    return hgrp_light_for(
+        hemi_n,
+        ambient_tint,
+        w2,
+        scene_lighting.light_color.rgb,
+        scene_lighting.char_shadow_tint.rgb,
+    );
+}
+
+fn hgrp_light_skin(hemi_n: vec3<f32>, ambient_tint: vec3<f32>, w2: f32) -> vec3<f32> {
+    return hgrp_light_for(
+        hemi_n,
+        ambient_tint,
+        w2,
+        scene_lighting.char_skin_light_color.rgb,
+        scene_lighting.char_skin_shadow_tint.rgb,
+    );
 }
 
 // Shadow color for materials without a LUT (§1.6): the base color darkened by
@@ -137,7 +169,8 @@ fn hgrp_shade_blend(
     let kd = 0.96 * (1.0 - metallic);
     let w2 = min(ao, ramp.a);
     let albedo_d = albedo * kd;
-    let shadow = shadow_color * (kd * HGRP_CHARACTER_PARAMS0.z);
+    let shadow_mul = scene_lighting.char_light_params.z;
+    let shadow = shadow_color * (kd * shadow_mul);
     let deep_base = shadow * 0.65;
     let deep = mix(vec3<f32>(hgrp_luma(deep_base)), deep_base, 1.2);
     let col = mix(mix(deep, shadow, clamp(deep_ao + ramp.a, 0.0, 1.0)), albedo_d, w2);
@@ -190,7 +223,9 @@ fn hgrp_spec_term(d: f32, alpha: f32, ndotv: f32) -> f32 {
 // Shadow-side attenuation shared by the specular and the IBL: (0.5 + 0.5 w2)(P0.z + (1 - P0.z) w2),
 // a highlight in shadow keeps 40% of its strength.
 fn hgrp_shade_spec(w2: f32) -> f32 {
-    return (0.5 * w2 + 0.5) * mix(HGRP_CHARACTER_PARAMS0.z, 1.0, w2);
+    let shadow_mul = scene_lighting.char_light_params.z;
+    let spec_mul = scene_lighting.char_light_params.y;
+    return (0.5 * w2 + 0.5) * mix(shadow_mul, 1.0, w2) * spec_mul;
 }
 
 // --- Clear coat (_CLEARCOAT, hgrp-shading-model §1.14) ----------------------------------------------
@@ -302,7 +337,7 @@ fn hgrp_aniso_reflect_normal(an: HGRPAnisotropy, n: vec3<f32>, view_dir: vec3<f3
 // plus a rim of _ColorAdjustmentRimColor where the surface turns from the view.
 fn hgrp_color_adjust(color: vec3<f32>, n: vec3<f32>, view_dir: vec3<f32>) -> vec3<f32> {
     let m = hgrp_material;
-    let luma = dot(color, vec3<f32>(0.212673, 0.715152, 0.072175));
+    let luma = hgrp_luma(color);
     let graded = mix(vec3<f32>(0.5), mix(vec3<f32>(luma), color, m.color_adjustment_saturation), m.color_adjustment_contrast) *
         m.color_adjustment_brightness;
     let blended = mix(graded, m.color_adjustment_blend.rgb, m.color_adjustment_blend.a);
@@ -353,7 +388,9 @@ fn hgrp_ibl(
     let brdf = (f0 * ab.x + vec3<f32>(ab.y)) * (vec3<f32>(1.0) + f0 * ((1.0 - e) / e));
     let env_intensity = clamp(scene_lighting.light_color.w, 0.5, 1.5);
     let p0 = HGRP_CHARACTER_PARAMS0;
-    return cube * brdf * (env_intensity * p0.w * mix(p0.z, 1.0, w2)) * ambient_tint;
+    let shadow_mul = scene_lighting.char_light_params.z;
+    let tint = mix(ambient_tint, scene_lighting.char_shadow_tint.rgb, scene_lighting.char_shadow_tint.w);
+    return cube * brdf * (env_intensity * p0.w * mix(shadow_mul, 1.0, w2)) * tint;
 }
 
 // HGRP diffuse ramps are 256x1 LUTs; sample half a texel away from the edges so clamp

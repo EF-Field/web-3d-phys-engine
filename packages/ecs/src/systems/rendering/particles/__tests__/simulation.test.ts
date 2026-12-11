@@ -494,7 +494,7 @@ describe('sub-emitters', () => {
     expect(counts(sim)).toEqual([0, 0]);
   });
 
-  it('fires the first burst of a death sub-emitter where each parent particle died', () => {
+  it('runs a full death sub-emitter rider lifecycle (bursts and rateOverTime) where each parent died', () => {
     const fx = effect(
       system({
         simulationSpace: 'world',
@@ -513,8 +513,9 @@ describe('sub-emitters', () => {
     expect(counts(sim)).toEqual([3, 0]);
     const died = sim.batches[0].instances[PARTICLE_INSTANCE.position];
     run(sim, 0.6, 60, root);
-    // Rate over time does not apply to a death sub-emitter
-    expect(counts(sim)).toEqual([0, 6]);
+    // 3 death riders × (burst 2 + 50/s over ~0.1s elapsed after parent death)
+    expect(counts(sim)[0]).toBe(0);
+    expect(counts(sim)[1]).toBe(21);
     expect(sim.batches[1].instances[PARTICLE_INSTANCE.position]).toBeCloseTo(died, 4);
   });
 
@@ -616,5 +617,126 @@ describe('sub-emitters', () => {
     const fast = run(simulate(fx), 2, 144);
     expect(counts(slow)).toEqual(counts(fast));
     expect(counts(slow).every((n) => n > 0)).toBe(true);
+  });
+
+  it('keeps local/shape scaling, world-space physics, and trails invariant under worldUnitsPerMetre', () => {
+    const c = (value: number) => ({ kind: 'const' as const, value });
+    const fx = effect(
+      system({
+        scalingMode: 'local',
+        simulationSpace: 'local',
+        emission: burst(1),
+        startLifetime: c(2),
+        startSize: { separate: false, x: c(0.5) },
+      }),
+      system({
+        scalingMode: 'shape',
+        simulationSpace: 'world',
+        emission: burst(1),
+        startLifetime: c(2),
+        startSpeed: c(2),
+        gravityModifier: c(1),
+        startSize: { separate: false, x: c(0.3) },
+      }),
+    );
+    fx.nodes[0].scale = [2, 2, 2];
+
+    const root1 = mat4.fromRotationTranslationScale(
+      mat4.create(),
+      [0, 0, 0, 1],
+      [1, 2, 3],
+      [1, 1, 1],
+    );
+    const root4 = mat4.fromRotationTranslationScale(
+      mat4.create(),
+      [0, 0, 0, 1],
+      [4, 8, 12],
+      [4, 4, 4],
+    );
+
+    const sim1 = simulate(fx);
+    const sim4 = simulate(fx);
+    for (let step = 1; step <= 30; step++) {
+      const t = step / 60;
+      sim1.advance(t, root1, undefined, undefined, 1);
+      sim4.advance(t, root4, undefined, undefined, 4);
+    }
+    sim1.write(undefined);
+    sim4.write(undefined);
+
+    const I = PARTICLE_INSTANCE;
+    for (const batchIdx of [0, 1]) {
+      const a = sim1.batches[batchIdx].instances;
+      const b = sim4.batches[batchIdx].instances;
+      expect(sim4.batches[batchIdx].count).toBe(sim1.batches[batchIdx].count);
+      for (let k = 0; k < 3; k++) {
+        expect(b[I.position + k]).toBeCloseTo(a[I.position + k] * 4, 4);
+        expect(b[I.size + k]).toBeCloseTo(a[I.size + k] * 4, 4);
+        expect(b[I.velocity + k]).toBeCloseTo(a[I.velocity + k] * 4, 4);
+        expect(sim4.batches[batchIdx].center[k]).toBeCloseTo(sim1.batches[batchIdx].center[k] * 4, 4);
+      }
+    }
+  });
+
+  it('holds the Start clip final frame when sequence loop/end clips have empty tracks', () => {
+    const fx = effect();
+    fx.nodes.push({
+      name: 'heart',
+      parent: 0,
+      position: [0, 0, 0],
+      rotation: [0, 0, 0, 1],
+      scale: [1, 1, 1],
+      active: true,
+    });
+    fx.logic = { duration: 1, loop: false, delay: 0, fadeOut: 0 };
+    fx.animations = [
+      {
+        clip: '1A_start',
+        rate: 1,
+        frames: 2,
+        loop: false,
+        speed: 1,
+        sequence: { id: 0, phase: 'start' },
+        tracks: [{ node: 1, material: { floats: { _TintColorAlpha: [1, 0] } } }],
+      },
+      {
+        clip: '2A_loop',
+        rate: 1,
+        frames: 2,
+        loop: true,
+        speed: 1,
+        sequence: { id: 0, phase: 'loop' },
+        tracks: [],
+      },
+      {
+        clip: '3A_end',
+        rate: 1,
+        frames: 2,
+        loop: false,
+        speed: 1,
+        sequence: { id: 0, phase: 'end' },
+        tracks: [],
+      },
+    ];
+    const sim = simulate(fx);
+    sim.advance(2.5, IDENTITY, 1.0);
+    const mat = sim.meshMaterialOverride(1, IDENTITY);
+    expect(mat?.floats._TintColorAlpha).toBeCloseTo(0, 6);
+    expect(sim.pose?.settled(2.5, 1.0)).toBe(true);
+  });
+
+  it('emits semantic alphaScale on meshMaterialOverride regardless of material family', () => {
+    const fx = effect();
+    fx.logic = {
+      duration: 1,
+      loop: false,
+      delay: 0,
+      fadeOut: 0.5,
+      autoFade: { fadeIn: 0, fadeOut: 0.5 },
+    };
+    const sim = simulate(fx);
+    sim.advance(1.25, IDENTITY, 1.0);
+    const mat = sim.meshMaterialOverride(0, IDENTITY);
+    expect(mat?.alphaScale).toBeCloseTo(0.5, 5);
   });
 });

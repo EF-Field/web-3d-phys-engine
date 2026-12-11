@@ -29,7 +29,7 @@
 
 // The push the vertex entries add (core/hgrp_offset_lit_effect_mesh_vertex.wgsl), its map and
 // mask sampled on uv0 or uv1 (_OffsetUVSet) and scrolled by custom1.y
-fn hgrp_lit_effect_vertex_offset(normal_dir: vec3<f32>, texcoord0: vec4<f32>, texcoord1: vec4<f32>) -> vec3<f32> {
+fn hgrp_lit_effect_vertex_offset(normal_dir: vec3<f32>, rest_position: vec3<f32>, texcoord0: vec4<f32>, texcoord1: vec4<f32>) -> vec3<f32> {
     let p = hgrp_vfxditheralpha;
     let uv = mix(texcoord0.xy, mix(texcoord1.xy, texcoord0.zw, p.in_particle), p.offset_uv_set);
     let custom1_y = texcoord1.y * p.in_particle;
@@ -67,7 +67,8 @@ fn fs_main(input: HGRPLitEffectVaryings, @builtin(front_facing) front_facing: bo
         textureSample(main_tex, main_tex_sampler, unity_uv(main_uv + disturb * p.main_use_disturb)),
         p.main_as_alpha,
     );
-    let normal = hgrp_vfxditheralpha_normal(input.world_normal, input.world_tangent, sets, custom1.y);
+    let base_normal = hgrp_vfxditheralpha_normal(input.world_normal, input.world_tangent, sets, custom1.y);
+    let normal = hgrp_vfxditheralpha_seq_normal(normalize(base_normal), input.world_tangent, sets.a);
     let mask = hgrp_vfxditheralpha_mask(sets, custom1.y, disturb);
     let dissolve = hgrp_vfxditheralpha_dissolve(sets, custom1, disturb);
 
@@ -107,6 +108,8 @@ fn fs_main(input: HGRPLitEffectVaryings, @builtin(front_facing) front_facing: bo
         1.0,
         facing_normal,
     );
-    let color = default_lit(surface, view, input.world_position) + rgb * (1.0 - p.use_lighting);
+    let color = default_lit(surface, view, input.world_position)
+        + hgrp_vfxditheralpha_subsurface(rgb, facing_normal, view) * p.use_lighting
+        + rgb * (1.0 - p.use_lighting);
     return hgrp_debug_view(vec4<f32>(color, 1.0), input.texcoord0.xy);
 }

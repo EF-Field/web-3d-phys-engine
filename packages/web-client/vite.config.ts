@@ -146,14 +146,23 @@ export default defineConfig(({ mode, command }) => {
         'Cross-Origin-Embedder-Policy': 'require-corp',
         'Cross-Origin-Opener-Policy': 'same-origin',
       },
+      // Static runtime assets are served on demand and rescanned per manifest request;
+      // watching them with chokidar stalls Vite's event loop on Windows.
+      watch: {
+        ignored: ['**/assets/hgrp/**', '**/assets/polyhaven/**'],
+      },
     },
     define: {
       // When the page was built, shown as the site's last update (About). The commit's date, not
       // the clock's: a value that differs between two builds of the same code renames every
       // chunk that reads it
-      'import.meta.env.VITE_BUILD_TIME': JSON.stringify(
-        execSync('git log -1 --format=%cI', { encoding: 'utf8' }).trim(),
-      ),
+      'import.meta.env.VITE_BUILD_TIME': JSON.stringify((() => {
+        try {
+          return execSync('git log -1 --format=%cI', { encoding: 'utf8' }).trim();
+        } catch {
+          return new Date().toISOString();
+        }
+      })()),
       'import.meta.env.VITE_REPO_URL': JSON.stringify(
         packageJson.repository?.url?.replace('.git', ''),
       ),

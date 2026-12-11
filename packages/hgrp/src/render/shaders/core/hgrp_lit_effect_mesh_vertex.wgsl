@@ -6,12 +6,7 @@
 @vertex
 fn vs_main(input: GLTFVertexInput) -> HGRPLitEffectVaryings {
     let base = hgrp_vertex_output(input);
-    let model = mat3x3<f32>(
-        mvp.model_matrix[0].xyz,
-        mvp.model_matrix[1].xyz,
-        mvp.model_matrix[2].xyz,
-    );
-    let mirror = select(1.0, -1.0, determinant(model) < 0.0);
+    let mirror = hgrp_model_mirror_sign();
     return hgrp_lit_effect_vertex(
         base.world_position,
         base.world_normal,

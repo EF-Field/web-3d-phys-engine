@@ -53,10 +53,11 @@ fn fs_main(input: HGRPVfxIceVaryings) -> @location(0) vec4<f32> {
     let n = input.world_normal;
     let b = cross(n, t) * select(-1.0, 1.0, input.world_tangent.w > 0.0);
 
-    let origin = (mvp.model_matrix * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
-    let object_x = mvp.model_matrix[0].xyz;
+    let model = hgrp_vfx_model_matrix();
+    let origin = (model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let object_x = model[0].xyz;
     let position_uv = vec2<f32>(
-        dot(object_x / dot(object_x, object_x), input.world_position - origin) + 1.0,
+        dot(object_x / max(dot(object_x, object_x), 1e-8), input.world_position - origin) + 1.0,
         input.world_position.y / hgrp_vfx_units_per_metre(),
     );
     // Unity's v-up UV space (core/unity_uv.wgsl), which the world-y position set already is
@@ -79,9 +80,10 @@ fn fs_main(input: HGRPVfxIceVaryings) -> @location(0) vec4<f32> {
     color = clamp(color, vec3<f32>(0.0), vec3<f32>(1000.0)) * post_exposure_scale(p.ignore_post_exposure);
 
     let source = hgrp_vfxice_dissolve_source(uv_base, main.a);
-    let dissolve_dir = (mvp.model_matrix * vec4<f32>(p.dissolve_dir.xyz, 0.0)).xyz;
+    let units = max(hgrp_vfx_units_per_metre(), 1e-4);
+    let dissolve_dir = (model * vec4<f32>(p.dissolve_dir.xyz, 0.0)).xyz;
     let dissolved = clamp(
-        rim.y * source + dot(input.world_position - origin, dissolve_dir) + p.dissolve_schedule_offset,
+        rim.y * source + dot(input.world_position - origin, dissolve_dir) / (units * units) + p.dissolve_schedule_offset,
         0.0,
         1.0,
     );

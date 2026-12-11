@@ -5,7 +5,6 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
-    "lint": "eslint src --ext .ts,.tsx",
     "test": "vitest run",
     "test:gpu": "vitest run --config vitest.gpu.config.ts"
   },

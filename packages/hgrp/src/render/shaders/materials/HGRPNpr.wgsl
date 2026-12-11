@@ -202,6 +202,8 @@ fn fs_main(
             metallic,
             coat,
             aniso,
+            character_shadow,
+            hgrp_no_sdf_rim(),
         ),
     );
 

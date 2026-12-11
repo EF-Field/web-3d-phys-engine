@@ -96,6 +96,21 @@ export function hgrpStencilState(role: HGRPStencilRole): Partial<GPUDepthStencil
         stencilWriteMask: 0,
       };
     }
+    case 'vfxClear': {
+      // Clear character bloom stencil bits only when depth test passes so visible VFX
+      // overlapping a character receive full Scene Bloom while occluded VFX keep it intact.
+      const face: GPUStencilFaceState = {
+        compare: 'always',
+        passOp: 'zero',
+        depthFailOp: 'keep',
+        failOp: 'keep',
+      };
+      return {
+        stencilFront: face,
+        stencilBack: face,
+        stencilWriteMask: 0xff,
+      };
+    }
     default:
       return {};
   }

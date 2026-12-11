@@ -43,6 +43,7 @@ import {
 /** A world weapon resolved on its character and loaded: everything its entity needs. */
 export interface HGRPWorldWeapon {
   name: string;
+  weaponIndex: number;
   assetId: string;
   mounts: SkillWeaponMounts;
   program: AnimProgram | undefined;
@@ -229,6 +230,7 @@ export async function loadHGRPWorldWeapons(
       }
       return {
         name: row.name,
+        weaponIndex: row.weaponIndex,
         assetId,
         mounts: carried,
         program,

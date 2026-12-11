@@ -1,6 +1,6 @@
 import type { EntityVfxAfterImage } from '@renderer/assets/vfx/entityTypes';
 import { describe, expect, it } from 'vitest';
-import { afterImageCaptures, afterImageWrites } from '../afterImage';
+import { afterImageCaptures, afterImageOutlineWrites, afterImageWrites } from '../afterImage';
 import type { EntityVfxEvent } from '../playback';
 import { ramp } from './fixtures';
 
@@ -85,5 +85,19 @@ describe('afterImageWrites', () => {
     expect(afterImageWrites(effect, 0.25).floats._TintColorAlpha).toBeCloseTo(0.5);
     expect(afterImageWrites(effect, 2).floats._TintColorAlpha).toBeCloseTo(1);
     expect(afterImageWrites(effect, 0.25).floats._DissolveScheduleOffset).toBe(0);
+    expect(afterImageWrites(afterImage({ renderQueue: 3500 }), 0.25).renderQueue).toBe(3500);
+  });
+});
+
+describe('afterImageOutlineWrites', () => {
+  it('evaluates opacityCurveOutline and customCurvesOutline for materialOutline', () => {
+    const effect = afterImage({
+      materialOutline: 'M_ghost_outline',
+      opacityCurveOutline: { kind: 'curve', samples: [0.2, 1], scale: 1 },
+      customCurvesOutline: [{ property: '_OutlineWidth', kind: 'float', curve: ramp }],
+    });
+    const out = afterImageOutlineWrites(effect, 0.25);
+    expect(out.floats._TintColorAlpha).toBeCloseTo(0.6);
+    expect(out.floats._OutlineWidth).toBeCloseTo(0.5);
   });
 });

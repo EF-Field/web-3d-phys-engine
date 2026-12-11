@@ -93,32 +93,31 @@ export function createParticleInstanceBufferLayout(): GPUVertexBufferLayout {
 }
 
 /**
- * Buffer 0 of a particle draw: the shape's position / normal / uv at locations 0-2, read out
- * of the geometry's own vertex format. Only those three: locations 3 and up belong to the
- * instance buffer, so a glTF mesh's remaining attributes must stay out of the layout.
+ * Buffer 0 of a particle draw: the shape's position / normal / uv0 at locations 0-2, plus
+ * vertex_color (COLOR_0) at location 13, uv1 (TEXCOORD_1) at location 14, and tangent
+ * (TANGENT) at location 15 (locations 3-12 belong to the per-instance buffer, staying within
+ * WebGPU's 16-attribute limit). Both the unit quad and particle meshes use the 'gltf' vertex
+ * format via particleShape().
  */
 export function createParticleShapeBufferLayout(vertexFormat: VertexFormat): GPUVertexBufferLayout {
   switch (vertexFormat) {
-    case 'full':
-      // GeometryFactory's interleaved position(3) + normal(3) + uv(2)
-      return {
-        arrayStride: 32,
-        attributes: [
-          { format: 'float32x3', offset: 0, shaderLocation: 0 },
-          { format: 'float32x3', offset: 12, shaderLocation: 1 },
-          { format: 'float32x2', offset: 24, shaderLocation: 2 },
-        ],
-      };
     case 'gltf': {
       const gltf = createGltfVertexBufferLayout();
       return {
         arrayStride: gltf.arrayStride,
-        attributes: Array.from(gltf.attributes).filter((a) => a.shaderLocation <= 2),
+        attributes: [
+          { format: 'float32x3', offset: 0, shaderLocation: 0 }, // position
+          { format: 'float32x3', offset: 12, shaderLocation: 1 }, // normal
+          { format: 'float32x2', offset: 24, shaderLocation: 2 }, // uv0
+          { format: 'float32x2', offset: 32, shaderLocation: 14 }, // uv1 (TEXCOORD_1)
+          { format: 'float32x4', offset: 40, shaderLocation: 13 }, // vertex_color (COLOR_0)
+          { format: 'float32x4', offset: 88, shaderLocation: 15 }, // tangent (TANGENT)
+        ],
       };
     }
     default:
       throw new Error(
-        `A particle shape needs a 'full' or 'gltf' vertex format, got '${vertexFormat}'`,
+        `A particle shape needs a 'gltf' vertex format, got '${vertexFormat}'`,
       );
   }
 }

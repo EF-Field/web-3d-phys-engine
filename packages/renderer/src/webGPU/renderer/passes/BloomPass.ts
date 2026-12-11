@@ -1,22 +1,22 @@
 import { Inject, ServiceTokens } from '../../core/decorators';
+import { unityGammaToLinear } from '../../../math/color';
 import bloomShader from '../../core/shaders/passes/bloom.wgsl';
 import bloomThresholdShader from '../../core/shaders/passes/bloom_threshold.wgsl';
+import type { SceneBloomOverride, SceneCharacterBloomOverride } from '../../../frame/types';
 import { sceneSettings } from '../sceneSettings';
 import { GPUPassTimer } from '../../core/GPUPassTimer';
 
 // Global bloom controls, mutated by the calibration GUI (module singleton, same rule as
-// tonemapSettings). The chain is URP's bloom (hgrp-shading-model §15), whose values
-// live in a scene post-processing volume the export does not carry (guess ledger A3): thresholds
-// are brightness of the EXPOSED linear scene color (the threshold reads the pre-exposed
-// target, so 1.0 is the curve's shoulder whatever the exposure), the rest are the shader's
-// own parameters, at URP's defaults where the authored ones are unknown.
+// tonemapSettings). Thresholds are evaluated against raw un-exposed linear HDR scene color before
+// multiplying by sceneSettings.exposure; the rest are the shader's own parameters.
 export const bloomSettings = {
   // Scene threshold, the brightest channel above which a pixel starts to bloom. URP's
   // default is 0.9 in gamma, 0.787 linear.
   threshold: 0.787,
-  // Character pixels (the stencil groups) bloom by a per-channel subtraction of this threshold
-  // scaled by characterIntensity, instead of the scene's knee-scaled extraction.
+  // Character pixels (the stencil groups) bloom by a per-channel hard subtraction of this
+  // threshold (.x of character_threshold), scaled by characterIntensity.
   characterThreshold: 0.787,
+  characterSoftness: 0.5,
   characterIntensity: 1.0,
   // The upsample blend toward the coarser level (_Params.x): higher scatters the glow wider.
   // URP maps its 0..1 slider to 0.05..0.95 and defaults to 0.7, which is 0.68 here.
@@ -38,12 +38,80 @@ const BLOOM_FORMAT: GPUTextureFormat = 'rgba16float';
  * The _BloomThreshold packing (URP's): (threshold, threshold - knee, 2 knee, 0.25 / knee), the
  * knee half the threshold (URP hardcodes the soft knee). Written into `out` at `offset`.
  */
-export function packBloomThreshold(threshold: number, out: Float32Array, offset: number): void {
-  const knee = Math.max(threshold * 0.5, 1e-4);
+export function packBloomThreshold(
+  threshold: number,
+  out: Float32Array,
+  offset: number,
+  softness = 0.5,
+): void {
+  const knee = Math.max(threshold * softness + 1e-5, 1e-5);
   out[offset] = threshold;
   out[offset + 1] = threshold - knee;
   out[offset + 2] = knee * 2;
   out[offset + 3] = 0.25 / knee;
+}
+
+/** Maps URP/VFXPP 0..1 scatter slider to the upsample filter range [0.05, 0.95]. */
+function resolveBloomScatter(scatter: number | undefined, fallback: number): number {
+  if (scatter === undefined) return fallback;
+  return 0.05 + Math.min(Math.max(scatter, 0), 1) * 0.9;
+}
+
+/** Resolves effective linear threshold and scatter from optional SceneBloomOverride. */
+export function resolveBloomChainParams(bloom?: SceneBloomOverride): {
+  threshold: number;
+  scatter: number;
+} {
+  if (!bloom?.active) {
+    return { threshold: bloomSettings.threshold, scatter: bloomSettings.scatter };
+  }
+  const rawThreshold = bloom.useAdditiveMode
+    ? (bloom.additiveThreshold ?? bloom.threshold)
+    : bloom.threshold;
+  const rawScatter = bloom.useAdditiveMode
+    ? (bloom.additiveScatter ?? bloom.scatter)
+    : bloom.scatter;
+  return {
+    threshold:
+      rawThreshold !== undefined
+        ? unityGammaToLinear(Math.max(0, rawThreshold))
+        : bloomSettings.threshold,
+    scatter: resolveBloomScatter(rawScatter, bloomSettings.scatter),
+  };
+}
+
+/**
+ * Packs the 12-float BloomParams uniform block into `out`:
+ *   [0..3]  scene threshold (soft-knee)
+ *   [4..7]  character threshold (Bloom_p0_PS_char_mask_b3 reads .x for hard subtraction)
+ *   [8..11] scalars: (characterIntensity, scatter, exposure, characterMaskEnabled)
+ * When `characterBloom.characterBloomEnabled === false`, disables CHARACTER_MASK routing
+ * (`scalars.w = 0`) so all pixels take Scene Bloom instead of zeroing character bloom.
+ */
+export function packBloomParams(
+  out: Float32Array,
+  characterBloom?: SceneCharacterBloomOverride,
+  bloom?: SceneBloomOverride,
+): void {
+  const { threshold: sceneThresh, scatter } = resolveBloomChainParams(bloom);
+  packBloomThreshold(sceneThresh, out, 0);
+  let charThresh = bloomSettings.characterThreshold;
+  let charIntensity = bloomSettings.characterIntensity;
+  let characterMaskEnabled = 1.0;
+  if (characterBloom?.active) {
+    if (!characterBloom.characterBloomEnabled) {
+      characterMaskEnabled = 0.0;
+    } else {
+      // Convert gamma-space character bloom threshold to linear light
+      charThresh = unityGammaToLinear(Math.max(0, characterBloom.threshold));
+      charIntensity = characterBloom.intensity;
+    }
+  }
+  packBloomThreshold(charThresh, out, 4, bloomSettings.characterSoftness);
+  out[8] = charIntensity;
+  out[9] = scatter;
+  out[10] = sceneSettings.exposure;
+  out[11] = characterMaskEnabled;
 }
 
 /** URP's level count: floor(log2(max side)) - 1 of the half-res chain, capped by the setting. */
@@ -122,15 +190,15 @@ export class BloomPass {
     return i < this.chainMipCount - 1 ? this.upViews[i] : this.downViews[i];
   }
 
-  execute(commandEncoder: GPUCommandEncoder): void {
+  execute(
+    commandEncoder: GPUCommandEncoder,
+    characterBloom?: SceneCharacterBloomOverride,
+    bloom?: SceneBloomOverride,
+  ): void {
     this.ensureResources();
     const { prefilter, blurH, blurV, upsample } = this.pipelines!;
 
-    packBloomThreshold(bloomSettings.threshold, this.paramsData, 0);
-    packBloomThreshold(bloomSettings.characterThreshold, this.paramsData, 4);
-    this.paramsData[8] = bloomSettings.characterIntensity;
-    this.paramsData[9] = bloomSettings.scatter;
-    this.paramsData[10] = sceneSettings.exposure;
+    packBloomParams(this.paramsData, characterBloom, bloom);
     this.device.queue.writeBuffer(this.paramsBuffer!, 0, this.paramsData);
 
     const runStep = (

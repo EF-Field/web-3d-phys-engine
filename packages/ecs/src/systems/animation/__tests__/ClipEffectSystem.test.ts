@@ -1,4 +1,5 @@
 import { clipTimeAt } from '@animation/clip/pose';
+import { AnimGraphInstance, compileAnimGraph, type AnimPlayback } from '@animation/graph/program';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
 import { PARTICLE_INSTANCE, PARTICLE_INSTANCE_FLOATS } from '@renderer/frame/types';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
@@ -446,5 +447,105 @@ describe('ClipEffectSystem', () => {
     hostRender.visible = true;
     await frame(0.3);
     expect(isDrawn(world, effect)).toBe(true);
+  });
+
+  it('distinguishes finishOnTransition (stops on fade start) from finishOnExit (waits for exit)', async () => {
+    const program = compileAnimGraph({
+      name: 'ui_transitions',
+      params: { go: { type: 'trigger', default: false } },
+      root: {
+        kind: 'stateMachine',
+        entry: 'Overview',
+        states: {
+          Overview: { kind: 'clip', clip: 'entrance', loop: true },
+          Idle: { kind: 'clip', clip: 'idle', loop: true },
+        },
+        transitions: [
+          { from: 'Overview', to: 'Idle', when: [{ trigger: 'go' }], duration: 0.4 },
+        ],
+      },
+    });
+    const graph = new AnimGraphInstance(program);
+    playback.graph = graph;
+    clips.effects.set('looping', { effect: looping, resources });
+    clips.byClip = new Map([
+      [
+        'entrance',
+        [
+          {
+            name: 'Overview',
+            triggers: [
+              trigger({ effect: 'burning', finishOnExit: false, finishOnTransition: true }),
+              trigger({ effect: 'looping', finishOnExit: true, finishOnTransition: false }),
+            ],
+          },
+        ],
+      ],
+      ['idle', []],
+    ]);
+
+    const clipByName = (name: string) => model.animations!.find((a) => a.name === name);
+
+    // Frame 0: in Overview state, both effects spawn
+    graph.advance(0, clipByName);
+    playback.current = graph.current(clipByName);
+    await world.updateRender(STEP);
+    expect(effects()).toHaveLength(2);
+    const transEntity = clips.spawned[0].entity;
+    const exitEntity = clips.spawned[1].entity;
+
+    // Trigger crossfade from Overview -> Idle (duration = 0.4s)
+    graph.trigger('go');
+    graph.advance(0.1, clipByName);
+    playback.current = graph.current(clipByName);
+    await world.updateRender(STEP);
+    // finishOnTransition stops immediately when transition begins; finishOnExit survives the crossfade
+    expect(world.getEntityById(transEntity)).toBeUndefined();
+    expect(world.getEntityById(exitEntity)).toBeDefined();
+    expect(clips.exiting).toHaveLength(1);
+
+    // Advance past transition duration (0.4s): Overview has finished exiting
+    graph.advance(0.45, clipByName);
+    playback.current = graph.current(clipByName);
+    await world.updateRender(STEP);
+    expect(world.getEntityById(exitEntity)).toBeUndefined();
+    expect(clips.exiting).toHaveLength(0);
+  });
+
+  it('preserves skill:* and *:playVfx:* entity VFX timeline events across restart, clip change, and rewind', async () => {
+    const vfx = world.createComponent(EntityRenderVfxComponent, {
+      clock: { kind: 'clip', host: host.id },
+    }) as EntityRenderVfxComponent;
+    host.addComponent(vfx);
+    world.addEntity(host);
+
+    vfx.timeline.push(
+      { kind: 'play', name: 'skill_dissolve', at: 0.2, helper: -1, force: false, owner: 'skill:ult' },
+      { kind: 'play', name: 'particle_vfx', at: 0.3, helper: -1, force: false, owner: '99:playVfx:0' },
+      { kind: 'play', name: 'clip_dissolve', at: 0.1, helper: -1, force: false, owner: 'clip_owned' },
+    );
+
+    const entranceClip = model.animations![0] as unknown as AnimPlayback['clip'];
+    const idleClip = model.animations![1] as unknown as AnimPlayback['clip'];
+
+    // 1. Restart
+    playback.current = { clip: entranceClip, time: 0.5, elapsed: 0.5, loop: true, speed: 1, state: 'Overview' };
+    clips.restart = true;
+    await world.updateRender(STEP);
+    expect(vfx.timeline.some((e) => e.owner === 'skill:ult' && e.at === 0.2)).toBe(true);
+    expect(vfx.timeline.some((e) => e.owner === '99:playVfx:0' && e.at === 0.3)).toBe(true);
+    expect(vfx.timeline.some((e) => e.owner === 'clip_owned')).toBe(false);
+
+    // 2. Clip change (entrance -> idle)
+    playback.current = { clip: idleClip, time: 0.4, elapsed: 0.4, loop: true, speed: 1, state: 'Idle' };
+    await world.updateRender(STEP);
+    expect(vfx.timeline.some((e) => e.owner === 'skill:ult' && e.carriedAt === undefined)).toBe(true);
+    expect(vfx.timeline.some((e) => e.owner === '99:playVfx:0' && e.carriedAt === undefined)).toBe(true);
+
+    // 3. Rewind (elapsed jumps backward 0.4 -> 0.1)
+    playback.current = { clip: idleClip, time: 0.1, elapsed: 0.1, loop: true, speed: 1, state: 'Idle' };
+    await world.updateRender(STEP);
+    expect(vfx.timeline.some((e) => e.owner === 'skill:ult')).toBe(true);
+    expect(vfx.timeline.some((e) => e.owner === '99:playVfx:0')).toBe(true);
   });
 });

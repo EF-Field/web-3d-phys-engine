@@ -88,7 +88,7 @@ fn hgrp_vfx_screen_uv(
 ) -> vec2<f32> {
     let screen_size = vec2<f32>(textureDimensions(scene_depth));
     let ndc = floor(frag_position.xy) / screen_size * 2.0 - vec2<f32>(1.0);
-    let origin = mvp.model_matrix * vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    let origin = hgrp_vfx_model_matrix() * vec4<f32>(0.0, 0.0, 0.0, 1.0);
     let units = hgrp_vfx_units_per_metre();
     let view_offset = (mvp.view_matrix * vec4<f32>(world_position - origin.xyz, 0.0)).xy / units;
     var uv = mix(vec2<f32>(ndc.x, ndc.y * screen_size.y / screen_size.x), view_offset, local_pivot_space);
@@ -102,7 +102,7 @@ fn hgrp_vfx_screen_uv(
 // VFXDitherAlpha): _OffsetDir.xyz in object space (switch 0), in world space (1, engine units),
 // or `normal_dir` (2), the object normal through the model's 3x3, scale kept, not renormalized.
 fn hgrp_vfx_offset_dir(normal_dir: vec3<f32>, offset_dir: vec4<f32>, switch_dir: f32) -> vec3<f32> {
-    let axis_dir = (mvp.model_matrix * vec4<f32>(offset_dir.xyz, 0.0)).xyz;
+    let axis_dir = (hgrp_vfx_model_matrix() * vec4<f32>(offset_dir.xyz, 0.0)).xyz;
     let dir = select(axis_dir, normal_dir, switch_dir == 2.0);
     return select(dir, offset_dir.xyz * hgrp_vfx_units_per_metre(), switch_dir == 1.0);
 }

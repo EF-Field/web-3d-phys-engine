@@ -58,12 +58,36 @@ export function afterImageCaptures(
   return alive.filter((capture) => now < capture.at + effect.lifeTime);
 }
 
+export type AfterImageWrites = MaterialWrites & { renderQueue?: number };
+
 /** ApplyCurveToMaterials: a ghost material's writes at its age. */
-export function afterImageWrites(effect: EntityVfxAfterImage, age: number): MaterialWrites {
+export function afterImageWrites(effect: EntityVfxAfterImage, age: number): AfterImageWrites {
   const s = effect.lifeTime > 0 ? Math.min(Math.max(age / effect.lifeTime, 0), 1) : 1;
-  const w = emptyWrites();
+  const w: AfterImageWrites = emptyWrites();
   w.floats._TintColorAlpha = evalCurve(effect.opacity, s, 0);
   w.floats._DissolveScheduleOffset = evalCurve(effect.dissolve, s, 0);
   writeCustom(w, effect.custom, s);
+  if (effect.renderQueue !== undefined) {
+    w.renderQueue = effect.renderQueue;
+  }
+  return w;
+}
+
+/** ApplyCurveToMaterials: a ghost outline material's writes (`opacityCurveOutline` / `customCurvesOutline`) at its age. */
+export function afterImageOutlineWrites(
+  effect: EntityVfxAfterImage,
+  age: number,
+): AfterImageWrites {
+  const s = effect.lifeTime > 0 ? Math.min(Math.max(age / effect.lifeTime, 0), 1) : 1;
+  const w: AfterImageWrites = emptyWrites();
+  if (effect.opacityCurveOutline) {
+    w.floats._TintColorAlpha = evalCurve(effect.opacityCurveOutline, s, 0);
+  }
+  if (effect.customCurvesOutline) {
+    writeCustom(w, effect.customCurvesOutline, s);
+  }
+  if (effect.renderQueue !== undefined) {
+    w.renderQueue = effect.renderQueue;
+  }
   return w;
 }

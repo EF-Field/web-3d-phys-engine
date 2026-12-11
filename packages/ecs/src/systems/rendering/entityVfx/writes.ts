@@ -28,6 +28,8 @@ export interface MaterialWrites {
   floats: Record<string, number>;
   vectors: Record<string, Vec4>;
   textures: Record<string, string>;
+  alphaScale?: number;
+  mainTexST?: readonly [number, number, number, number];
 }
 
 export function emptyWrites(): MaterialWrites {
@@ -47,9 +49,9 @@ export interface WorldBounds {
 }
 
 /**
- * The cutoff bounds: the direction, turned by the entity's transform when local (MultiplyVector:
- * scale included, not normalized); then either the extent of the renderers' world bounds along it,
- * or the entity's position and `absoluteBounds` past it.
+ * The cutoff bounds: the direction, rotated into world space and normalized when local (so
+ * cutoff distances remain in world units); then either the extent of the renderers' world
+ * bounds along it, or the entity's position and `absoluteBounds * worldScale` past it.
  */
 export function cutoffFrame(
   cutoff: EntityVfxCutoff,
@@ -59,6 +61,8 @@ export function cutoffFrame(
   const direction = vec3.fromValues(...cutoff.direction);
   if (cutoff.localDirection) {
     vec3.transformMat3(direction, direction, mat3.fromMat4(mat3.create(), entityWorld));
+    const len = vec3.length(direction);
+    if (len > 1e-6) vec3.scale(direction, direction, 1 / len);
   }
   if (cutoff.autoBounds) {
     let min = Infinity;
@@ -73,11 +77,12 @@ export function cutoffFrame(
     }
     return { min, max, direction };
   }
+  const worldScale = Math.hypot(entityWorld[0], entityWorld[1], entityWorld[2]) || 1;
   const min =
     entityWorld[12] * direction[0] +
     entityWorld[13] * direction[1] +
     entityWorld[14] * direction[2];
-  return { min, max: min + cutoff.absoluteBounds, direction };
+  return { min, max: min + cutoff.absoluteBounds * worldScale, direction };
 }
 
 const at = (curve: VfxCurve, schedule: number) => evalCurve(curve, schedule, 0);
@@ -166,12 +171,18 @@ export function additiveWrites(
   playback: EntityVfxPlayback & { effect: EntityVfxAdditive },
   now: number,
   cutoff: CutoffFrame | undefined,
+  meshHasVfxVertColor = false,
 ): MaterialWrites {
   const e = playback.effect;
   const w = emptyWrites();
-  const instance = e.vertColorFromPreset || e.useStartCurve || e.useLoopCurve || e.useEndCurve;
+  // Enable mesh vertex color when the preset turns it on or when the asset opts in for meshes
+  // carrying a vertex color stream.
+  const enableMeshVertColor = e.enableVertColorIfMeshHasVFXVertColor && meshHasVfxVertColor;
+  const useVertColor = e.vertColorFromPreset || enableMeshVertColor;
+  const instance = useVertColor || e.useStartCurve || e.useLoopCurve || e.useEndCurve;
   if (!instance) return w;
-  if (e.vertColorFromPreset) w.floats._DisableParticleInstanceColor = 1;
+  if (useVertColor) w.floats._DisableParticleInstanceColor = 1;
+  if (enableMeshVertColor && !e.vertColorFromPreset) w.floats._DisableVertColor = 0;
   const { passTime, loopTime, endTime } = playbackTimes(playback, now);
 
   const opacity = (curve: VfxCurve, s: number) => {
@@ -242,4 +253,10 @@ export function mergeWrites(target: MaterialWrites, source: RenderMaterialOverri
   Object.assign(target.floats, source.floats);
   Object.assign(target.vectors, source.vectors);
   Object.assign(target.textures, source.textures);
+  if (source.alphaScale !== undefined) {
+    target.alphaScale = (target.alphaScale ?? 1) * source.alphaScale;
+  }
+  if (source.mainTexST !== undefined) {
+    target.mainTexST = source.mainTexST;
+  }
 }

@@ -8,6 +8,7 @@ import {
   createParticleInstanceBufferLayout,
   createParticleShapeBufferLayout,
 } from '../../core/pipeline/vertexLayouts';
+import { hasOddFlipMesh } from '../../core/pipeline/particlePipeline';
 import { RenderPipelineCache, RenderPipelineRequest } from '../../core/pipeline/PipelineCache';
 import { ShaderManager } from '../../core/shaders/ShaderManager';
 import { MATERIAL_BIND_GROUP_LAYOUT_ID } from '../../core/standardMaterialLayout';
@@ -18,14 +19,14 @@ import { getOrCreateShadingFrameBindGroupLayout } from '../../core/shadingResour
 /**
  * Particle Stage
  *
- * Resolves and draws ParticleBatch items inside the forward pass's transparent walk (same
- * attachments, interleaved with the transparent meshes in sort order — so a draw stage, not
- * a pass). One instanced draw per batch: buffer 0 is the shape (unit quad or particle mesh),
- * buffer 1 the batch's instance records, group 1 the world-space camera plus the batch
- * uniforms. Groups 2/3 are the material family's, bound by the walk by materialKey like a
- * mesh's. The pipelines are built here because a particle pipeline differs from a mesh one
- * in exactly what the semantic mesh key cannot express (an instance buffer, depth read-only);
- * they are cached by particlePipelineKey.
+ * Resolves and draws ParticleBatch items inside the forward pass's opaque and transparent walks
+ * (same attachments, interleaved with meshes in sort order — so a draw stage, not a pass). One
+ * instanced draw per batch: buffer 0 is the shape (unit quad or particle mesh), buffer 1 the
+ * batch's instance records, group 1 the world-space camera plus the batch uniforms. Groups 2/3
+ * are the material family's, bound by the walk by materialKey like a mesh's. The pipelines are
+ * built here because a particle pipeline differs from a mesh one in what the semantic mesh key
+ * cannot express (an instance buffer, opaque vs depth-read-only particle state); they are cached
+ * by particlePipelineKey.
  */
 export class ParticleStage {
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
@@ -110,11 +111,16 @@ export class ParticleStage {
           },
         ],
       },
-      primitive: { topology: 'triangle-list', cullMode: state.cullMode, frontFace: 'ccw' },
-      // Sorted, not depth-resolved: test against the scene, never write
+      primitive: {
+        topology: 'triangle-list',
+        cullMode: hasOddFlipMesh(item.particle) ? 'none' : state.cullMode,
+        frontFace: 'ccw',
+      },
+      // Opaque/dither-cutout particles write depth before scene_depth_resolve; transparent
+      // particles are sorted and test against the scene without writing depth.
       depthStencil: {
         format: this.context.getDepthStencilFormat(),
-        depthWriteEnabled: false,
+        depthWriteEnabled: item.depthWrite ?? state.blendState === 'replace',
         depthCompare: state.depthCompare,
         ...this.families.of(item.particle.material.materialType)?.stencilState(state.stencil),
       },

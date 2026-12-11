@@ -66,6 +66,33 @@ struct SceneLighting {
     // The lookup's offsets in world units before its slope scaling: x along the normal, y
     // toward the light; zw unused
     scene_shadow_params2: vec4<f32>,
+    // Character directional light overrides:
+    // x: ramp_bias (-0.4 default = HGRP_RAMP_BIAS, replaced by m_RampBias when active),
+    // y: specular_multiplier (1.0 default = _CharacterParams13.w),
+    // z: shadow_multiplier (0.8 default = _CharacterParams0.z, replaced by m_Contrast when active),
+    // w: lighting_multiplier (0.9 default = _CharacterParams0.y, replaced by m_Intensity when active)
+    char_light_params: vec4<f32>,
+    // rgb: AutoTintColor(shadowTintColor) for cloth/hair/eye (_CharacterParams2);
+    // w: charShadowTintControl (0 = probe Auto, 1 = CustomTintColor from ignoreSceneShadow)
+    char_shadow_tint: vec4<f32>,
+    // rgb: skin key light color x intensity (_CharacterParams4, falls back to light_color.rgb);
+    // w: m_FaceSDFBias (_CharacterParams16.w)
+    char_skin_light_color: vec4<f32>,
+    // rgb: AutoTintColor(skinShadowTintColor) for skin (_CharacterParams3);
+    // w: m_RimFaceSuppression (_CharacterParams16.z)
+    char_skin_shadow_tint: vec4<f32>,
+    // Character rim light overrides:
+    // rgb: charAutoRimColor x charAutoRimIntensity (0 when off); w: charAutoRimWidth
+    char_rim_color_width: vec4<f32>,
+    // xy: GetCharAutoRimVector(rimAngle).xy = (sin(2πa - π), cos(2πa - π));
+    // z: charAutoRimAlbedo (0..1); w: charAutoRimMode (0 world-horizontal, 1 camera-relative)
+    char_rim_params: vec4<f32>,
+    // rgb: charFaceRimColor x charFaceRimIntensity (0 when off);
+    // w: GetCharFaceRimVector(faceRimAngle).z = -cos(πa)
+    char_face_rim_color_dir: vec4<f32>,
+    // x: eyeBaseLight, y: eyeHighlight, z: eyeScatterLight,
+    // w: selfShadowRealisticMode (0 = CameraVirtualLight, 1 = SceneLight)
+    char_eye_params: vec4<f32>,
 }
 
 // The baked environment probe (renderer/passes/EnvironmentBakePass.ts, passes/environment_bake.wgsl

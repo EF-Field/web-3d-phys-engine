@@ -76,14 +76,17 @@ const BUILT_TEXCOORDS = 3;
 // Each variant's particle shader base and how many float4 TEXCOORDs its shader reads: two for
 // the effect shaders, three for VFXDecal (its box: center, size xyz, custom1.xyz).
 const PARTICLE_PATHS: Partial<Record<HGRPShaderVariant, { id: string; texcoords: 2 | 3 }>> = {
+  CharacterNPR: { id: 'hgrp_npr_particle_shader', texcoords: 2 },
   CharacterNPR_VFX: { id: 'hgrp_vfx_particle_shader', texcoords: 2 },
   VFXBaseV2: { id: 'hgrp_vfxbase_particle_shader', texcoords: 2 },
+  VFXIce: { id: 'hgrp_vfxice_particle_shader', texcoords: 2 },
   VFXRefract: { id: 'hgrp_vfxrefract_particle_shader', texcoords: 2 },
   VFXRadialBlur: { id: 'hgrp_vfxradialblur_particle_shader', texcoords: 2 },
   VFXDitherAlpha: { id: 'hgrp_vfxditheralpha_particle_shader', texcoords: 2 },
   VFXDitherAlphaNoLighting: { id: 'hgrp_vfxditheralphanolighting_particle_shader', texcoords: 2 },
   LitEffect: { id: 'hgrp_liteffect_particle_shader', texcoords: 2 },
   VFXWater: { id: 'hgrp_vfxwater_particle_shader', texcoords: 2 },
+  VFXWaterRefract: { id: 'hgrp_vfxwaterrefract_particle_shader', texcoords: 2 },
   VFXDecal: { id: 'hgrp_vfxdecal_particle_shader', texcoords: 3 },
   VFXSmoke_SixWay: { id: 'hgrp_vfxsmokesixway_particle_shader', texcoords: 2 },
 };

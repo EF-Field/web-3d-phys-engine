@@ -34,6 +34,7 @@ export const HGRP_SHADER_ID_BY_VARIANT = {
   VFXDitherAlphaNoLighting: 'hgrp_vfxditheralphanolighting_shader',
   LitEffect: 'hgrp_liteffect_shader',
   VFXWater: 'hgrp_vfxwater_shader',
+  VFXWaterRefract: 'hgrp_vfxwaterrefract_shader',
   VFXRadialBlur: 'hgrp_vfxradialblur_shader',
   VFXAdvance: 'hgrp_vfxadvance_shader',
   VFXCaptureMesh: 'hgrp_vfxcapturemesh_shader',
@@ -68,7 +69,7 @@ export const HGRP_SHADER_ALIASES: Readonly<
 > = {
   VFXWaterDitherAlpha: {
     variant: 'VFXDitherAlpha',
-    unimplementedKeywords: ['_SUBSURFACE', '_USE_SEQUENCE_FRAME_NORMAL', '_USE_SEQUENCE_FRAME_MV'],
+    unimplementedKeywords: ['_USE_SEQUENCE_FRAME_MV'],
   },
 };
 

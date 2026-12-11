@@ -438,7 +438,7 @@ export class MaterialBinder {
     return this.bindGroupManager.ensureBindGroup(bindGroupId, () => {
       // Always provide a texture bind group for regular materials, even if no specific texture.
       // A named texture is any image registered with the AssetRegistry, uploaded on first use.
-      const texture = this.resolveTexture(textureId, 'default_white_texture');
+      const texture = this.resolveTexture(textureId, 'gltf_default_white');
 
       // Get sampler and bind group layout
       const sampler = this.textureManager.getSampler('linear');

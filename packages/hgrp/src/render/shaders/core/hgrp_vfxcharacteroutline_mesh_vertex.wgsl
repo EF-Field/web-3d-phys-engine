@@ -29,8 +29,9 @@ const HGRP_VFX_OUTLINE_OFFSET_Z_METRES: f32 = 0.1;
 @vertex
 fn vs_main(input: GLTFVertexInput) -> HGRPVfxCharacterOutlineVaryings {
     let p = hgrp_vfxcharacteroutline;
-    let base = hgrp_vertex_output(input);
-    let skin = gltf_skin_matrix(input.joints_0, input.weights_0);
+    let v = hgrp_vertex_output_skinned(input);
+    let base = v.base;
+    let skin = v.skin;
     let baked = input.color_0.xyz * 2.0 - vec3<f32>(1.0);
     // The default vertex color (1,1,1,1) decodes to (1,1,1); a baked normal has unit length
     let smooth_normal = select(input.normal, baked, abs(length(baked) - 1.0) < 0.1);

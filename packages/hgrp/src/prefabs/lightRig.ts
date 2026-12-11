@@ -62,8 +62,8 @@ interface RigLight {
 const NPR_TYPE_SCENE = 16;
 const NPR_TYPE_FOG = 4;
 
-// The page change's group tween
-const FADE_SECONDS = 1;
+// The page change's group tween (default 0.5s tween)
+const FADE_SECONDS = 0.5;
 
 const FORWARD: vec3 = [0, 0, 1];
 const IDENTITY = mat4.create();
@@ -286,8 +286,12 @@ export async function loadHGRPLightRig(
     world.createComponent(LightGroupsComponent, {
       groups,
       target,
+      targetScreen: screen,
       fadeSeconds: FADE_SECONDS,
       screens: file.states,
+      volumes: file.volumes,
+      overrideVolume: file.overrideVolume,
+      dof: file.dof,
     }),
   );
   const members = [...groups.values()].reduce((n, each) => n + each.length, 0);

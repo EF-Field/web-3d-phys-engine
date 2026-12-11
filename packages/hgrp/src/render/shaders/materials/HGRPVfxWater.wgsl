@@ -57,7 +57,7 @@ fn hgrp_vfxwater_lighting(
 }
 
 // The push the vertex entries add (core/hgrp_offset_lit_effect_mesh_vertex.wgsl)
-fn hgrp_lit_effect_vertex_offset(normal_dir: vec3<f32>, texcoord0: vec4<f32>, texcoord1: vec4<f32>) -> vec3<f32> {
+fn hgrp_lit_effect_vertex_offset(normal_dir: vec3<f32>, rest_position: vec3<f32>, texcoord0: vec4<f32>, texcoord1: vec4<f32>) -> vec3<f32> {
     return hgrp_vfxwater_vertex_offset(normal_dir, texcoord0, texcoord1);
 }
 

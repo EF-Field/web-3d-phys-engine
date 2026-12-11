@@ -124,7 +124,7 @@ fn fs_main(input: OutlineVertexOutput) -> @location(0) vec4<f32> {
     // Lit like the body, with the rampless weights: smoothstep(0.25, 1, ...) of the biased n.l
     // and of n.camDir, the rgb tint identity (the ramp channels are one scalar here)
     let n = normalize(input.world_normal);
-    let shade_nl = clamp(dot(n, key_light_dir()) + HGRP_RAMP_BIAS, -1.0, 1.0);
+    let shade_nl = clamp(dot(n, key_light_dir()) + scene_lighting.char_light_params.x, -1.0, 1.0);
     let w = smoothstep(0.25, 1.0, shade_nl);
     let w_view = smoothstep(0.25, 1.0, dot(n, hgrp_cam_dir()));
     let shadow = hgrp_shadow_color_adjust(

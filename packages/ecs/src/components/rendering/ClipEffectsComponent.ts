@@ -18,9 +18,11 @@ export interface ClipEffectTrigger {
   // Animator object's local scale (`animatorScale`) — then left in world space
   stationary: boolean;
   animatorScale: readonly [number, number, number];
-  // Removed with its live particles when its clip is left (finishWhenExit /
-  // finishWhenTransition); otherwise it plays out on its own
+  // Removed with its live particles when its state exits (finishWhenExit); otherwise it
+  // plays out on its own unless finishOnTransition stops it sooner
   finishOnExit: boolean;
+  // Removed as soon as the Animator begins transitioning away from its state (finishWhenTransition)
+  finishOnTransition?: boolean;
   // The host's EntityRenderHelper the effect follows (EntityRenderVfxComponent helper key),
   // when it hangs on that helper's own object: the effect's entity render VFX play there from
   // its start to its end (EffectInstance.PlayRenderVfx / OnStopRendererVfx on the follow
@@ -59,6 +61,13 @@ export interface LeftoverClipEffect {
   handoff: number;
 }
 
+/** A finishOnExit effect waiting for a crossfade out of its spawning state to finish exiting. */
+export interface ExitingClipEffect {
+  entity: string;
+  state: string;
+  handoff: number;
+}
+
 /**
  * The effects a skinned entity's clips bring with them (an Animator state's effects in Unity).
  * Several states can play one clip with different effects (a page reached from two others);
@@ -76,10 +85,12 @@ export class ClipEffectsComponent extends Component {
   byClip: ReadonlyMap<string, readonly ClipEffectState[]> = new Map();
   // The effects the triggers name, filled by whoever loads them
   readonly effects = new Map<string, LoadedClipEffect>();
-  // Owned by ClipEffectSystem: the clip whose effects are spawned, its spawned effects and
-  // the previous clip's still playing out
+  // Owned by ClipEffectSystem: the clip/state whose effects are spawned, its spawned effects,
+  // effects finishing on exit during a crossfade, and the previous clip's still playing out
   clip: string | undefined = undefined;
+  state: string | undefined = undefined;
   spawned: SpawnedClipEffect[] = [];
+  exiting: ExitingClipEffect[] = [];
   leftovers: LeftoverClipEffect[] = [];
   // The host's played time at the last update: the old clip's clock at a clip change
   lastElapsed = 0;
@@ -117,7 +128,9 @@ export class ClipEffectsComponent extends Component {
     this.byClip = new Map();
     this.effects.clear();
     this.clip = undefined;
+    this.state = undefined;
     this.spawned = [];
+    this.exiting = [];
     this.leftovers = [];
     this.lastElapsed = 0;
     this.restart = false;

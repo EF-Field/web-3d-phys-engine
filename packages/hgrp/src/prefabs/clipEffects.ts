@@ -108,7 +108,8 @@ export async function attachHGRPClipEffects(
               },
               stationary: trigger.stationary,
               animatorScale: trigger.animatorScale,
-              finishOnExit: trigger.finishWhenExit || trigger.finishWhenTransition,
+              finishOnExit: trigger.finishWhenExit,
+              finishOnTransition: trigger.finishWhenTransition,
               rendererHelper:
                 trigger.mountPoint !== null
                   ? undefined

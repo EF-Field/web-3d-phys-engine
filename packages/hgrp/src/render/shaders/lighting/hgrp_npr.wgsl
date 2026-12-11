@@ -162,8 +162,8 @@ fn hgrp_shade_inputs(
     // source by its own weight (hgrp-shading-model §1.16)
     let base_rgb = mix(dyed, fresnel.color, fresnel.weight);
     let ndotl = clamp(dot(n, key_light_dir()) + nl_bias, -1.0, 1.0);
-    // §1.5: the ramp reads n.l biased by _CharacterParams11.w, clamped to [-1, 1]
-    let shade_nl = clamp(ndotl + HGRP_RAMP_BIAS, -1.0, 1.0);
+    // §1.5: the ramp reads n.l biased by _CharacterParams11.w (-0.4 studio default, or m_RampBias when overridden)
+    let shade_nl = clamp(ndotl + scene_lighting.char_light_params.x, -1.0, 1.0);
     let shade = hgrp_shade_coord(uv0, shade_nl, n, view_dir);
     let ramp = hgrp_ramp(shade.x);
     let ramp_view = hgrp_ramp(dot(n, hgrp_cam_dir())).a;
@@ -173,14 +173,12 @@ fn hgrp_shade_inputs(
     return HGRPShadeInputs(base, albedo, shadow_color, ramp, ramp_view, shade.z, shade.w);
 }
 
-// Shade blend + lighting of the inputs: the normal the hemisphere reads (`hemi_n`), the
-// probe path's ambient tint and its surface parameters (hgrp_metallic_gloss: metallic,
-// specular, occlusion, smoothness).
-fn hgrp_shade_lit(
+fn hgrp_shade_lit_for(
     inputs: HGRPShadeInputs,
     hemi_n: vec3<f32>,
     ambient_tint: vec3<f32>,
     surface: vec4<f32>,
+    skin: bool,
 ) -> HGRPShade {
     // The deep tier's occlusion: ao through the view ramp, which the SDF face only applies on
     // its mask's G area — (1 - G) + ao x G (hgrp-shading-model §2); G is 1
@@ -193,7 +191,12 @@ fn hgrp_shade_lit(
         surface.b,
         surface.r,
     );
-    let light = hgrp_light(hemi_n, ambient_tint, blend.w2);
+    var light: vec3<f32>;
+    if skin {
+        light = hgrp_light_skin(hemi_n, ambient_tint, blend.w2);
+    } else {
+        light = hgrp_light(hemi_n, ambient_tint, blend.w2);
+    }
     return HGRPShade(
         light * blend.col,
         light,
@@ -205,4 +208,27 @@ fn hgrp_shade_lit(
         blend.albedo_d,
         blend.shadow_d,
     );
+}
+
+// Shade blend + lighting of the inputs: the normal the hemisphere reads (`hemi_n`), the
+// probe path's ambient tint and its surface parameters (hgrp_metallic_gloss: metallic,
+// specular, occlusion, smoothness).
+fn hgrp_shade_lit(
+    inputs: HGRPShadeInputs,
+    hemi_n: vec3<f32>,
+    ambient_tint: vec3<f32>,
+    surface: vec4<f32>,
+) -> HGRPShade {
+    return hgrp_shade_lit_for(inputs, hemi_n, ambient_tint, surface, false);
+}
+
+// Skin variant of hgrp_shade_lit: reads _CharacterParams4 (charSkinMainLightOverrideColor) and
+// _CharacterParams3 (charSkinShadowTintColor) via hgrp_light_skin.
+fn hgrp_shade_lit_skin(
+    inputs: HGRPShadeInputs,
+    hemi_n: vec3<f32>,
+    ambient_tint: vec3<f32>,
+    surface: vec4<f32>,
+) -> HGRPShade {
+    return hgrp_shade_lit_for(inputs, hemi_n, ambient_tint, surface, true);
 }

@@ -12,6 +12,8 @@ export interface EntityRenderVfxContribution {
   name: string;
   helper: number;
   rendererMask: number;
+  // Suppress shadow casting while an entity dissolve effect with stopShadowCasting is active.
+  suppressShadow?: boolean;
   override?: RenderMaterialOverride;
   overlay?: RenderOverlay;
 }
@@ -26,6 +28,7 @@ export interface EntityVfxTimelineEvent extends EntityVfxEvent {
 
 export interface EntityRenderVfxProps {
   clock?: ParticleEffectClock;
+  timeScale?: number;
 }
 
 /**
@@ -46,10 +49,14 @@ export class EntityRenderVfxComponent extends Component {
   static componentName = 'EntityRenderVfx';
 
   clock: ParticleEffectClock = { kind: 'free' };
-  // Free clock: seconds elapsed
+  // Host/entity time-scale multiplier applied to effects with useScaledTime: true
+  timeScale = 1;
+  // Free clock: seconds elapsed (scaled and unscaled)
   elapsed = 0;
+  unscaledElapsed = 0;
   // The clock's time this frame, set by EntityRenderVfxSystem
   time = 0;
+  unscaledTime = 0;
   readonly effects = new Map<string, EntityRenderVfxAsset>();
   events: EntityVfxEvent[] = [];
   timeline: EntityVfxTimelineEvent[] = [];
@@ -65,6 +72,7 @@ export class EntityRenderVfxComponent extends Component {
   constructor(props: EntityRenderVfxProps = {}) {
     super(EntityRenderVfxComponent.componentName);
     if (props.clock) this.clock = props.clock;
+    if (props.timeScale !== undefined) this.timeScale = props.timeScale;
   }
 
   register(asset: EntityRenderVfxAsset): void {
@@ -95,13 +103,17 @@ export class EntityRenderVfxComponent extends Component {
   recreate(props: EntityRenderVfxProps = {}): void {
     this.reset();
     if (props.clock) this.clock = props.clock;
+    if (props.timeScale !== undefined) this.timeScale = props.timeScale;
   }
 
   reset(): void {
     super.reset();
     this.clock = { kind: 'free' };
+    this.timeScale = 1;
     this.elapsed = 0;
+    this.unscaledElapsed = 0;
     this.time = 0;
+    this.unscaledTime = 0;
     this.effects.clear();
     this.events = [];
     this.timeline = [];
@@ -109,5 +121,16 @@ export class EntityRenderVfxComponent extends Component {
     this.rendererTypes = [];
     this.instanceHelpers = [];
     this.contributions = [];
+  }
+}
+
+// An effect removed/stopped at `at`: its future calls never run, and what it still plays stops softly.
+export function stopRendererVfx(vfx: EntityRenderVfxComponent, owner: string, at: number): void {
+  const own = vfx.timeline.filter((event) => event.owner === owner && event.at <= at);
+  vfx.timeline = vfx.timeline.filter((event) => event.owner !== owner || event.at <= at);
+  for (const play of own) {
+    if (play.kind !== 'play') continue;
+    if (own.some((e) => e.kind === 'stop' && e.name === play.name && e.at >= play.at)) continue;
+    vfx.timeline.push({ ...play, kind: 'stop', at });
   }
 }

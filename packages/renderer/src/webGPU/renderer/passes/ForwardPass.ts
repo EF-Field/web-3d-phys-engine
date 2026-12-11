@@ -1,4 +1,6 @@
 import { PMXModel } from '../../../assets/PMXModel';
+import { materialFaceCulling } from '../../../material/types';
+import { BindGroupManager } from '../../core/BindGroupManager';
 import { Inject, ServiceTokens } from '../../core/decorators';
 import { FrameData, ParticleBatch, RenderData } from '../../../frame/types';
 import { GeometryManager } from '../../core/GeometryManager';
@@ -11,11 +13,16 @@ import type {
   MaterialFamily,
 } from '../../core/materialFamily';
 import { MVPUniformManager, mvpBindingKey } from '../../core/MVPUniformManager';
+import { RenderPipelineCache, RenderPipelineRequest } from '../../core/pipeline/PipelineCache';
 import { PipelineFactory } from '../../core/pipeline/PipelineFactory';
+import { createGltfVertexBufferLayout } from '../../core/pipeline/vertexLayouts';
 import { PMXAnimationBufferManager } from '../../core/PMXAnimationBufferManager';
 import { PMXMaterialProcessor } from '../../core/PMXMaterialProcessor';
 import { WebGPUResourceManager } from '../../core/ResourceManager';
+import { ShaderManager } from '../../core/shaders/ShaderManager';
+import { getOrCreateShadingFrameBindGroupLayout } from '../../core/shadingResources';
 import { GeometryCacheItem } from '../../core/types';
+import { WebGPUContext } from '../../core/WebGPUContext';
 import {
   buildDrawLists,
   DrawItem,
@@ -94,6 +101,10 @@ export interface ForwardPassStages {
  * Identity keys and ordering contract: docs/renderer-frame-contract.md.
  */
 export class ForwardPass {
+  @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
+  @Inject(ServiceTokens.WEBGPU_CONTEXT) private accessor context!: WebGPUContext;
+  @Inject(ServiceTokens.SHADER_MANAGER) private accessor shaderManager!: ShaderManager;
+  @Inject(ServiceTokens.BIND_GROUP_MANAGER) private accessor bindGroupManager!: BindGroupManager;
   @Inject(ServiceTokens.PIPELINE_FACTORY) private accessor pipelineFactory!: PipelineFactory;
   @Inject(ServiceTokens.GPU_PASS_TIMER) private accessor gpuPassTimer!: GPUPassTimer;
   @Inject(ServiceTokens.GEOMETRY_MANAGER) private accessor geometryManager!: GeometryManager;
@@ -105,6 +116,8 @@ export class ForwardPass {
   private accessor pmxAnimationBufferManager!: PMXAnimationBufferManager;
   @Inject(ServiceTokens.RESOURCE_MANAGER) private accessor resourceManager!: WebGPUResourceManager;
   @Inject(ServiceTokens.MATERIAL_FAMILIES) private accessor families!: MaterialFamilies;
+
+  private readonly depthOnlyPipelines = new RenderPipelineCache(() => this.device);
 
   constructor(
     private readonly stages: ForwardPassStages,
@@ -143,12 +156,16 @@ export class ForwardPass {
       const { renderable } = item;
       if (renderable.pmxAssetId) continue;
       compiling.push(
-        this.pipelineFactory.createAutoPipeline(
-          renderable.material,
-          renderable.geometryData,
-          undefined,
-          'async',
-        ),
+        item.colorWrite === false
+          ? this.depthOnlyPipelines.compile(
+              this.depthOnlyPipelineRequest(renderable, item.pipelineKey),
+            )
+          : this.pipelineFactory.createAutoPipeline(
+              renderable.material,
+              renderable.geometryData,
+              undefined,
+              'async',
+            ),
       );
       this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
         geometryData: renderable.geometryData,
@@ -368,10 +385,15 @@ export class ForwardPass {
       // bind groups below).
       let pipeline = frame.pipelines.get(item.pipelineKey);
       if (!pipeline) {
-        pipeline = await this.pipelineFactory.createAutoPipeline(
-          renderable.material,
-          renderable.geometryData,
-        );
+        pipeline =
+          item.colorWrite === false
+            ? this.depthOnlyPipelines.get(
+                this.depthOnlyPipelineRequest(renderable, item.pipelineKey),
+              )
+            : await this.pipelineFactory.createAutoPipeline(
+                renderable.material,
+                renderable.geometryData,
+              );
         frame.pipelines.set(item.pipelineKey, pipeline);
       }
       item.pipeline = pipeline;
@@ -479,6 +501,64 @@ export class ForwardPass {
 
       renderPass.drawIndexed(geometry.indexCount);
     }
+  }
+
+  private depthOnlyPipelineRequest(
+    renderable: RenderData,
+    pipelineKey: string,
+  ): RenderPipelineRequest {
+    return {
+      key: pipelineKey,
+      describe: () => {
+        const family = this.families.of(renderable.material.materialType);
+        if (!family) {
+          throw new Error(
+            `Depth-only forward draw (${pipelineKey}) requires a registered material family`,
+          );
+        }
+        const timeLayout = this.bindGroupManager.getBindGroupLayout('timeBindGroupLayout');
+        const mvpLayout = this.bindGroupManager.getBindGroupLayout('mvpBindGroupLayout');
+        if (!timeLayout || !mvpLayout) {
+          throw new Error('Time/MVP bind group layouts not found for depth-only forward pipeline');
+        }
+        const shaderId = renderable.material.customShaderId ?? '';
+        const facts = family.pipelineFacts(renderable.material);
+        const shaderModule = this.shaderManager.getShaderModule(shaderId);
+        return {
+          label: `depth_only_pipeline_${pipelineKey}`,
+          layout: this.device.createPipelineLayout({
+            label: `depth_only_pipeline_layout_${pipelineKey}`,
+            bindGroupLayouts: [
+              timeLayout,
+              mvpLayout,
+              family.materialLayout(shaderId),
+              getOrCreateShadingFrameBindGroupLayout(this.bindGroupManager),
+            ],
+          }),
+          vertex: {
+            module: shaderModule,
+            entryPoint: 'vs_main',
+            buffers: [createGltfVertexBufferLayout()],
+          },
+          fragment: {
+            module: shaderModule,
+            entryPoint: 'fs_main',
+            targets: [{ format: this.context.getSceneColorFormat(), writeMask: 0 }],
+          },
+          primitive: {
+            topology: 'triangle-list',
+            cullMode: materialFaceCulling(renderable.material),
+            frontFace: 'ccw',
+          },
+          depthStencil: {
+            format: this.context.getDepthStencilFormat(),
+            depthWriteEnabled: facts.depthWrite,
+            depthCompare: facts.depthCompare,
+            ...family.stencilState(facts.stencil),
+          },
+        };
+      },
+    };
   }
 
   private bindMaterial(

@@ -42,6 +42,8 @@ fn hgrp_shade_eye(
     // The shadow color grades the base color; the HDR multipliers apply to the lit albedo only
     let shadow_color = hgrp_shadow_color(base.rgb);
     let gate = hgrp_material.eye_highlight;
+    // _EyeHighLightColor outside the iris disc, _EyeScatteringColor inside where base.a > 0.
+    // Applied directly to albedo; char_eye_params acts purely as additive emissive boost after shading.
     let albedo = base.rgb *
         mix(vec3<f32>(1.0), hgrp_material.eye_highlight_color.rgb, outside * gate) *
         mix(vec3<f32>(1.0), hgrp_material.eye_scattering_color.rgb, base.a * gate);
@@ -50,7 +52,7 @@ fn hgrp_shade_eye(
     let to_world = hgrp_object_to_world();
     let light_object = transpose(to_world) * key_light_dir();
     let light_h = normalize(to_world * normalize(vec3<f32>(light_object.x, 6.1e-5, light_object.z)));
-    let shade_nl = clamp(dot(n_shade, light_h) + HGRP_RAMP_BIAS, -1.0, 1.0);
+    let shade_nl = clamp(dot(n_shade, light_h) + scene_lighting.char_light_params.x, -1.0, 1.0);
     let ramp = hgrp_ramp(shade_nl);
     let ramp_view = hgrp_ramp(dot(n_shade, hgrp_cam_dir())).a;
     // The eye shader reads no occlusion at all (w2 = min(1, ramp.a)) — neither a surface
@@ -60,11 +62,19 @@ fn hgrp_shade_eye(
     let blend = hgrp_shade_blend(albedo, shadow_color, ramp, ramp_view, 1.0, 0.0);
     let light = hgrp_light(hgrp_horizontal(n_shade), hgrp_ambient_tint(n_shade), blend.w2);
 
-    let color = light * blend.col + matcap.color * (light * hgrp_shade_spec(blend.w2));
+    // Iris matcap uses shadow-side attenuation without specular multiplier, and char_eye_params
+    // (eyeBaseLight, eyeHighlight, eyeScatterLight; default 0) adds emissive lift scaled by blend.w2.
+    let eye_spec_atten = (0.5 * blend.w2 + 0.5) * mix(scene_lighting.char_light_params.z, 1.0, blend.w2);
+    let color = light * blend.col + matcap.color * (light * eye_spec_atten);
+    let eye_boost = (
+        base.rgb * scene_lighting.char_eye_params.x +
+        (hgrp_material.eye_highlight_color.rgb * (outside * gate)) * scene_lighting.char_eye_params.y +
+        (hgrp_material.eye_scattering_color.rgb * (base.a * gate)) * scene_lighting.char_eye_params.z
+    ) * blend.w2;
     // The rig's lights reach the iris too; the eye has no GGX lobe of its own, so they add no
     // highlight (a zero specular color) and the matcap stays the only reflection.
     let lit = hgrp_punctual_lights(
-        hgrp_bright_saturation(color) + hgrp_emission(uv) + dissolve_edge,
+        hgrp_bright_saturation(color) + eye_boost + hgrp_emission(uv) + dissolve_edge,
         HGRPPunctualInputs(
             world_position,
             n_shade,
@@ -81,6 +91,8 @@ fn hgrp_shade_eye(
             0.0,
             hgrp_no_clear_coat(n_shade),
             hgrp_no_anisotropy(n_shade, 0.0),
+            1.0,
+            hgrp_no_sdf_rim(),
         ),
     );
     return vec4<f32>(lit, base.a);

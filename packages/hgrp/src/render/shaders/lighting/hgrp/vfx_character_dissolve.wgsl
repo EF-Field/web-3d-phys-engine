@@ -11,9 +11,10 @@ fn hgrp_character_dissolve(
 ) -> vec3<f32> {
     let p = hgrp_vfx;
     let mesh_uv = unity_uv(select(uv0, uv1, p.dissolve_uv_set != 0.0));
-    let view_uv = (view_matrix * vec4<f32>(world_position - object_origin, 0.0)).xy;
+    let units = max(scene_lighting.frame_params.z, 1e-4);
+    let view_uv = (view_matrix * vec4<f32>(world_position - object_origin, 0.0)).xy / units;
     let uv = mix(mesh_uv, view_uv, p.dissolve_use_view_uv) * p.dissolve_tex_st.xy + p.dissolve_tex_st.zw;
-    let noise = textureSample(dissolve_tex, base_sampler, unity_uv(uv)).r;
+    let noise = textureSample(dissolve_tex, dissolve_tex_sampler, unity_uv(uv)).r;
     let schedule = max(p.dissolve_schedule_offset, 0.0) * 2.02 - 1.01;
     let v = p.use_cut_off * (p.cut_off_pos_y - dot(world_position, p.cut_off_direction.xyz)) +
         (noise - schedule) * p.use_dissolve;

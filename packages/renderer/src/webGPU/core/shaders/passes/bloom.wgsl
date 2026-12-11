@@ -1,11 +1,10 @@
 // The bloom chain (hgrp-shading-model §15) — URP's Bloom with a character branch in the
 // prefilter.
-// Linear-light HDR, ahead of the tonemap. Prefilter: full-res scene -> half-res mip 0, the
-// scene exposed first (the forward pass stores pre-exposed color, so the thresholds
-// see exposed values), five rotated taps thresholded (bloom_threshold.wgsl, prepended) and
-// averaged with Karis weights
-// 1 / (1 + luma) against fireflies; a pixel the character stencil groups stamped takes the
-// character path instead: a per-channel subtraction of the character threshold, scaled by the
+// Linear-light HDR, ahead of the tonemap. Prefilter: full-res raw scene -> half-res mip 0,
+// five rotated taps thresholded on raw HDR BEFORE multiplying exposure and averaged with
+// Karis weights 1 / (1 + luma) against fireflies; when CHARACTER_MASK is enabled
+// (scalars.w > 0.5), a pixel the character stencil groups stamped takes the character path
+// instead: an exact per-channel subtraction max(color - threshold.x, 0) scaled by the
 // character intensity. Downsample, per level: a 9-tap Gaussian at twice the source texel
 // stride (the halving step) into a scratch level, then a 5-tap bilinear Gaussian at the
 // level's own size. Upsample: each level is mix(high, low, scatter) — a blend, not an
@@ -23,7 +22,8 @@ struct BloomParams {
     // The same packing for character pixels (_BloomCharacterThreshold); only .x is read
     character_threshold: vec4<f32>,
     // x = character bloom intensity (_BloomCharacterParams.x), y = scatter (_Params.x),
-    // z = exposure (sceneSettings.exposure, the pre-exposure of the stored scene color)
+    // z = exposure (sceneSettings.exposure, applied after thresholding),
+    // w = character mask enabled flag (1.0 = CHARACTER_MASK on, 0.0 = route all to scene bloom)
     scalars: vec4<f32>,
 }
 @group(0) @binding(2) var<uniform> params: BloomParams;
@@ -61,15 +61,18 @@ fn sample_src(uv: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(src, src_sampler, uv, 0.0).rgb;
 }
 
-// One thresholded tap of the prefilter, on the scene or the character path of its pixel
+// One thresholded tap of the prefilter, on the scene or the character path of its pixel.
+// Thresholds raw HDR before multiplying exposure.
 fn prefilter_tap(uv: vec2<f32>) -> vec3<f32> {
-    let color = sample_src(uv) * params.scalars.z;
+    let raw_color = sample_src(uv);
     let dims = vec2<i32>(textureDimensions(character_mask));
     let texel = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2<i32>(0), dims - vec2<i32>(1));
-    let is_character = textureLoad(character_mask, texel, 0).r != 0u;
-    let scene = bloom_threshold(color, params.threshold);
-    let character = max(color - vec3<f32>(params.character_threshold.x), vec3<f32>(0.0)) * params.scalars.x;
-    return select(scene, character, is_character);
+    let is_character = (params.scalars.w > 0.5) && (textureLoad(character_mask, texel, 0).r != 0u);
+    let scene = bloom_threshold(raw_color, params.threshold);
+    // Character branch: per-channel hard threshold subtraction
+    let character =
+        max(raw_color - vec3<f32>(params.character_threshold.x), vec3<f32>(0.0)) * params.scalars.x;
+    return select(scene, character, is_character) * params.scalars.z;
 }
 
 // Five taps on a rotated grid one scene texel out, Karis-weighted so a single very bright

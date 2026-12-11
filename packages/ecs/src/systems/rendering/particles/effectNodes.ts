@@ -23,3 +23,22 @@ export function effectNodeToRoot(effect: VfxEffect, index: number, out: mat4): {
   }
   return { active };
 }
+
+/**
+ * Collects node indices suppressed by `effect.lodGroups` (`culledNodes` outside `lod0Nodes`) so
+ * ParticleEffectSimulation and EffectMeshSystem render only LOD0 without duplicate LOD1+ draws.
+ */
+export function collectCulledLodNodes(effect: VfxEffect): Set<number> {
+  const culled = new Set<number>();
+  if (!effect.lodGroups?.length) return culled;
+  const lod0 = new Set<number>();
+  for (const group of effect.lodGroups) {
+    for (const node of group.lod0Nodes) lod0.add(node);
+  }
+  for (const group of effect.lodGroups) {
+    for (const node of group.culledNodes) {
+      if (!lod0.has(node)) culled.add(node);
+    }
+  }
+  return culled;
+}

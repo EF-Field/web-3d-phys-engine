@@ -7,6 +7,7 @@ import {
   StateSkillsComponent,
 } from '@ecs/components/combat/StateSkillsComponent';
 import { SkillSpawnsComponent } from '@ecs/components/combat/SkillSpawnsComponent';
+import { EntityRenderVfxComponent } from '@ecs/components/rendering/EntityRenderVfxComponent';
 import { SkillCameraComponent } from '@ecs/components/rendering/camera/SkillCameraComponent';
 import {
   type LoadedSkillEffect,
@@ -20,12 +21,18 @@ import {
 import type { World } from '@ecs/core/ecs/World';
 import { ACTION_STATES } from '@animation/locomotion/graph';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
+import type { EntityRenderVfxAsset } from '@renderer/assets/vfx/resources';
 import type { HGRPBattle } from '../formats/battle';
 import type { HGRPContent } from '../content';
 import { type HGRPCharacter, hgrpCharacterModel, hgrpPoolClipName } from './character';
 import { hgrpClipCasts, hgrpCombatCasts } from '../readers/combat';
 import { type HGRPSkillCameras, loadHGRPSkillCameras } from '../readers/skillCamera';
-import { characterMounts, EffectActionReader, SELF_SOURCES } from '../readers/effectActions';
+import {
+  characterMounts,
+  EffectActionReader,
+  readSkillEffects,
+  SELF_SOURCES,
+} from '../readers/effectActions';
 import { type HGRPSkillSpawns, resolveHGRPSkillSpawns } from '../readers/skillSpawns';
 import type { HGRPEntityLibrary } from './entityModels';
 import { attachHGRPWorldWeapons, type HGRPWorldWeapon, loadHGRPWorldWeapons } from './worldWeapons';
@@ -38,12 +45,10 @@ import { attachHGRPWorldWeapons, type HGRPWorldWeapon, loadHGRPWorldWeapons } fr
 // place, the skill state the normal skill, a dodge or a dash the dodge skill. Out of control
 // mode a clip played by hand casts the skill whose animation it is, on the clip's clock.
 //
-// An action is resolved here for the cases the viewer can stand for (where its effect spawns,
-// how it follows its mount, how long it lives); an action it cannot (a target other than the caster, a mount on a world
-// weapon or the camera, a value from a blackboard, ...) is left out and counted, never guessed.
-// Actions nested in branch actions are in the cooked timeline only where the branch is decided
-// by which character casts (CheckMainCharacterCondition). What the skills spawn — ability
-// entities, projectiles — is read by @hgrp/readers/skillSpawns.ts and shares the loaded effects.
+// Actions depending on runtime blackboard values or viewport anchoring are left out and counted.
+// Actions nested in branch actions are read along the decided branch (or the primary branch when
+// decided at runtime). What the skills spawn — ability entities, projectiles — is read by
+// @hgrp/readers/skillSpawns.ts and shares the loaded effects.
 
 /** A character's skill effects, resolved on its model and loaded. */
 export interface HGRPSkillVfx {
@@ -52,8 +57,10 @@ export interface HGRPSkillVfx {
   byClip: Record<string, ClipSkill[]>;
   bySkill: Map<string, SkillEffectAction[]>;
   spawns: HGRPSkillSpawns;
-  // Every effect the skills and what they spawn play, by name
+  // Every prefab effect the skills and what they spawn play, by name
   effects: Map<string, LoadedSkillEffect>;
+  // Every entity render VFX referenced by battle EffectActions or EffectSetting.entityVfx, by name
+  entityEffects: Map<string, EntityRenderVfxAsset>;
   // The views the skills take over (@hgrp/readers/skillCamera.ts)
   cameras: HGRPSkillCameras;
   // The world model's own weapons the skills show and animate (worldWeapons.ts)
@@ -160,15 +167,10 @@ export async function loadHGRPSkillVfx(
         : [],
     );
     if (shows.length) ultimateShows.set(skillId, shows);
-    bySkill.set(
-      skillId,
-      skill.actions.flatMap((action) => {
-        const read = action.kind === 'effect' ? reader.read(action, frameRate) : undefined;
-        return read ? [read] : [];
-      }),
-    );
+    bySkill.set(skillId, readSkillEffects(battle, skill, reader, 'character'));
   }
   const effects = new Map<string, LoadedSkillEffect>();
+  const entityEffects = new Map<string, EntityRenderVfxAsset>();
   let entityLibrary: HGRPEntityLibrary | undefined;
   try {
     entityLibrary = await content.entities();
@@ -186,12 +188,14 @@ export async function loadHGRPSkillVfx(
       console.error(`[hgrp] ${character.label}: entity model ${id} failed to load`, error);
     }
   });
+  const allActions = [...bySkill.values(), ...spawns.library.effects.values()].flat();
   const names = new Set(
-    [...bySkill.values(), ...spawns.library.effects.values()].flatMap((actions) =>
-      actions.map((a) => a.effect),
-    ),
+    allActions.filter((a) => a.kind !== 'entityVfx').map((a) => a.effect),
   );
-  progress?.add(names.size);
+  const entityVfxNames = new Set(
+    allActions.filter((a) => a.kind === 'entityVfx').map((a) => a.effect),
+  );
+  progress?.add(names.size + entityVfxNames.size);
   const cameras = loadHGRPSkillCameras(
     content.assets,
     character.label,
@@ -200,8 +204,17 @@ export async function loadHGRPSkillVfx(
     mounts.root,
   );
   const worldWeapons = loadHGRPWorldWeapons(character, battle, mounts, skillIds);
-  await Promise.all(
-    [...names].map((name) =>
+  const loadEntityVfx = (name: string) =>
+    content.effects
+      .loadEntity(name)
+      .then(({ asset }) => void entityEffects.set(name, asset))
+      .catch((error: unknown) => {
+        console.error(`[hgrp] ${character.label}: entity effect ${name} failed to load`, error);
+      })
+      .finally(() => progress?.done());
+
+  await Promise.all([
+    ...[...names].map((name) =>
       content.effects
         .load(name)
         .then(({ effect, resources }) => void effects.set(name, { effect, resources }))
@@ -210,7 +223,19 @@ export async function loadHGRPSkillVfx(
         })
         .finally(() => progress?.done()),
     ),
-  );
+    ...[...entityVfxNames].map(loadEntityVfx),
+  ]);
+  // Also load any EffectSetting.entityVfx referenced by loaded battle prefab effects
+  const extraEntityVfx = new Set<string>();
+  for (const { effect } of effects.values()) {
+    for (const name of effect.entityVfx) {
+      if (!entityVfxNames.has(name)) extraEntityVfx.add(name);
+    }
+  }
+  if (extraEntityVfx.size > 0) {
+    progress?.add(extraEntityVfx.size);
+    await Promise.all([...extraEntityVfx].map(loadEntityVfx));
+  }
   await Promise.all(entityModels);
   for (const [what, skips] of [
     ['skill effect actions', reader.skips],
@@ -229,6 +254,7 @@ export async function loadHGRPSkillVfx(
     bySkill,
     spawns,
     effects,
+    entityEffects,
     cameras: await cameras,
     worldWeapons: await worldWeapons,
     ultimateShows,
@@ -318,6 +344,28 @@ export function attachHGRPSkillVfx(
     );
   }
   attachHGRPWorldWeapons(world, character, skills.worldWeapons);
+  const weapons = new Map<number, string>();
+  character.weapon?.entities.forEach((weaponEntity, index) => {
+    weapons.set(index, weaponEntity.id);
+  });
+  skills.worldWeapons.forEach((weapon, index) => {
+    const weaponEntity = character.worldWeapons[index];
+    if (weaponEntity) weapons.set(weapon.weaponIndex, weaponEntity.id);
+  });
+  const skillEffects = entity.tryGetComponent(SkillEffectsComponent);
+  if (skillEffects) skillEffects.weapons = weapons;
+
+  // Ensure the battle host carries an EntityRenderVfxComponent registered with all skill entity VFX
+  if (skills.entityEffects.size > 0) {
+    let vfx = entity.tryGetComponent(EntityRenderVfxComponent);
+    if (!vfx) {
+      vfx = world.createComponent(EntityRenderVfxComponent, {
+        clock: { kind: 'free' },
+      }) as EntityRenderVfxComponent;
+      entity.addComponent(vfx);
+    }
+    for (const asset of skills.entityEffects.values()) vfx.register(asset);
+  }
 }
 
 /**
@@ -336,11 +384,22 @@ export function setHGRPSkillCamera(
     if (cameras) entity.removeComponent(SkillCameraComponent.componentName);
     return;
   }
-  const { bySkill, mount } = skills.cameras;
+  const { bySkill, impulses, timeScales, actorVisibilities, mount } = skills.cameras;
   if (cameras) {
     cameras.bySkill = bySkill;
+    cameras.impulses = impulses;
+    cameras.timeScales = timeScales;
+    cameras.actorVisibilities = actorVisibilities;
     cameras.mount = mount;
   } else {
-    entity.addComponent(world.createComponent(SkillCameraComponent, { bySkill, mount }));
+    entity.addComponent(
+      world.createComponent(SkillCameraComponent, {
+        bySkill,
+        impulses,
+        timeScales,
+        actorVisibilities,
+        mount,
+      }),
+    );
   }
 }

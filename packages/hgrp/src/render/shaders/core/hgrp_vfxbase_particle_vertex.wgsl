@@ -11,7 +11,7 @@ fn vs_main(input: ParticleVertexInput) -> HGRPVfxBaseVaryings {
     return hgrp_vfxbase_vertex(
         particle.position_ws,
         particle.normal_ws,
-        particle.normal_ws,
+        particle.normal_ws * hgrp_vfx_units_per_metre(),
         texcoords.texcoord0,
         texcoords.texcoord1,
         particle.color,

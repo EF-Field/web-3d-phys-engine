@@ -527,6 +527,7 @@ Current state that is easy to misread as bugs or dead code — check here before
 
 ## Engineering Principles
 
+- **Mandatory engineering discipline (`docs/engineering-discipline.md`)**: read `docs/engineering-discipline.md` alongside this file before diagnosing bugs, refactoring, or dispatching subagents (true-source-first diagnosis, zero hardcoding, microkernel boundaries, single source of truth, reuse over reimplementation, and subagent brief contracts).
 - **Read docs before implementing, update docs after changing implementation**: read the relevant
   design docs (`docs/`, `shaders/README.md`) before writing code; when you change the
   implementation, update the documents it affects.

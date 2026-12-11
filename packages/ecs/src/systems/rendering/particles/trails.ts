@@ -9,6 +9,9 @@ const COINCIDENT = 1e-6;
 export interface TrailPath {
   // x, y, z, expiry (system seconds), oldest first, in the system's trail space
   points: number[];
+  // Most recently retired point before the oldest kept one, used for smooth tail interpolation
+  tail: [number, number, number, number];
+  hasTail: boolean;
   random: number;
   // The step its particle was last seen alive; a trail outliving its particle keeps the last
   // width and color it was drawn with
@@ -33,6 +36,8 @@ export class TrailPaths {
     if (!path) {
       path = {
         points: [],
+        tail: [0, 0, 0, 0],
+        hasTail: false,
         random,
         seen: 0,
         alive: true,
@@ -69,6 +74,7 @@ export class TrailPaths {
   shift(seconds: number): void {
     for (const path of this.paths.values()) {
       for (let k = 3; k < path.points.length; k += 4) path.points[k] += seconds;
+      if (path.hasTail) path.tail[3] += seconds;
     }
   }
 
@@ -88,7 +94,15 @@ export class TrailPaths {
       const p = path.points;
       let k = 0;
       while (k < p.length && p[k + 3] <= time) k += 4;
-      if (k > 0) p.splice(0, k);
+      if (k > 0) {
+        const last = k - 4;
+        path.tail[0] = p[last];
+        path.tail[1] = p[last + 1];
+        path.tail[2] = p[last + 2];
+        path.tail[3] = p[last + 3];
+        path.hasTail = true;
+        p.splice(0, k);
+      }
       if (!path.alive && p.length === 0) this.paths.delete(id);
     }
   }
@@ -109,6 +123,7 @@ export class TrailWriter {
   private distance = new Float32Array(0); // cumulative from the first point
   private tangents = new Float32Array(0); // 3
   private us = new Float32Array(0);
+  private u2s = new Float32Array(0);
   private sides = new Float32Array(0); // 3
   private pointCount = 0;
   private capacity = 0;
@@ -214,6 +229,12 @@ export class TrailWriter {
     this.widths[k] = width;
     for (let i = 0; i < 4; i++) this.colors[k * 4 + i] = color[i];
     this.us[k] = u;
+    this.u2s[k] = 0;
+  }
+
+  /** Secondary texture U coordinate at point `k` (`TRAIL_SEGMENT.startU2` / `endU2`). */
+  setUV2(k: number, u2: number): void {
+    this.u2s[k] = u2;
   }
 
   /** The direction point `k`'s width spans, for a strip written with an anchor. */
@@ -226,12 +247,13 @@ export class TrailWriter {
   /**
    * Writes the measured, styled strip as segments. With an `anchor` the strip spans each
    * point's side (setSide) instead of facing the camera, the point `anchor` of the way across
-   * (TRAIL_SEGMENT.anchor); the batch draws it with 'local' alignment.
+   * (TRAIL_SEGMENT.anchor); the batch draws it with 'local' alignment. `closedLoop` keeps the
+   * start/end seam tangents continuous when the last point closes back onto the first.
    */
-  write(anchor?: number): void {
+  write(anchor?: number, closedLoop = false): void {
     const n = this.pointCount;
     if (n < 2) return;
-    this.computeTangents(n);
+    this.computeTangents(n, closedLoop);
     this.ensureSegments(this.count + n - 1);
     const out = this.instances;
     const S = TRAIL_SEGMENT;
@@ -252,6 +274,8 @@ export class TrailWriter {
       out[o + S.anchor] = anchor ?? 0.5;
       out[o + S.startU] = this.textureU(k, n);
       out[o + S.endU] = this.textureU(k + 1, n);
+      out[o + S.startU2] = this.u2s[k];
+      out[o + S.endU2] = this.u2s[k + 1];
       for (let i = 0; i < 4; i++) {
         out[o + S.startColor + i] = this.colors[k * 4 + i];
         out[o + S.endColor + i] = this.colors[(k + 1) * 4 + i];
@@ -260,28 +284,58 @@ export class TrailWriter {
     this.count += n - 1;
   }
 
-  private textureU(k: number, n: number): number {
-    if (!this.def) return this.us[k];
-    switch (this.def.textureMode) {
+  /**
+   * Computes segment U along a strip of `n` points for Unity `LineTextureMode` /
+   * `ParticleSystemTrailTextureMode`.
+   */
+  static computeTextureU(
+    mode: VfxTrails['textureMode'],
+    k: number,
+    n: number,
+    distance: number,
+    totalLength: number,
+    width: number,
+  ): number {
+    switch (mode) {
       case 'tile':
-        return this.distance[k];
+        return distance / Math.max(Math.abs(width), 1e-4);
       case 'distributePerSegment':
-        return k / (n - 1);
+        return n > 1 ? k / (n - 1) : 0;
       case 'repeatPerSegment':
         return k;
       default:
-        return this.along(k);
+        return totalLength > 0 ? distance / totalLength : n > 1 ? k / (n - 1) : 0;
     }
+  }
+
+  private textureU(k: number, n: number): number {
+    if (!this.def) return this.us[k];
+    return TrailWriter.computeTextureU(
+      this.def.textureMode,
+      k,
+      n,
+      this.distance[k],
+      this.length,
+      this.widths[k],
+    );
   }
 
   // The direction along the strip at each point: toward the next point from the previous one,
   // so the two segments that share a point turn their edges about the same axis there
-  private computeTangents(n: number): void {
+  private computeTangents(n: number, closedLoop: boolean): void {
     const p = this.points;
     const t = this.tangents;
     for (let k = 0; k < n; k++) {
-      const a = Math.max(k - 1, 0) * 3;
-      const b = Math.min(k + 1, n - 1) * 3;
+      let a: number;
+      let b: number;
+      if (closedLoop && n > 2 && (k === 0 || k === n - 1)) {
+        // Closing point duplicates p[0]; span from p[n - 2] through p[0] to p[1] for seamless miter.
+        a = (n - 2) * 3;
+        b = 3;
+      } else {
+        a = Math.max(k - 1, 0) * 3;
+        b = Math.min(k + 1, n - 1) * 3;
+      }
       const x = p[b] - p[a];
       const y = p[b + 1] - p[a + 1];
       const z = p[b + 2] - p[a + 2];
@@ -305,6 +359,7 @@ export class TrailWriter {
     this.distance = grow(this.distance, 1);
     this.tangents = grow(this.tangents, 3);
     this.us = grow(this.us, 1);
+    this.u2s = grow(this.u2s, 1);
     this.sides = grow(this.sides, 3);
     this.capacity = capacity;
   }

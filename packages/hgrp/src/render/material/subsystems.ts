@@ -43,6 +43,10 @@ export type HGRPSubsystemId =
   | 'silkStockings'
   | 'browThrough'
   | 'vfx'
+  | 'vfxNormalMap'
+  | 'vfxEmission'
+  | 'vfxVertexOffset'
+  | 'vfxVertexOffsetMask'
   | 'vfxBase'
   | 'vfxBaseDisturb'
   | 'vfxBaseDissolve'
@@ -60,7 +64,13 @@ export type HGRPSubsystemId =
   | 'screenUv'
   | 'vertexOffset'
   | 'houdiniVat'
+  | 'houdiniVatRigid'
+  | 'houdiniVatFluid'
+  | 'houdiniVatParticle'
   | 'vertexOffsetMask'
+  | 'vfxFog'
+  | 'vfxLighting'
+  | 'vfxBright'
   | 'vfxIce'
   | 'fogSimple'
   | 'fakeVolumeFog'
@@ -78,8 +88,12 @@ export type HGRPSubsystemId =
   | 'refractRgbOffset'
   | 'refractSoftBlend'
   | 'refractSaturation'
+  | 'refractPolarUv'
+  | 'refractFresnelMask'
   | 'vfxRadialBlur'
   | 'radialBlurMask'
+  | 'radialBlurPolarUv'
+  | 'radialBlurSoftBlend'
   | 'vfxDitherAlpha'
   | 'ditherNormalMap'
   | 'ditherDisturb'
@@ -88,6 +102,8 @@ export type HGRPSubsystemId =
   | 'ditherMain2'
   | 'ditherVertexOffset'
   | 'ditherVertexOffsetMask'
+  | 'ditherSubsurface'
+  | 'ditherSequenceFrameNormal'
   | 'litEffect'
   | 'litEmissive'
   | 'litTwoBaseMap'
@@ -104,6 +120,12 @@ export type HGRPSubsystemId =
   | 'vfxWater'
   | 'waterDisturb'
   | 'waterVertexOffset'
+  | 'vfxWaterRefract'
+  | 'waterRefractNormal'
+  | 'waterRefractMask'
+  | 'waterRefractDissolve'
+  | 'waterRefractSoftBlend'
+  | 'waterRefractSubsurface'
   | 'vfxCharacterOutline'
   | 'vfxCharacterGrowing'
   | 'vfxDecal'
@@ -115,6 +137,7 @@ export type HGRPSubsystemId =
   | 'decalBlend'
   | 'decalDissolve'
   | 'decalNormalBlend'
+  | 'decalFog'
   | 'leaf'
   | 'leafNormalMap';
 
@@ -244,6 +267,7 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
           off: 'hgrp_weather_skin(input, raw, n, view_dir, specular, roughness)',
         },
         { fn: 'hgrp_skin_snow_weight', off: '1.0' },
+        { fn: 'hgrp_sdf_rim_info', off: 'hgrp_no_sdf_rim()' },
       ],
     },
   },
@@ -533,6 +557,54 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
     shaders: ['CharacterNPR_VFX'],
     textures: ['_MainTex', '_BlendTex', '_DisturbTex1', '_MaskTex'],
   },
+  {
+    id: 'vfxNormalMap',
+    gate: '_EnableNormalMap',
+    keyword: '_NORMAL_MAP',
+    tier: 'static',
+    shaders: ['CharacterNPR_VFX'],
+    textures: ['_NormalMap'],
+    wgsl: {
+      include: 'lighting/hgrp/vfx_normal.wgsl',
+      hooks: [{ fn: 'hgrp_vfx_normal', off: 'normal' }],
+    },
+  },
+  {
+    id: 'vfxEmission',
+    gate: '_UseEmission',
+    keyword: '_EMISSION',
+    tier: 'static',
+    shaders: ['CharacterNPR_VFX'],
+    textures: ['_EmissionTex'],
+    wgsl: {
+      include: 'lighting/hgrp/vfx_emission.wgsl',
+      hooks: [{ fn: 'hgrp_vfx_emission', off: 'vec3<f32>(0.0)' }],
+    },
+  },
+  {
+    id: 'vfxVertexOffset',
+    gate: '_UseVertexOffset',
+    keyword: '_USE_VERTOFFSET',
+    tier: 'static',
+    shaders: ['CharacterNPR_VFX'],
+    textures: ['_OffsetTex'],
+    wgsl: {
+      include: 'lighting/hgrp/vfx_vertex_offset.wgsl',
+      hooks: [{ fn: 'hgrp_vfx_vertex_offset', off: 'vec3<f32>(0.0)' }],
+    },
+  },
+  {
+    id: 'vfxVertexOffsetMask',
+    gate: '_UseVertexOffsetMask',
+    keyword: '_USE_VERTOFFSETMASK',
+    tier: 'static',
+    shaders: ['CharacterNPR_VFX'],
+    textures: ['_OffsetMaskTex'],
+    wgsl: {
+      include: 'lighting/hgrp/vfx_vertex_offset_mask.wgsl',
+      hooks: [{ fn: 'hgrp_vfx_vertex_offset_mask', off: '1.0' }],
+    },
+  },
   // HGRP/Effect/VFXBaseV2, the general effect shader (materials/HGRPVfxBase.wgsl): the main map
   // under a tint, and up to six sampled layers (_SAMPLE_TEX0.._5) each assigned to a role —
   // disturb, second disturb, weight, mask, blend, dissolve. The role switches (_UseDisturb,
@@ -615,9 +687,10 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
     id: 'screenUv',
     gate: '_UseScreenUV',
     tier: 'static',
-    shaders: ['VFXBaseV2', 'VFXAdvance'],
+    shaders: ['VFXBaseV2', 'VFXAdvance', 'VFXCaptureMesh'],
     variants: {
       VFXAdvance: { textures: [], include: 'lighting/hgrp/vfxadvance_screen_uv.wgsl' },
+      VFXCaptureMesh: { textures: [], include: 'lighting/hgrp/vfxcapturemesh_screen_uv.wgsl' },
     },
     wgsl: {
       include: 'lighting/hgrp/vfxbase_screen_uv.wgsl',
@@ -654,11 +727,96 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
     id: 'houdiniVat',
     keyword: '_VAT_SOFTBODY',
     tier: 'static',
-    shaders: ['VFXBaseV2', 'LitEffect'],
+    shaders: ['VFXBaseV2', 'VFXIce', 'LitEffect', 'VFXWaterRefract'],
     textures: ['_PositionTexture'],
     wgsl: {
       include: 'lighting/hgrp/houdini_vat.wgsl',
       hooks: [{ fn: 'hgrp_houdini_vat', off: 'vec3<f32>(0.0)' }],
+    },
+  },
+  // _VAT_RIGIDBODY / _VAT_FLUIDBODY / _VAT_PARTICLE: rigid piece transforms, fluid lookup
+  // remapping, and VAT particle point-clouds.
+  {
+    id: 'houdiniVatRigid',
+    keyword: '_VAT_RIGIDBODY',
+    tier: 'static',
+    shaders: ['VFXBaseV2', 'VFXIce', 'LitEffect'],
+    textures: ['_RotationTexture'],
+    variants: {
+      VFXBaseV2: { textures: ['_PositionTexture', '_RotationTexture'] },
+      VFXIce: { textures: ['_PositionTexture', '_RotationTexture'] },
+      LitEffect: { textures: ['_PositionTexture', '_RotationTexture'] },
+    },
+    wgsl: {
+      include: 'lighting/hgrp/houdini_vat_rigid.wgsl',
+      hooks: [{ fn: 'hgrp_houdini_vat_rigid', off: 'vec3<f32>(0.0)' }],
+    },
+  },
+  {
+    id: 'houdiniVatFluid',
+    keyword: '_VAT_FLUIDBODY',
+    tier: 'static',
+    shaders: ['VFXBaseV2'],
+    textures: ['_LookupTable'],
+    variants: {
+      VFXBaseV2: { textures: ['_PositionTexture', '_RotationTexture', '_LookupTable'] },
+    },
+    wgsl: {
+      include: 'lighting/hgrp/houdini_vat_fluid.wgsl',
+      hooks: [{ fn: 'hgrp_houdini_vat_fluid', off: 'vec3<f32>(0.0)' }],
+    },
+  },
+  {
+    id: 'houdiniVatParticle',
+    keyword: '_VAT_PARTICLE',
+    tier: 'static',
+    shaders: ['VFXBaseV2'],
+    textures: [],
+    variants: {
+      VFXBaseV2: { textures: ['_PositionTexture', '_RotationTexture'] },
+    },
+    wgsl: {
+      include: 'lighting/hgrp/houdini_vat_particle.wgsl',
+      hooks: [{ fn: 'hgrp_houdini_vat_particle', off: 'vec3<f32>(0.0)' }],
+    },
+  },
+  // _USE_FOG: atmospheric fog distance weight on VFXBaseV2. Off: un-fogged output.
+  {
+    id: 'vfxFog',
+    gate: '_UseFog',
+    keyword: '_USE_FOG',
+    tier: 'static',
+    shaders: ['VFXBaseV2'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxbase_fog.wgsl',
+      hooks: [{ fn: 'hgrp_vfxbase_fog', off: 'out_rgb' }],
+    },
+  },
+  // _USE_LIGHTING: directional key light + SH irradiance + punctual rig on VFXBaseV2. Off: unlit.
+  {
+    id: 'vfxLighting',
+    gate: '_UseLighting',
+    keyword: '_USE_LIGHTING',
+    tier: 'static',
+    shaders: ['VFXBaseV2'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxbase_lighting.wgsl',
+      hooks: [{ fn: 'hgrp_vfxbase_lighting', off: 'albedo' }],
+    },
+  },
+  // _USE_BRIGHT / _USE_BRIGHT_SECTOR: procedural radial / scanline / sector reveal & noise distort.
+  {
+    id: 'vfxBright',
+    gate: '_UseBright',
+    keyword: '_USE_BRIGHT',
+    tier: 'static',
+    shaders: ['VFXBaseV2'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxbase_bright.wgsl',
+      hooks: [
+        { fn: 'hgrp_vfxbase_bright_distort', off: 'vec2<f32>(0.0)' },
+        { fn: 'hgrp_vfxbase_bright_color', off: 'color' },
+      ],
     },
   },
   // HGRP/FogSimple (materials/HGRPFogSimple.wgsl): unlit fog, the shape mask thinned by the
@@ -839,6 +997,30 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
       hooks: [{ fn: 'hgrp_vfxrefract_soft_blend', off: '1.0' }],
     },
   },
+  // _USE_POLARUV: centered PolarUV base selection for refract/mask/blend layers. Off: MeshUV.
+  {
+    id: 'refractPolarUv',
+    gate: '_UsePolarUV',
+    keyword: '_USE_POLARUV',
+    tier: 'static',
+    shaders: ['VFXRefract'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxrefract_polar_uv.wgsl',
+      hooks: [{ fn: 'hgrp_vfxrefract_uv_base', off: 'uv0' }],
+    },
+  },
+  // _USE_FRESNEL_MASK: view-angle fresnel attenuating the refraction offset. Off: unmasked.
+  {
+    id: 'refractFresnelMask',
+    gate: '_UseFresnel',
+    keyword: '_USE_FRESNEL_MASK',
+    tier: 'static',
+    shaders: ['VFXRefract'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxrefract_fresnel_mask.wgsl',
+      hooks: [{ fn: 'hgrp_vfxrefract_fresnel_mask', off: '1.0' }],
+    },
+  },
   // HGRP/Effect/VFXRadialBlur (materials/HGRPVfxRadialBlur.wgsl), a distortion shader: the
   // scene color copy smeared toward a projected centre.
   { id: 'vfxRadialBlur', shaders: ['VFXRadialBlur'] },
@@ -851,6 +1033,30 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
     wgsl: {
       include: 'lighting/hgrp/vfxradialblur_mask.wgsl',
       hooks: [{ fn: 'hgrp_vfxradialblur_mask', off: 'vec4<f32>(1.0)' }],
+    },
+  },
+  // _USE_POLARUV: centered PolarUV base selection for radial blur mask. Off: MeshUV.
+  {
+    id: 'radialBlurPolarUv',
+    gate: '_UsePolarUV',
+    keyword: '_USE_POLARUV',
+    tier: 'static',
+    shaders: ['VFXRadialBlur'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxradialblur_polar_uv.wgsl',
+      hooks: [{ fn: 'hgrp_vfxradialblur_uv_base', off: 'uv0' }],
+    },
+  },
+  // _USE_SOFTBLEND: opacity over the view-depth gap to the opaque scene. Off: opaque.
+  {
+    id: 'radialBlurSoftBlend',
+    gate: '_UseSoftBlend',
+    keyword: '_USE_SOFTBLEND',
+    tier: 'static',
+    shaders: ['VFXRadialBlur'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxradialblur_soft_blend.wgsl',
+      hooks: [{ fn: 'hgrp_vfxradialblur_soft_blend', off: '1.0' }],
     },
   },
   // HGRP/Effect/VFXDitherAlpha (materials/HGRPVfxDitherAlpha.wgsl): an opaque surface cut by a
@@ -948,6 +1154,31 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
     wgsl: {
       include: 'lighting/hgrp/vfxditheralpha_vertex_offset_mask.wgsl',
       hooks: [{ fn: 'hgrp_vfxditheralpha_vertex_offset_mask', off: '1.0' }],
+    },
+  },
+  // _SUBSURFACE: wrapped transmission & indirect subsurface scatter on VFXDitherAlpha. Off: 0.
+  {
+    id: 'ditherSubsurface',
+    gate: '_UseSubsurface',
+    keyword: '_SUBSURFACE',
+    tier: 'static',
+    shaders: ['VFXDitherAlpha'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxditheralpha_subsurface.wgsl',
+      hooks: [{ fn: 'hgrp_vfxditheralpha_subsurface', off: 'vec3<f32>(0.0)' }],
+    },
+  },
+  // _USE_SEQUENCE_FRAME_NORMAL: flipbook tangent normal map. Off: base/normal map as-is.
+  {
+    id: 'ditherSequenceFrameNormal',
+    gate: '_SequenceUseNormal',
+    keyword: '_USE_SEQUENCE_FRAME_NORMAL',
+    tier: 'static',
+    shaders: ['VFXDitherAlpha'],
+    textures: ['_SequenceNormalMap'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxditheralpha_seq_normal.wgsl',
+      hooks: [{ fn: 'hgrp_vfxditheralpha_seq_normal', off: 'normal' }],
     },
   },
   // HGRP/LitEffect (materials/HGRPLitEffect.wgsl): an opaque metallic-roughness surface lit by
@@ -1126,16 +1357,16 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
       hooks: [{ fn: 'hgrp_vfxadvance_dissolve', off: 'vec2<f32>(1.0, 0.0)' }],
     },
   },
-  // HGRP/Effect/VFXWater (materials/HGRPVfxWater.wgsl): a tinted main map, alpha from it, the
-  // vertex color and the fresnel, lit forward by the shader's own model. Of its keywords the
-  // presets enable _USE_DISTURB and _USE_VERTOFFSET; the rest are not implemented.
+  // HGRP/Effect/VFXWater (materials/HGRPVfxWater.wgsl) & HGRP/Effect/VFXWaterRefract
+  // (materials/HGRPVfxWaterRefract.wgsl): premultiplied transparent water surfaces sharing hgrp_vfxwater.
   { id: 'vfxWater', shaders: ['VFXWater'], textures: ['_MainTex'] },
+  { id: 'vfxWaterRefract', shaders: ['VFXWaterRefract'], textures: ['_MainTex'] },
   // _USE_DISTURB: a scrolling offset map displacing the main map's UV. Off: no offset.
   {
     id: 'waterDisturb',
     gate: '_UseDisturb',
     tier: 'static',
-    shaders: ['VFXWater'],
+    shaders: ['VFXWater', 'VFXWaterRefract'],
     textures: ['_DisturbTex1'],
     wgsl: {
       include: 'lighting/hgrp/vfxwater_disturb.wgsl',
@@ -1147,11 +1378,69 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
     id: 'waterVertexOffset',
     gate: '_UseVertexOffset',
     tier: 'static',
-    shaders: ['VFXWater'],
+    shaders: ['VFXWater', 'VFXWaterRefract'],
     textures: ['_OffsetTex'],
     wgsl: {
       include: 'lighting/hgrp/vfxwater_vertex_offset.wgsl',
       hooks: [{ fn: 'hgrp_vfxwater_vertex_offset', off: 'vec3<f32>(0.0)' }],
+    },
+  },
+  {
+    id: 'waterRefractNormal',
+    gate: '_EnableNormalMap',
+    keyword: '_NORMAL_MAP',
+    tier: 'static',
+    shaders: ['VFXWaterRefract'],
+    textures: ['_NormalMap'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxwaterrefract_normal.wgsl',
+      hooks: [{ fn: 'hgrp_vfxwaterrefract_normal', off: 'normal' }],
+    },
+  },
+  {
+    id: 'waterRefractMask',
+    gate: '_UseMask',
+    keyword: '_USE_MASK',
+    tier: 'static',
+    shaders: ['VFXWaterRefract'],
+    textures: ['_MaskTex'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxwaterrefract_mask.wgsl',
+      hooks: [{ fn: 'hgrp_vfxwaterrefract_mask', off: '1.0' }],
+    },
+  },
+  {
+    id: 'waterRefractDissolve',
+    gate: '_UseDissolve',
+    keyword: '_USE_DISSOLVE',
+    tier: 'static',
+    shaders: ['VFXWaterRefract'],
+    textures: ['_DissolveTex'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxwaterrefract_dissolve.wgsl',
+      hooks: [{ fn: 'hgrp_vfxwaterrefract_dissolve', off: '1.0' }],
+    },
+  },
+  {
+    id: 'waterRefractSoftBlend',
+    gate: '_UseSoftBlend',
+    keyword: '_USE_SOFTBLEND',
+    tier: 'static',
+    shaders: ['VFXWaterRefract'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxwaterrefract_soft_blend.wgsl',
+      hooks: [{ fn: 'hgrp_vfxwaterrefract_soft_blend', off: '1.0' }],
+    },
+  },
+  {
+    id: 'waterRefractSubsurface',
+    gate: '_UseSubsurface',
+    keyword: '_SUBSURFACE',
+    tier: 'static',
+    shaders: ['VFXWaterRefract'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxwaterrefract_subsurface.wgsl',
+      hooks: [{ fn: 'hgrp_vfxwaterrefract_subsurface', off: 'vec3<f32>(0.0)' }],
     },
   },
   // HGRP/Effect/VFXCharacterOutline (materials/HGRPVfxCharacterOutline.wgsl): a tinted inverted
@@ -1264,6 +1553,17 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
     wgsl: {
       include: 'lighting/hgrp/vfxdecal_normal_blend.wgsl',
       hooks: [{ fn: 'hgrp_vfxdecal_normal_blend', off: '1.0' }],
+    },
+  },
+  {
+    id: 'decalFog',
+    gate: '_UseFog',
+    keyword: '_USE_FOG',
+    tier: 'static',
+    shaders: ['VFXDecal'],
+    wgsl: {
+      include: 'lighting/hgrp/vfxdecal_fog.wgsl',
+      hooks: [{ fn: 'hgrp_vfxdecal_fog', off: 'out_rgb' }],
     },
   },
   // HGRP/Foliage/Leaf (materials/HGRPLeaf.wgsl): the alpha-tested base map under the "Two

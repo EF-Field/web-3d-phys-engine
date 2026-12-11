@@ -14,6 +14,7 @@ import {
   hgrpResolvePermutation,
   hgrpShaderVariantName,
 } from './permutation';
+import { unityCompareFunction } from '@renderer/webGPU/core/pipeline/types';
 import type { UnitySamplerState } from '@renderer/webGPU/core/TextureManager';
 import type { HGRPPreset, HGRPPresetMaterial } from '../../formats/preset';
 
@@ -51,6 +52,8 @@ export type HGRPShaderVariant =
   | 'VFXCaptureMesh'
   // HGRP/Effect/VFXWater: a premultiplied transparent surface lit by its own forward model
   | 'VFXWater'
+  // HGRP/Effect/VFXWaterRefract: refractive water surface sharing HGRPVfxWaterParams in distortion
+  | 'VFXWaterRefract'
   // HGRP/Effect/VFXCharacterOutline and VFXCharacterGrowing: unlit entity render VFX overlays
   // on a character's meshes — a tinted inverted hull, and a lit band at a moving cut-off plane
   | 'VFXCharacterOutline'
@@ -91,6 +94,9 @@ export function hgrpOptionalLayerFlag(materialName: string): keyof HGRPCharacter
 // Shaders whose materials load but are never drawn, each with why nothing is shown
 // for them. Any other unknown shader falls back to CharacterNPR, which draws an untextured
 // surface — for these that is a white shape over the character.
+export const HGRP_TRANSPARENT_DEPTH_ONLY_SHADER = 'HGRP/Effect/VFXTransparentDepthOnly';
+export const HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID = 'hgrp_vfx_transparent_depth_only_shader';
+
 const HGRP_UNDRAWN_SHADERS: Readonly<Record<string, string>> = {
   // The pipeline's own default material, which the export reports on the effect-overlay copies
   // of a character's meshes (jsspsi's `vfxpart_*`: the horns, wings and fin duplicated for a
@@ -98,9 +104,6 @@ const HGRP_UNDRAWN_SHADERS: Readonly<Record<string, string>> = {
   // does not carry. Drawn as anything they would be a white film over the authored meshes.
   'HGRP/Lit':
     'the pipeline default material — an effect part whose material the authoring pipeline assigns at run time',
-  // One pass, `Blend Zero One`: it never writes color, only depth (and that only with _ZWrite,
-  // which the one material using it — lastrite's skill mesh — leaves at 0).
-  'HGRP/Effect/VFXTransparentDepthOnly': 'a depth-only effect shader that writes no color',
 };
 
 // The property a variant's pass reads its ZWrite state from (VFXIce: `ZWrite [_VFXIceZWrite]`).
@@ -157,15 +160,34 @@ export function hgrpVariantCastsShadow(variant: HGRPShaderVariant): boolean {
 // the distorted image and out of its reach. 'main': every other material, in the forward walk.
 export type HGRPRenderPhase = 'main' | 'distortion' | 'afterDistortion';
 
-const HGRP_DISTORTION_VARIANTS: ReadonlySet<string> = new Set(['VFXRefract', 'VFXRadialBlur']);
+const HGRP_DISTORTION_VARIANTS: ReadonlySet<string> = new Set([
+  'VFXRefract',
+  'VFXRadialBlur',
+  'VFXWaterRefract',
+]);
+
+export function isAfterDistortionRenderQueue(renderQueue: number | undefined): boolean {
+  if (renderQueue === undefined) {
+    return false;
+  }
+  return (
+    (renderQueue >= 3460 && renderQueue <= 3640) ||
+    (renderQueue >= 3660 && renderQueue <= 3740)
+  );
+}
 
 export function hgrpRenderPhase(material: HGRPMaterialDescriptor): HGRPRenderPhase {
   if (HGRP_DISTORTION_VARIANTS.has(material.variant)) {
     return 'distortion';
   }
-  return material.alphaMode === 'blend' && material.floats._RenderTransparentAfterDistortion === 1
-    ? 'afterDistortion'
-    : 'main';
+  if (
+    material.alphaMode === 'blend' &&
+    (material.floats._RenderTransparentAfterDistortion === 1 ||
+      isAfterDistortionRenderQueue(material.renderQueue))
+  ) {
+    return 'afterDistortion';
+  }
+  return 'main';
 }
 
 // Why nothing is shown for a shader's materials, when it is one of those.
@@ -176,6 +198,12 @@ export function hgrpUndrawnReason(shader: string): string | undefined {
 // The family variant implementing a preset's shader (`HGRP/Effect/VFXBaseV2` -> VFXBaseV2,
 // an alias to its variant), undefined for a shader the family does not implement.
 export function hgrpVariantForShader(shader: string): HGRPShaderVariant | undefined {
+  if (shader === HGRP_TRANSPARENT_DEPTH_ONLY_SHADER) {
+    // Depth-only pass carries no variant shading/textures; reuse the 0-texture VFXFakeVolumeFog
+    // group-2 layout while createHGRPMaterialFromPreset marks colorWrite = false and assigns
+    // HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID.
+    return 'VFXFakeVolumeFog';
+  }
   const name = hgrpShaderVariantName(shader);
   return name in HGRP_SHADER_ID_BY_VARIANT ? (name as HGRPShaderVariant) : undefined;
 }
@@ -190,10 +218,12 @@ export type HGRPBlendMode = TransparentBlendMode;
 const UNITY_BLEND_ZERO = 0;
 const UNITY_BLEND_ONE = 1;
 const UNITY_BLEND_DST_COLOR = 2;
+const UNITY_BLEND_SRC_ALPHA = 5;
 const UNITY_BLEND_ONE_MINUS_SRC_ALPHA = 10;
 
 // VFXBaseV2's multiply mode (_BlendMode 2) sets DstColor / Zero: dst × src, the same product
-// as the shells' Zero / SrcColor.
+// as the shells' Zero / SrcColor. SrcAlpha / One (5 / 1) scales additive emission by alpha in
+// the blend unit instead of premultiplying in the shader.
 export function hgrpBlendMode(floats: Record<string, number>): HGRPBlendMode {
   if (
     floats._SrcBlend === UNITY_BLEND_ONE &&
@@ -206,6 +236,9 @@ export function hgrpBlendMode(floats: Record<string, number>): HGRPBlendMode {
   }
   if (floats._SrcBlend === UNITY_BLEND_ONE && floats._DstBlend === UNITY_BLEND_ONE) {
     return 'additive';
+  }
+  if (floats._SrcBlend === UNITY_BLEND_SRC_ALPHA && floats._DstBlend === UNITY_BLEND_ONE) {
+    return 'additiveAlpha';
   }
   return 'straight';
 }
@@ -231,6 +264,7 @@ const HGRP_CULL_MODE_VARIANTS: ReadonlySet<HGRPShaderVariant> = new Set<HGRPShad
   'VFXDitherAlphaNoLighting',
   'LitEffect',
   'VFXWater',
+  'VFXWaterRefract',
   'VFXCharacterOutline',
   'VFXCharacterGrowing',
   'FogSimple',
@@ -238,12 +272,142 @@ const HGRP_CULL_MODE_VARIANTS: ReadonlySet<HGRPShaderVariant> = new Set<HGRPShad
   'Leaf',
 ]);
 
-function hgrpFaceCulling(variant: HGRPShaderVariant, floats: Record<string, number>): FaceCulling {
+export function hgrpFaceCulling(
+  variant: HGRPShaderVariant,
+  floats: Record<string, number>,
+): FaceCulling {
   const fixed = HGRP_FIXED_PASS_STATE[variant]?.cullMode;
   if (fixed) {
     return fixed;
   }
   return unityFaceCulling(HGRP_CULL_MODE_VARIANTS.has(variant) ? floats._CullMode : floats._Cull);
+}
+
+// Variants whose Alpha (_BlendMode 0) leaves straight SrcAlpha / OneMinusSrcAlpha rather than
+// outputting premultiplied color (One / OneMinusSrcAlpha).
+const HGRP_STRAIGHT_ALPHA_BLEND_VARIANTS: ReadonlySet<HGRPShaderVariant> = new Set([
+  'CharacterNPR',
+  'CharacterNPR_Skin',
+  'CharacterNPR_Hair',
+  'CharacterNPR_Eye',
+  'LitEffect',
+  'Leaf',
+]);
+
+// Pass-state floats read outside the uniform structs (render state + phase gates), shared between
+// descriptor creation and entity VFX runtime overrides.
+export const HGRP_PASS_STATE_FLOAT_KEYS: readonly string[] = [
+  '_SurfaceType',
+  '_AlphaClip',
+  '_EnableAlphaTest',
+  '_AlphaClipThreshold',
+  '_BlendMode',
+  '_SrcBlend',
+  '_DstBlend',
+  '_CullMode',
+  '_Cull',
+  '_ZWrite',
+  '_VFXIceZWrite',
+  '_ZTest',
+  '_RenderTransparentAfterDistortion',
+];
+
+export interface HGRPPassState {
+  alphaMode: AlphaMode;
+  alphaCutoff: number;
+  cullMode: FaceCulling;
+  blendMode: HGRPBlendMode;
+  depthWrite: boolean;
+  depthCompare: GPUCompareFunction;
+}
+
+// Map an animated _BlendMode override onto Unity's _SrcBlend / _DstBlend pair when the override
+// updates _BlendMode directly without providing explicit blend factors.
+export function hgrpApplyBlendModePreset(
+  variant: HGRPShaderVariant,
+  floats: Record<string, number>,
+): void {
+  const mode = floats._BlendMode;
+  if (mode === 1) {
+    floats._SrcBlend = UNITY_BLEND_ONE;
+    floats._DstBlend = UNITY_BLEND_ONE;
+  } else if (mode === 2) {
+    floats._SrcBlend = UNITY_BLEND_DST_COLOR;
+    floats._DstBlend = UNITY_BLEND_ZERO;
+  } else if (mode === 4) {
+    floats._SrcBlend = UNITY_BLEND_ONE;
+    floats._DstBlend = UNITY_BLEND_ONE_MINUS_SRC_ALPHA;
+  } else if (mode === 0) {
+    floats._SrcBlend = HGRP_STRAIGHT_ALPHA_BLEND_VARIANTS.has(variant)
+      ? UNITY_BLEND_SRC_ALPHA
+      : UNITY_BLEND_ONE;
+    floats._DstBlend = UNITY_BLEND_ONE_MINUS_SRC_ALPHA;
+  }
+}
+
+export function hgrpAlphaMode(
+  variant: HGRPShaderVariant,
+  floats: Record<string, number>,
+  isDepthOnly = false,
+): AlphaMode {
+  if (
+    isDepthOnly ||
+    variant === 'CharacterNPR_OverlayShadow' ||
+    variant === 'VFXDecal' ||
+    variant === 'VFXWaterRefract' ||
+    variant === 'FogSimple' ||
+    variant === 'VFXFakeVolumeFog'
+  ) {
+    return 'blend';
+  }
+  if (floats._SurfaceType === 1) {
+    return 'blend';
+  }
+  if (floats._AlphaClip === 1 || floats._EnableAlphaTest === 1) {
+    return 'mask';
+  }
+  return 'opaque';
+}
+
+export function hgrpMaterialBlendMode(
+  variant: HGRPShaderVariant,
+  floats: Record<string, number>,
+): HGRPBlendMode {
+  if (variant === 'CharacterNPR_OverlayShadow') {
+    return 'multiply';
+  }
+  return HGRP_FIXED_PASS_STATE[variant]?.blendMode ?? hgrpBlendMode(floats);
+}
+
+export function hgrpPassState(
+  variant: HGRPShaderVariant,
+  floats: Record<string, number>,
+  options: { isDepthOnly?: boolean; furPrepassed?: boolean } = {},
+): HGRPPassState {
+  const isDepthOnly = options.isDepthOnly ?? false;
+  const furPrepassed = options.furPrepassed ?? false;
+  if (isDepthOnly) {
+    return {
+      alphaMode: 'blend',
+      alphaCutoff: floats._AlphaClipThreshold ?? 0.5,
+      cullMode: unityFaceCulling(floats._CullMode),
+      blendMode: hgrpMaterialBlendMode(variant, floats),
+      depthWrite: true,
+      depthCompare: 'less-equal',
+    };
+  }
+  const alphaMode = hgrpAlphaMode(variant, floats, false);
+  const blend = alphaMode === 'blend';
+  return {
+    alphaMode,
+    alphaCutoff: floats._AlphaClipThreshold ?? 0.5,
+    cullMode: hgrpFaceCulling(variant, floats),
+    blendMode: hgrpMaterialBlendMode(variant, floats),
+    depthWrite: blend ? floats[hgrpDepthWriteProperty(variant)] === 1 : !furPrepassed,
+    depthCompare:
+      hgrpFixedDepthCompare(variant) ??
+      (blend ? unityCompareFunction(floats._ZTest) : furPrepassed ? 'equal' : 'less'),
+  };
 }
 
 // The stencil choreography (hgrp-shading-model §5), moved from a
@@ -258,9 +422,11 @@ function hgrpFaceCulling(variant: HGRPShaderVariant, floats: Record<string, numb
 // shells read the result — _ShadowOverIris 20 draws only over eye pixels (bits 16 + 4), 4 only
 // over the rest of the character. 'decal': a VFXDecal that reads the character bit
 // (_StencilReadMask 32, Comp Equal against _StencilRef 0) draws only off the characters.
-// 'none': the pass default (blend materials, the outline hulls of non-hair materials, a decal
-// that reads no stencil bit).
-export type HGRPStencilRole = 'none' | 'stamp' | 'hairYield' | 'gate' | 'decal';
+// 'vfxClear': visible VFX draws clear the character bloom stencil bits on depth pass so VFX
+// overlapping a character receive full Scene Bloom instead of Character Bloom.
+// 'none': the pass default (character blend materials like glass, depth-only passes, a decal that
+// reads no stencil bit).
+export type HGRPStencilRole = 'none' | 'stamp' | 'hairYield' | 'gate' | 'decal' | 'vfxClear';
 
 export const HGRP_STENCIL_EYE_BIT = 16;
 export const HGRP_STENCIL_GATE_MASK = 20;
@@ -268,6 +434,26 @@ export const HGRP_STENCIL_GATE_MASK = 20;
 export const HGRP_STENCIL_CHARACTER_BIT = 32;
 const HGRP_STENCIL_BODY_REF = 36;
 const HGRP_STENCIL_SHELL_OVER_BODY = 4;
+
+const HGRP_VFX_CLEAR_VARIANTS: ReadonlySet<HGRPShaderVariant> = new Set<HGRPShaderVariant>([
+  'CharacterNPR_VFX',
+  'VFXBaseV2',
+  'VFXIce',
+  'VFXRefract',
+  'VFXRadialBlur',
+  'VFXDitherAlpha',
+  'VFXDitherAlphaNoLighting',
+  'LitEffect',
+  'VFXAdvance',
+  'VFXCaptureMesh',
+  'VFXWater',
+  'VFXWaterRefract',
+  'VFXCharacterOutline',
+  'VFXCharacterGrowing',
+  'FogSimple',
+  'VFXFakeVolumeFog',
+  'VFXSmoke_SixWay',
+]);
 
 // Role of a material's main draw (the under-brow strands are a second draw, see
 // hgrpHairYieldRef).
@@ -277,6 +463,12 @@ export function hgrpStencilRole(material: HGRPMaterialDescriptor): HGRPStencilRo
   }
   if (material.variant === 'VFXDecal') {
     return hgrpDecalReadsStencil(material.floats) ? 'decal' : 'none';
+  }
+  if (material.colorWrite === false) {
+    return 'none';
+  }
+  if (HGRP_VFX_CLEAR_VARIANTS.has(material.variant)) {
+    return 'vfxClear';
   }
   return material.alphaMode === 'blend' ? 'none' : 'stamp';
 }
@@ -290,6 +482,8 @@ export function hgrpStencilRef(material: HGRPMaterialDescriptor): number {
       return material.floats._PreZStencilRefOption ?? HGRP_STENCIL_BODY_REF;
     case 'decal':
       return material.floats._StencilRef ?? 0;
+    case 'vfxClear':
+      return 0;
     default:
       return 0;
   }
@@ -354,6 +548,11 @@ export interface HGRPMaterialDescriptor extends FamilyMaterialBase {
   alphaCutoff: number;
   cullMode: FaceCulling;
   blendMode: HGRPBlendMode;
+  depthWrite?: boolean;
+  depthCompare?: GPUCompareFunction;
+  renderQueue?: number;
+  // False for depth-only shaders such as HGRP/Effect/VFXTransparentDepthOnly (writeMask = 0).
+  colorWrite?: boolean;
   // Resolved once at load (hgrpEyeLayer); the draw lists and the shader read this role, never
   // a feature flag or a texture's presence, to tell the iris from the brow.
   eyeLayer?: HGRPEyeLayer;
@@ -519,43 +718,40 @@ export function createHGRPMaterialFromPreset(
   // responsive-transparency output), and every exported decal sits in the transparent queue.
   // FogSimple and VFXFakeVolumeFog have no _SurfaceType: their one forward pass always blends
   // (ZWrite Off).
-  const overlayShadow = variant === 'CharacterNPR_OverlayShadow';
-  const alphaMode: AlphaMode =
-    overlayShadow ||
-    variant === 'VFXDecal' ||
-    variant === 'FogSimple' ||
-    variant === 'VFXFakeVolumeFog'
-      ? 'blend'
-      : floats._SurfaceType === 1
-        ? 'blend'
-        : floats._AlphaClip === 1 || floats._EnableAlphaTest === 1
-          ? 'mask'
-          : 'opaque';
+  const isDepthOnly = preset.shader === HGRP_TRANSPARENT_DEPTH_ONLY_SHADER;
+  const mergedFloats = { ...floats, ...preset.ints };
+  const passState = hgrpPassState(variant, mergedFloats, { isDepthOnly });
 
   const material: HGRPMaterialDescriptor = {
     materialType: 'hgrp',
-    customShaderId: HGRP_SHADER_ID_BY_VARIANT[variant],
+    customShaderId: isDepthOnly
+      ? HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID
+      : HGRP_SHADER_ID_BY_VARIANT[variant],
     materialKey: hgrpMaterialKey(character, materialName),
     materialName,
     variant,
     textures,
     samplers,
     textureSrgb,
-    floats: { ...floats, ...preset.ints },
+    floats: mergedFloats,
     colors,
-    alphaMode,
-    alphaCutoff: floats._AlphaClipThreshold ?? 0.5,
-    cullMode: hgrpFaceCulling(variant, floats),
-    blendMode: overlayShadow
-      ? 'multiply'
-      : (HGRP_FIXED_PASS_STATE[variant]?.blendMode ?? hgrpBlendMode(floats)),
+    alphaMode: passState.alphaMode,
+    alphaCutoff: passState.alphaCutoff,
+    cullMode: passState.cullMode,
+    blendMode: passState.blendMode,
+    depthWrite: passState.depthWrite,
+    depthCompare: passState.depthCompare,
+    ...(preset.renderQueue !== undefined ? { renderQueue: preset.renderQueue } : {}),
+    ...(isDepthOnly ? { colorWrite: false } : {}),
     eyeLayer: hgrpEyeLayer(variant, floats),
     permutation: { variant, enabled: [] },
     keywords: preset.keywords,
     enabled: undrawnReason === undefined && (gateFlag === undefined || flags[gateFlag] === true),
     gate: gateFlag,
   };
-  hgrpRefreshPermutation(material);
+  if (!isDepthOnly) {
+    hgrpRefreshPermutation(material);
+  }
   return material;
 }
 

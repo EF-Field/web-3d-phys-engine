@@ -24,6 +24,12 @@
 // Returns (shade value in [-1, 1], tint weight, _SDFMask.g — the specular gate, which scales
 // the dielectric F0, and the deep tier's occlusion weight — and the shadow gate). Off-stub:
 // (shade_nl, 0, 1, 1).
+fn hgrp_sdf_eval_field(field: f32, c2: f32) -> f32 {
+    let t = clamp(0.5 - c2, 0.001, 0.999);
+    let s = smoothstep(max(2.0 * t - 1.0, 0.0), min(2.0 * t, 1.0), field);
+    return abs(-s - c2 * ceil(c2));
+}
+
 fn hgrp_shade_coord(
     uv0: vec2<f32>,
     shade_nl: f32,
@@ -39,10 +45,12 @@ fn hgrp_shade_coord(
     let field = (sdf.r + sdf.g) * 0.5;
 
     let light_h = normalize(vec3<f32>(light_object.x, 6.1e-5, light_object.z));
-    let c2 = light_h.z * 0.5;
-    let t = clamp(0.5 - c2, 0.001, 0.999);
-    let s = smoothstep(max(2.0 * t - 1.0, 0.0), min(2.0 * t, 1.0), field);
-    let sdf_lit = mix(-1.0, 1.0, abs(-s - c2 * ceil(c2)));
+    let biased_z = clamp(
+        light_h.z + scene_lighting.char_skin_light_color.w * scene_lighting.light_dir.w,
+        -1.0,
+        1.0,
+    );
+    let sdf_lit = mix(-1.0, 1.0, hgrp_sdf_eval_field(field, biased_z * 0.5));
 
     let mask = textureSample(sdf_mask, base_sampler, uv0);
     let shade = mix(sdf_lit, shade_nl, mask.g);
@@ -85,4 +93,33 @@ fn hgrp_skin_snow_weight(uv0: vec2<f32>) -> f32 {
     let cam_object = transpose(hgrp_object_to_world()) * hgrp_cam_dir();
     let cam_azimuth = normalize(cam_object.xz).y;
     return mask.g * mask.r * mix(clamp(cam_azimuth + 0.5, 0.0, 1.0), 1.0, mask.g);
+}
+
+// SDF face rim gate & extra face rim factor. Off-stub: hgrp_no_sdf_rim().
+fn hgrp_sdf_rim_info(uv0: vec2<f32>) -> HGRPSdfRimInfo {
+    let to_object = transpose(hgrp_object_to_world());
+    let cam_object = to_object * hgrp_cam_dir();
+    let cam_azimuth = normalize(cam_object.xz).y;
+    let mask = textureSample(sdf_mask, base_sampler, uv0);
+
+    // Sample _SDFLightmap unconditionally so HGRP_LIGHT_RAMP punctual lights can read sdf.a
+    // even when m_EnableFaceRim is off.
+    let light_object = to_object * key_light_dir();
+    let mirror = light_object.x > 0.0;
+    let uv_sdf = vec2<f32>(select(1.0 - uv0.x, uv0.x, mirror), uv0.y);
+    let sdf = textureSampleLevel(sdf_lightmap, ramp_sampler, uv_sdf, 0.0);
+
+    var face_rim_mask = 0.0;
+    let face_rim_rgb = scene_lighting.char_face_rim_color_dir.rgb;
+    if face_rim_rgb.r + face_rim_rgb.g + face_rim_rgb.b > 0.0 {
+        let field = (sdf.r + sdf.g) * 0.5;
+        let u = clamp(
+            hgrp_sdf_eval_field(field, 0.5 * scene_lighting.char_face_rim_color_dir.w) * 2.0 - 0.5,
+            0.0,
+            1.0,
+        );
+        face_rim_mask = u * u * (3.0 - 2.0 * u) * (1.0 - mask.g);
+    }
+    let auto_rim_scale = max(0.0, 1.0 - scene_lighting.char_skin_shadow_tint.w * (1.0 - mask.g));
+    return HGRPSdfRimInfo(cam_azimuth, mask.a, face_rim_mask, auto_rim_scale, true, mask.g, sdf.a);
 }

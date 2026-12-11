@@ -86,7 +86,13 @@ fn fs_main(input: HGRPEffectVaryings) -> @location(0) vec4<f32> {
         * hgrp_vfxradialblur_mask(input.texcoord0.xy, input.texcoord1.w);
 
     let view_depth = hgrp_vfx_view_metres(input.world_position);
-    let alpha = clamp(blurred.a * hgrp_vfx_near_fade(view_depth, p.near_fade, p.use_near_fade), 0.0, 1.0);
+    let alpha = clamp(
+        blurred.a
+            * hgrp_vfxradialblur_soft_blend(input.position, view_depth)
+            * hgrp_vfx_near_fade(view_depth, p.near_fade, p.use_near_fade),
+        0.0,
+        1.0,
+    );
     return hgrp_debug_view(
         vec4<f32>(clamp(blurred.rgb, vec3<f32>(0.0), vec3<f32>(1000.0)), alpha),
         input.texcoord0.xy,

@@ -1,3 +1,4 @@
+import { unityGammaToLinear, unityLinearToGamma } from '@renderer/math/color';
 import type { HGRPMaterialDescriptor, HGRPShaderVariant } from './descriptor';
 import type { HGRPSubsystemId } from './subsystems';
 
@@ -85,28 +86,8 @@ export function vector(key: string, def: HGRPVec4): HGRPColorParam {
   return color(key, def, false, 'linear');
 }
 
-// Unity's Mathf.GammaToLinearSpace: the sRGB curve below 1 and pow 2.2 above it, which is how
-// an HDR `[Gamma]` color such as Laevatian's ember tint (8.47) is decoded.
-export function unityGammaToLinear(value: number): number {
-  if (value <= 0.04045) {
-    return value / 12.92;
-  }
-  if (value < 1) {
-    return Math.pow((value + 0.055) / 1.055, 2.4);
-  }
-  return Math.pow(value, 2.2);
-}
-
-// The inverse: the value Unity serializes for a color the shader is to read as `value`.
-export function unityLinearToGamma(value: number): number {
-  if (value <= 0.0031308) {
-    return value * 12.92;
-  }
-  if (value < 1) {
-    return 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
-  }
-  return Math.pow(value, 1 / 2.2);
-}
+// Unity's Mathf.GammaToLinearSpace / LinearToGammaSpace live in @renderer/math/color.
+export { unityGammaToLinear, unityLinearToGamma };
 
 // The value the shader reads for a vec4 param: decoded per its color space; alpha is never
 // decoded (Unity leaves it alone too).

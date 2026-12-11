@@ -29,7 +29,8 @@
 @group(0) @binding(0) var scene_color: texture_2d<f32>;
 
 struct TonemapSettings {
-    // x = exposure (sceneSettings.exposure), y = contrast, z = saturation
+    // x = exposure (sceneSettings.exposure), y = post-tonemap contrast, z = post-tonemap saturation,
+    // w = pre-tonemap linear saturation (VFXPPColorAdjustments)
     params: vec4<f32>,
     // rgb = the color filter, a linear multiplier in AP1 ahead of the curve — the position the
     // reference grading applies it in (_ColorGradingCB_ColorFilter right after AP0->AP1,
@@ -41,22 +42,51 @@ struct TonemapSettings {
     // subtraction
     bloom_threshold: vec4<f32>,
     // x = intensity (_BloomParams.x), the lerp weight toward the bloomed scene; y = subtract
-    // (_BloomParams.z), the share of the extracted energy taken back out of the scene
+    // (_BloomParams.z), the share of the extracted energy taken back out of the scene;
+    // z = additiveIntensity (VFXPPBloom); w = useAdditiveMode (0/1)
     bloom_params: vec4<f32>,
     bloom_tint: vec4<f32>,
     // xy = the radial centre (uv), z = the blur intensity (0 = off), w = its power
     radial: vec4<f32>,
-    // x = the chromatic aberration intensity (0 = off), y = 1 to step along the unit direction
+    // x = the chromatic aberration intensity (0 = off), y = radial blur averageSteps,
+    // z = chromatic aberration averageStep, w = combined sample count (6 or 3)
     radial_split: vec4<f32>,
     // rgb = the vignette colour, a = its intensity (0 = off)
     vignette: vec4<f32>,
     // x = the vignette's falloff exponent, y = the x scale of its distance (the aspect when
-    // rounded)
+    // rounded), z = blink mode (1 = eye-blink lerp toward vignette color)
     vignette_shape: vec4<f32>,
+    // VFXPPBWFlash (HGRP/PostProcessing/UberPost Pass[2] 'UberPost_BWFlash'):
+    // _BWFlashThreshold: x = bwThreshold, y = colorBias, z = colorInverse (0/1), w = maskUsePolarUV (0/1)
+    bw_threshold: vec4<f32>,
+    // _BWFlashParams: xy = centerPosition, zw = flashTexSpeed
+    bw_params: vec4<f32>,
+    // _BWFlashParams2: xy = flashTexTiling, zw = flashTexOffset
+    bw_params2: vec4<f32>,
+    // _BWFlashParams3: xy = maskTexTiling, zw = maskTexOffset
+    bw_params3: vec4<f32>,
+    // _BWFlashParams4: xy = flashIntensity, z = maskIntensity, w = bwSceneLerp (0 = off)
+    bw_params4: vec4<f32>,
+    // _BWFlashColor: rgb = flashColor, a = useFlashTex (0/1)
+    bw_flash_color: vec4<f32>,
+    // _BWBackGroundColor: rgb = backGroundColor, a = useMaskTex (0/1)
+    bw_bg_color: vec4<f32>,
+    // x = elapsed shader time (_Time.y for flashTexSpeed), yzw unused
+    bw_extra: vec4<f32>,
+    // ShadowsMidtonesHighlights (URP Volume; smh_shadows.w = 1 when active, 0 = no-op):
+    smh_shadows: vec4<f32>,
+    smh_midtones: vec4<f32>,
+    smh_highlights: vec4<f32>,
+    // x = shadowsStart, y = shadowsEnd, z = highlightsStart, w = highlightsEnd
+    smh_ranges: vec4<f32>,
 }
 @group(0) @binding(1) var<uniform> tonemap_settings: TonemapSettings;
 @group(0) @binding(2) var bloom_tex: texture_2d<f32>;
 @group(0) @binding(3) var linear_clamp: sampler;
+@group(0) @binding(4) var bw_flash_tex: texture_2d<f32>;
+@group(0) @binding(5) var bw_mask_tex: texture_2d<f32>;
+@group(0) @binding(6) var bw_flash_sampler: sampler;
+@group(0) @binding(7) var bw_mask_sampler: sampler;
 
 struct TonemapVertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -102,9 +132,35 @@ fn aces_modified_curve(x: vec3<f32>) -> vec3<f32> {
     return clamp(x * (x * 2.7850850 + 0.1077720) * denominator, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// URP ShadowsMidtonesHighlights in linear AP1 space (LutBuilder3D.hlsl)
+fn apply_smh(ap1: vec3<f32>) -> vec3<f32> {
+    if (tonemap_settings.smh_shadows.w <= 0.5) {
+        return ap1;
+    }
+    let luma = dot(ap1, AP1_LUMA);
+    let r = tonemap_settings.smh_ranges;
+    let sw = 1.0 - smoothstep(r.x, max(r.y, r.x + 1e-4), luma);
+    let hw = smoothstep(r.z, max(r.w, r.z + 1e-4), luma);
+    let mw = max(1.0 - sw - hw, 0.0);
+    return max(
+        ap1 * (
+            tonemap_settings.smh_shadows.rgb * sw +
+            tonemap_settings.smh_midtones.rgb * mw +
+            tonemap_settings.smh_highlights.rgb * hw
+        ),
+        vec3<f32>(0.0),
+    );
+}
+
 // Linear sRGB scene color -> linear sRGB display color.
 fn aces_modified_tonemap(color: vec3<f32>) -> vec3<f32> {
-    let ap1 = max(SRGB_TO_AP1 * color * tonemap_settings.color_filter.rgb, vec3<f32>(0.0));
+    var ap1 = max(SRGB_TO_AP1 * color * tonemap_settings.color_filter.rgb, vec3<f32>(0.0));
+    // Pre-tonemap linear saturation before the ACES curve
+    let linear_sat = tonemap_settings.params.w;
+    if (linear_sat != 1.0) {
+        ap1 = max(mix(vec3<f32>(dot(ap1, AP1_LUMA)), ap1, linear_sat), vec3<f32>(0.0));
+    }
+    ap1 = apply_smh(ap1);
     let toned = aces_modified_curve(ap1);
     let display = AP1_TO_SRGB * mix(vec3<f32>(dot(toned, AP1_LUMA)), toned, 0.93);
     // Bright pixels (pre-curve AP1 luma from 0.5 up to 2) blend toward their max-normalized
@@ -124,7 +180,11 @@ fn bloom_composite(scene: vec3<f32>, bloom: vec3<f32>) -> vec3<f32> {
     let glow = select(bloom, limited, bloom * (1.0 - subtract) > vec3<f32>(0.3));
     let extracted = bloom_threshold(scene, tonemap_settings.bloom_threshold);
     let bloomed = scene - extracted * subtract + glow * tonemap_settings.bloom_tint.rgb;
-    return mix(scene, bloomed, tonemap_settings.bloom_params.x);
+    var result = mix(scene, bloomed, tonemap_settings.bloom_params.x);
+    if (tonemap_settings.bloom_params.w > 0.5) {
+        result += bloom * tonemap_settings.bloom_tint.rgb * tonemap_settings.bloom_params.z;
+    }
+    return result;
 }
 
 fn scene_at(uv: vec2<f32>) -> vec3<f32> {
@@ -143,32 +203,35 @@ fn radial_scene(uv: vec2<f32>) -> vec3<f32> {
     }
     let offset = uv - tonemap_settings.radial.xy;
     let reach = length(offset);
-    var stride = offset * pow(reach, tonemap_settings.radial.w);
-    if (tonemap_settings.radial_split.y > 0.5) {
-        stride = stride / max(reach, 0.01);
-    }
+    let shaped = offset * pow(reach, tonemap_settings.radial.w);
+    let unit_shaped = shaped / max(reach, 0.01);
+    let rb_stride = select(shaped, unit_shaped, tonemap_settings.radial_split.y > 0.5);
+    let ca_stride = select(shaped, unit_shaped, tonemap_settings.radial_split.z > 0.5);
     if (split <= 0.0) {
         var sum = scene_at(uv);
         for (var k = 1; k <= 5; k++) {
-            sum += scene_at(uv - stride * (0.5 * f32(k) * blur));
+            sum += scene_at(uv - rb_stride * (0.5 * f32(k) * blur));
         }
         return sum / 6.0;
     }
     if (blur <= 0.01) {
         return vec3<f32>(
             scene_at(uv).r,
-            scene_at(uv - stride * (blur + 2.0 * split)).g,
-            scene_at(uv - stride * (2.0 * blur + 3.0 * split)).b,
+            scene_at(uv - rb_stride * blur - ca_stride * (2.0 * split)).g,
+            scene_at(uv - rb_stride * (2.0 * blur) - ca_stride * (3.0 * split)).b,
         );
     }
+    let taps = i32(max(tonemap_settings.radial_split.w, 3.0));
+    let scale = 3.0 / f32(taps);
     var sum = vec3<f32>(0.0);
-    for (var j = 0; j < 3; j++) {
-        let along = f32(j) * blur;
-        sum.r += scene_at(uv - stride * (along + f32(j) * split)).r;
-        sum.g += scene_at(uv - stride * (along + f32(j + 1) * split)).g;
-        sum.b += scene_at(uv - stride * (along + f32(j + 2) * split)).b;
+    for (var j = 0; j < taps; j++) {
+        let fj = f32(j) * scale;
+        let rb_off = rb_stride * (fj * blur);
+        sum.r += scene_at(uv - rb_off - ca_stride * (fj * split)).r;
+        sum.g += scene_at(uv - rb_off - ca_stride * ((fj + 1.0) * split)).g;
+        sum.b += scene_at(uv - rb_off - ca_stride * ((fj + 2.0) * split)).b;
     }
-    return sum / 3.0;
+    return sum / f32(taps);
 }
 
 fn vignette(color: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
@@ -179,7 +242,83 @@ fn vignette(color: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     var away = abs(uv - vec2<f32>(0.5)) * strength;
     away.x *= tonemap_settings.vignette_shape.y;
     let lit = pow(clamp(1.0 - dot(away, away), 0.0, 1.0), tonemap_settings.vignette_shape.x);
+    if (tonemap_settings.vignette_shape.z > 0.5) {
+        return mix(tonemap_settings.vignette.rgb, color, lit);
+    }
     return color * mix(tonemap_settings.vignette.rgb, vec3<f32>(1.0), lit);
+}
+
+// Black-and-white flash impact post-effect:
+// thresholds the pre-tonemap composed red channel with optional polar radial flash texture and
+// planar/polar mask texture, smoothstepped across [(1 - thresh) - bias, thresh - bias] (where
+// thresh = lerp(bwThreshold, 1 - bwThreshold, colorInverse)), and lerps the display sRGB color
+// toward mix(backGroundColor, flashColor, s) by bwSceneLerp.
+fn bw_flash(composed: vec3<f32>, display_srgb: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let scene_lerp = tonemap_settings.bw_params4.w;
+    if (scene_lerp <= 0.0) {
+        return display_srgb;
+    }
+
+    let thresh_raw = tonemap_settings.bw_threshold.x;
+    let color_bias = tonemap_settings.bw_threshold.y;
+    let inv = tonemap_settings.bw_threshold.z;
+    let use_polar_mask = tonemap_settings.bw_threshold.w;
+
+    // Invert threshold: mix(thresh_raw, 1 - thresh_raw, inv)
+    let thresh = thresh_raw + inv - 2.0 * thresh_raw * inv;
+    let edge0 = (1.0 - thresh) - color_bias;
+    let edge1 = thresh - color_bias;
+
+    // Unity screen UV: v = 0 bottom, v = 1 top
+    let u_uv = vec2<f32>(uv.x, 1.0 - uv.y);
+    let p_uncentered = u_uv - tonemap_settings.bw_params.xy;
+    let p = p_uncentered - vec2<f32>(0.5);
+    let polar_uv = vec2<f32>(
+        (atan2(p.x, p.y) + 3.14159265) * 0.15915494,
+        length(p) * 2.0,
+    );
+
+    var val = composed.r;
+
+    // BWFLASHTEX: polar radial flash texture (sampled with flipped V for top-down PNG orientation)
+    if (tonemap_settings.bw_flash_color.a > 0.5) {
+        let flash_uv = polar_uv * tonemap_settings.bw_params2.xy
+            + tonemap_settings.bw_params2.zw
+            + tonemap_settings.bw_params.zw * tonemap_settings.bw_extra.x;
+        let flash_sample = textureSampleLevel(
+            bw_flash_tex,
+            bw_flash_sampler,
+            vec2<f32>(flash_uv.x, 1.0 - flash_uv.y),
+            0.0,
+        ).r;
+        val = clamp(
+            val * flash_sample * tonemap_settings.bw_params4.x
+                + val * tonemap_settings.bw_params4.y,
+            0.0,
+            1.0,
+        );
+    }
+
+    // BWMASKTEX: planar or polar mask texture blending val -> val * mask by maskIntensity
+    if (tonemap_settings.bw_bg_color.a > 0.5) {
+        let mask_base = mix(p_uncentered, polar_uv, use_polar_mask);
+        let mask_uv = mask_base * tonemap_settings.bw_params3.xy + tonemap_settings.bw_params3.zw;
+        let mask_sample = textureSampleLevel(
+            bw_mask_tex,
+            bw_mask_sampler,
+            vec2<f32>(mask_uv.x, 1.0 - mask_uv.y),
+            0.0,
+        ).r;
+        val = mix(val, val * mask_sample, tonemap_settings.bw_params4.z);
+    }
+
+    // Exact smoothstep(edge0, edge1, val) handling both edge0 < edge1 and edge0 > edge1 (inverse)
+    let span = edge1 - edge0;
+    let t = clamp((val - edge0) / select(span, 1e-6, abs(span) < 1e-6), 0.0, 1.0);
+    let s = t * t * (3.0 - 2.0 * t);
+
+    let bw_color = mix(tonemap_settings.bw_bg_color.rgb, tonemap_settings.bw_flash_color.rgb, s);
+    return mix(display_srgb, bw_color, scene_lerp);
 }
 
 fn srgb_encode(x: vec3<f32>) -> vec3<f32> {
@@ -203,5 +342,6 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let bloom = textureSample(bloom_tex, linear_clamp, uv).rgb;
     let scene = radial_scene(uv) * tonemap_settings.params.x;
     let composed = vignette(bloom_composite(scene, bloom), uv);
-    return vec4<f32>(grade(srgb_encode(aces_modified_tonemap(composed))), 1.0);
+    let graded = grade(srgb_encode(aces_modified_tonemap(composed)));
+    return vec4<f32>(bw_flash(composed, graded, uv), 1.0);
 }

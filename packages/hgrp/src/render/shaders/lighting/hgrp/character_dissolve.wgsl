@@ -17,8 +17,9 @@ fn hgrp_character_dissolve(
 ) -> vec3<f32> {
     // Unity's UV space, which the view-space offset (y up) already is
     let mesh_uv = unity_uv(select(uv0, uv1, hgrp_material.dissolve_uv_set != 0.0));
-    // The view-space offset from the object origin: the 3x3 part of the view matrix
-    let view_uv = (view_matrix * vec4<f32>(world_position - object_origin, 0.0)).xy;
+    // The view-space offset from the object origin in authored metres (divide world units by model scale)
+    let units = max(length(mvp.model_matrix[0].xyz), 1e-4);
+    let view_uv = (view_matrix * vec4<f32>(world_position - object_origin, 0.0)).xy / units;
     let st = hgrp_material.dissolve_tex_st;
     let uv = mix(mesh_uv, view_uv, hgrp_material.dissolve_use_view_uv) * st.xy + st.zw;
     let noise = textureSample(dissolve_tex, base_sampler, unity_uv(uv)).r;

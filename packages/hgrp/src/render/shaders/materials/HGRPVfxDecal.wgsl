@@ -102,8 +102,9 @@ fn fs_main(input: HGRPEffectVaryings) -> @location(0) vec4<f32> {
     let rgb = mix(lit, p.dissolve_emissive_color.rgb * dissolve.y * p.base_color.r, vec3<f32>(dissolve.y));
 
     let edge = vec2<f32>(0.5 - p.edge_fade_x, 0.5 - p.edge_fade_z);
+    let decal_depth = hgrp_vfx_view_metres(world);
     let fade = base.a * dissolve.x
-        * hgrp_vfx_near_fade(hgrp_vfx_view_metres(world), p.near_fade, p.use_near_fade)
+        * hgrp_vfx_near_fade(decal_depth, p.near_fade, p.use_near_fade)
         * clamp(
             ((0.5 + abs(p.height_fade_offset)) - abs(local.y + p.height_fade_offset))
                 / max(p.height_fade, 0.001) * 2.0,
@@ -113,7 +114,8 @@ fn fs_main(input: HGRPEffectVaryings) -> @location(0) vec4<f32> {
         * smoothstep(edge.x + p.edge_fade_intensity, edge.x, abs(local.x))
         * smoothstep(edge.y + p.edge_fade_intensity, edge.y, abs(local.z));
     let alpha = clamp(fade, 0.0, 1.0) * hgrp_vfxdecal_inside(local) * angle;
-    let out_rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1000.0))
+    var out_rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1000.0))
         * post_exposure_scale(p.ignore_post_exposure) * alpha * alpha;
+    out_rgb = hgrp_vfxdecal_fog(out_rgb, decal_depth);
     return hgrp_debug_view(vec4<f32>(out_rgb, alpha), unity_uv(uv.mesh));
 }

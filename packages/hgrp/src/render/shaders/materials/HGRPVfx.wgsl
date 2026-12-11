@@ -40,11 +40,13 @@ struct HGRPVfxVaryings {
     @location(2) texcoord0: vec4<f32>,
     @location(3) texcoord1: vec4<f32>,
     @location(4) color: vec4<f32>,
+    @location(5) world_tangent: vec4<f32>,
 }
 
 fn hgrp_vfx_uv(
     uv0: vec2<f32>,
     uv1: vec2<f32>,
+    polar: vec2<f32>,
     screen_uv: vec2<f32>,
     weights: vec4<f32>,
     speed: vec4<f32>,
@@ -52,8 +54,8 @@ fn hgrp_vfx_uv(
     rotate: vec4<f32>,
     st: vec4<f32>,
 ) -> vec2<f32> {
-    let uv = uv0 * weights.x + uv1 * weights.y + screen_uv * weights.w + speed.xy * time_data.time
-        + speed.zw * custom;
+    let uv = uv0 * weights.x + uv1 * weights.y + polar * weights.z + screen_uv * weights.w
+        + speed.xy * time_data.time + speed.zw * custom;
     return hgrp_vfx_rotate(uv, rotate) * st.xy + st.zw;
 }
 
@@ -75,39 +77,41 @@ fn fs_main(
     let custom1 = input.texcoord1 * hgrp_vfx.in_particle;
     let uv0 = unity_uv(input.texcoord0.xy);
     let uv1 = unity_uv(engine_uv1);
+    let polar_c = uv0 - vec2<f32>(0.5);
+    let polar = vec2<f32>((atan2(polar_c.x, polar_c.y) + PI) / (2.0 * PI), length(polar_c) * 2.0);
 
     // The noise field, sampled on its own UV set and read either as a scalar offset or as a
     // normal map's xy (the export packs x in alpha, y in green)
     let disturb_uv = hgrp_vfx_uv(
-        uv0, uv1, screen_uv,
+        uv0, uv1, polar, screen_uv,
         hgrp_vfx.disturb_uv_weights, hgrp_vfx.disturb_uv_speed, custom1.y,
         hgrp_vfx.disturb_uv_rotate, hgrp_vfx.disturb_st,
     );
-    let noise = textureSample(disturb_tex1, base_sampler, unity_uv(disturb_uv));
+    let noise = textureSample(disturb_tex1, disturb_tex1_sampler, unity_uv(disturb_uv));
     let signed = noise.r * (hgrp_vfx.bi_disturb + 1.0) - hgrp_vfx.bi_disturb;
     let plain_offset = vec2<f32>(signed * hgrp_vfx.disturb_intensity.x, signed * hgrp_vfx.disturb_intensity.y);
     let normal_offset = (vec2<f32>(noise.a * signed, noise.g) * 2.0 - vec2<f32>(1.0)) * hgrp_vfx.disturb_intensity.x;
     let disturb = mix(plain_offset, normal_offset, hgrp_vfx.disturb_is_normal) * hgrp_vfx.use_disturb;
 
     let main_uv = hgrp_vfx_uv(
-        uv0, uv1, screen_uv,
+        uv0, uv1, polar, screen_uv,
         hgrp_vfx.main_uv_weights, hgrp_vfx.main_uv_speed, custom1.x,
         hgrp_vfx.main_uv_rotate, hgrp_vfx.main_st,
     ) + disturb * hgrp_vfx.main_use_disturb;
     let mask_uv = hgrp_vfx_uv(
-        uv0, uv1, screen_uv,
+        uv0, uv1, polar, screen_uv,
         hgrp_vfx.mask_uv_weights, hgrp_vfx.mask_uv_speed, custom1.y,
         hgrp_vfx.mask_uv_rotate, hgrp_vfx.mask_st,
     ) + disturb * hgrp_vfx.mask_use_disturb;
     let blend_uv = hgrp_vfx_uv(
-        uv0, uv1, screen_uv,
+        uv0, uv1, polar, screen_uv,
         hgrp_vfx.blend_uv_weights, hgrp_vfx.blend_uv_speed, custom1.y,
         hgrp_vfx.blend_uv_rotate, hgrp_vfx.blend_st,
     ) + disturb * hgrp_vfx.blend_use_disturb;
 
-    let main_sample = textureSample(main_tex, base_sampler, unity_uv(main_uv));
-    let mask_sample = textureSample(mask_tex, base_sampler, unity_uv(mask_uv));
-    let blend_sample = textureSample(blend_tex, base_sampler, unity_uv(blend_uv));
+    let main_sample = textureSample(main_tex, main_tex_sampler, unity_uv(main_uv));
+    let mask_sample = textureSample(mask_tex, mask_tex_sampler, unity_uv(mask_uv));
+    let blend_sample = textureSample(blend_tex, blend_tex_sampler, unity_uv(blend_uv));
 
     let tint = hgrp_vfx.tint_color * mix(input.color, vec4<f32>(1.0), hgrp_vfx.disable_vert_color)
         * vec4<f32>(hgrp_vfx.tint_intensity, hgrp_vfx.tint_intensity, hgrp_vfx.tint_intensity, hgrp_vfx.tint_alpha);
@@ -121,13 +125,24 @@ fn fs_main(
     let blend_layer = blend_sample.rgb * blend_coverage * blend_tint.rgb * hgrp_vfx.use_blend;
     var rgb = base.rgb + blend_layer;
 
-    // Fresnel: the geometric normal faces the camera on both sides of a two-sided sheet
+    // Fresnel: the normal (with optional tangent normal map) faces the camera on both sides
     let view_dir = normalize(mvp.camera_pos - input.world_position);
-    let facing_normal = normalize(input.world_normal) * select(-1.0, 1.0, front_facing);
+    let shaded_normal = hgrp_vfx_normal(
+        normalize(input.world_normal),
+        input.world_tangent,
+        uv0,
+        uv1,
+        polar,
+        screen_uv,
+        custom1.y,
+    );
+    let facing_normal = normalize(shaded_normal) * select(-1.0, 1.0, front_facing);
     let f = pow(clamp(dot(view_dir, facing_normal) + hgrp_vfx.fresnel_bias, 0.0, 1.0), hgrp_vfx.fresnel_power);
     let fres = mix(1.0 - f, f, hgrp_vfx.fresnel_flip);
     rgb = mix(rgb, hgrp_vfx.fresnel_color.rgb, hgrp_vfx.fresnel_color.a * fres * hgrp_vfx.use_fresnel);
     let fresnel_opacity = mix(1.0, mix(1.0, fres, hgrp_vfx.fresnel_affect_opacity), hgrp_vfx.use_fresnel);
+
+    rgb += hgrp_vfx_emission(uv0);
 
     let exposure_scale = mix(1.0, 1.0 / max(scene_lighting.env_params.z, 1e-3), hgrp_vfx.ignore_post_exposure);
     rgb = clamp(rgb * exposure_scale, vec3<f32>(0.0), vec3<f32>(1000.0));

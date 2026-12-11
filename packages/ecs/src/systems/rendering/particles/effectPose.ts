@@ -5,6 +5,8 @@ import type {
   VfxNodeTrack,
   VfxSceneDark,
   VfxScreenEffect,
+  VfxVolume,
+  VfxWindMotor,
 } from '@renderer/assets/vfx/types';
 import type { RenderMaterialOverride } from '@renderer/frame/types';
 import { mat4, quat, vec3 } from 'gl-matrix';
@@ -23,6 +25,60 @@ const EMISSION_FIELDS = [
   'rateOverDistanceMin',
 ] as const;
 const TRAIL_FIELDS = ['widthScale', 'maxDistance'] as const;
+
+const SCREEN_EFFECT_SCALARS = [
+  'priority',
+  'intensity',
+  'power',
+  'smoothness',
+  'bwSceneLerp',
+  'bwThreshold',
+  'colorBias',
+  'maskIntensity',
+  'saturation',
+  'threshold',
+  'additiveIntensity',
+  'additiveScatter',
+  'additiveThreshold',
+  'contrast',
+  'specularIntensity',
+  'rampBias',
+  'faceSdfBias',
+  'eyeBaseLight',
+  'eyeHighlight',
+  'eyeScatterLight',
+  'rimAngle',
+  'rimIntensity',
+  'rimWidth',
+  'rimFaceSuppression',
+  'rimAlbedo',
+  'faceRimAngle',
+  'faceRimIntensity',
+  'totalXOffset',
+  'totalYOffset',
+  'lightIntensity',
+  'darkIntensity',
+] as const;
+
+const SCREEN_EFFECT_VEC3S = [
+  'color',
+  'tint',
+  'flashColor',
+  'backGroundColor',
+  'lightColor',
+  'customShadowTintColor',
+  'rimLightColor',
+] as const;
+
+const SCREEN_EFFECT_VEC2S = ['flashIntensity', 'maskTexOffset', 'maskTexTiling'] as const;
+
+const SCREEN_EFFECT_BOOLS = [
+  'centerOnNode',
+  'colorInverse',
+  'customShadowTint',
+  'selfShadowRealisticMode',
+  'enableFaceRim',
+] as const;
 
 interface NodeTrack {
   animation: VfxAnimation;
@@ -55,6 +111,52 @@ export interface TrailKeys {
   maxDistance: number;
 }
 
+/** A LineRenderer's keyed fields at one time (VfxNodeTrack.line); NaN where unkeyed. */
+export interface LineKeys {
+  widthMultiplier: number;
+  enabled: number;
+}
+
+/** An HGWindMotor's fields at one time. */
+export interface WindMotorState {
+  windSpeed: number;
+  radius: number;
+  rangeIn: number;
+  focus: number;
+}
+
+/**
+ * Additional ParticleSystem clip channels (VfxNodeTrack.particleSystem); NaN where unkeyed.
+ */
+export interface ParticleSystemKeys {
+  burstCount: Map<number, number>;
+  shapeRadius: number;
+  shapeScale: [number, number, number];
+  startColorAlpha: number;
+  rotationOverLifetime: [number, number, number];
+  limitSpeed: [number, number, number];
+  forceOverLifetime: [number, number, number];
+}
+
+export function createParticleSystemKeys(): ParticleSystemKeys {
+  return {
+    burstCount: new Map(),
+    shapeRadius: Number.NaN,
+    shapeScale: [Number.NaN, Number.NaN, Number.NaN],
+    startColorAlpha: Number.NaN,
+    rotationOverLifetime: [Number.NaN, Number.NaN, Number.NaN],
+    limitSpeed: [Number.NaN, Number.NaN, Number.NaN],
+    forceOverLifetime: [Number.NaN, Number.NaN, Number.NaN],
+  };
+}
+
+export function restWindMotor(motor: VfxWindMotor, out: WindMotorState): void {
+  out.windSpeed = motor.windSpeed;
+  out.radius = motor.radius;
+  out.rangeIn = motor.rangeIn;
+  out.focus = motor.focus;
+}
+
 /** A VFXSceneDark's fields at one time (VfxSceneDark). */
 export interface SceneDarkState {
   dark: number;
@@ -64,19 +166,187 @@ export interface SceneDarkState {
 
 /** A VFXPP component's fields at one time (VfxScreenEffect; what its kind does not have stays). */
 export interface ScreenEffectState {
+  priority: number;
   intensity: number;
   power: number;
   smoothness: number;
   color: vec3;
+  centerOnNode: boolean;
+  bwSceneLerp: number;
+  bwThreshold: number;
+  colorBias: number;
+  colorInverse: boolean;
+  flashIntensity: [number, number];
+  maskIntensity: number;
+  maskTexOffset: [number, number];
+  maskTexTiling: [number, number];
+  flashColor: vec3;
+  backGroundColor: vec3;
+  saturation: number;
+  threshold: number;
+  additiveIntensity: number;
+  additiveScatter: number;
+  additiveThreshold: number;
+  tint: vec3;
+  contrast: number;
+  specularIntensity: number;
+  rampBias: number;
+  faceSdfBias: number;
+  eyeBaseLight: number;
+  eyeHighlight: number;
+  eyeScatterLight: number;
+  lightColor: vec3;
+  customShadowTint: boolean;
+  customShadowTintColor: vec3;
+  selfShadowRealisticMode: boolean;
+  rimAngle: number;
+  rimIntensity: number;
+  rimWidth: number;
+  rimFaceSuppression: number;
+  rimAlbedo: number;
+  rimLightColor: vec3;
+  enableFaceRim: boolean;
+  faceRimAngle: number;
+  faceRimIntensity: number;
+  totalXOffset: number;
+  totalYOffset: number;
+  lightIntensity: number;
+  darkIntensity: number;
+}
+
+export function createScreenEffectState(): ScreenEffectState {
+  return {
+    priority: 0,
+    intensity: 0,
+    power: 1,
+    smoothness: 0,
+    color: vec3.create(),
+    centerOnNode: false,
+    bwSceneLerp: 1,
+    bwThreshold: 0.51,
+    colorBias: 0,
+    colorInverse: false,
+    flashIntensity: [1, 1],
+    maskIntensity: 0,
+    maskTexOffset: [0, 0],
+    maskTexTiling: [1, 1],
+    flashColor: vec3.fromValues(1, 1, 1),
+    backGroundColor: vec3.create(),
+    saturation: 0,
+    threshold: 0.75,
+    additiveIntensity: 0,
+    additiveScatter: 0.5,
+    additiveThreshold: 1,
+    tint: vec3.fromValues(1, 1, 1),
+    contrast: 0.5,
+    specularIntensity: 1,
+    rampBias: 0,
+    faceSdfBias: 0,
+    eyeBaseLight: 1,
+    eyeHighlight: 1,
+    eyeScatterLight: 1,
+    lightColor: vec3.fromValues(1, 1, 1),
+    customShadowTint: false,
+    customShadowTintColor: vec3.fromValues(1, 1, 1),
+    selfShadowRealisticMode: false,
+    rimAngle: 0,
+    rimIntensity: 1,
+    rimWidth: 0.4,
+    rimFaceSuppression: 0,
+    rimAlbedo: 0,
+    rimLightColor: vec3.fromValues(1, 1, 1),
+    enableFaceRim: false,
+    faceRimAngle: 0.1,
+    faceRimIntensity: 1,
+    totalXOffset: 0,
+    totalYOffset: 0,
+    lightIntensity: 1,
+    darkIntensity: 1,
+  };
 }
 
 /** `effect`'s authored fields into `out`. */
 export function restScreenEffect(effect: VfxScreenEffect, out: ScreenEffectState): void {
-  out.intensity = effect.intensity;
-  if (effect.kind === 'radialBlur') out.power = effect.power;
-  if (effect.kind === 'vignette') {
-    out.smoothness = effect.smoothness;
-    vec3.copy(out.color, effect.color);
+  out.priority = effect.priority ?? 0;
+  switch (effect.kind) {
+    case 'radialBlur':
+      out.intensity = effect.intensity;
+      out.power = effect.power;
+      out.centerOnNode = effect.centerOnNode;
+      break;
+    case 'chromaticAberration':
+      out.intensity = effect.intensity;
+      out.centerOnNode = effect.centerOnNode;
+      break;
+    case 'vignette':
+      out.intensity = effect.intensity;
+      out.smoothness = effect.smoothness;
+      vec3.copy(out.color, effect.color);
+      break;
+    case 'bwFlash':
+      out.bwSceneLerp = effect.bwSceneLerp;
+      out.bwThreshold = effect.bwThreshold;
+      out.colorBias = effect.colorBias;
+      out.colorInverse = effect.colorInverse;
+      out.flashIntensity[0] = effect.flashIntensity[0];
+      out.flashIntensity[1] = effect.flashIntensity[1];
+      out.maskIntensity = effect.maskIntensity;
+      out.maskTexOffset[0] = effect.maskTexOffset[0];
+      out.maskTexOffset[1] = effect.maskTexOffset[1];
+      out.maskTexTiling[0] = effect.maskTexTiling[0];
+      out.maskTexTiling[1] = effect.maskTexTiling[1];
+      vec3.copy(out.flashColor, effect.flashColor);
+      vec3.copy(out.backGroundColor, effect.backGroundColor);
+      break;
+    case 'colorAdjustments':
+      out.saturation = effect.saturation;
+      vec3.copy(out.color, effect.color);
+      break;
+    case 'characterBloom':
+      out.threshold = effect.threshold;
+      out.intensity = effect.intensity;
+      break;
+    case 'bloom':
+      out.intensity = effect.intensity;
+      out.threshold = effect.threshold;
+      out.additiveIntensity = effect.additiveIntensity;
+      out.additiveScatter = effect.additiveScatter;
+      out.additiveThreshold = effect.additiveThreshold;
+      vec3.copy(out.tint, effect.tint);
+      break;
+    case 'characterDirectionalLight':
+      vec3.copy(out.lightColor, effect.lightColor);
+      out.customShadowTint = effect.customShadowTint;
+      vec3.copy(out.customShadowTintColor, effect.customShadowTintColor);
+      out.selfShadowRealisticMode = effect.selfShadowRealisticMode;
+      out.intensity = effect.intensity;
+      out.contrast = effect.contrast;
+      out.specularIntensity = effect.specularIntensity;
+      out.rampBias = effect.rampBias;
+      out.faceSdfBias = effect.faceSdfBias;
+      out.eyeBaseLight = effect.eyeBaseLight;
+      out.eyeHighlight = effect.eyeHighlight;
+      out.eyeScatterLight = effect.eyeScatterLight;
+      break;
+    case 'characterRimLight':
+      vec3.copy(out.rimLightColor, effect.rimLightColor);
+      out.rimAngle = effect.rimAngle;
+      out.rimIntensity = effect.rimIntensity;
+      out.rimWidth = effect.rimWidth;
+      out.rimFaceSuppression = effect.rimFaceSuppression;
+      out.rimAlbedo = effect.rimAlbedo;
+      out.enableFaceRim = effect.enableFaceRim;
+      out.faceRimAngle = effect.faceRimAngle;
+      out.faceRimIntensity = effect.faceRimIntensity;
+      break;
+    case 'cutsceneEffect':
+      out.totalXOffset = effect.totalXOffset;
+      out.totalYOffset = effect.totalYOffset;
+      out.lightIntensity = effect.lightIntensity;
+      out.darkIntensity = effect.darkIntensity;
+      break;
+    case 'screenMaterial':
+      break;
   }
 }
 
@@ -126,6 +396,7 @@ export class EffectPose {
   private readonly effect: VfxEffect;
   private readonly tracks: NodeTrack[][];
   private readonly locals: mat4[];
+  private readonly localScales: Float32Array;
   private readonly localActive: Uint8Array;
   private readonly toRoot: mat4[];
   private readonly chainActive: Uint8Array;
@@ -161,11 +432,19 @@ export class EffectPose {
       }
       const sequence = animation.sequence;
       if (!sequence) return;
+      // Empty loop/end clips do not take over, so the Start clip holds its final frame.
+      if (sequence.phase !== 'start' && animation.tracks.length === 0) return;
       const phases = this.sequences.get(sequence.id) ?? {};
       phases[sequence.phase] ??= slot;
       this.sequences.set(sequence.id, phases);
     });
     this.locals = Array.from({ length: count }, () => mat4.create());
+    this.localScales = new Float32Array(count * 3);
+    effect.nodes.forEach((node, index) => {
+      this.localScales[index * 3] = node.scale[0];
+      this.localScales[index * 3 + 1] = node.scale[1];
+      this.localScales[index * 3 + 2] = node.scale[2];
+    });
     this.toRoot = Array.from({ length: count }, () => mat4.create());
     this.localActive = new Uint8Array(count);
     this.chainActive = new Uint8Array(count);
@@ -242,6 +521,98 @@ export class EffectPose {
     this.keyedAt(index, (track) => track.trail, TRAIL_FIELDS, out);
   }
 
+  /** Whether a clip keys the line renderer on node `index`. */
+  drivesLine(index: number): boolean {
+    return this.tracks[index]?.some(({ track }) => track.line || track.enabled) ?? false;
+  }
+
+  /** The line renderer fields the clips key on node `index` at the posed time, into `out`. */
+  lineAt(index: number, out: LineKeys): void {
+    out.widthMultiplier = Number.NaN;
+    out.enabled = Number.NaN;
+    for (const { animation, slot, track } of this.tracks[index] ?? []) {
+      const clipTime = this.clipTimes[slot];
+      if (animation.frames < 1 || Number.isNaN(clipTime)) continue;
+      this.frame(animation, clipTime);
+      const { i, j, u } = this;
+      if (track.enabled) out.enabled = track.enabled[i] !== 0 ? 1 : 0;
+      const keyed = track.line;
+      if (keyed) {
+        if (keyed.widthMultiplier) {
+          out.widthMultiplier = keyed.widthMultiplier[i] * (1 - u) + keyed.widthMultiplier[j] * u;
+        }
+        if (keyed.enabled) out.enabled = keyed.enabled[i] !== 0 ? 1 : 0;
+      }
+    }
+  }
+
+  /**
+   * Keyed `VfxWindMotor` channels at the posed time, into `out`.
+   * Returns whether the wind motor is enabled and every node on its chain is active.
+   */
+  windMotorAt(motor: VfxWindMotor, out: WindMotorState): boolean {
+    restWindMotor(motor, out);
+    let enabled = motor.enabled !== false;
+    for (const { animation, slot, track } of this.tracks[motor.node] ?? []) {
+      const keyed = track.windMotor;
+      const clipTime = this.clipTimes[slot];
+      if (!keyed || animation.frames < 1 || Number.isNaN(clipTime)) continue;
+      this.frame(animation, clipTime);
+      const { i, j, u } = this;
+      if (keyed.windSpeed) out.windSpeed = keyed.windSpeed[i] * (1 - u) + keyed.windSpeed[j] * u;
+      if (keyed.radius) out.radius = keyed.radius[i] * (1 - u) + keyed.radius[j] * u;
+      if (keyed.rangeIn) out.rangeIn = keyed.rangeIn[i] * (1 - u) + keyed.rangeIn[j] * u;
+      if (keyed.focus) out.focus = keyed.focus[i] * (1 - u) + keyed.focus[j] * u;
+      if (keyed.enabled) enabled = keyed.enabled[i] !== 0;
+    }
+    return this.compose(motor.node, 0) && enabled;
+  }
+
+  /** Whether a clip keys `VfxNodeTrack.particleSystem` curves on node `index`. */
+  drivesParticleSystem(index: number): boolean {
+    return this.tracks[index]?.some(({ track }) => track.particleSystem) ?? false;
+  }
+
+  /** Samples `VfxNodeTrack.particleSystem` channels on node `index` at the posed time, into `out`. */
+  particleSystemAt(index: number, out: ParticleSystemKeys): void {
+    out.burstCount.clear();
+    out.shapeRadius = Number.NaN;
+    out.shapeScale[0] = out.shapeScale[1] = out.shapeScale[2] = Number.NaN;
+    out.startColorAlpha = Number.NaN;
+    out.rotationOverLifetime[0] = out.rotationOverLifetime[1] = out.rotationOverLifetime[2] = Number.NaN;
+    out.limitSpeed[0] = out.limitSpeed[1] = out.limitSpeed[2] = Number.NaN;
+    out.forceOverLifetime[0] = out.forceOverLifetime[1] = out.forceOverLifetime[2] = Number.NaN;
+    for (const { animation, slot, track } of this.tracks[index] ?? []) {
+      const keyed = track.particleSystem;
+      const clipTime = this.clipTimes[slot];
+      if (!keyed || animation.frames < 1 || Number.isNaN(clipTime)) continue;
+      this.frame(animation, clipTime);
+      const { i, j, u } = this;
+      if (keyed.burstCount) {
+        for (const [key, values] of Object.entries(keyed.burstCount)) {
+          const burstIndex = Number(key);
+          if (Number.isInteger(burstIndex) && values.length > j) {
+            out.burstCount.set(burstIndex, values[i] * (1 - u) + values[j] * u);
+          }
+        }
+      }
+      if (keyed.shapeRadius && keyed.shapeRadius.length > j) {
+        out.shapeRadius = keyed.shapeRadius[i] * (1 - u) + keyed.shapeRadius[j] * u;
+      }
+      if (keyed.startColorAlpha && keyed.startColorAlpha.length > j) {
+        out.startColorAlpha = keyed.startColorAlpha[i] * (1 - u) + keyed.startColorAlpha[j] * u;
+      }
+      if (keyed.shapeScale) sampleVecOrScalar(keyed.shapeScale, animation.frames, i, j, u, out.shapeScale);
+      if (keyed.rotationOverLifetime) {
+        sampleVecOrScalar(keyed.rotationOverLifetime, animation.frames, i, j, u, out.rotationOverLifetime);
+      }
+      if (keyed.limitSpeed) sampleVecOrScalar(keyed.limitSpeed, animation.frames, i, j, u, out.limitSpeed);
+      if (keyed.forceOverLifetime) {
+        sampleVecOrScalar(keyed.forceOverLifetime, animation.frames, i, j, u, out.forceOverLifetime);
+      }
+    }
+  }
+
   // The scalar channel `fields` of node `index` at the posed time, as the clips key it (`of`
   // picks the channel group from a track), into `out`; NaN where no clip keys a field
   private keyedAt<K extends string>(
@@ -302,15 +673,53 @@ export class EffectPose {
       if (!keyed || animation.frames < 1 || Number.isNaN(clipTime)) continue;
       this.frame(animation, clipTime);
       const { i, j, u } = this;
-      if (keyed.intensity) out.intensity = keyed.intensity[i] * (1 - u) + keyed.intensity[j] * u;
-      if (keyed.power) out.power = keyed.power[i] * (1 - u) + keyed.power[j] * u;
-      if (keyed.smoothness) {
-        out.smoothness = keyed.smoothness[i] * (1 - u) + keyed.smoothness[j] * u;
+      for (const field of SCREEN_EFFECT_SCALARS) {
+        const values = keyed[field];
+        if (values) out[field] = values[i] * (1 - u) + values[j] * u;
       }
-      if (keyed.color) lerp3(out.color, keyed.color, i, j, u);
+      for (const field of SCREEN_EFFECT_VEC3S) {
+        const values = keyed[field];
+        if (values) lerp3(out[field], values, i, j, u);
+      }
+      for (const field of SCREEN_EFFECT_VEC2S) {
+        const values = keyed[field];
+        if (values) {
+          out[field][0] = values[i * 2] * (1 - u) + values[j * 2] * u;
+          out[field][1] = values[i * 2 + 1] * (1 - u) + values[j * 2 + 1] * u;
+        }
+      }
+      for (const field of SCREEN_EFFECT_BOOLS) {
+        const values = keyed[field];
+        if (values) out[field] = values[i] !== 0;
+      }
       if (keyed.enabled) enabled = keyed.enabled[i] !== 0;
     }
     return this.compose(effect.node, 0) && enabled;
+  }
+
+  /**
+   * Keyed `VfxVolume` channels (`weight`, `blendFactor`, `enabled`) at the posed time, into `out`.
+   * Returns whether the volume is enabled and every node on its chain is active.
+   */
+  volumeAt(volume: VfxVolume, out: { blendFactor: number; weight: number }): boolean {
+    out.blendFactor = volume.blendFactor ?? 1;
+    out.weight = volume.weight;
+    let enabled = volume.enabled;
+    for (const { animation, slot, track } of this.tracks[volume.node] ?? []) {
+      const keyed = track.volume;
+      const clipTime = this.clipTimes[slot];
+      if (!keyed || animation.frames < 1 || Number.isNaN(clipTime)) continue;
+      this.frame(animation, clipTime);
+      const { i, j, u } = this;
+      if (keyed.blendFactor) {
+        out.blendFactor = keyed.blendFactor[i] * (1 - u) + keyed.blendFactor[j] * u;
+      }
+      if (keyed.weight) {
+        out.weight = keyed.weight[i] * (1 - u) + keyed.weight[j] * u;
+      }
+      if (keyed.enabled) enabled = keyed.enabled[i] !== 0;
+    }
+    return this.compose(volume.node, 0) && enabled;
   }
 
   /**
@@ -352,6 +761,73 @@ export class EffectPose {
       enabled = track.enabled[this.i] !== 0;
     }
     return enabled;
+  }
+
+  /**
+   * Keyed VFXSequenceFrame channels on node `index` at the posed time, into `out`.
+   * Returns whether the sequence frame component is enabled.
+   */
+  sequenceFrameAt(
+    index: number,
+    restDisplayFrame: number,
+    restFirstFrame: number,
+    restEnabled: boolean,
+    out: { displayFrame: number; firstFrame: number },
+  ): boolean {
+    out.displayFrame = restDisplayFrame;
+    out.firstFrame = restFirstFrame;
+    let enabled = restEnabled;
+    for (const { animation, slot, track } of this.tracks[index] ?? []) {
+      const keyed = track.sequenceFrame;
+      const clipTime = this.clipTimes[slot];
+      if (!keyed || animation.frames < 1 || Number.isNaN(clipTime)) continue;
+      this.frame(animation, clipTime);
+      if (keyed.displayFrame) {
+        out.displayFrame =
+          keyed.displayFrame[this.i] * (1 - this.u) + keyed.displayFrame[this.j] * this.u;
+      }
+      if (keyed.firstFrame) {
+        out.firstFrame =
+          keyed.firstFrame[this.i] * (1 - this.u) + keyed.firstFrame[this.j] * this.u;
+      }
+      if (keyed.enabled) enabled = keyed.enabled[this.i] !== 0;
+    }
+    return enabled;
+  }
+
+  /**
+   * Keyed VFXBillBoard channels on node `index` at the posed time (`out` = rotation in degrees).
+   * Returns whether the billboard component is enabled.
+   */
+  billboardAt(
+    index: number,
+    restRotation: readonly [number, number, number],
+    restEnabled: boolean,
+    out: vec3,
+  ): boolean {
+    vec3.set(out, restRotation[0], restRotation[1], restRotation[2]);
+    let enabled = restEnabled;
+    for (const { animation, slot, track } of this.tracks[index] ?? []) {
+      const keyed = track.billboard;
+      const clipTime = this.clipTimes[slot];
+      if (!keyed || animation.frames < 1 || Number.isNaN(clipTime)) continue;
+      this.frame(animation, clipTime);
+      if (keyed.rotation) lerp3(out, keyed.rotation, this.i, this.j, this.u);
+      if (keyed.enabled) enabled = keyed.enabled[this.i] !== 0;
+    }
+    return enabled;
+  }
+
+  /** Local signed 3-axis scale of node `index` at the posed time, into `out`. */
+  nodeScale(index: number, out: vec3): vec3 {
+    const o = index * 3;
+    return vec3.set(out, this.localScales[o], this.localScales[o + 1], this.localScales[o + 2]);
+  }
+
+  /** Local transform of node `index` at the posed time, into `out`; returns its local activity. */
+  nodeLocal(index: number, out: mat4): boolean {
+    mat4.copy(out, this.locals[index]);
+    return this.localActive[index] === 1;
   }
 
   /** Whether a clip switches node `index`'s renderer on at some frame. */
@@ -408,6 +884,9 @@ export class EffectPose {
         this.position,
         this.scale,
       );
+      this.localScales[index * 3] = this.scale[0];
+      this.localScales[index * 3 + 1] = this.scale[1];
+      this.localScales[index * 3 + 2] = this.scale[2];
       this.localActive[index] = active ? 1 : 0;
     });
   }
@@ -498,4 +977,22 @@ function clipLength(animation: VfxAnimation): number {
 
 function lerp3(out: vec3, values: number[], i: number, j: number, u: number): void {
   for (let c = 0; c < 3; c++) out[c] = values[i * 3 + c] * (1 - u) + values[j * 3 + c] * u;
+}
+
+function sampleVecOrScalar(
+  values: number[],
+  frames: number,
+  i: number,
+  j: number,
+  u: number,
+  out: [number, number, number],
+): void {
+  if (values.length >= frames * 3) {
+    for (let c = 0; c < 3; c++) out[c] = values[i * 3 + c] * (1 - u) + values[j * 3 + c] * u;
+  } else if (values.length > j) {
+    const v = values[i] * (1 - u) + values[j] * u;
+    out[0] = v;
+    out[1] = v;
+    out[2] = v;
+  }
 }

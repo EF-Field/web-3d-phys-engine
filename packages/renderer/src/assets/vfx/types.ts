@@ -23,15 +23,32 @@ export type VfxCurve =
   | { kind: 'curve'; samples: number[]; scale: number }
   | { kind: 'randomCurve'; min: number[]; max: number[]; scale: number };
 
-// Unity MinMaxGradient, linear RGB, straight alpha. Gradient samples are RGBA interleaved
-// (VFX_CURVE_SAMPLES × 4).
+// Unity MinMaxGradient, linear RGB, straight alpha (unless `applyActiveColorSpace === false`).
+// Gradient samples are RGBA interleaved (VFX_CURVE_SAMPLES × 4).
 export type VfxGradient =
-  | { kind: 'color'; color: RGBA }
-  | { kind: 'randomColor'; min: RGBA; max: RGBA }
-  | { kind: 'gradient'; samples: number[] }
-  | { kind: 'randomGradient'; min: number[]; max: number[] }
+  | { kind: 'color'; color: RGBA; applyActiveColorSpace?: boolean; mode?: 'blend' | 'fixed' }
+  | {
+      kind: 'randomColor';
+      min: RGBA;
+      max: RGBA;
+      applyActiveColorSpace?: boolean;
+      mode?: 'blend' | 'fixed';
+    }
+  | { kind: 'gradient'; samples: number[]; applyActiveColorSpace?: boolean; mode?: 'blend' | 'fixed' }
+  | {
+      kind: 'randomGradient';
+      min: number[];
+      max: number[];
+      applyActiveColorSpace?: boolean;
+      mode?: 'blend' | 'fixed';
+    }
   // Unity's "Random Color": one random sample of the gradient per particle
-  | { kind: 'randomFromGradient'; samples: number[] };
+  | {
+      kind: 'randomFromGradient';
+      samples: number[];
+      applyActiveColorSpace?: boolean;
+      mode?: 'blend' | 'fixed';
+    };
 
 export type VfxCurve3 =
   | { separate: false; x: VfxCurve }
@@ -97,6 +114,15 @@ export interface VfxShape {
   randomPosition: number;
   mesh?: string; // `meshes/<name>.glb`, relative to the _vfx root
   meshEmitFrom: 'vertex' | 'edge' | 'triangle';
+  useMeshColors?: boolean;
+  texture?: string; // `textures/<name>.png` for ShapeModule texture emission
+  textureAlphaAffectsParticles?: boolean;
+  textureColorAffectsParticles?: boolean;
+  textureBilinearFiltering?: boolean;
+  textureChannel?: number;
+  textureClipChannel?: number;
+  textureClipThreshold?: number;
+  textureUVChannel?: number;
 }
 
 export type VfxRenderMode = 'billboard' | 'stretched' | 'horizontal' | 'vertical' | 'mesh' | 'none';
@@ -139,8 +165,10 @@ export interface VfxRenderer {
   alignment: 'view' | 'world' | 'local' | 'facing' | 'velocity';
   // Unity's OldestInFront / YoungestInFront; its Depth mode arrives as 'distance'
   sortMode: 'none' | 'distance' | 'oldestFirst' | 'youngestFirst';
+  sortingLayer?: number;
   sortingOrder: number;
   sortingFudge: number;
+  rendererPriority?: number;
   pivot: Vec3;
   flip: Vec3;
   lengthScale: number; // stretched
@@ -148,6 +176,7 @@ export interface VfxRenderer {
   cameraVelocityScale: number;
   minParticleSize: number; // fraction of viewport
   maxParticleSize: number;
+  allowRoll?: boolean;
   vertexStreams: VfxVertexStream[];
 }
 
@@ -160,6 +189,8 @@ export interface VfxTextureSheet {
   frameOverTime: VfxCurve; // normalized 0..1 over the sheet
   startFrame: VfxCurve; // in frames
   cycles: number;
+  timeMode?: 'lifetime' | 'speed';
+  speedRange?: [number, number];
 }
 
 // Unity's TrailModule. A trail's u runs from its head (0: the particle, or the youngest particle
@@ -198,10 +229,13 @@ export interface VfxParticleSystem {
   playOnAwake: boolean;
   startDelay: VfxCurve;
   simulationSpeed: number;
-  simulationSpace: 'local' | 'world';
+  simulationSpace: 'local' | 'world' | 'custom';
+  customSimulationSpaceNode?: number;
   scalingMode: 'hierarchy' | 'local' | 'shape';
   seed: number; // randomSeed; autoRandomSeed systems get a stable seed from the cook
   maxParticles: number;
+  ringBufferMode?: 'disabled' | 'pauseUntilReplaced' | 'loopUntilReplaced';
+  ringBufferLoopRange?: [number, number];
 
   startLifetime: VfxCurve;
   startSpeed: VfxCurve;
@@ -241,6 +275,9 @@ export interface VfxParticleSystem {
     octaves: number;
     octaveMultiplier: number;
     octaveScale: number;
+    quality?: 0 | 1 | 2; // 0: 1D, 1: 2D, 2: 3D
+    remapEnabled?: boolean;
+    remap?: VfxCurve3;
     positionAmount: VfxCurve;
     rotationAmount: VfxCurve;
     sizeAmount: VfxCurve;
@@ -249,6 +286,10 @@ export interface VfxParticleSystem {
   sizeOverLifetime?: VfxCurve3;
   rotationOverLifetime?: VfxCurve3;
   rotationBySpeed?: { curve: VfxCurve3; range: [number, number] };
+  lifetimeByEmitterSpeed?: { curve: VfxCurve; range: [number, number] };
+  colorBySpeed?: { color: VfxGradient; range: [number, number] };
+  sizeBySpeed?: { curve: VfxCurve3; range: [number, number] };
+  externalForces?: { multiplier: number; influenceFilter: number };
   textureSheet?: VfxTextureSheet;
   // Per-particle shader data (VFXBaseV2 reads it through the custom1 / custom2 vertex streams)
   customData?: {
@@ -282,6 +323,8 @@ export interface VfxMeshRenderer {
   skin?: VfxSkin;
   // false: disabled (Renderer.enabled) until a clip enables it (VfxNodeTrack.enabled)
   enabled?: boolean;
+  // Unity sortingOrder (VFXSortingOrder override or MeshRenderer.m_SortingOrder); omitted when 0
+  sortingOrder?: number;
 }
 
 /**
@@ -300,6 +343,13 @@ export interface VfxMeshRenderer {
  * centred). `smoothTail`: the oldest position slides toward the next as it expires, rather
  * than disappearing at once.
  */
+export interface VfxTrailStaticPoints {
+  useWorldSpace: boolean;
+  centerOffset: Vec3;
+  points: Vec3[];
+  isErosionLine: boolean;
+}
+
 export interface VfxTrailRenderer {
   node: number; // index into VfxEffect.nodes
   material: string | null;
@@ -318,6 +368,210 @@ export interface VfxTrailRenderer {
   blade?: { axis: [number, number, number]; anchor: number };
   smoothTail: boolean;
   sortingOrder: number;
+  // Cubic Bezier trail smoothing
+  smoothBezierRange?: number;
+  smoothIntervalLevel?: number; // 0:0.1, 1:1.0, 2:10.0, 3:30.0
+  smoothIntervalMaxCount?: number;
+  lineMode?: boolean;
+  recordFirstFramePosition?: boolean;
+  useUV2?: boolean;
+  textureMode2?: 'stretch' | 'tile';
+  revertTextureU2?: boolean;
+  // VFXTrailPointsTool static polyline points
+  staticPoints?: VfxTrailStaticPoints;
+}
+
+export interface VfxBillboard {
+  node: number;
+  mode: 'billboard' | 'vertical' | 'lockUpAxis' | 'parentUpAxis';
+  // Euler offset in degrees (engine frame)
+  rotation: Vec3;
+  enabled?: boolean;
+}
+
+export interface VfxFollowBone {
+  node: number;
+  targetNode: number;
+  targetPath?: string;
+  followRotation: boolean;
+}
+
+export interface VfxBackFaceHide {
+  node: number;
+  fadeRange: number;
+}
+
+export interface VfxSequenceFrame {
+  node: number;
+  rowCount: number;
+  colCount: number;
+  autoPlayBack: boolean;
+  firstFrame: number;
+  displayFrame: number;
+  playSpeed: number;
+  playFPS: number;
+  extendUV: number;
+  enabled?: boolean;
+}
+
+export interface VfxCharacterVolumeData {
+  charMainLightControl?: boolean;
+  charMainLightMode?: 0 | 1; // 0 = World / Scene, 1 = CameraFollow
+  charCameraFollowMainLightBias?: [number, number];
+  charEnvLightMultiplier?: number;
+  charEnvShadowMultiplier?: number;
+  charMainLightRangeBias?: number;
+  charMainLightContrast?: number;
+  charMainLightIntensity?: number;
+  charMainLightSpecularIntensity?: number;
+  charMainLightColor?: Vec3;
+  charSkinMainLightOverrideColor?: Vec3;
+  charShadowTintColor?: Vec3;
+  charSkinShadowTintColor?: Vec3;
+  charEyeBaseLightMultiplier?: number;
+  charEyeHighlightMultiplier?: number;
+  charEyeScatteringMultiplier?: number;
+  charIgnoreSceneEnv?: boolean;
+  charIgnoreSceneShadow?: boolean;
+  charAmbientLightBaseIntensity?: number;
+  charAmbientLightCustomDir?: [number, number];
+  charAmbientLightDirIntensity?: number;
+  charAmbientLightDirParam?: number;
+  charMaxCubemap?: string;
+}
+
+export interface VfxVolumeBloomData {
+  threshold?: number;
+  intensity?: number;
+  scatter?: number;
+  tint?: Vec3;
+}
+
+export interface VfxVolumeVignetteData {
+  intensity?: number;
+  color?: Vec3;
+  smoothness?: number;
+  rounded?: boolean;
+}
+
+export interface VfxVolumeColorAdjustmentsData {
+  postExposure?: number;
+  contrast?: number;
+  colorFilter?: Vec3;
+  hueShift?: number;
+  saturation?: number;
+}
+
+export interface VfxVolumeSMHData {
+  shadows?: Vec3;
+  midtones?: Vec3;
+  highlights?: Vec3;
+  shadowsStart?: number;
+  shadowsEnd?: number;
+  highlightsStart?: number;
+  highlightsEnd?: number;
+}
+
+export interface VfxEnvironmentVolumeData {
+  ambientSkyColor?: Vec3;
+  ambientEquatorColor?: Vec3;
+  ambientGroundColor?: Vec3;
+  directionalLightColor?: Vec3;
+  directionalLightIntensity?: number;
+  fogColor?: Vec3;
+  fogDensity?: number;
+  fogNear?: number;
+  fogFar?: number;
+}
+
+export interface VfxVolume {
+  kind: 'urpVolume' | 'hgEnvironmentVolume';
+  node: number;
+  enabled: boolean;
+  priority: number;
+  weight: number;
+  blendFactor?: number;
+  characterVolume?: VfxCharacterVolumeData;
+  bloom?: VfxVolumeBloomData;
+  vignette?: VfxVolumeVignetteData;
+  colorAdjustments?: VfxVolumeColorAdjustmentsData;
+  shadowsMidtonesHighlights?: VfxVolumeSMHData;
+  tonemapping?: { mode?: number };
+  environment?: VfxEnvironmentVolumeData;
+}
+
+export interface VfxQuadScreenFit {
+  node: number;
+  enabled?: boolean;
+  scaleFitMode: number;
+  uniformReference: number;
+  uniformScaleMultiplier: number;
+  keepInFrontOfCamera: boolean;
+  screenViewportPos: [number, number];
+  useFixedDistance: boolean;
+  distanceToCamera: number;
+  rotateToCamera: boolean;
+  rotation: Vec3;
+}
+
+export interface VfxScaleByFov {
+  node: number;
+  enabled?: boolean;
+  defaultFOV: number;
+  defaultScale: Vec3;
+}
+
+export interface VfxLineRenderer {
+  node: number;
+  enabled?: boolean;
+  material: string | null;
+  positions: Vec3[];
+  useWorldSpace: boolean;
+  loop: boolean;
+  widthMultiplier: number;
+  widthCurve: VfxCurve;
+  color: VfxGradient;
+  textureMode: 'stretch' | 'tile' | 'distributePerSegment' | 'repeatPerSegment';
+  sortingOrder: number;
+  alignment?: 'view' | 'transformZ';
+}
+
+export interface VfxWindMotor {
+  node: number;
+  enabled?: boolean;
+  windSpeed: number;
+  radius: number;
+  rangeIn: number;
+  focus: number;
+  motorType?: number;
+}
+
+export interface VfxForceField {
+  node: number;
+  enabled?: boolean;
+  shape: 'sphere' | 'hemisphere' | 'cylinder' | 'box';
+  startRange: number;
+  endRange: number;
+  directionForce: Vec3;
+  gravity: number;
+  gravityFocus: number;
+  rotationSpeed: number;
+  rotationAttraction: number;
+  drag: number;
+  multiplyDragByParticleSize: boolean;
+  multiplyDragByParticleVelocity: boolean;
+}
+
+export interface VfxLodGroup {
+  node: number;
+  lod0Nodes: number[];
+  culledNodes: number[];
+}
+
+export interface VfxPlayVfxAsset {
+  node: number;
+  playTime: number;
+  entityVfx: string[];
 }
 
 export interface VfxEffect {
@@ -330,6 +584,18 @@ export interface VfxEffect {
   sceneDarks?: VfxSceneDark[];
   screenEffects?: VfxScreenEffect[];
   lights?: VfxLight[];
+  billboards?: VfxBillboard[];
+  followBones?: VfxFollowBone[];
+  backFaceHides?: VfxBackFaceHide[];
+  sequenceFrames?: VfxSequenceFrame[];
+  volumes?: VfxVolume[];
+  quadScreenFits?: VfxQuadScreenFit[];
+  scaleByFovs?: VfxScaleByFov[];
+  lineRenderers?: VfxLineRenderer[];
+  windMotors?: VfxWindMotor[];
+  forceFields?: VfxForceField[];
+  lodGroups?: VfxLodGroup[];
+  playVfxAssets?: VfxPlayVfxAsset[];
   // Names of entity render VFX the effect applies to its host (`_vfx/entity/<name>`)
   entityVfx: string[];
   // Effect controller (effectLogicCfg), when present. `fadeOut` is how long the effect outlives
@@ -342,6 +608,9 @@ export interface VfxEffect {
     delay: number;
     fadeOut: number;
     autoFade?: { fadeIn: number; fadeOut: number };
+    grounded?: boolean;
+    useBodyScale?: boolean;
+    distanceLodInfos?: { minDistance?: number; maxDistance?: number };
   };
   // The clips the effect plays from the end of its delay, as node tracks: one entry per
   // Animator (its default state) and per clip of an EffectAnimation (VfxAnimation.sequence)
@@ -367,17 +636,37 @@ export interface VfxSceneDark {
   stopAutoExposure: boolean;
 }
 
+export interface VfxCutsceneEffectEntry {
+  option: 0 | 1; // 0 = Light (Additive), 1 = Dark (Multiply)
+  shapeOption: 0 | 1; // 0 = Squad, 1 = Circle
+  color: [number, number, number, number];
+  para1: number;
+  para2: number;
+  leftFadeRange: number;
+  rightFadeRange: number;
+  xOffset: number;
+  yOffset: number;
+  rotation: number;
+  xScale: number;
+  yScale: number;
+  autoStretch: boolean;
+  useDepthFade: boolean;
+  depthFadePosition: number;
+  nearFadeIntensity: number;
+  useInvertFade: boolean;
+  depthFadeRange: number;
+}
+
 /**
- * A VFXPP component: while its node is active and it is enabled, it sets that effect of the
- * whole picture (SceneScreenEffects); of several of a kind on screen, the most intense wins.
- * `centerOnNode`: the radial centre is its node's origin, else the middle of the screen.
- * Colours linear.
+ * Active screen-effect component participating in priority resolution
+ * priority resolution (highest `priority` wins; ties go to the later/newest active component).
  */
 export type VfxScreenEffect =
   | {
       kind: 'radialBlur';
       node: number;
       enabled: boolean;
+      priority?: number;
       intensity: number;
       power: number;
       averageSteps: boolean;
@@ -387,6 +676,7 @@ export type VfxScreenEffect =
       kind: 'chromaticAberration';
       node: number;
       enabled: boolean;
+      priority?: number;
       intensity: number;
       averageSteps: boolean;
       centerOnNode: boolean;
@@ -395,19 +685,182 @@ export type VfxScreenEffect =
       kind: 'vignette';
       node: number;
       enabled: boolean;
+      priority?: number;
       intensity: number;
       color: [number, number, number];
       smoothness: number;
       rounded: boolean;
+      blink?: boolean;
+      useIntensityWeightedBlend?: boolean;
+    }
+  | {
+      kind: 'bwFlash';
+      node: number;
+      enabled: boolean;
+      priority?: number;
+      bwSceneLerp: number;
+      bwThreshold: number;
+      colorBias: number;
+      colorInverse: boolean;
+      useFlashTex: boolean;
+      centerPosition: [number, number];
+      flashTexture?: string | null;
+      flashTextureWrap?: [number, number];
+      flashTexTiling: [number, number];
+      flashTexOffset: [number, number];
+      flashTexSpeed: [number, number];
+      flashIntensity: [number, number];
+      useMaskTex: boolean;
+      maskTexture?: string | null;
+      maskTextureWrap?: [number, number];
+      maskIntensity: number;
+      maskUsePolarUV: boolean;
+      maskTexTiling: [number, number];
+      maskTexOffset: [number, number];
+      flashColor: [number, number, number];
+      backGroundColor: [number, number, number];
+    }
+  | {
+      kind: 'colorAdjustments';
+      node: number;
+      enabled: boolean;
+      priority?: number;
+      saturation: number;
+      color: [number, number, number];
+    }
+  | {
+      kind: 'characterBloom';
+      node: number;
+      enabled: boolean;
+      priority?: number;
+      characterBloomEnabled: boolean;
+      threshold: number;
+      intensity: number;
+    }
+  | {
+      kind: 'screenMaterial';
+      node: number;
+      enabled: boolean;
+      priority?: number;
+      material: string;
+      meshMode: 'triangle' | 'grid6x6';
+      gridMask?: number[];
+    }
+  | {
+      kind: 'characterDirectionalLight';
+      node: number;
+      enabled: boolean;
+      priority?: number;
+      lightColor: [number, number, number];
+      skinLightColor: [number, number, number];
+      intensity: number;
+      contrast: number;
+      specularIntensity: number;
+      rampBias: number;
+      faceSdfBias: number;
+      selfShadowRealisticMode: boolean;
+      ignoreSceneShadow: boolean;
+      customShadowTint: boolean;
+      customShadowTintColor: [number, number, number];
+      customShadowSkinTintColor: [number, number, number];
+      eyeBaseLight: number;
+      eyeHighlight: number;
+      eyeScatterLight: number;
+      ignoreSceneAdditionalLights: boolean;
+      ignoreSceneEnv: boolean;
+    }
+  | {
+      kind: 'characterRimLight';
+      node: number;
+      enabled: boolean;
+      priority?: number;
+      rimLightColor: [number, number, number];
+      rimAngle: number;
+      rimIntensity: number;
+      rimWidth: number;
+      rimFaceSuppression: number;
+      rimAlbedo: number;
+      rimMode: boolean;
+      enableFaceRim: boolean;
+      faceRimLightColor: [number, number, number];
+      faceRimAngle: number;
+      faceRimIntensity: number;
+    }
+  | {
+      kind: 'cutsceneEffect';
+      node: number;
+      enabled: boolean;
+      priority?: number;
+      enableCompatibilityMode?: boolean;
+      totalXOffset: number;
+      totalYOffset: number;
+      lightIntensity: number;
+      darkIntensity: number;
+      effectList: VfxCutsceneEffectEntry[];
+    }
+  | {
+      kind: 'bloom';
+      node: number;
+      enabled: boolean;
+      priority?: number;
+      intensity: number;
+      threshold: number;
+      useAdditiveMode: boolean;
+      additiveIntensity: number;
+      additiveScatter: number;
+      additiveThreshold: number;
+      tint: [number, number, number];
     };
 
-/** A VfxScreenEffect's fields a clip keys: 1 per frame, the colour 3, enabled 1 / 0. */
+/** A VfxScreenEffect's fields a clip keys: 1 per frame, colours 3, enabled 1 / 0. */
 export interface VfxScreenEffectKeys {
   intensity?: number[];
   power?: number[];
   smoothness?: number[];
   color?: number[];
   enabled?: number[];
+  priority?: number[];
+  centerOnNode?: number[];
+  bwSceneLerp?: number[];
+  bwThreshold?: number[];
+  colorBias?: number[];
+  colorInverse?: number[];
+  flashIntensity?: number[];
+  maskIntensity?: number[];
+  maskTexOffset?: number[];
+  maskTexTiling?: number[];
+  flashColor?: number[];
+  backGroundColor?: number[];
+  saturation?: number[];
+  threshold?: number[];
+  additiveIntensity?: number[];
+  additiveScatter?: number[];
+  additiveThreshold?: number[];
+  tint?: number[];
+  contrast?: number[];
+  specularIntensity?: number[];
+  rampBias?: number[];
+  faceSdfBias?: number[];
+  lightColor?: number[];
+  customShadowTint?: number[];
+  customShadowTintColor?: number[];
+  selfShadowRealisticMode?: number[];
+  eyeBaseLight?: number[];
+  eyeScatterLight?: number[];
+  eyeHighlight?: number[];
+  rimAngle?: number[];
+  rimIntensity?: number[];
+  rimWidth?: number[];
+  rimFaceSuppression?: number[];
+  rimAlbedo?: number[];
+  rimLightColor?: number[];
+  enableFaceRim?: number[];
+  faceRimAngle?: number[];
+  faceRimIntensity?: number[];
+  totalXOffset?: number[];
+  totalYOffset?: number[];
+  lightIntensity?: number[];
+  darkIntensity?: number[];
 }
 
 /**
@@ -511,6 +964,32 @@ export interface VfxNodeTrack {
   };
   // The node's VFXPP components' fields the clip keys, by kind
   screenEffects?: Partial<Record<VfxScreenEffect['kind'], VfxScreenEffectKeys>>;
+  // The node's VFXSequenceFrame keyed channels (1 per frame)
+  sequenceFrame?: { displayFrame?: number[]; firstFrame?: number[]; enabled?: number[] };
+  // The node's VFXBillBoard keyed channels (rotation 3 per frame in degrees, enabled 1 / 0)
+  billboard?: { rotation?: number[]; enabled?: number[] };
+  // The node's URP Volume / HGEnvironmentVolume keyed channels (1 per frame)
+  volume?: { enabled?: number[]; blendFactor?: number[]; weight?: number[] };
+  // The node's LineRenderer keyed channels
+  line?: { widthMultiplier?: number[]; enabled?: number[] };
+  // The node's HGWindMotor keyed channels
+  windMotor?: {
+    enabled?: number[];
+    windSpeed?: number[];
+    radius?: number[];
+    rangeIn?: number[];
+    focus?: number[];
+  };
+  // Additional ParticleSystem clip channels (burst count, shape, startColor.a, force/limit/rotOL)
+  particleSystem?: {
+    burstCount?: Record<string, number[]>;
+    shapeRadius?: number[];
+    shapeScale?: number[];
+    startColorAlpha?: number[];
+    rotationOverLifetime?: number[];
+    limitSpeed?: number[];
+    forceOverLifetime?: number[];
+  };
 }
 
 // A character's effect triggers (`<actor>/vfx.json`), cooked from the export's Animator state

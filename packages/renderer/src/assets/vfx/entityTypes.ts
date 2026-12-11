@@ -42,6 +42,8 @@ interface EntityVfxBase {
   loopDuration: number;
   useEndCurve: boolean;
   endDuration: number;
+  // Unity Material.renderQueue when authored on the entity VFX asset/material.
+  renderQueue?: number;
   // Null when the effect does not use the cutoff plane
   cutoff: EntityVfxCutoff | null;
   // Source fields this engine does not reproduce, by name (see the cook report)
@@ -58,6 +60,7 @@ export interface EntityVfxDissolveCurves {
 export interface EntityVfxDissolve extends EntityVfxBase {
   kind: 'dissolve';
   allowSimultaneous: boolean;
+  stopShadowCasting?: boolean;
   uvSet: number;
   cutoffUseDissolve: number;
   // File under _vfx/textures/; null when the export left the texture reference unresolved
@@ -134,6 +137,11 @@ export interface EntityVfxAfterImage extends EntityVfxBase {
   opacity: VfxCurve;
   dissolve: VfxCurve;
   custom: EntityVfxCustomCurve[];
+  // Optional depth-only pre-pass material and inverted-hull outline material from the preset.
+  depthOnlyMaterial?: string;
+  materialOutline?: string;
+  opacityCurveOutline?: VfxCurve;
+  customCurvesOutline?: EntityVfxCustomCurve[];
 }
 
 export type EntityVfx =

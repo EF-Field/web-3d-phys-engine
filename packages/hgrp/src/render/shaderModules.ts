@@ -1,5 +1,6 @@
 import {
   HGRP_MATERIAL_PARAMS_LAYOUT,
+  HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID,
   hgrpDebugViewFragment,
   hgrpGroup2BindingsFragment,
   hgrpOffStubFragment,
@@ -102,6 +103,10 @@ const HGRP_VARIANT_MAIN: Record<HGRPShaderVariant, { fileName: string; descripti
   VFXWater: {
     fileName: 'materials/HGRPVfxWater.wgsl',
     description: 'HGRP/Effect/VFXWater (premultiplied transparent surface, its own forward light)',
+  },
+  VFXWaterRefract: {
+    fileName: 'materials/HGRPVfxWaterRefract.wgsl',
+    description: 'HGRP/Effect/VFXWaterRefract (refractive transparent water surface, distortion phase)',
   },
   VFXDecal: {
     fileName: 'materials/HGRPVfxDecal.wgsl',
@@ -272,8 +277,12 @@ const HGRP_EFFECT_VERTEX_ENTRIES: Partial<
   VFXBaseV2: {
     mesh: 'core/hgrp_vfxbase_mesh_vertex.wgsl',
     particle: 'core/hgrp_vfxbase_particle_vertex.wgsl',
+    lit: 'environment',
   },
-  VFXIce: { mesh: 'core/hgrp_vfxice_mesh_vertex.wgsl' },
+  VFXIce: {
+    mesh: 'core/hgrp_vfxice_mesh_vertex.wgsl',
+    particle: 'core/hgrp_vfxice_particle_vertex.wgsl',
+  },
   FogSimple: { mesh: 'core/hgrp_fogsimple_mesh_vertex.wgsl' },
   VFXFakeVolumeFog: { mesh: 'core/hgrp_vfxfakevolumefog_mesh_vertex.wgsl' },
   VFXSmoke_SixWay: {
@@ -305,6 +314,11 @@ const HGRP_EFFECT_VERTEX_ENTRIES: Partial<
     lit: true,
   },
   VFXWater: {
+    mesh: 'core/hgrp_offset_lit_effect_mesh_vertex.wgsl',
+    particle: 'core/hgrp_offset_lit_effect_particle_vertex.wgsl',
+    lit: true,
+  },
+  VFXWaterRefract: {
     mesh: 'core/hgrp_offset_lit_effect_mesh_vertex.wgsl',
     particle: 'core/hgrp_offset_lit_effect_particle_vertex.wgsl',
     lit: true,
@@ -427,6 +441,7 @@ function hgrpMaterialIncludes(permutation: HGRPPermutation): string[] {
     case 'VFXDitherAlphaNoLighting':
     case 'LitEffect':
     case 'VFXWater':
+    case 'VFXWaterRefract':
     case 'VFXCharacterOutline':
     case 'VFXCharacterGrowing':
     case 'VFXDecal':
@@ -484,12 +499,28 @@ function createHGRPMaterialShaderModule(shaderId: string): HGRPMaterialShaderMod
   };
 }
 
+function hgrpNprParticleIncludes(
+  permutation: HGRPPermutation,
+  streams: readonly HGRPParticleStream[],
+): string[] {
+  return [
+    ...hgrpNprFamilyIncludes(permutation, { vertex: false, shading: true }),
+    ...PARTICLE_VERTEX_INCLUDES,
+    hgrpParticleStreamsFragment(streams),
+    'core/hgrp_npr_particle_vertex.wgsl',
+  ];
+}
+
 function createHGRPParticleShaderModule(
   id: string,
   permutation: HGRPPermutation,
   streams: readonly HGRPParticleStream[],
 ): ShaderModule {
   const main = HGRP_VARIANT_MAIN[permutation.variant];
+  const includes =
+    permutation.variant === 'CharacterNPR'
+      ? hgrpNprParticleIncludes(permutation, streams)
+      : hgrpVfxBaseIncludes(permutation, streams);
   return {
     id,
     name: `HGRP ${permutation.variant} Particle Shader`,
@@ -497,7 +528,7 @@ function createHGRPParticleShaderModule(
     type: 'render',
     fileName: main.fileName,
     sourceCode: hgrpShaderFile(main.fileName) || '',
-    includes: hgrpVfxBaseIncludes(permutation, streams),
+    includes,
     compilationOptions: { vertexFormat: ['full'] },
     runtimeParams: {},
     // The particle stage owns its pipelines and render state; this block is descriptive only.
@@ -587,11 +618,52 @@ export function hgrpShaderModules(): ShaderModule[] {
   return [createHGRPOutlineShaderModule(), createHGRPOutlineShaderModule(true)];
 }
 
+function createHGRPTransparentDepthOnlyShaderModule(): ShaderModule {
+  const permutation: HGRPPermutation = { variant: 'VFXFakeVolumeFog', enabled: [] };
+  return {
+    id: HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID,
+    name: 'HGRP VFXTransparentDepthOnly Shader',
+    description: 'HGRP/Effect/VFXTransparentDepthOnly (depth-only pre-draw, writeMask = 0)',
+    type: 'render',
+    fileName: 'materials/HGRPVfxTransparentDepthOnly.wgsl',
+    sourceCode: hgrpShaderFile('materials/HGRPVfxTransparentDepthOnly.wgsl') || '',
+    includes: [
+      'core/constants.wgsl',
+      'core/uniforms.wgsl',
+      'core/gltf_types.wgsl',
+      hgrpParamsLayoutForVariant(permutation.variant).fragmentPath,
+      'core/gltf_morphing.wgsl',
+      'core/gltf_skinning.wgsl',
+      'bindings/hgrp_bindings.wgsl',
+      'bindings/shading_frame_bindings.wgsl',
+      hgrpGroup2BindingsFragment(permutation),
+      'core/hgrp_vertex.wgsl',
+      'core/hgrp_vertex_main.wgsl',
+    ],
+    compilationOptions: { vertexFormat: ['full'] },
+    runtimeParams: {},
+    renderState: {
+      blendMode: 'replace',
+      depthTest: true,
+      depthWrite: true,
+      cullMode: 'back',
+      frontFace: 'ccw',
+      sampleCount: 1,
+    },
+    version: '1.0.0',
+    author: 'WebGPU 3D Physics Engine',
+    tags: ['hgrp', 'vfx', 'depthOnly'],
+  };
+}
+
 // A module for an id the catalog does not list, or undefined if it is not an HGRP id. HGRP ids
 // carry their permutation; a malformed HGRP id throws (a typo must not become a silent miss).
 export function deriveHGRPShaderModule(id: string): ShaderModule | undefined {
   if (!isHGRPShaderId(id)) {
     return undefined;
+  }
+  if (id === HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID) {
+    return createHGRPTransparentDepthOnlyShaderModule();
   }
   const particle = hgrpParticleShaderForId(id);
   if (particle) {

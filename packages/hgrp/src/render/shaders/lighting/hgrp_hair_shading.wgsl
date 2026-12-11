@@ -172,6 +172,8 @@ fn hgrp_shade_hair(
             0.0,
             hgrp_no_clear_coat(n),
             hgrp_no_anisotropy(n, 0.0),
+            character_shadow,
+            hgrp_no_sdf_rim(),
         ),
     );
     return hgrp_debug_term_view(

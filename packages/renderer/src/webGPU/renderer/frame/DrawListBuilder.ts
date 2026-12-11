@@ -14,6 +14,7 @@ import type {
   MaterialFamily,
 } from '../../core/materialFamily';
 import { GeometryCacheItem } from '../../core/types';
+import { sceneSettings } from '../sceneSettings';
 import { boxInFrustum, frustumPlanes } from './frustum';
 
 /**
@@ -35,8 +36,16 @@ export interface DrawItem {
   pipelineKey: string;
   /** View-space distance for back-to-front ordering; 0 for lists that do not sort by depth. */
   viewDepth: number;
-  /** `_TransparentSortPriority`: higher renders later (on top), between renderOrder and depth. */
+  /** `_TransparentSortPriority`: higher renders later (on top), between rendererPriority and depth. */
   sortPriority?: number;
+  /** Unity `Material.renderQueue` for transparent pass routing and primary sort order (0 when absent). */
+  renderQueue?: number;
+  /** Unity `Renderer.sortingLayerID` / layer rank (0 when absent). */
+  sortingLayer?: number;
+  /** Unity `Renderer.rendererPriority` (0 when absent). */
+  rendererPriority?: number;
+  /** False when color writes are disabled (depth-only draw, writeMask = 0). */
+  colorWrite?: boolean;
   /**
    * Stencil reference the draw runs with (its material family's MaterialDrawRoute);
    * undefined leaves the pass's current reference in place.
@@ -51,20 +60,28 @@ export interface DrawItem {
 }
 
 /**
- * One particle batch's instanced draw (FrameData.particles), sorted into the transparent list
- * with the blend meshes. Its order keys mirror a mesh item's — `order` stands where a mesh's
- * renderOrder does — so the transparent comparator reads both kinds alike.
+ * One particle batch's instanced draw (FrameData.particles), sorted into either `opaque`
+ * (when its material routes to the opaque walk) or a transparent list alongside blend meshes.
+ * Its order keys mirror a mesh item's — `order` stands where a mesh's renderOrder does — so
+ * the comparators read both kinds alike.
  */
 export interface ParticleDrawItem {
   particle: ParticleBatch;
   pipelineState: ParticlePipelineState;
   /** particlePipelineKey: the particle stage's pipeline cache key. */
   pipelineKey: string;
+  renderQueue?: number;
+  sortingLayer?: number;
   /** The batch's sortingOrder. */
   order: number;
+  rendererPriority?: number;
   sortPriority: number;
-  /** View-space distance of the batch center plus its sortingFudge. */
+  /** View-space distance of the batch center plus its sortingFudge * worldUnitsPerMetre. */
   viewDepth: number;
+  /** MaterialDrawRoute.opaqueRank when drawn in the opaque walk. */
+  opaqueRank?: number;
+  /** Whether the particle pipeline writes depth (true for opaque/dither-cutout particles). */
+  depthWrite?: boolean;
   /** As a mesh item's (DrawItem.stencilRef). */
   stencilRef?: number;
   /** Resolved in the prepare phase (ParticleStage.prepare). */
@@ -94,6 +111,7 @@ export interface InstanceDrawItem {
 }
 
 export type TransparentDrawItem = DrawItem | ParticleDrawItem;
+export type OpaqueDrawItem = DrawItem | ParticleDrawItem;
 
 export function isParticleDraw(item: TransparentDrawItem): item is ParticleDrawItem {
   return 'particle' in item;
@@ -108,11 +126,12 @@ export function isParticleDraw(item: TransparentDrawItem): item is ParticleDrawI
  */
 export interface DrawLists {
   /**
-   * Main draws of every non-blend material, encoded first. Sorted by renderOrder, then by the
-   * family's opaque rank (the HGRP stencil groups), then by state-change cost, since depth
-   * testing makes the order otherwise free.
+   * Main draws of every non-blend material (meshes and opaque/dither-cutout particle batches),
+   * encoded first before `sceneDepthResolve`. Sorted by renderOrder, then by the family's opaque
+   * rank (the HGRP stencil groups), then by state-change cost, since depth testing makes the
+   * order otherwise free.
    */
-  opaque: DrawItem[];
+  opaque: OpaqueDrawItem[];
   /**
    * The instance batches, encoded right after the opaque walk with which they share the depth
    * test. Sorted by pipeline, then material, then geometry.
@@ -180,16 +199,42 @@ function computeViewDepth(renderable: RenderData, viewMatrix: Float32Array): num
   return -scratchBoundsCenter[2];
 }
 
+function itemMaterialKey(item: OpaqueDrawItem): string {
+  return isParticleDraw(item) ? item.particle.materialKey : item.renderable.materialKey;
+}
+
+function itemGeometryKey(item: OpaqueDrawItem): string {
+  return isParticleDraw(item) ? (item.particle.meshGeometryId ?? '') : item.renderable.geometryId;
+}
+
+function materialRenderQueue(material: RenderData['material']): number | undefined {
+  return (material as { renderQueue?: number }).renderQueue;
+}
+
+function materialColorWrite(material: RenderData['material']): boolean | undefined {
+  return (material as { colorWrite?: boolean }).colorWrite;
+}
+
+function isAfterDistortionQueue(renderQueue: number | undefined): boolean {
+  if (renderQueue === undefined) {
+    return false;
+  }
+  return (
+    (renderQueue >= 3460 && renderQueue <= 3640) ||
+    (renderQueue >= 3660 && renderQueue <= 3740)
+  );
+}
+
 // A mesh's renderOrder and a batch's sortingOrder are the same key: Unity's sortingOrder,
-// which ranks ahead of the render queue and the distance.
+// which ranks ahead of rendererPriority and distance.
 function transparentOrder(item: TransparentDrawItem): number {
   return isParticleDraw(item) ? item.order : item.renderable.renderOrder;
 }
 
 /**
- * A batch's transparent draw. Unity applies sortingFudge as a bias on the camera distance, not
- * as a key of its own: a lower fudge reads as nearer, so the batch draws later, over what it
- * overlaps.
+ * A batch's draw item. Unity applies sortingFudge (authored in metres) as a bias on the camera
+ * distance, not as a key of its own: a lower fudge reads as nearer, so the batch draws later,
+ * over what it overlaps.
  */
 function particleDraw(
   batch: ParticleBatch,
@@ -197,6 +242,7 @@ function particleDraw(
   viewMatrix: Float32Array,
   idle: boolean,
   families: MaterialFamilies,
+  worldUnitsPerMetre: number,
 ): ParticleDrawItem | null {
   if ((batch.count === 0 && !idle) || !route.walk) {
     return null;
@@ -204,13 +250,22 @@ function particleDraw(
   vec3.set(scratchBoundsCenter, batch.center[0], batch.center[1], batch.center[2]);
   vec3.transformMat4(scratchBoundsCenter, scratchBoundsCenter, viewMatrix);
   const pipelineState = particlePipelineState(batch, families);
+  const depthWrite = route.walk === 'opaque';
+  const baseKey = particlePipelineKey(pipelineState);
+  const renderQueue =
+    batch.override?.renderQueue ?? batch.renderQueue ?? materialRenderQueue(batch.material) ?? 0;
   return {
     particle: batch,
     pipelineState,
-    pipelineKey: particlePipelineKey(pipelineState),
+    pipelineKey: depthWrite ? `${baseKey}|dw` : baseKey,
+    renderQueue,
+    sortingLayer: batch.sortingLayer ?? 0,
     order: batch.sortingOrder,
+    rendererPriority: batch.rendererPriority ?? 0,
     sortPriority: route.sortPriority ?? 0,
-    viewDepth: -scratchBoundsCenter[2] + batch.sortingFudge,
+    viewDepth: -scratchBoundsCenter[2] + batch.sortingFudge * worldUnitsPerMetre,
+    opaqueRank: route.opaqueRank,
+    depthWrite,
     stencilRef: route.stencilRef,
   };
 }
@@ -258,6 +313,8 @@ export interface DrawListOptions {
    * lists cull; a preload's do not, since what it builds is for whatever the camera turns to.
    */
   cull?: boolean;
+  /** Scale from authored metres (sortingFudge) to engine world units. */
+  worldUnitsPerMetre?: number;
 }
 
 /**
@@ -279,16 +336,31 @@ export function buildDrawLists(
     stages: new Map(),
   };
   const viewMatrix = frameData.scene.camera.viewMatrix;
+  const worldUnitsPerMetre = options.worldUnitsPerMetre ?? sceneSettings.worldUnitsPerMetre;
 
   for (const renderable of frameData.renderables) {
     route(renderable, lists, viewMatrix, families);
   }
   for (const batch of frameData.particles) {
-    const route = routeOf(batch.material, families);
-    const item = particleDraw(batch, route, viewMatrix, options.idleBatches ?? false, families);
-    if (item) {
-      walkList(lists, route.walk === 'opaque' ? 'transparent' : route.walk!).push(item);
+    const batchRoute = routeOf(batch.material, families);
+    const item = particleDraw(
+      batch,
+      batchRoute,
+      viewMatrix,
+      options.idleBatches ?? false,
+      families,
+      worldUnitsPerMetre,
+    );
+    if (!item) continue;
+    if (batchRoute.walk === 'opaque') {
+      lists.opaque.push(item);
+      continue;
     }
+    const walk =
+      batchRoute.walk === 'transparent' && isAfterDistortionQueue(item.renderQueue)
+        ? 'afterDistortion'
+        : batchRoute.walk!;
+    walkList(lists, walk).push(item);
   }
 
   const frustum = options.cull
@@ -304,10 +376,11 @@ export function buildDrawLists(
 
   lists.opaque.sort(
     (a, b) =>
-      a.renderable.renderOrder - b.renderable.renderOrder ||
+      transparentOrder(a) - transparentOrder(b) ||
       (a.opaqueRank ?? 0) - (b.opaqueRank ?? 0) ||
       compareKeys(a.pipelineKey, b.pipelineKey) ||
-      byStateCost(a, b),
+      compareKeys(itemMaterialKey(a), itemMaterialKey(b)) ||
+      compareKeys(itemGeometryKey(a), itemGeometryKey(b)),
   );
   lists.instanced.sort(
     (a, b) =>
@@ -328,10 +401,14 @@ export function buildDrawLists(
   return lists;
 }
 
-// Unity's transparent queue order: sorting order, then render-queue priority, then back to front.
+// Unity URP transparent queue order: renderQueue, sortingLayer, sortingOrder, rendererPriority,
+// material _TransparentSortPriority, then back to front.
 function byTransparentOrder(a: TransparentDrawItem, b: TransparentDrawItem): number {
   return (
+    (a.renderQueue ?? 0) - (b.renderQueue ?? 0) ||
+    (a.sortingLayer ?? 0) - (b.sortingLayer ?? 0) ||
     transparentOrder(a) - transparentOrder(b) ||
+    (a.rendererPriority ?? 0) - (b.rendererPriority ?? 0) ||
     (a.sortPriority ?? 0) - (b.sortPriority ?? 0) ||
     b.viewDepth - a.viewDepth
   );
@@ -386,10 +463,21 @@ function route(
     {},
     family,
   );
+  const colorWrite = renderable.colorWrite ?? materialColorWrite(renderable.material);
+  const baseKey = generateSemanticCacheKey(semanticKey);
+  const renderQueue =
+    renderable.vfx?.override?.renderQueue ??
+    renderable.renderQueue ??
+    materialRenderQueue(renderable.material) ??
+    0;
   const item: DrawItem = {
     renderable,
-    pipelineKey: generateSemanticCacheKey(semanticKey),
+    pipelineKey: colorWrite === false ? `${baseKey}|cw0` : baseKey,
     viewDepth: 0,
+    renderQueue,
+    sortingLayer: renderable.sortingLayer ?? 0,
+    rendererPriority: renderable.rendererPriority ?? 0,
+    ...(colorWrite === false ? { colorWrite: false } : {}),
     stencilRef: route.stencilRef,
   };
 
@@ -400,5 +488,9 @@ function route(
   }
   item.viewDepth = computeViewDepth(renderable, viewMatrix);
   item.sortPriority = route.sortPriority ?? 0;
-  walkList(lists, route.walk).push(item);
+  const walk =
+    route.walk === 'transparent' && isAfterDistortionQueue(renderQueue)
+      ? 'afterDistortion'
+      : route.walk;
+  walkList(lists, walk).push(item);
 }

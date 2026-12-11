@@ -69,11 +69,18 @@ describe('gradient evaluation', () => {
     evalGradient({ kind: 'gradient', samples: fade }, 0.5, 0, out, 0);
     expect(out[3]).toBeCloseTo(0.5, 5);
     evalGradient({ kind: 'randomGradient', min: black, max: fade }, 0, 0.5, out, 0);
-    expect(out[0]).toBeCloseTo(0.5, 5);
+    // Midpoint interpolated in sRGB between linear 0 and 1 -> unityGammaToLinear(0.5)
+    expect(out[0]).toBeCloseTo(0.214041, 4);
     expect(out[3]).toBeCloseTo(1, 5);
     evalGradient({ kind: 'randomFromGradient', samples: fade }, 0, 1, out, 0);
     expect(out[3]).toBeCloseTo(0, 5);
-    evalGradient({ kind: 'randomColor', min: [0, 0, 0, 0], max: [1, 2, 3, 4] }, 0, 0.5, out, 0);
+    evalGradient(
+      { kind: 'randomColor', min: [0, 0, 0, 0], max: [1, 2, 3, 4], applyActiveColorSpace: false },
+      0,
+      0.5,
+      out,
+      0,
+    );
     expect(Array.from(out)).toEqual([0.5, 1, 1.5, 2]);
   });
 });

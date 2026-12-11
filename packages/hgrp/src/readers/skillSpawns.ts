@@ -29,9 +29,9 @@ import { animatorParamWrite } from './animator';
 import {
   type EffectActionCfg,
   EffectActionReader,
-  type EffectActionData,
   type HGRPMounts,
   HGRPEnums,
+  readSkillEffects,
   ROOT_MOUNTS,
   SELF_SOURCES,
   Skips,
@@ -346,9 +346,6 @@ class SpawnReader {
   private readonly queued = new Set<string>();
   private readonly projectiles = new Map<string, ProjectileTemplate | string>();
   private readonly projectileEffects = new Map<string, SkillEffectAction[]>();
-  // The skills of the entities that stand for effects played on a target point, and how long
-  private readonly pointEffects = new Map<string, SkillEffectAction[]>();
-  private readonly pointDurations = new Map<string, number>();
 
   constructor(
     private readonly battle: HGRPBattle,
@@ -386,20 +383,10 @@ class SpawnReader {
       }
       durations.set(id, skill.durationFrame / skill.frameRate);
       spawns.set(id, this.readSkill(id, 'spawned'));
-      effects.set(
-        id,
-        skill.actions.flatMap((action) => {
-          const read =
-            action.kind === 'effect' ? this.effects.read(action, skill.frameRate) : undefined;
-          return read ? [read] : [];
-        }),
-      );
+      effects.set(id, readSkillEffects(this.battle, skill, this.effects, 'spawned'));
     }
-    // The projectiles, those launched by the character's skills and by the queued ones, and
-    // the effects on target points
+    // The projectiles, those launched by the character's skills and by the queued ones
     for (const [skill, actions] of this.projectileEffects) effects.set(skill, actions);
-    for (const [skill, actions] of this.pointEffects) effects.set(skill, actions);
-    for (const [skill, duration] of this.pointDurations) durations.set(skill, duration);
     return { spawns, effects, loaded, durations, models: new Map() };
   }
 
@@ -452,8 +439,6 @@ class SpawnReader {
         return this.convert(action.data as unknown as ConvertTargetData, start);
       case 'branch':
         return this.branch(action, frameRate, host, start);
-      case 'effect':
-        return this.pointEffect(action, frameRate, start);
       case 'animatorParam': {
         const model = this.reading && this.skillModels.get(this.reading);
         const animator = model ? this.entities?.models[model]?.animator : undefined;
@@ -466,74 +451,6 @@ class SpawnReader {
     }
   }
 
-  // An EffectAction played on a target point rather than on the host (TargetSource Target or
-  // Context): an entity stands at the point for as long as the effect plays, the effect on its
-  // root. An effect on the host inside a branch the runtime decides is left out:
-  // SkillEffectSystem plays the host's timeline, which has no branches.
-  private pointEffect(
-    action: Extract<HGRPSkillAction, { kind: 'effect' }>,
-    frameRate: number,
-    start: number,
-  ): SkillSpawnAction | undefined {
-    const data = action.data as unknown as EffectActionData & { targetSettings: TargetSettings };
-    const target = this.enums.nameOf('TargetSource', data.targetSettings.targetSource);
-    if (target !== 'Target' && target !== 'Context') {
-      if (this.inBranch > 0) this.skips.add('an effect on the host inside a runtime branch');
-      return undefined;
-    }
-    const source = this.enums.nameOf('TargetSource', data.effectSource.targetSource);
-    if (source !== 'Owner' && source !== 'Source')
-      return this.skips.add(`an effect from ${source}`);
-    const cfg = data.effectActionCfg;
-    if (!action.effect) return this.skips.add('no effect name');
-    if (this.enums.nameOf('EffectMoveType', cfg.moveType) !== 'Stationary') {
-      return this.skips.add('an effect following a target point');
-    }
-    const anchor = targetSourceAnchor(target, data.targetSettings.targetGroupKey)!;
-    // A point has no rotation: the effect looks along world +z unless it looks from its source
-    let facing: SkillSpawnDirection;
-    const directionRef = this.enums.nameOf('EffectDirectionType', cfg.directionRef);
-    switch (directionRef) {
-      case 'Target':
-        facing = { kind: 'world' };
-        break;
-      case 'SourceToTarget':
-        facing = { kind: 'between', from: 'source', to: anchor };
-        break;
-      case 'TargetToSource':
-        facing = { kind: 'between', from: anchor, to: 'source' };
-        break;
-      default:
-        return this.skips.add(`an effect on a point looking ${directionRef}`);
-    }
-    const duration = (action.end - action.start) / frameRate;
-    const read = this.effects.readCfg(action.effect, { ...cfg, grounded: false }, 0, duration);
-    if (!read) return undefined;
-    const skill = `effect:${action.effect}@${data.targetSettings.targetGroupKey}:${action.start}`;
-    this.pointEffects.set(skill, [
-      { ...read, placement: { ...read.placement, direction: 'rotationMount' } },
-    ]);
-    this.pointDurations.set(skill, duration);
-    return {
-      kind: 'entity',
-      start,
-      entity: { id: skill, lifetime: duration, tags: [] },
-      skill,
-      at: {
-        anchor,
-        mount: undefined,
-        offset: [0, 0, 0],
-        offsetIn: { kind: 'world' },
-        grounded: cfg.grounded,
-      },
-      facing,
-      clampToXZ: true,
-      rotationOffset: quat.create(),
-    };
-  }
-
-  // How deep the action being read sits in runtime branches
-  private inBranch = 0;
   // The blackboard of the skill whose actions are being read
   private blackboard: BlackboardEntry[] = [];
 
@@ -561,7 +478,6 @@ class SpawnReader {
       if (typeof read === 'boolean') decided = (decided ?? true) && read;
       else when.push(read);
     }
-    this.inBranch++;
     const side = (actions: HGRPTimelineAction[]) =>
       actions.flatMap((inner) => {
         const read = this.read(inner, frameRate, host);
@@ -569,7 +485,6 @@ class SpawnReader {
       });
     const then = decided === false ? [] : side(action.then);
     const otherwise = decided === false || when.length > 0 ? side(action.else) : [];
-    this.inBranch--;
     if (decided === false) {
       return otherwise.length > 0
         ? { kind: 'branch', start, when: [], then: otherwise, else: [] }

@@ -1,6 +1,7 @@
 import type { RenderMaterialOverride } from '@renderer/frame/types';
 import {
   HGRP_STENCIL_EYE_BIT,
+  HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID,
   hgrpApplyMaterialOverride,
   hgrpDepthWriteProperty,
   hgrpDrawListGateOn,
@@ -88,6 +89,15 @@ export class HGRPMaterialFamily implements MaterialFamily {
   // pass's own depth, so its main draw tests Equal.
   pipelineFacts(facts: MaterialPipelineFacts): MaterialDepthFacts {
     const material = facts as HGRPMaterialDescriptor;
+    if (material.colorWrite === false) {
+      // HGRP/Effect/VFXTransparentDepthOnly always writes depth with ZTest LEqual regardless of
+      // its serialized _ZWrite property.
+      return {
+        depthWrite: true,
+        depthCompare: 'less-equal',
+        stencil: 'none',
+      };
+    }
     const blend = material.alphaMode === 'blend';
     const furPrepassed = hgrpFurPrepass(material);
     return {
@@ -112,6 +122,12 @@ export class HGRPMaterialFamily implements MaterialFamily {
   // A particle shader id names the permutation it was derived from, so both kinds of id resolve
   // to the material's own group 2
   materialLayout(shaderId: string): GPUBindGroupLayout {
+    if (shaderId === HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID) {
+      return getOrCreateHGRPMaterialBindGroupLayout(this.bindGroupManager, {
+        variant: 'VFXFakeVolumeFog',
+        enabled: [],
+      });
+    }
     return getOrCreateHGRPMaterialBindGroupLayout(
       this.bindGroupManager,
       hgrpParticleShaderForId(shaderId)?.permutation ?? hgrpPermutationForShaderId(shaderId),
