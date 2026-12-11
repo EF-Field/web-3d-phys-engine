@@ -11,7 +11,7 @@ import {
   contactLink,
   exposeToFlame,
   radiantLink,
-  wick,
+  wickAmong,
   type HeatLink,
   type Touching,
 } from '../core/contact';
@@ -341,9 +341,9 @@ export class ReactionSystem extends System {
       for (let k = 0; k < seen.length; k += 2) {
         scene.sights[seen[k]].heat += conducted[seen[k + 1]] / span;
       }
-      for (const contact of scene.contacts) {
-        contact.liquid += wick(rules, contact.a.body, contact.b.body, contact, dt) / span;
-      }
+      wickAmong(rules, scene.contacts.map(touchingOf), dt).forEach((liquid, index) => {
+        scene.contacts[index].liquid += liquid / span;
+      });
       for (const exposure of scene.exposures) {
         exposure.heat +=
           exposeToFlame(rules, exposure.source.body, exposure.target.body, exposure, dt) / span;

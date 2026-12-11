@@ -1,5 +1,5 @@
-import { phaseMassOf, type Body } from './body';
-import { settleLinks, type Carrier } from './channel';
+import { heldEnthalpy, phaseMassOf, type Body } from './body';
+import { settleDraws, settleLinks, type Carrier, type Draw } from './channel';
 import { STEFAN_BOLTZMANN } from './constants';
 import type { FlameExposure } from './flame';
 import type { Rules } from './rules';
@@ -138,7 +138,7 @@ export function conductThrough(rules: Rules, links: readonly HeatLink[], dt: num
   const carrierOf = (body: Body): Carrier<HeatBook> => {
     let carrier = carriers.get(body);
     if (!carrier) {
-      carrier = heatCarrier(rules, body);
+      carrier = bodyCarrier(rules, body);
       carriers.set(body, carrier);
     }
     return carrier;
@@ -174,25 +174,57 @@ export function conductThrough(rules: Rules, links: readonly HeatLink[], dt: num
 /** The columns of a body's books heat between carriers goes under. */
 export type HeatBook = HeatLink['via'];
 
-/** A body as a carrier of heat: its temperature is the potential, a phase plateau holds it. */
-export function heatCarrier(rules: Rules, body: Body): Carrier<HeatBook> {
+/**
+ * A body as a carrier. Of heat its temperature is the potential, and a phase plateau holds it;
+ * matter crosses its boundary with the J it holds, booked as inflow and outflow whatever the
+ * channel's column.
+ */
+export function bodyCarrier(rules: Rules, body: Body): Carrier<HeatBook> {
   return {
-    read: (quantity) =>
-      quantity === 'heat'
-        ? { amount: body.enthalpy, capacity: body.heatCapacity, potential: body.temperature }
-        : undefined,
-    give: (quantity, amount, book, dt) => {
-      if (quantity !== 'heat') return;
-      body.enthalpy += amount;
-      body.ledger[book] += amount;
-      body.flows[book] += amount / dt;
+    read: (quantity) => {
+      if (quantity === 'heat') {
+        return { amount: body.enthalpy, capacity: body.heatCapacity, potential: body.temperature };
+      }
+      if (quantity === 'charge') return undefined;
+      const { substance, phase } = quantity;
+      const amount =
+        phase === undefined ? body.masses[substance] : phaseMassOf(body, substance, phase);
+      return { amount, capacity: 0, potential: 0 };
+    },
+    give: (quantity, amount, book, dt, enthalpy = 0) => {
+      if (quantity === 'charge') return;
+      if (quantity === 'heat') {
+        body.enthalpy += amount;
+        body.ledger[book] += amount;
+        body.flows[book] += amount / dt;
+        return;
+      }
+      body.masses[quantity.substance] += amount;
+      body.enthalpy += enthalpy;
+      body.ledger.inflow += enthalpy;
+      body.ledger.massIn += amount;
     },
     take: (quantity, amount, book, dt) => {
-      if (quantity !== 'heat') return 0;
-      body.enthalpy -= amount;
-      body.ledger[book] -= amount;
-      body.flows[book] -= amount / dt;
-      return 0;
+      if (quantity === 'charge') return 0;
+      if (quantity === 'heat') {
+        body.enthalpy -= amount;
+        body.ledger[book] -= amount;
+        body.flows[book] -= amount / dt;
+        return 0;
+      }
+      const { substance, phase } = quantity;
+      // As it is in the body as last settled: several takers within one settlement all get it
+      // at the same state
+      const enthalpy =
+        amount *
+        (phase === undefined
+          ? heldEnthalpy(rules, body, substance)
+          : phaseEnthalpy(rules.substances[substance], phase, body.temperature));
+      body.masses[substance] -= amount;
+      body.enthalpy -= enthalpy;
+      body.ledger.outflow -= enthalpy;
+      body.ledger.massOut += amount;
+      return enthalpy;
     },
     settle: () => {
       settle(rules, body);
@@ -201,50 +233,77 @@ export function heatCarrier(rules: Rules, body: Body): Carrier<HeatBook> {
 }
 
 /**
- * Liquid passing between two touching bodies over `dt` seconds; returns the kg that went into
- * `a`. What draws liquid is unfilled holding: it goes from the fuller body to the emptier,
- * toward the same saturation in both, as fast as the receiver takes liquid up through the
- * share of its surface that touches (its wetting rate is for a surface supplied all over). A
- * basin's liquid stands free: it gives as if full and draws nothing.
+ * Liquid passing between touching bodies over `dt` seconds; returns the kg that went into each
+ * contact's `a`. What draws liquid is unfilled holding: it goes from the fuller body to the
+ * emptier, toward the same saturation in both, as fast as the receiver takes liquid up through
+ * the share of its surface that touches (its wetting rate is for a surface supplied all over).
+ * A basin's liquid stands free: it gives as if full and draws nothing. The receivers draw on
+ * the givers: one that several draw on gives no more than it holds, and one that draws on
+ * several takes no more than it has room for.
  */
-export function wick(rules: Rules, a: Body, b: Body, contact: Contact, dt: number): number {
-  if (!(a.mass > 0) || !(b.mass > 0)) return 0;
+export function wickAmong(rules: Rules, contacts: readonly Touching[], dt: number): number[] {
   const fullness = (body: Body): number => (body.basin ? 1 : body.saturation);
-  const into = fullness(b) > fullness(a) ? a : b;
-  const from = into === a ? b : a;
-  if (into.basin || !(from.liquidVolume > 0) || !(into.liquidCapacity > 0)) return 0;
-  // Where the two would rest: a basin fills the other, two holders share out what they hold
-  const rest = from.basin
-    ? 1
-    : (from.liquidVolume + into.liquidVolume) / (from.liquidCapacity + into.liquidCapacity);
-  const wanted = (rest - into.saturation) * into.liquidCapacity;
-  if (!(wanted > 0)) return 0;
-  const touching = (contact.share * Math.min(a.area, b.area)) / into.area;
-  const taken = Math.min(
-    wanted * -Math.expm1(-into.wettingRate * touching * dt),
-    from.liquidVolume,
-  );
-  const share = taken / from.liquidVolume;
-  let moved = 0;
-  for (const substance of rules.substances) {
-    if (substance.liquid < 0) continue;
-    const liquid = phaseMassOf(from, substance.index, substance.liquid);
-    if (liquid === 0) continue;
-    const mass = liquid * share;
-    const enthalpy = mass * phaseEnthalpy(substance, substance.liquid, from.temperature);
-    from.masses[substance.index] -= mass;
-    from.enthalpy -= enthalpy;
-    from.ledger.outflow -= enthalpy;
-    into.masses[substance.index] += mass;
-    into.enthalpy += enthalpy;
-    into.ledger.inflow += enthalpy;
-    moved += mass;
+  // m³ each contact's receiver would take up through it, alone
+  const wicks: { index: number; into: Body; from: Body; volume: number }[] = [];
+  const asked = new Map<Body, number>();
+  contacts.forEach((contact, index) => {
+    const { a, b } = contact;
+    if (!(a.mass > 0) || !(b.mass > 0)) return;
+    const into = fullness(b) > fullness(a) ? a : b;
+    const from = into === a ? b : a;
+    if (into.basin || !(from.liquidVolume > 0) || !(into.liquidCapacity > 0)) return;
+    // Where the two would rest: a basin fills the other, two holders share out what they hold
+    const rest = from.basin
+      ? 1
+      : (from.liquidVolume + into.liquidVolume) / (from.liquidCapacity + into.liquidCapacity);
+    const wanted = (rest - into.saturation) * into.liquidCapacity;
+    if (!(wanted > 0)) return;
+    const touching = (contact.share * Math.min(a.area, b.area)) / into.area;
+    const volume = wanted * -Math.expm1(-into.wettingRate * touching * dt);
+    wicks.push({ index, into, from, volume });
+    asked.set(into, (asked.get(into) ?? 0) + volume);
+  });
+  const moved = contacts.map(() => 0);
+  if (wicks.length === 0) return moved;
+  const carriers = new Map<Body, Carrier<HeatBook>>();
+  const carrierOf = (body: Body): Carrier<HeatBook> => {
+    let carrier = carriers.get(body);
+    if (!carrier) carriers.set(body, (carrier = bodyCarrier(rules, body)));
+    return carrier;
+  };
+  const draws: Draw<HeatBook>[] = [];
+  const drawn: number[] = [];
+  for (const { index, into, from, volume } of wicks) {
+    const room = Math.max(0, into.liquidCapacity - into.liquidVolume);
+    const share = (volume * Math.min(1, room / asked.get(into)!)) / from.liquidVolume;
+    for (const substance of rules.substances) {
+      if (substance.liquid < 0) continue;
+      const liquid = phaseMassOf(from, substance.index, substance.liquid);
+      if (liquid === 0) continue;
+      draws.push({
+        quantity: { substance: substance.index, phase: substance.liquid },
+        by: carrierOf(into),
+        from: [{ carrier: carrierOf(from), share: 1 }],
+        wanted: liquid * share,
+        tier: 0,
+        book: 'conduction',
+      });
+      drawn.push(index);
+    }
   }
-  from.ledger.massOut += moved;
-  into.ledger.massIn += moved;
-  settle(rules, from);
-  settle(rules, into);
-  return into === a ? moved : -moved;
+  settleDraws(draws, dt).forEach((granted, k) => {
+    const index = drawn[k];
+    moved[index] +=
+      wicks.find((each) => each.index === index)!.into === contacts[index].a
+        ? granted.amount
+        : -granted.amount;
+  });
+  return moved;
+}
+
+/** Liquid passing between two touching bodies alone; returns the kg that went into `a`. */
+export function wick(rules: Rules, a: Body, b: Body, contact: Contact, dt: number): number {
+  return wickAmong(rules, [{ ...contact, a, b }], dt)[0];
 }
 
 /**

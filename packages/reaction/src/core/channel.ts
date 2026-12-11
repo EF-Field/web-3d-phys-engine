@@ -4,8 +4,12 @@ import { settleNetwork, type NetworkLink, type PotentialNetwork } from '../solve
 // out (the kb's design/reaction/structure.md): a law says what channel there is, never how
 // much crossed.
 
-/** A conserved quantity: heat, charge, or the mass of one substance (by index). */
-export type Quantity = 'heat' | 'charge' | { substance: number };
+/**
+ * A conserved quantity: heat, charge, or the mass of one substance (by index). With a `phase`
+ * it is that substance as far as the carrier holds it in that phase: what soaks into a
+ * neighbour is a body's liquid water, not its ice.
+ */
+export type Quantity = 'heat' | 'charge' | { substance: number; phase?: number };
 
 /** What a carrier holds of one conserved quantity, as the settlement reads it. */
 export interface Store {
@@ -48,7 +52,8 @@ export interface Link<Book extends string = string> {
 }
 
 function quantityKey(quantity: Quantity): string {
-  return typeof quantity === 'string' ? quantity : `substance:${quantity.substance}`;
+  if (typeof quantity === 'string') return quantity;
+  return `substance:${quantity.substance}:${quantity.phase ?? ''}`;
 }
 
 /**

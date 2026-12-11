@@ -16,6 +16,7 @@ import {
   electrify,
   exposeToFlame,
   wick,
+  wickAmong,
   type Contact,
 } from '../core/contact';
 import { blackbodyRadiance } from '../core/radiance';
@@ -862,6 +863,33 @@ describe('liquid between touching bodies', () => {
     // Iron soaks up nothing: all it can take is a film a tenth of a millimeter thick
     expect(liquidOf(nugget) / 1000).toBeLessThan(nugget.area * 1.01e-4);
     expect(nugget.saturation).toBeCloseTo(wet.saturation, 2);
+  });
+
+  it('shares a wet body out among the dry ones drawing on it, and overdraws neither side', () => {
+    const wet = createBody(rules, {
+      parts: [
+        { substance: 'wood', mass: 0.01 },
+        { substance: 'water', mass: 0.004 },
+      ],
+      temperature: 293.15,
+    });
+    const dry = [0, 1, 2].map(() =>
+      createBody(rules, { parts: [{ substance: 'wood', mass: 0.05 }], temperature: 293.15 }),
+    );
+    const water = rules.substance('water').index;
+    const before = wet.masses[water];
+    const contacts = dry.map((body) => ({ a: body, b: wet, share: 1, conductance: 0 }));
+    let moved = 0;
+    for (let i = 0; i < 2000; i++) {
+      for (const kg of wickAmong(rules, contacts, 1)) moved += kg;
+    }
+    expect(moved).toBeGreaterThan(0);
+    expect(wet.masses[water]).toBeGreaterThanOrEqual(0);
+    const held = dry.reduce((sum, body) => sum + body.masses[water], wet.masses[water]);
+    expect(held).toBeCloseTo(before, 12);
+    // Alike bodies in alike contact end alike
+    expect(dry[1].masses[water]).toBeCloseTo(dry[0].masses[water], 12);
+    expect(dry[2].saturation).toBeCloseTo(wet.saturation, 2);
   });
 });
 
