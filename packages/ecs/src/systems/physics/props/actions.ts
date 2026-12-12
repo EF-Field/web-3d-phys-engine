@@ -44,7 +44,8 @@ export interface PropSweep {
   // A sphere about the swept quad's corners (the blade's thickness not in it)
   center: Vec3;
   bound: number;
-  inside(point: Vec3): boolean;
+  /** Whether something about `point` reaching `reach` from it meets the swept volume. */
+  meets(point: Vec3, reach: number): boolean;
   /** Where along the blade `point` was met: its point there into `target`, velocity there into `velocity`. */
   bladeAt(point: vec3, target: vec3, velocity: vec3): void;
 }
@@ -277,12 +278,15 @@ function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): P
     radius,
     center: [middle[0], middle[1], middle[2]],
     bound,
-    inside: (p) =>
-      shape.containsPoint({ x: at[0], y: at[1], z: at[2] }, rotation, {
-        x: p[0],
-        y: p[1],
-        z: p[2],
-      }),
+    meets: (p, reach) => {
+      const point = { x: p[0], y: p[1], z: p[2] };
+      const place = { x: at[0], y: at[1], z: at[2] };
+      if (reach <= 0) return shape.containsPoint(place, rotation, point);
+      const projection = shape.projectPoint(place, rotation, point, true);
+      if (projection.isInside) return true;
+      const q = projection.point;
+      return Math.hypot(q.x - p[0], q.y - p[1], q.z - p[2]) <= reach;
+    },
     bladeAt: (point, target, velocity) => {
       vec3.subtract(offset, point, from);
       const along =

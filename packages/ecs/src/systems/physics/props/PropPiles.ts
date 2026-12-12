@@ -455,7 +455,12 @@ export class PropPiles {
   // under it each column's props above the deepest it reaches, and the props flying out of the
   // heaps that it passes through, each at the blade's velocity where it was
   private cut(field: PropField, pile: PropPile, sweep: PropSweep): void {
-    const { transfer, lift, inside, center, bound, radius } = sweep;
+    const { transfer, lift, center } = sweep;
+    // A prop is struck where any of it meets the blade, so anywhere within its reach of its center
+    const reach = this.reachOf(field);
+    const inside = (position: Vec3) => sweep.meets(position, reach);
+    const bound = sweep.bound + reach;
+    const radius = sweep.radius;
     const struck = (out: Float32Array, offset: number, position: Vec3) => {
       vec3.copy(this.point, position);
       sweep.bladeAt(this.point, this.target, this.velocity);
