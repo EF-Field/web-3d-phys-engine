@@ -7,6 +7,7 @@ import { CameraControlComponent } from '../../components/rendering/camera/Camera
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
 import { isSceneSurfaceEvent } from '../../utils/sceneSurface';
+import { wheelZoomFactor } from './wheelZoom';
 import { mat4, vec3 } from 'gl-matrix';
 
 /**
@@ -114,7 +115,7 @@ export class FollowCameraSystem extends System {
         config.minDistance,
         Math.min(
           config.maxDistance,
-          state.distance * Math.exp(event.deltaY * config.zoomSensitivity),
+          state.distance * wheelZoomFactor(event.deltaY, config.zoomSensitivity),
         ),
       );
     }

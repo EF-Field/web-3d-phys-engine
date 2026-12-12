@@ -7,6 +7,8 @@
  * - Consistent behavior across different zoom levels
  */
 
+import { wheelZoomFactor } from '../systems/rendering/wheelZoom';
+
 export class OrbitCameraZoomTest {
   /**
    * Test zoom sensitivity and behavior
@@ -33,8 +35,8 @@ export class OrbitCameraZoomTest {
       const wheelDown = { deltaY: 100 }; // Scroll down
 
       // Calculate zoom factors
-      const zoomUp = Math.exp(-wheelUp.deltaY * sensitivity);
-      const zoomDown = Math.exp(-wheelDown.deltaY * sensitivity);
+      const zoomUp = wheelZoomFactor(wheelUp.deltaY, sensitivity);
+      const zoomDown = wheelZoomFactor(wheelDown.deltaY, sensitivity);
 
       console.log(`  Wheel up factor: ${zoomUp.toFixed(4)}`);
       console.log(`  Wheel down factor: ${zoomDown.toFixed(4)}`);
