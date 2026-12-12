@@ -78,6 +78,8 @@ export class ReactionMediumComponent extends Component {
   air: Air | undefined = undefined;
   // Where this world's metres lie in the scene, for what the scene reads of the air and gives it
   placement: WorldPlacement = { unit: 1, offset: [0, 0, 0] };
+  // The air's window keeps its middle on the player's character (AirWindowSystem)
+  airFollowsPlayer = false;
   // N·s the world gives the air before its next step: a blade's sweep, a blast
   pushes: Push[] = [];
   // The magic forces acting on the air's cells now (air/forces.ts), until set again

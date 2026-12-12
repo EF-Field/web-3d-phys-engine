@@ -38,7 +38,8 @@ function constant(field: string): string {
 }
 
 /**
- * Runs the frame's field simulations: a job's writes, its `begin` kernels, then its steps, one
+ * Runs the frame's field simulations: a job's rearrangement when it asks for one, its writes,
+ * its `begin` kernels, then its steps, one
  * dispatch per kernel of its program (supplied by the simulation, registered on first sight)
  * and one thread per cell. The GPU holds the authoritative state; the owner feeds it through
  * the fields it writes and reads it back when it asks.
@@ -49,6 +50,7 @@ function constant(field: string): string {
 export class FieldStage implements ComputeStage {
   private readonly pipelines = new ComputePipelineCache(() => this.device);
   private layout?: GPUBindGroupLayout;
+  private rearrangeLayout?: GPUBindGroupLayout;
   private readonly dispatches: FieldDispatch[] = [];
   private readonly runs = new Map<FieldProgram, FieldProgramRun>();
   private readonly reading = new WeakSet<GPUBuffer>();
@@ -63,9 +65,10 @@ export class FieldStage implements ComputeStage {
     const runs = new Set(frame.fields.map((job) => this.run(job.program)));
     await Promise.all(
       [...runs].flatMap((run) =>
-        this.kernels(run.program).map((kernel) =>
-          this.pipelines.compile(this.request(run.program, kernel)),
-        ),
+        [
+          ...this.kernels(run.program).map((kernel) => this.request(run.program, kernel)),
+          ...(run.program.rearrange ?? []).map((kernel) => this.request(run.program, kernel, true)),
+        ].map((request) => this.pipelines.compile(request)),
       ),
     );
   }
@@ -129,6 +132,16 @@ export class FieldStage implements ComputeStage {
       for (const name of clear)
         queue.writeBuffer(state, index(name) * cells * 4, this.zeros, 0, cells);
     }
+    const params = this.bufferManager.sizedBuffer(scoped(owner, 'params'), {
+      type: BufferType.UNIFORM,
+      size: run.layout.byteSize,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    packParams(run.layout, { ...job.params, cells }, run.paramData);
+    queue.writeBuffer(params, 0, run.paramData);
+
+    if (job.rearrange && program.rearrange?.length)
+      this.rearrange(run, owner, params, state, cells);
     for (const [name, values] of job.write ?? []) {
       if (values.length !== cells) {
         throw new Error(
@@ -137,14 +150,6 @@ export class FieldStage implements ComputeStage {
       }
       queue.writeBuffer(state, index(name) * cells * 4, values);
     }
-
-    const params = this.bufferManager.sizedBuffer(scoped(owner, 'params'), {
-      type: BufferType.UNIFORM,
-      size: run.layout.byteSize,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    packParams(run.layout, { ...job.params, cells }, run.paramData);
-    queue.writeBuffer(params, 0, run.paramData);
 
     const id = scoped(owner, 'bindGroup');
     const bindGroup = this.bindGroupManager.createBindGroup(id, {
@@ -158,6 +163,52 @@ export class FieldStage implements ComputeStage {
       steps: job.steps,
       workgroups: Math.ceil(cells / FIELD_WORKGROUP),
     };
+  }
+
+  // The program's rearrange kernels over a copy of the state, submitted here: ahead of the
+  // frame's writes, which the queue takes in order, and of its pass
+  private rearrange(
+    run: FieldProgramRun,
+    owner: ReturnType<typeof instanceKey>,
+    params: GPUBuffer,
+    state: GPUBuffer,
+    cells: number,
+  ): void {
+    const { program } = run;
+    const size = program.fields.length * cells * 4;
+    const kept = this.bufferManager.sizedBuffer(scoped(owner, 'kept'), {
+      type: BufferType.STORAGE,
+      size,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const id = scoped(owner, 'rearrangeBindGroup');
+    const bindGroup = this.bindGroupManager.createBindGroup(id, {
+      layout: this.rearrangeBindGroupLayout(),
+      entries: [params, state, kept].map((buffer, binding) => ({ binding, resource: { buffer } })),
+      label: id.id,
+    });
+    const encoder = this.device.createCommandEncoder({ label: `${program.id}_rearrange` });
+    encoder.copyBufferToBuffer(state, 0, kept, 0, size);
+    const pass = encoder.beginComputePass();
+    pass.setBindGroup(0, bindGroup);
+    for (const kernel of program.rearrange ?? []) {
+      pass.setPipeline(this.pipelines.get(this.request(program, kernel, true)));
+      pass.dispatchWorkgroups(Math.ceil(cells / FIELD_WORKGROUP));
+    }
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  private rearrangeBindGroupLayout(): GPUBindGroupLayout {
+    this.rearrangeLayout ??= this.device.createBindGroupLayout({
+      label: 'field_rearrange',
+      entries: (['uniform', 'storage', 'read-only-storage'] as const).map((type, binding) => ({
+        binding,
+        visibility: GPUShaderStage.COMPUTE,
+        buffer: { type },
+      })),
+    });
+    return this.rearrangeLayout;
   }
 
   private bindGroupLayout(): GPUBindGroupLayout {
@@ -185,6 +236,7 @@ export class FieldStage implements ComputeStage {
         `// Generated from the field program ${program.id}.`,
         paramStructWGSL('FieldParams', layout),
         ...program.fields.map((field, i) => `const ${constant(field)}: u32 = ${i}u;`),
+        `const FIELD_COUNT: u32 = ${program.fields.length}u;`,
         '',
       ].join('\n'),
     );
@@ -212,12 +264,18 @@ export class FieldStage implements ComputeStage {
     return [...new Set([...program.begin, ...program.step])];
   }
 
-  private request(program: FieldProgram, kernel: string): ComputePipelineRequest {
+  private request(
+    program: FieldProgram,
+    kernel: string,
+    rearrange = false,
+  ): ComputePipelineRequest {
     return {
       key: `${program.id}:${kernel}`,
       describe: () => ({
         label: `${program.id}_${kernel}`,
-        layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.bindGroupLayout()] }),
+        layout: this.device.createPipelineLayout({
+          bindGroupLayouts: [rearrange ? this.rearrangeBindGroupLayout() : this.bindGroupLayout()],
+        }),
         compute: {
           module: this.shaderManager.getShaderModule(program.id),
           entryPoint: kernel,

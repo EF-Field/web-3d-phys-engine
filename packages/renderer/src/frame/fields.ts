@@ -24,6 +24,13 @@ export interface FieldProgram {
   readonly fields: readonly string[];
   /** The uniform the kernels read as `p`, after its `cells` */
   readonly params: ParamSchema;
+  /**
+   * Entry points that move the state between cells, run when a job asks for it (`rearrange`)
+   * and before anything else of the frame, its writes too. To them alone `kept_field(F_X, i)`
+   * reads the state as it stood, at any cell and of any field (`FIELD_COUNT` of them), so they
+   * may write every field at their own cell.
+   */
+  readonly rearrange?: readonly string[];
   /** Entry points run once ahead of the frame's steps */
   readonly begin: readonly string[];
   /** The entry points of one step, dispatched in this order */
@@ -40,6 +47,8 @@ export interface FieldJob {
   program: FieldProgram;
   cells: number;
   params: Readonly<Record<string, unknown>>;
+  // Runs the program's `rearrange` kernels first, on the state as the frame before left it
+  rearrange?: boolean;
   // Fields the GPU takes before this frame's work, each `cells` long: every field the kernels
   // read before they write it the first frame, then whatever the owner feeds it
   write?: ReadonlyMap<string, Float32Array>;

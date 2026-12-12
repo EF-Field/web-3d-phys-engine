@@ -14,6 +14,7 @@ import {
 import { depositIntoAir, sampleAir } from '../../air/coupling';
 import { advanceAir, stepAir } from '../../air/step';
 import { type AirTie, createTieSums, gatherTies, tieExchange } from '../../air/ties';
+import { shiftAir } from '../../air/window';
 import { type AirDraw, drawFromAir } from '../../air/draws';
 import { STANDARD_CONTENT } from '../../content/standard';
 import { createBody } from '../../core/body';
@@ -225,6 +226,83 @@ describe('the air on the GPU', () => {
     for (let c = 0; c < mirror.cells; c++) {
       expect(Math.abs(mirror.temperature[c] - reference.temperature[c])).toBeLessThan(0.02);
     }
+  });
+
+  it('moves its window as the reference does, through copies that come back late', async () => {
+    const id = ++entity;
+    const reference = room();
+    const mirror = room();
+    const start = books(mirror);
+    const field = new AirField(rules, mirror);
+    const push: Push = {
+      shape: { kind: 'box', center: [0.45, 0.4, 0.7], size: [0.5, 0.5, 0.5] },
+      impulse: [0.05, 0.01, 0.03],
+    };
+    const warm = cellOf(mirror, 3, 1, 2);
+    heat(reference, warm, 600);
+    heat(mirror, warm, 600);
+    settleAir(rules, reference);
+    settleAir(rules, mirror);
+    const moves: Record<number, [number, number]> = {
+      3: [1, 0],
+      4: [0, -1],
+      7: [-2, 1],
+      8: [1, 1],
+    };
+    const hottest = (air: Air) => air.temperature.indexOf(Math.max(...air.temperature));
+    const late: (() => void)[] = [];
+    for (let i = 0; i < 12; i++) {
+      if (i === 0) {
+        pushAir(reference, [push]);
+        field.addPushes([push]);
+      }
+      // Heat the mirror takes two moves ahead of the copy that will first hold it
+      const given = i === 6 ? 3000 : 0;
+      const into = cellOf(mirror, 4, 2, 3);
+      if (given > 0) heat(mirror, into, given);
+      const move = moves[i];
+      if (move) {
+        shiftAir(reference, move[0], move[1]);
+        field.shift(move[0], move[1]);
+        expect(mirror.origin).toEqual(reference.origin);
+      }
+      field.owed = 0.02;
+      const job = field.frame(id)!;
+      if (job.readback) {
+        const { done } = job.readback;
+        job.readback.done = (state) => {
+          const copy = state.slice();
+          late.push(() => done(copy));
+        };
+      }
+      await compute.run({ fields: [job] });
+      settleAir(rules, reference);
+      for (let k = 0; k < job.steps; k++) {
+        if (given > 0) {
+          heat(reference, into, given / job.steps);
+          settleAir(rules, reference);
+        }
+        stepAir(rules, reference, job.params.dt as number);
+      }
+      await new Promise((resolve) => setTimeout(resolve));
+      if (i % 3 !== 2) continue;
+      // A copy taken before the moves since is read where its cells lie now, under the changes
+      // sent since, moved with them
+      late.shift()?.();
+      expect(hottest(mirror)).toBe(hottest(reference));
+      for (const receive of late.splice(0)) receive();
+      expect(hottest(mirror)).toBe(hottest(reference));
+    }
+    for (const receive of late.splice(0)) receive();
+    await bringBack(field, id);
+
+    let fastest = 0;
+    for (const value of reference.u) fastest = Math.max(fastest, Math.abs(value));
+    expect(fastest).toBeGreaterThan(0.05);
+    expectSame(mirror, reference, 0.05);
+    const { mass, energy } = books(mirror);
+    expect(Math.abs(mass - start.mass)).toBeLessThan(1e-5);
+    expect(Math.abs(energy - start.energy)).toBeLessThan(5);
   });
 
   it('steps a hard push as finely as its flow asks, through copies that come back late', async () => {

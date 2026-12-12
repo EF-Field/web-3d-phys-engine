@@ -208,7 +208,7 @@ Eight source packages plus an asset submodule:
   between them; set as the scene's `air`, every body and the ground sample the cells they lie in
   and settle with those: `sampleAir` / `depositIntoAir` / `giveToAir`, then `advanceAir`; its flow is the scene's medium
   field: `air/momentum.ts` gives it impulses, `Push`, and reads its velocity at a point, and
-  `core/drag.ts` is the force it puts on what it flows past; `ecs/worldFlow.ts` lays the air in the scene and `AirMomentumSystem` runs it: its flow goes out as ecs's
+  `core/drag.ts` is the force it puts on what it flows past; `air/window.ts` moves the grid by whole cells as a window on an atmosphere without end, what it leaves and what it comes to cover crossing the boundary, and `AirWindowSystem` keeps it on the player's character; `ecs/worldFlow.ts` lays the air in the scene and `AirMomentumSystem` runs it: its flow goes out as ecs's
   `AirFlowComponent`, and what the characters' casts and moves do to the world, ecs's
   `WorldActionsComponent` written by the combat `CastEffectSystem`, comes in as pushes and held
   forces — the loose props read the same record, through `PropActionSystem`).
@@ -509,7 +509,7 @@ Current state that is easy to misread as bugs or dead code — check here before
   authoritative tick, whose belt items it writes straight into an instance stream drawn
   indirectly; `FieldStage`, grid simulations another package supplies as a `FieldProgram`
   (`@renderer/frame/fields`: named f32 fields per cell in one storage buffer, kernels one thread
-  per cell, a kernel never reading at another cell a field it writes; jobs come in through
+  per cell, a kernel never reading at another cell a field it writes, but for a program's `rearrange` kernels, which run ahead of a frame's writes over a copy of the state and so may move it between cells; jobs come in through
   ecs's `FieldSimulationComponent`), with read-back to the owner; `InstanceCullStage`, which culls every instance cull set — scenery's static
   instances, `records: { kind: 'culled' }` — per instance against the camera and the scene
   shadow's light into indirect draws). Only work whose result the GPU alone reads this frame goes
