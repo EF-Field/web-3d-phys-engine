@@ -163,4 +163,21 @@ describe('ForceFieldSystem', () => {
     world.removeEntity(entity);
     expect(fields()).toHaveLength(0);
   });
+
+  it('acts only in its pulses: the first `on` seconds of every period', () => {
+    const entity = createForceFieldEntity(world, {
+      at: [0, 2, 0],
+      region: { kind: 'sphere', center: [0, 0, 0], radius: 3 },
+      law: { kind: 'radial', strength: -40, core: 0.25 },
+      damping: 2,
+      pulse: { period: 1, on: 0.4 },
+    });
+    const acting: boolean[] = [];
+    for (let i = 0; i < 150; i++) {
+      world.updateLogic(dt);
+      if (i % 15 === 7) acting.push(forceFieldActs(entity));
+    }
+    // Sampled every quarter second from 0.13 s on
+    expect(acting).toEqual([true, true, false, false, true, true, false, false, true, true]);
+  });
 });

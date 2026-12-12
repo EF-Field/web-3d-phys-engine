@@ -23,7 +23,8 @@ const CORE = 0.25;
 /**
  * What the next attractor is laid with: how far about it it reaches (a cylinder from the ground
  * up past the ball), how hard it pulls toward its center, how high over the ground the center
- * floats, and how fast the motion of what it holds dies away.
+ * floats, how fast the motion of what it holds dies away, and whether it pulses: on for the first
+ * `pulseOn` seconds of every `pulsePeriod`, off for the rest (a period of 0: always on).
  */
 export const ATTRACTOR_PARAMS = {
   // Metres
@@ -34,6 +35,16 @@ export const ATTRACTOR_PARAMS = {
   height: { type: 'f32', label: 'attractorHeight', default: 2, min: 0.3, max: 6, step: 0.1 },
   // 1/s
   damping: { type: 'f32', label: 'attractorDamping', default: 2, min: 0, max: 10, step: 0.1 },
+  // Seconds
+  pulsePeriod: {
+    type: 'f32',
+    label: 'attractorPulsePeriod',
+    default: 0,
+    min: 0,
+    max: 5,
+    step: 0.1,
+  },
+  pulseOn: { type: 'f32', label: 'attractorPulseOn', default: 0.4, min: 0.05, max: 5, step: 0.05 },
 } as const satisfies ParamSchema;
 
 export type AttractorSettings = ParamValues<typeof ATTRACTOR_PARAMS>;
@@ -78,6 +89,7 @@ export function addHGRPAttractor(world: World, settings: AttractorSettings): voi
     region: { kind: 'cylinder', base: [0, -height, 0], radius: range, height: height + range },
     law: { kind: 'radial', strength: -settings.strength, core: CORE },
     damping: settings.damping,
+    pulse: { period: settings.pulsePeriod, on: settings.pulseOn },
   });
   entity.setLabel(ATTRACTOR);
 }

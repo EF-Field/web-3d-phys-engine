@@ -68,18 +68,21 @@ const SKILL_CORE_DAMPING = 2;
 // m: the ball the core draws its leaves into, within which its pull fades to nothing at its
 // center (ours: the data gives the effect's ball no size)
 const SKILL_CORE_RADIUS = 0.5;
+// s each pulse of the skill draws for (ours: the data times the pulses, not how long each lasts)
+const SKILL_PULSE_SECONDS = 0.4;
 
 export const HGRP_SKILL_EFFECTS: Readonly<
   Record<string, Partial<Record<SkillKey, readonly HGRPEffectRule[]>>>
 > = {
   chr_0013_aglina: {
-    // From its first pulse to its burst (the last hit) the skill's ball is a core drawing
-    // everything in its reach toward it, harder than gravity holds it down everywhere in the
-    // reach: what it lifts gathers into a ball about the core, and falls when the burst ends it
+    // Each of the skill's four pulses (its hits before the burst) makes its ball a core for
+    // SKILL_PULSE_SECONDS, drawing everything in its reach toward it, harder than gravity holds
+    // it down everywhere in the reach: what it lifts gathers into a ball about the core, which
+    // falls apart between the pulses and after the last
     skill: [
       {
-        hits: [0],
-        seconds: { untilHit: 4 },
+        hits: [0, 1, 2, 3],
+        seconds: SKILL_PULSE_SECONDS,
         effect: (bb) => ({
           kind: 'field',
           area: {

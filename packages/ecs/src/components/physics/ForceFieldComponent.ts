@@ -14,6 +14,14 @@ export interface ForceFieldProps {
   damping: number;
   // Seconds after it is laid before it acts
   delay?: number;
+  // Seconds: once it acts, it acts for the first `on` of every `period` and not at all for the
+  // rest; without, or with a period of 0, it acts throughout
+  pulse?: ForceFieldPulse;
+}
+
+export interface ForceFieldPulse {
+  period: number;
+  on: number;
 }
 
 /**
@@ -22,7 +30,8 @@ export interface ForceFieldProps {
  * heap as much as its top — is accelerated by its law, a force per unit mass like gravity's (a
  * plane field's the same everywhere, a radial one's along the line from its source), and its
  * motion dies away at `damping`, from `delay` seconds after it is laid (its age is its
- * LifecycleComponent's) to the end of its lifetime. The air takes only the damping: a
+ * LifecycleComponent's) to the end of its lifetime, and when it pulses only in each pulse: between
+ * them it is not there, and what it gathered falls apart. The air takes only the damping: a
  * conservative field over a body of still air is held by the pressure it raises. A law that
  * converges gathers what it lifts about its source until the field ends. A body force, not a
  * wind: nothing in the field shields what lies behind it. Characters are not reached. Fields add
@@ -36,6 +45,7 @@ export class ForceFieldComponent extends Component {
   law: Physics.Field.Law = STILL;
   damping = 0;
   delay = 0;
+  pulse: ForceFieldPulse | undefined = undefined;
 
   constructor(props: ForceFieldProps) {
     super(ForceFieldComponent.componentName);
@@ -53,6 +63,7 @@ export class ForceFieldComponent extends Component {
     this.law = STILL;
     this.damping = 0;
     this.delay = 0;
+    this.pulse = undefined;
   }
 
   private assign(props: ForceFieldProps): void {
@@ -60,5 +71,6 @@ export class ForceFieldComponent extends Component {
     this.law = structuredClone(props.law);
     this.damping = props.damping;
     this.delay = props.delay ?? 0;
+    this.pulse = props.pulse && props.pulse.period > 0 ? { ...props.pulse } : undefined;
   }
 }

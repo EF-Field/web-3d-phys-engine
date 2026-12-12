@@ -729,8 +729,8 @@ describe('the plunge', () => {
 });
 
 describe('cast effects', () => {
-  // The aglina entry of HGRP_SKILL_EFFECTS: a core over the skill key's skill's center from its
-  // first hit to its burst, as far as its blackboard `radius` reaches
+  // The aglina entry of HGRP_SKILL_EFFECTS: a core over the skill key's skill's center at each of
+  // its pulses (the hits before its burst), as far as its blackboard `radius` reaches
   const battle = {
     ...ULT_BATTLE,
     templateId: 'chr_0013_aglina',
@@ -769,7 +769,7 @@ describe('cast effects', () => {
     expect(() => hgrpCombatPlan(lacking, {})).toThrow(/cs: no blackboard value radius/);
   });
 
-  it('lays a core over the skill’s center from its first hit to its burst, lifting all its reach', () => {
+  it('lays a core over the skill’s center for a moment at each pulse, lifting all its reach', () => {
     const cores = hgrpCombatPlan(battle, {}).hooks.filter(
       ({ on, action }) =>
         on.kind === 'marker' &&
@@ -777,16 +777,17 @@ describe('cast effects', () => {
         action.kind === 'effect' &&
         action.effect.kind === 'field',
     );
-    expect(cores).toHaveLength(1);
-    const [{ on, action }] = cores;
-    expect(on).toEqual({ kind: 'marker', skill: 'sk', at: 1 });
+    expect(cores.map(({ on }) => on)).toEqual(
+      [1, 1.5, 2, 2.5].map((at) => ({ kind: 'marker', skill: 'sk', at })),
+    );
+    const [{ action }] = cores;
     expect(action).toMatchObject({
       effect: {
         area: { center: 'spawned', radius: 5, above: 0 },
         at: 1.5,
         law: { kind: 'radial' },
       },
-      lifetime: { kind: 'seconds', seconds: 2.5 },
+      lifetime: { kind: 'seconds', seconds: 0.4 },
     });
     if (action.kind !== 'effect' || action.effect.kind !== 'field') throw new Error('no field');
     const { area, at, law } = action.effect;
@@ -910,8 +911,15 @@ describe('cast effects', () => {
       launch.kind === 'effect' && launch.effect.kind === 'kick' && launch.effect.velocity[1],
     ).toBeCloseTo(up);
     const fields = effects('field');
-    expect(fields.map(({ on }) => on.kind === 'marker' && on.skill)).toEqual(['sk', 'cs', 'ult']);
-    const [, lift, hold] = fields.map(({ action }) => action);
+    expect(fields.map(({ on }) => on.kind === 'marker' && on.skill)).toEqual([
+      'sk',
+      'sk',
+      'sk',
+      'sk',
+      'cs',
+      'ult',
+    ]);
+    const [lift, hold] = fields.slice(4).map(({ action }) => action);
     // Weightless for 3 s from where the launch would stop
     expect(lift).toMatchObject({
       effect: { law: { kind: 'uniform', acceleration: [0, 9.81, 0] }, rate: 0 },

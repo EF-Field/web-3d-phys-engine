@@ -8,6 +8,9 @@ import { Transform3DComponent } from '../../components/physics/Transform3DCompon
 import type { Entity } from '../../core/ecs/Entity';
 import type { World } from '../../core/ecs/World';
 
+// LifecycleComponent's endless lifetime
+const ENDLESS = -1;
+
 export interface ForceFieldEntityProps extends ForceFieldProps {
   // World units: where the field is laid, its region about it and a radial law's source
   at: Physics.Vec3;
@@ -18,7 +21,8 @@ export interface ForceFieldEntityProps extends ForceFieldProps {
 /**
  * A force field (ForceFieldComponent) laid at `at` for `seconds`, an area effect of its own:
  * LifecycleSystem removes it when its time is up, whatever laid it. One laid without `seconds`
- * has no lifetime: it acts from the start, its delay unused, until it is removed.
+ * lasts until it is removed; its age is kept all the same (an endless LifecycleComponent), which
+ * its delay and its pulses count from.
  */
 export function createForceFieldEntity(world: World, props: ForceFieldEntityProps): Entity {
   const { seconds } = props;
@@ -35,18 +39,21 @@ export function createForceFieldEntity(world: World, props: ForceFieldEntityProp
     }),
   );
   entity.addComponent(world.createComponent(ForceFieldComponent, props));
-  if (seconds !== undefined) {
-    entity.addComponent(world.createComponent(LifecycleComponent, seconds * 1000));
-  }
+  entity.addComponent(
+    world.createComponent(LifecycleComponent, seconds === undefined ? ENDLESS : seconds * 1000),
+  );
   world.addEntity(entity);
   return entity;
 }
 
-/** Whether a force field entity acts: its delay is over and its time not up. */
+/** Whether a force field entity acts: its delay is over, its time not up, and it is in a pulse. */
 export function forceFieldActs(entity: Entity): boolean {
   const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
-  const life = entity.tryGetComponent(LifecycleComponent);
-  return !life || (life.elapsed >= field.delay && !life.isExpired());
+  const life = entity.getComponent<LifecycleComponent>(LifecycleComponent.componentName);
+  const age = life.elapsed - field.delay;
+  if (age < 0 || life.isExpired()) return false;
+  const { pulse } = field;
+  return !pulse || age % pulse.period < pulse.on;
 }
 
 /** Where a force field entity is: its radial law's source, world units. */
