@@ -8,6 +8,7 @@ import {
   type LocomotionFoot,
   type LocomotionGait,
   type LocomotionSet,
+  type SlowGait,
 } from '@animation/locomotion/graph';
 import type { HGRPClipUse, HGRPLocomotionSlot } from '../formats/clips';
 
@@ -57,6 +58,12 @@ const PIVOTS: Record<'walk' | 'sprint', Record<LocomotionFoot, HGRPLocomotionSlo
 };
 // The stops, one per foot it plants; a body type may lack one or both of a gait's
 const STOPS = byGait((gait) => FEET.map((foot): HGRPLocomotionSlot => `stop.${gait}.${foot}`));
+// The slowdowns into the next slower gait, by the gait they slow from, one per foot they step
+// off
+const SLOWDOWNS: Record<SlowGait, readonly HGRPLocomotionSlot[]> = {
+  run: FEET.map((foot): HGRPLocomotionSlot => `slow.run.${foot}`),
+  sprint: FEET.map((foot): HGRPLocomotionSlot => `slow.sprint.${foot}`),
+};
 // The jumps by the ground speed they take off or land at, each with a clip per foot: the leg it
 // holds up through the flight
 const JUMP_STARTS: readonly JumpKind[] = ['idle', 'run', 'sprint'];
@@ -73,6 +80,7 @@ export const LOCOMOTION_SLOTS: readonly HGRPLocomotionSlot[] = [
   ...TURNS.map((turn) => turn.clip),
   ...Object.values(PIVOTS).flatMap((sides) => Object.values(sides)),
   ...GAITS.flatMap((gait) => [...STARTS[gait].map((start) => start.clip), ...STOPS[gait]]),
+  ...Object.values(SLOWDOWNS).flat(),
   ...Object.values(DODGES),
   ...FEET.flatMap((foot): HGRPLocomotionSlot[] => [
     ...JUMP_STARTS.map((kind): HGRPLocomotionSlot => `takeoff.${kind}.${foot}`),
@@ -126,6 +134,10 @@ export function hgrpLocomotionSet(
         .map((start) => ({ clip: named(start.clip), turn: start.turn })),
     ),
     stops: byGait((gait) => STOPS[gait].filter(has).map(named)),
+    slowdowns: {
+      run: SLOWDOWNS.run.filter(has).map(named),
+      sprint: SLOWDOWNS.sprint.filter(has).map(named),
+    },
     turns: TURNS.filter((turn) => has(turn.clip)).map((turn) => ({
       clip: named(turn.clip),
       at: turn.at,

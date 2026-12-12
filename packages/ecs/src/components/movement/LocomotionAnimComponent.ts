@@ -4,6 +4,12 @@ import { Component } from '../../core/ecs/Component';
 export interface LocomotionAnimParams {
   // Float: the ground speed, in the CharacterMovementComponent's units/s
   speed?: string;
+  // Float: the code's own pace (CharacterMovementComponent.velocity's length), what the
+  // character goes on at once the clips no longer carry it, units/s
+  pace?: string;
+  // Bool: moving faster than the asked gait (its speed, by the intent's speed scale): the code
+  // is bringing the character down to a slower gait asked
+  slowing?: string;
   // Bool: whether the intent asks to move at all
   moving?: string;
   // Float: the asked direction's angle from the facing, radians in (-π, π], positive to the

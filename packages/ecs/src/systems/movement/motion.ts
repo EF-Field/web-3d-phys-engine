@@ -8,6 +8,9 @@ import { wrapAngle } from './angles';
 type Planar = [number, number];
 
 const NO_INPUT = 1e-5;
+// A velocity whose square is above this share of its cap's square is over the cap, and brakes
+// down to it
+export const OVER_CAP = 1.01;
 
 function length(v: readonly [number, number]): number {
   return Math.hypot(v[0], v[1]);
@@ -56,7 +59,7 @@ export function groundVelocity(
   const accel = tuning.acceleration[gait];
   const ax = asked ? direction[0] * accel : 0;
   const az = asked ? direction[1] * accel : 0;
-  const exceeding = v[0] * v[0] + v[1] * v[1] > 1.01 * cap * cap;
+  const exceeding = v[0] * v[0] + v[1] * v[1] > OVER_CAP * cap * cap;
   if (!asked || exceeding) {
     const [x, z] = v;
     brakeGround(v, tuning, dt);
@@ -104,7 +107,7 @@ export function airVelocity(
   const max = tuning.airMaxSpeed[gait];
   const [x0, z0] = v;
   const speed0 = length(v);
-  const exceeding = speed0 * speed0 > 1.01 * max * max;
+  const exceeding = speed0 * speed0 > OVER_CAP * max * max;
   if (asked) {
     v[0] += direction[0] * tuning.airAcceleration * dt;
     v[1] += direction[1] * tuning.airAcceleration * dt;

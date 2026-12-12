@@ -193,3 +193,53 @@ describe('LocomotionAnimSystem turn on the spot', () => {
     expect(params.get('steer')).toBe(false);
   });
 });
+
+describe('LocomotionAnimSystem pace', () => {
+  let world: World;
+  let intent: MoveIntentComponent;
+  let movement: CharacterMovementComponent;
+  let params: Map<string, number | boolean>;
+
+  beforeEach(() => {
+    (World as unknown as { instance: World | null }).instance = null;
+    world = new World();
+    world.addSystem(new LocomotionAnimSystem());
+    const character = world.createEntity('object');
+    intent = world.createComponent(MoveIntentComponent, {}) as MoveIntentComponent;
+    movement = world.createComponent(CharacterMovementComponent, {
+      tuning: testTuning(),
+    }) as CharacterMovementComponent;
+    const locomotion = world.createComponent(LocomotionAnimComponent, {
+      params: { pace: 'pace', slowing: 'slowing' },
+    }) as LocomotionAnimComponent;
+    const anim = world.createComponent(AnimGraphComponent, {}) as AnimGraphComponent;
+    params = new Map();
+    anim.graph = {
+      set: (name: string, value: number | boolean) => params.set(name, value),
+      state: 'move',
+    } as unknown as AnimGraphInstance;
+    for (const component of [intent, movement, locomotion, anim]) character.addComponent(component);
+    world.addEntity(character);
+  });
+
+  it('gives the code’s own pace, and whether it is over the asked gait’s speed', async () => {
+    const { run, sprint } = movement.tuning.gaitSpeeds;
+    intent.direction[1] = 1;
+    intent.gait = 'run';
+    movement.velocity[0] = 0;
+    movement.velocity[1] = sprint;
+    await world.updateRender(1 / 60);
+    expect(params.get('pace')).toBeCloseTo(sprint, 6);
+    expect(params.get('slowing')).toBe(true);
+
+    movement.velocity[1] = run;
+    await world.updateRender(1 / 60);
+    expect(params.get('slowing')).toBe(false);
+
+    // Let go, it stops rather than slows into a gait
+    intent.direction[1] = 0;
+    movement.velocity[1] = sprint;
+    await world.updateRender(1 / 60);
+    expect(params.get('slowing')).toBe(false);
+  });
+});

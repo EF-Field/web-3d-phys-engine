@@ -200,6 +200,30 @@ describe('locomotionGraph', () => {
     expect(to).not.toContain('dash_l');
   });
 
+  it('moves on out of an action through a start when its pace is slow, else into the cycle', () => {
+    const { from } = actionGraph();
+    const slow = { param: 'pace', op: '<', value: SPEEDS.walk / 2 };
+    const steer = { param: 'steer', op: '==', value: true };
+    for (const action of ['attack_1', 'skill']) {
+      const out = from(action);
+      const cut = out.filter(
+        (t) => t.exitTime === undefined && t.when?.some((c) => 'param' in c && c.param === 'steer'),
+      );
+      // Every start of every gait, ahead of the cycle, which takes the cut only at pace
+      expect(cut.map((t) => t.to)).toEqual(
+        expect.arrayContaining(['start_walk_0', 'start_run_0', 'start_sprint_0', 'move']),
+      );
+      expect(cut.at(-1)?.to).toBe('move');
+      for (const t of cut.slice(0, -1)) {
+        expect(t.when).toEqual(expect.arrayContaining([slow, steer]));
+        expect(t.inertial).toBe(true);
+      }
+    }
+    const end = from('attack_1').filter((t) => t.exitTime === 1 && t.to !== 'idle');
+    expect(end.map((t) => t.to).at(-1)).toBe('move');
+    expect(end.slice(0, -1).every((t) => t.to.startsWith('start_'))).toBe(true);
+  });
+
   it('plays an action’s parts in turn, each cut short by a direction, the last ending it', () => {
     const { from, states, continues } = actionGraph();
     expect(continues).toMatchObject({ skill_2: 'skill', skill_3: 'skill' });
@@ -354,6 +378,42 @@ describe('locomotionGraph', () => {
     expect(from(MODE_STATES.dodge('float', 'forward')).map((t) => t.to)).toContain(stand);
     // No jump takes off from the mode's states
     expect(from(stand).some((t) => t.to.startsWith('jump_'))).toBe(false);
+    expect(() => compileAnimGraph(graph)).not.toThrow();
+  });
+
+  it('slows into a slower gait asked through the set’s slowdowns, in step', () => {
+    const set: LocomotionSet = {
+      ...full,
+      slowdowns: { sprint: ['sprint_to_run_l', 'sprint_to_run_r'], run: ['run_to_walk_l'] },
+    };
+    const { graph } = locomotionGraph('test', set, SPEEDS);
+    if (graph.root.kind !== 'stateMachine') throw new Error('not a state machine');
+    const { states, transitions } = graph.root;
+    expect(states.slow_sprint).toEqual({
+      kind: 'select',
+      children: [
+        { kind: 'clip', clip: 'sprint_to_run_l', loop: false },
+        { kind: 'clip', clip: 'sprint_to_run_r', loop: false },
+      ],
+    });
+    const into = transitions.find((t) => t.from === 'move' && t.to === 'slow_sprint');
+    expect(into?.sync).toBe('SG_TimeRef');
+    expect(into?.when).toEqual(
+      expect.arrayContaining([
+        { param: 'gait', op: '<', value: 3 },
+        { param: 'slowing', op: '==', value: true },
+        { param: 'speed', op: '>=', value: (SPEEDS.run + SPEEDS.sprint) / 2 },
+      ]),
+    );
+    const out = transitions.filter((t) => t.from === 'slow_run');
+    // Let go, it stops in the walk; asked the run again, it goes back into the cycle at once
+    expect(out.find((t) => t.to === 'stop_walk')).toBeDefined();
+    expect(out.find((t) => t.to === 'move' && t.exitTime === undefined)?.when).toContainEqual({
+      param: 'gait',
+      op: '>=',
+      value: 2,
+    });
+    expect(out.find((t) => t.to === 'move' && t.exitTime !== undefined)?.sync).toBe('SG_TimeRef');
     expect(() => compileAnimGraph(graph)).not.toThrow();
   });
 

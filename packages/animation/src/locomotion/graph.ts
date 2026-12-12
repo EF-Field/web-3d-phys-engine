@@ -16,6 +16,8 @@ import type {
 
 export type LocomotionGait = 'walk' | 'run' | 'sprint';
 export type LocomotionFoot = 'l' | 'r';
+// A gait with a slower one to slow down into
+export type SlowGait = 'run' | 'sprint';
 // The speed a jump takes off or lands at: a stand's, or a gait's
 export type JumpKind = 'idle' | LocomotionGait;
 
@@ -58,6 +60,9 @@ export interface LocomotionSet {
   starts: Readonly<Record<LocomotionGait, readonly { clip: string; turn: number }[]>>;
   // Each gait's stops, one per foot it plants
   stops: Readonly<Record<LocomotionGait, readonly string[]>>;
+  // The slowdowns into the next slower gait while moving on, by the gait they slow from, one
+  // per foot they step off: carried by their root motion, in phase with the cycles
+  slowdowns?: Partial<Record<SlowGait, readonly string[]>>;
   // The turns on the spot by the turn they are animated for (radians, positive to the left),
   // ascending
   turns: readonly { clip: string; at: number }[];
@@ -126,6 +131,8 @@ export interface ActionJump {
 /** The graph's parameters, as LocomotionAnimComponent names them for LocomotionAnimSystem. */
 export const LOCOMOTION_PARAMS = {
   speed: 'speed',
+  pace: 'pace',
+  slowing: 'slowing',
   moving: 'moving',
   turn: 'turn',
   gait: 'gait',
@@ -246,6 +253,11 @@ const DOWN: readonly AnimCondition[] = [
  * - **pivot_<kind>_<side>** turns about while moving, or stopping, asked further off than
  *   PIVOT_ABOVE: a walk's pivot at a walk, the sprint's above it; it goes on into the cycle
  *   in step, or stops if let go.
+ * - **slow_<gait>** slows from the gait into the next slower one while moving on, while a
+ *   slower gait is asked and the code brings the speed down to it from above the midpoint of
+ *   their speeds (the set's slowdowns, the foot
+ *   picked in step), carried by its root motion; it goes on into the cycle in step, back at
+ *   once if the faster gait is asked again, or stops in the slower gait if let go.
  * - **stop_<gait>** brakes on the foot the cycle stands on (a select of the gait's stops,
  *   entered in step), carried by its root motion; it settles into the stand, or goes back to
  *   the cycle when asked to move again. A gait without stops of its own stops with the next
@@ -259,10 +271,11 @@ const DOWN: readonly AnimCondition[] = [
  *   taken up once the action hands back to the locomotion.
  * - **<skill>** (each skill of the set's actions, by its id) is entered from the locomotion
  *   when asked and plays its parts in turn (**<skill>_<k>** after the first) to the last one's
- *   end, then goes into the cycle when moving or into the stand. An attack plays segment
+ *   end, then moves on when moving or goes into the stand: barely moving it steps off as the
+ *   stand does (the start toward the asked turn), else into the cycle. An attack plays segment
  *   COMBO_PARAM of the combo; a skill key the skill its KEY_CAST_PARAMS parameter names.
  *   Anything asked cuts them short at once: another skill, a dodge, a jump, a direction
- *   pressed during them (into the cycle), or an attack (the segment asked, out of a skill or
+ *   pressed during them (moving on the same way), or an attack (the segment asked, out of a skill or
  *   a dodge as from the locomotion; from an attack once COMBO_OPEN_PARAM lets it). JUMP_PARAM
  *   cuts a skill forward along its own timeline (**<skill>_<k>@jump**). How long the player is
  *   held off an action before anything is asked is the caller's (LocomotionAnimComponent.holds).
@@ -326,6 +339,8 @@ export function locomotionGraph(
     }
   }
 
+  // Every start, with what asks for it: moving in its gait toward its share of the turns
+  const startEntries: StartEntry[] = [];
   for (const gait of GAITS) {
     const starts = set.starts[gait];
     if (starts.length === 0) throw new Error(`${name}: no ${gait} start`);
@@ -346,6 +361,7 @@ export function locomotionGraph(
           value: border,
         });
       }
+      startEntries.push({ to: state, when });
       transitions.push(
         { from: 'idle', to: state, when, duration: START_BLEND },
         ...turnStates.map((from) => ({
@@ -401,10 +417,11 @@ export function locomotionGraph(
   }
 
   pivotStates(set, gaitSpeeds, stopOf, states, transitions);
+  slowdownStates(set, gaitSpeeds, stopOf, states, transitions);
 
   const locomotion = Object.keys(states);
   // An action is on the ground: a jump takes off from it at once
-  const actions = actionStates(set, states, transitions);
+  const actions = actionStates(set, gaitSpeeds, startEntries, states, transitions);
   const grounded = Object.keys(states);
   const airborne = new Set(
     jumpStates(set, gaitSpeeds, grounded, locomotion, stopOf, states, transitions),
@@ -427,6 +444,8 @@ export function locomotionGraph(
       name,
       params: {
         [LOCOMOTION_PARAMS.speed]: { type: 'float' },
+        [LOCOMOTION_PARAMS.pace]: { type: 'float' },
+        [LOCOMOTION_PARAMS.slowing]: { type: 'bool' },
         [LOCOMOTION_PARAMS.moving]: { type: 'bool' },
         [LOCOMOTION_PARAMS.turn]: { type: 'float' },
         [LOCOMOTION_PARAMS.gait]: { type: 'float' },
@@ -518,6 +537,12 @@ function personalityLayers(personality: NonNullable<LocomotionSet['personality']
   ];
 }
 
+// A start state and what asks for it
+interface StartEntry {
+  to: string;
+  when: readonly AnimCondition[];
+}
+
 // What an action interrupts: the locomotion, an attack segment, a skill (its id), a dodge or
 // dash
 type ActionSource = 'locomotion' | 'attack' | 'dodge' | { skill: string };
@@ -541,11 +566,14 @@ const isSkill = (source: ActionSource): source is { skill: string } => typeof so
 /**
  * Adds the actions' states and the transitions out of them (see locomotionGraph). A skill
  * plays to its end unless cut short: an attack segment by the segment COMBO_PARAM names when an
- * attack is asked, either by moving when a direction is pressed; a dodge or a dash plays until
- * its clip stops blocking. Each then goes on into the cycle when moving, else into the stand.
+ * attack is asked, either by moving on when a direction is pressed; a dodge or a dash plays until
+ * its clip stops blocking. Each then moves on when moving (an attack or a skill through a start
+ * when barely moving), else goes into the stand.
  */
 function actionStates(
   set: LocomotionSet,
+  gaitSpeeds: Readonly<Record<LocomotionGait, number>>,
+  starts: readonly StartEntry[],
   states: Record<string, AnimNodeDef>,
   transitions: AnimTransitionDef[],
 ): ActionStates {
@@ -560,6 +588,21 @@ function actionStates(
   const continues: Record<string, string> = {};
   const casts: Record<string, string[]> = {};
   const attacking = new Set(combo);
+
+  // Moving on out of an action: where the code would move the character barely at all once the
+  // action hands back (its pace, not the action's own motion), it steps off as a stand does (the
+  // start of the asked gait toward the asked turn), else it goes on in the cycle
+  const slow = { param: LOCOMOTION_PARAMS.pace, op: '<', value: gaitSpeeds.walk / 2 } as const;
+  const goOn = (
+    from: string,
+    when: readonly AnimCondition[],
+    how: Pick<AnimTransitionDef, 'duration' | 'exitTime' | 'inertial'>,
+  ) => {
+    for (const start of starts) {
+      transitions.push({ from, to: start.to, when: [...start.when, slow, ...when], ...how });
+    }
+    transitions.push({ from, to: 'move', when: [moving, ...when], ...how });
+  };
 
   // A part's state: it hands over to the next part, a direction pressed cuts it short, and the
   // last ends the action
@@ -579,13 +622,7 @@ function actionStates(
     };
     kinds.set(state, kind);
     if (state !== name) continues[state] = name;
-    transitions.push({
-      from: state,
-      to: 'move',
-      when: [moving, pressed],
-      duration: INTERRUPT_BLEND,
-      inertial: true,
-    });
+    goOn(state, [pressed], { duration: INTERRUPT_BLEND, inertial: true });
     const exitTime = part.to ?? 1;
     const next = parts[k + 1];
     if (next) {
@@ -597,10 +634,8 @@ function actionStates(
         duration: next.blend ?? 0,
       });
     } else {
-      transitions.push(
-        { from: state, to: 'move', when: [moving], exitTime, duration: SETTLE_BLEND },
-        { from: state, to: 'idle', exitTime, duration: SETTLE_BLEND },
-      );
+      goOn(state, [], { exitTime, duration: SETTLE_BLEND });
+      transitions.push({ from: state, to: 'idle', exitTime, duration: SETTLE_BLEND });
     }
   };
 
@@ -1075,6 +1110,59 @@ function jumpStates(
     transitions.push({ from: state, to: 'idle', exitTime: STOP_EXIT, duration: SETTLE_BLEND });
   }
   return airborne.map((entry) => entry.state);
+}
+
+/**
+ * Adds the slowdowns and their transitions (see locomotionGraph): into one from the cycle while
+ * the code slows the character from a faster gait down to a slower one asked (LOCOMOTION_PARAMS
+ * .slowing, the speed in the faster gait's band), the foot it steps off chosen
+ * in step (a select of its clips, entered by phase); out of it into the cycle in step, near its
+ * end or once it stops blocking, at once when the faster gait is asked again, or into the slower
+ * gait's stop when let go.
+ */
+function slowdownStates(
+  set: LocomotionSet,
+  gaitSpeeds: Readonly<Record<LocomotionGait, number>>,
+  stopOf: Readonly<Record<LocomotionGait, string>>,
+  states: Record<string, AnimNodeDef>,
+  transitions: AnimTransitionDef[],
+): void {
+  const moving = { param: LOCOMOTION_PARAMS.moving, op: '==', value: true } as const;
+  const still = { param: LOCOMOTION_PARAMS.moving, op: '==', value: false } as const;
+  const released = { curve: BLOCK_CURVE, op: '<', value: 0.5 } as const;
+  for (const [from, clips] of Object.entries(set.slowdowns ?? {}) as [SlowGait, string[]][]) {
+    if (clips.length === 0) continue;
+    const to = GAITS[GAITS.indexOf(from) - 1];
+    const state = `slow_${from}`;
+    states[state] = {
+      kind: 'select',
+      children: clips.map((clip) => ({ kind: 'clip', clip, loop: false })),
+    };
+    const gait = (op: '<' | '>=') =>
+      ({ param: LOCOMOTION_PARAMS.gait, op, value: GAIT_MARK[from] }) as const;
+    const inStep = { duration: CYCLE_BLEND, sync: PHASE_CURVE } as const;
+    transitions.push(
+      {
+        from: 'move',
+        to: state,
+        when: [
+          moving,
+          gait('<'),
+          { param: LOCOMOTION_PARAMS.slowing, op: '==', value: true },
+          {
+            param: LOCOMOTION_PARAMS.speed,
+            op: '>=',
+            value: (gaitSpeeds[to] + gaitSpeeds[from]) / 2,
+          },
+        ],
+        ...inStep,
+      },
+      { from: state, to: 'move', when: [moving, gait('>=')], ...inStep },
+      { from: state, to: stopOf[to], when: [still], ...inStep },
+      { from: state, to: 'move', when: [moving, released], ...inStep },
+      { from: state, to: 'move', exitTime: START_EXIT, ...inStep },
+    );
+  }
 }
 
 /**
