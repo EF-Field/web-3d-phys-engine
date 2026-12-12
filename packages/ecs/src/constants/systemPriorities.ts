@@ -107,6 +107,7 @@ export const SystemPriorities = {
   ENTITY_VFX: base(SystemGroup.EFFECTS) + 20, // Evaluate entity render VFX on the frame's final transforms
   LIGHT_GROUPS: base(SystemGroup.EFFECTS) + 30, // Step light group cross-fades into the member lights' weights
   PRECIPITATION_FIELDS: base(SystemGroup.EFFECTS) + 40, // Show as much of the precipitation fields as the weather asks, on its wind
+  SELECTION_MARKER: base(SystemGroup.EFFECTS) + 50, // Lay the bounds outlines over their targets' bounds as the frame left them
 
   CLOTH: base(SystemGroup.GPU_HANDOFF) + 0, // Hand the bone cloth the frame's final pose and transform (simulated on the GPU)
   FACTORY_RENDER: base(SystemGroup.GPU_HANDOFF) + 10, // Turn the factories' layouts and belt items into instance batches

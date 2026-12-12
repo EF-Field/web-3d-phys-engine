@@ -77,6 +77,7 @@ import { ClothComponent } from '../../components/rendering/ClothComponent';
 import { ModeModelsComponent } from '../../components/rendering/ModeModelsComponent';
 import { ModelBoundsComponent } from '../../components/rendering/ModelBoundsComponent';
 import { UltimateShowComponent } from '../../components/rendering/UltimateShowComponent';
+import { SelectionMarkerComponent } from '../../components/rendering/SelectionMarkerComponent';
 import { VisibilityParentComponent } from '../../components/rendering/VisibilityParentComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
 import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
@@ -155,6 +156,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   ModeModelsComponent,
   ModelBoundsComponent,
   VisibilityParentComponent,
+  SelectionMarkerComponent,
   ParticleRenderComponent,
   InstanceRenderComponent,
   FactoryComponent,

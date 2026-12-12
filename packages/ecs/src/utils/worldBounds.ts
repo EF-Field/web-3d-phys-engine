@@ -1,8 +1,13 @@
 import { mat4, vec3 } from 'gl-matrix';
+import { Physics } from '@physics';
+import { growByTransformedBox } from '@renderer/geometry/bounds';
+import { ForceFieldComponent } from '../components/physics/ForceFieldComponent';
+import { Mesh3DComponent } from '../components/physics/mesh/Mesh3DComponent';
 import { Transform3DComponent } from '../components/physics/Transform3DComponent';
 import { ModelBoundsComponent } from '../components/rendering/ModelBoundsComponent';
 import { SkeletonComponent } from '../components/rendering/SkeletonComponent';
 import { Entity } from '../core/ecs/Entity';
+import { forceFieldRegion } from '../entities/areaEffects/forceField';
 
 export interface WorldSphere {
   center: [number, number, number];
@@ -12,6 +17,8 @@ export interface WorldSphere {
 const scratchPoint = vec3.create();
 const scratchMatrix = mat4.create();
 const scratchWorld = mat4.create();
+const scratchMin = vec3.create();
+const scratchMax = vec3.create();
 
 /** The world scale of the entity's model space: its world matrix's x axis length. */
 export function entityWorldScale(entity: Entity): number | undefined {
@@ -73,4 +80,31 @@ export function enclosingSphere(spheres: readonly WorldSphere[]): WorldSphere | 
     }
   }
   return best;
+}
+
+/**
+ * The world-space box around what the entity occupies, into `min` / `max`: its model's
+ * bind-pose box (ModelBoundsComponent), its mesh's box (Mesh3DComponent, once its geometry is
+ * known) and a force field's region, each carried by the entity's world matrix. False, and
+ * `min` / `max` untouched, when it has none of them.
+ */
+export function entityWorldBox(entity: Entity, min: vec3, max: vec3): boolean {
+  const world = entity.tryGetComponent(Transform3DComponent)?.getWorldMatrix(scratchWorld);
+  if (!world) return false;
+  vec3.set(scratchMin, Infinity, Infinity, Infinity);
+  vec3.set(scratchMax, -Infinity, -Infinity, -Infinity);
+  const model = entity.tryGetComponent(ModelBoundsComponent);
+  if (model) growByTransformedBox(scratchMin, scratchMax, world, model);
+  const mesh = entity.tryGetComponent(Mesh3DComponent);
+  const meshBox = mesh?.bounds ?? mesh?.geometryData?.bounds;
+  if (meshBox) growByTransformedBox(scratchMin, scratchMax, world, meshBox);
+  if (entity.tryGetComponent(ForceFieldComponent)) {
+    const [low, high] = Physics.Volume.bounds(forceFieldRegion(entity));
+    vec3.min(scratchMin, scratchMin, low);
+    vec3.max(scratchMax, scratchMax, high);
+  }
+  if (!(scratchMin[0] <= scratchMax[0])) return false;
+  vec3.copy(min, scratchMin);
+  vec3.copy(max, scratchMax);
+  return true;
 }
