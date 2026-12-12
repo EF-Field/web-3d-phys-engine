@@ -221,6 +221,8 @@ describe('the air on the GPU', () => {
       advanceAir(rules, reference, 1 / 60);
       field.owed += 1 / 60;
       const job = field.frame(id);
+      // The push is the GPU's to balance: the mirror shows none of it as it was given
+      if (i === 5) expect(low(mirror)).toBeLessThan(1e-3);
       if (job?.readback) {
         const { done } = job.readback;
         job.readback.done = (state) => {

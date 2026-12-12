@@ -494,16 +494,16 @@ function buoyancyBound(air: Air): number {
  * giving more than `MAX_OUTFLOW` of itself in each of `AIR_TRANSPORT_STEPS`) and the explicit
  * mixing. `lead` is how many seconds the air has run on past the state these velocities are of
  * (a mirror read back from the GPU): the bound takes the fastest the buoyancy can have sped any
- * face up since.
+ * face up since. `gain` is the most (m/s) any face has been pushed by beyond what they show.
  */
-export function airStableStep(air: Air, lead = 0): number {
+export function airStableStep(air: Air, lead = 0, gain = 0): number {
   const { nx, ny, nz, cellSize } = air;
   const growth = lead > 0 ? buoyancyBound(air) * lead : 0;
   let fastest = 0;
   for (const field of [air.u, air.v, air.w]) {
     for (let i = 0; i < field.length; i++) fastest = Math.max(fastest, Math.abs(field[i]));
   }
-  fastest += growth;
+  fastest += growth + gain;
   // Each cell's outflow rate, bounded by the speeds of all six of its faces
   let draining = 0;
   for (let z = 0; z < nz; z++) {
@@ -516,7 +516,7 @@ export function airStableStep(air: Air, lead = 0): number {
           Math.abs(air.v[x + nx * (y + 1 + (ny + 1) * z)]) +
           Math.abs(air.w[x + nx * (y + ny * z)]) +
           Math.abs(air.w[x + nx * (y + ny * (z + 1))]);
-        draining = Math.max(draining, (sum + 6 * growth) / cellSize);
+        draining = Math.max(draining, (sum + 6 * (growth + gain)) / cellSize);
       }
     }
   }

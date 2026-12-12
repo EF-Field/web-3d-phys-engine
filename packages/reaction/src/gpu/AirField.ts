@@ -3,7 +3,7 @@ import type { Rules } from '../core/rules';
 import { settleAir, type Air } from '../air/air';
 import { airStableStep } from '../air/step';
 import { type AirDraw, type AirDrawn, gatherDraws, gatherUses, shareDrawn } from '../air/draws';
-import { applyPushes, gatherPushes, type Push } from '../air/momentum';
+import { gatherPushes, type Push } from '../air/momentum';
 import type { AirTie } from '../air/ties';
 import { evenStep } from '../solver/pipes';
 import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
@@ -53,8 +53,9 @@ export class AirField<K = unknown> {
   // Draws not sent yet, and what the read-backs say the bodies got and they have not taken
   private draws: [K, AirDraw][] = [];
   private pushes: Push[] = [];
-  // What the pushes sent gave each cell, by the frame they went with, until a copy holds them
-  private pushed: { frame: number; gained: Float64Array }[] = [];
+  // The most a face gained (m/s) from the pushes sent, by the frame they went with, until a
+  // copy holds them
+  private pushed: { frame: number; gain: number }[] = [];
   private drawn = new Map<K, AirDrawn>();
   private covered = 0;
   // J into each tied body, read back and not yet taken
@@ -159,14 +160,16 @@ export class AirField<K = unknown> {
       }
     }
 
-    // The frame's pushes go onto the mirror as well: the steps are sized for the flow they make
+    // The mirror shows the flow as the GPU's step balanced it, never a push as it was given:
+    // the pushes on their way only bound the flow the steps are sized for
     if (this.pushes.length > 0) {
       const gained = gatherPushes(air, this.pushes);
       ['pushX', 'pushY', 'pushZ'].forEach((name, axis) => {
         write.set(name, Float32Array.from(gained.subarray(axis * cells, (axis + 1) * cells)));
       });
-      applyPushes(air, gained);
-      this.pushed.push({ frame, gained });
+      let gain = 0;
+      for (let i = 0; i < gained.length; i++) gain = Math.max(gain, Math.abs(gained[i]));
+      this.pushed.push({ frame, gain });
       this.pushes = [];
     }
 
@@ -177,7 +180,8 @@ export class AirField<K = unknown> {
       // stepped since its copy and by this frame's own time
       let lead = this.owed;
       for (const { time } of this.stepped) lead += time;
-      dt = evenStep(this.owed, airStableStep(air, lead));
+      const gain = this.pushed.reduce((sum, push) => sum + push.gain, 0);
+      dt = evenStep(this.owed, airStableStep(air, lead, gain));
       steps = dt > 0 ? Math.min(MAX_STEPS, Math.round(this.owed / dt)) : 0;
       this.owed = Math.max(0, this.owed - steps * dt);
       if (steps > 0) this.stepped.push({ frame, time: steps * dt });
@@ -523,9 +527,7 @@ export class AirField<K = unknown> {
         }
       }
     }
-    // And the pushes the copy does not hold yet
     this.pushed = this.pushed.filter((push) => push.frame >= frame);
-    for (const { gained } of this.pushed) applyPushes(air, gained);
     air.pressure.set(read('phi'));
 
     const total = (name: string): number => {
