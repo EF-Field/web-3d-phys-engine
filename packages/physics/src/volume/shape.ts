@@ -2,6 +2,8 @@ import type { Point, Vec3 } from '../vec';
 import * as box from './box';
 import type { Box } from './box';
 import * as capsule from './capsule';
+import * as compound from './compound';
+import type { Compound } from './compound';
 import type { Capsule } from './capsule';
 import * as cylinder from './cylinder';
 import type { Cylinder } from './cylinder';
@@ -9,7 +11,7 @@ import * as sphere from './sphere';
 import type { Sphere } from './sphere';
 
 /** A region of space something acts on. Lengths in whatever unit its points are in. */
-export type Shape = Sphere | Cylinder | Capsule | Box;
+export type Shape = Sphere | Cylinder | Capsule | Box | Compound;
 
 export function contains(shape: Shape, p: Point): boolean {
   switch (shape.kind) {
@@ -21,6 +23,8 @@ export function contains(shape: Shape, p: Point): boolean {
       return capsule.contains(shape, p);
     case 'box':
       return box.contains(shape, p);
+    case 'compound':
+      return compound.contains(shape, p);
   }
 }
 
@@ -35,6 +39,8 @@ export function bounds(shape: Shape): [Vec3, Vec3] {
       return capsule.bounds(shape);
     case 'box':
       return box.bounds(shape);
+    case 'compound':
+      return compound.bounds(shape);
   }
 }
 
@@ -49,6 +55,8 @@ export function measure(shape: Shape): number {
       return capsule.measure(shape);
     case 'box':
       return box.measure(shape);
+    case 'compound':
+      return compound.measure(shape);
   }
 }
 
@@ -63,6 +71,8 @@ export function thinnest(shape: Shape): number {
       return capsule.thinnest(shape);
     case 'box':
       return box.thinnest(shape);
+    case 'compound':
+      return compound.thinnest(shape);
   }
 }
 
@@ -99,6 +109,8 @@ export function rescale(shape: Shape, origin: Point, unit: number): Shape {
         center: at(shape.center),
         size: [shape.size[0] / unit, shape.size[1] / unit, shape.size[2] / unit],
       };
+    case 'compound':
+      return compound.rescale(shape, origin, unit);
   }
 }
 
@@ -131,5 +143,7 @@ export function inflate(shape: Shape, by: number): Shape {
         center: shape.center,
         size: [shape.size[0] + 2 * by, shape.size[1] + 2 * by, shape.size[2] + 2 * by],
       };
+    case 'compound':
+      return compound.inflate(shape, by);
   }
 }
