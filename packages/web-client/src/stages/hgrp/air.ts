@@ -1,5 +1,6 @@
 import { MotionImpulsesComponent } from '@ecs/components/combat/MotionImpulsesComponent';
 import { AirFlowComponent } from '@ecs/components/physics/AirFlowComponent';
+import { MediumForcesComponent } from '@ecs/components/physics/MediumForcesComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createAirGrid } from '@reaction/air/air';
@@ -13,7 +14,8 @@ import { type ParamSchema, type ParamValues, paramDefaults } from '@renderer/par
 import { hgrpStage } from './characters';
 
 // The stage's air as cells that carry momentum: what the characters' moves give it (a blade's
-// sweep, a landing) moves it, and the loose props feel its flow. Off, the props keep to their
+// sweep, a landing) and what their skills' magic does to it (MediumForcesComponent) moves it,
+// and the loose props feel its flow. Off, the props keep to their
 // own strikes and wakes alone.
 export const AIR_PARAMS = {
   airMomentum: { type: 'bool', default: false },
@@ -73,10 +75,14 @@ export function setHGRPAir<K extends keyof AirSettings>(
   const motion = new MotionImpulsesComponent();
   motion.enabled = true;
   motion.unit = hgrpStage.globalScale;
+  // What the casts' magic does to the air (MediumForceSystem places it, the air takes it)
+  const forces = new MediumForcesComponent();
+  forces.unit = hgrpStage.globalScale;
   const entity = world.createEntity('object');
   entity.setLabel(AIR);
   entity.addComponent(scene);
   entity.addComponent(motion);
+  entity.addComponent(forces);
   entity.addComponent(new AirFlowComponent());
   entity.addComponent(airSimulation(scene));
   world.addEntity(entity);

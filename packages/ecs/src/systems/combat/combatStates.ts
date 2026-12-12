@@ -8,6 +8,7 @@ import {
   type CombatStateKind,
   CombatStatesComponent,
 } from '../../components/combat/CombatStatesComponent';
+import { MediumForceSourceComponent } from '../../components/combat/MediumForceSourceComponent';
 import { MotionSourceComponent } from '../../components/combat/MotionImpulsesComponent';
 import { PropStrikesComponent } from '../../components/combat/PropStrikesComponent';
 import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
@@ -180,6 +181,18 @@ function run(at: Combatant, action: CombatAction, source: CombatState): void {
         motion.active.push(move);
         state.undo.push(() => {
           motion.active = motion.active.filter((other) => other !== move);
+        });
+      });
+      return;
+    }
+    case 'force': {
+      const forces = at.entity.tryGetComponent(MediumForceSourceComponent);
+      if (!forces) return;
+      open(at, 'force', action.effect.kind, action.lifetime, source, (state) => {
+        const move = { effect: action.effect, dealt: false };
+        forces.active.push(move);
+        state.undo.push(() => {
+          forces.active = forces.active.filter((other) => other !== move);
         });
       });
     }

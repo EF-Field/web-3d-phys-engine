@@ -23,6 +23,7 @@ import {
   MotionSourceComponent,
   type MotionSourceProps,
 } from '../components/combat/MotionImpulsesComponent';
+import { MediumForceSourceComponent } from '../components/combat/MediumForceSourceComponent';
 import { PropStrikesComponent } from '../components/combat/PropStrikesComponent';
 import {
   type SkillDive,
@@ -123,6 +124,7 @@ const CONTROL_COMPONENTS = [
   SkillSlotsComponent,
   CombatStatesComponent,
   PropStrikesComponent,
+  MediumForceSourceComponent,
   MotionSourceComponent,
   SkillMovesComponent,
   SquadFollowerComponent,
@@ -244,6 +246,7 @@ export function takeCharacterControl(
       world.createComponent(CombatStatesComponent, { modes: combat.modes, hooks: combat.hooks }),
     );
     entity.addComponent(world.createComponent(PropStrikesComponent, undefined));
+    entity.addComponent(world.createComponent(MediumForceSourceComponent, undefined));
     if (combat.body) entity.addComponent(new MotionSourceComponent(combat.body));
     if (combat.moves || combat.dives) {
       entity.addComponent(

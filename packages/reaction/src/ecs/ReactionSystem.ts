@@ -480,13 +480,14 @@ export class ReactionSystem extends System {
 
   // The air's own step, the bodies tied to its cells exchanging heat with them in it
   private advance(frame: Frame, air: Air, ties: Map<ReactiveBodyComponent, AirTie>): void {
-    const { rules, airField, ground, dt } = frame;
+    const { rules, airField, ground, scene, dt } = frame;
     // On the GPU the air's step is owed; the mirror keeps what was written into it
     if (airField) {
       airField.owed += dt;
       airField.setTies(ties);
+      airField.setForces(scene.forces);
     } else {
-      for (const [reactive, heat] of advanceAir(rules, air, dt, ties)) {
+      for (const [reactive, heat] of advanceAir(rules, air, dt, ties, scene.forces)) {
         const kept = takeConvected(rules, reactive.body, heat, frame.airAround.get(reactive)!);
         reactive.body.flows.convection += kept / dt;
       }

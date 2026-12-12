@@ -1,5 +1,6 @@
 import type { SkillKey } from '@animation/locomotion/graph';
 import { Component } from '../../core/ecs/Component';
+import type { MediumForceEffect } from './MediumForceSourceComponent';
 import type { MotionEffect } from './MotionImpulsesComponent';
 import type { StrikeEffect } from './PropStrikesComponent';
 import type { SkillSlotChange } from './SkillSlotsComponent';
@@ -26,7 +27,7 @@ export interface CombatModeDef {
  * mode), a strike on the loose props (id: the strike's kind) or a move that gives the world
  * momentum (id: the move's kind).
  */
-export type CombatStateKind = 'cast' | 'mode' | 'key' | 'pause' | 'strike' | 'impulse';
+export type CombatStateKind = 'cast' | 'mode' | 'key' | 'pause' | 'strike' | 'impulse' | 'force';
 
 /**
  * Why a state ended: it ran its course (`completed`: a cast played out), something cut it
@@ -69,7 +70,9 @@ export type CombatAction =
   // Strikes the loose props (PropStrikesComponent) while it lasts
   | { kind: 'strike'; effect: StrikeEffect; lifetime: CombatLifetime }
   // Gives the world momentum (MotionSourceComponent) while it lasts
-  | { kind: 'impulse'; effect: MotionEffect; lifetime: CombatLifetime };
+  | { kind: 'impulse'; effect: MotionEffect; lifetime: CombatLifetime }
+  // Puts a force on the medium (MediumForceSourceComponent) while it lasts
+  | { kind: 'force'; effect: MediumForceEffect; lifetime: CombatLifetime };
 
 export interface CombatHook {
   on: CombatEvent;

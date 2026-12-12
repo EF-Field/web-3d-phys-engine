@@ -362,6 +362,63 @@ fn push(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
+// The attractors' step (air/forces.ts): a cell sends away 1 - e^(-sink·dt) of all it holds,
+// booked as gone out through the boundary to the atmosphere far off
+@compute @workgroup_size(64)
+fn sink(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let rate = field(F_SINK, i);
+    if (rate <= 0.0) {
+        return;
+    }
+    let gone = 1.0 - exp(-rate * p.dt);
+    for (var s = 0u; s < GASES; s++) {
+        let mass = field(F_MASS0 + s, i) * gone;
+        add_field(F_MASS0 + s, i, -mass);
+        add_field(F_EDGE0 + s, i, -mass);
+    }
+    let heat = field(F_HEAT, i) * gone;
+    let drops = field(F_DROPS, i) * gone;
+    let wet = field(F_DROP_HEAT, i) * gone;
+    add_field(F_HEAT, i, -heat);
+    add_field(F_DROPS, i, -drops);
+    add_field(F_DROP_HEAT, i, -wet);
+    add_field(F_EDGE_HEAT, i, -heat - wet);
+    if (HAS_VAPOUR) {
+        add_field(F_EDGE0 + VAPOUR, i, -drops);
+    }
+}
+
+// The forces on the faces the cell holds between it and the next cell: a face takes the mean
+// of the two cells, gains a·dt and then dies away by e^(-rate·dt)
+fn forced(i: u32, j: u32, velocity: f32, axis: u32) -> f32 {
+    let gain = 0.5 * (field(F_FORCE_X + axis, i) + field(F_FORCE_X + axis, j)) * p.dt;
+    let rate = 0.5 * (field(F_DAMP, i) + field(F_DAMP, j));
+    return (velocity + gain) * exp(-rate * p.dt);
+}
+
+@compute @workgroup_size(64)
+fn force(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let c = coords(i);
+    let n = size();
+    if (c.x + 1u < n.x) {
+        set_field(F_EAST, i, forced(i, i + 1u, field(F_EAST, i), 0u));
+    }
+    if (c.y + 1u < n.y) {
+        set_field(F_TOP, i, forced(i, i + n.x, field(F_TOP, i), 1u));
+    }
+    if (c.z + 1u < n.z) {
+        set_field(F_NORTH, i, forced(i, i + n.x * n.y, field(F_NORTH, i), 2u));
+    }
+}
+
 @compute @workgroup_size(64)
 fn clear_push(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;

@@ -1,6 +1,7 @@
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
 import { settleAir, type Air } from './air';
+import { type CellForces, forcedSpeed, forceFaces, sinkAir } from './forces';
 import {
   type AirTie,
   type CellTies,
@@ -538,12 +539,18 @@ export function stepAir(
   air: Air,
   dt: number,
   ties?: { cells: CellTies; sums: TieSums },
+  forces?: CellForces,
 ): void {
   if (ties) {
     relaxTies(air, ties.cells, dt, ties.sums);
     settleAir(rules, air);
   }
+  if (forces) {
+    sinkAir(air, forces, dt);
+    settleAir(rules, air);
+  }
   buoy(air, dt);
+  if (forces) forceFaces(air, forces, dt);
   advectVelocity(air, dt);
   setWalls(air);
   project(air, dt);
@@ -557,20 +564,23 @@ export function stepAir(
 /**
  * Advance the air by `dt` seconds in as many equal steps as its velocities allow, after bodies
  * and surfaces have written into its cells, the bodies tied to it (`ties`) exchanging heat with
- * its cells every step. Returns the J that went into each tied body.
+ * its cells every step and the magic forces (`forces`, air/forces.ts) acting through it.
+ * Returns the J that went into each tied body.
  */
 export function advanceAir<K>(
   rules: Rules,
   air: Air,
   dt: number,
   ties?: ReadonlyMap<K, AirTie>,
+  forces?: CellForces,
 ): Map<K, number> {
   settleAir(rules, air);
-  const steps = Math.max(1, Math.ceil(dt / airStableStep(air)));
+  const gain = forces ? forcedSpeed(air, forces, dt) : 0;
+  const steps = Math.max(1, Math.ceil(dt / airStableStep(air, 0, gain)));
   const tied =
     ties && ties.size > 0
       ? { cells: gatherTies(air, ties.values()), sums: createTieSums(air) }
       : undefined;
-  for (let i = 0; i < steps; i++) stepAir(rules, air, dt / steps, tied);
+  for (let i = 0; i < steps; i++) stepAir(rules, air, dt / steps, tied, forces);
   return tied ? tieExchange(ties!, tied.sums, air.cells) : new Map();
 }

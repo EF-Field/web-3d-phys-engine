@@ -38,6 +38,7 @@ import {
   hgrpImpactBlast,
 } from './propStrikes';
 import { HGRP_IMPACT_RADIUS, HGRP_SLAM, hgrpImpactMotion, hgrpSweepMotion } from './motion';
+import { mediumForceHooks } from './mediumForces';
 import { HGRP_ULTIMATE_STATES, type HGRPUltimateState } from './ultimateStates';
 
 // A character's attacks and skills as its skill data gives them (battle.json): every skill its
@@ -512,6 +513,7 @@ export function hgrpCombatPlan(
   }
   hooks.push(...strikeHooks(battle, base, attackLists, plunge?.end, notes));
   hooks.push(...motionHooks(battle, base, attackLists, plunge?.end));
+  hooks.push(...mediumForceHooks(battle, base));
 
   return {
     combo,

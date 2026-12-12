@@ -4,6 +4,7 @@ import { settleAir, type Air } from '../air/air';
 import { airStableStep } from '../air/step';
 import { type AirDraw, type AirDrawn, gatherDraws, gatherUses, shareDrawn } from '../air/draws';
 import { gatherPushes, type Push } from '../air/momentum';
+import { type CellForces, forcedSpeed } from '../air/forces';
 import type { AirTie } from '../air/ties';
 import { evenStep } from '../solver/pipes';
 import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
@@ -57,6 +58,9 @@ export class AirField<K = unknown> {
   // copy holds them
   private pushed: { frame: number; gain: number }[] = [];
   private drawn = new Map<K, AirDrawn>();
+  // The forces acting from now on, and whether the GPU has been told them
+  private forces?: CellForces;
+  private forcesSent = true;
   private covered = 0;
   // J into each tied body, read back and not yet taken
   private exchanged = new Map<K, number>();
@@ -84,6 +88,7 @@ export class AirField<K = unknown> {
     this.draws = [];
     this.pushes = [];
     this.pushed = [];
+    this.forcesSent = !this.forces;
     this.owed = 0;
     this.epoch++;
   }
@@ -107,6 +112,17 @@ export class AirField<K = unknown> {
   /** N·s given to the air at the start of the next frame (added to what is not sent yet). */
   addPushes(pushes: Iterable<Push>): void {
     for (const push of pushes) this.pushes.push(push);
+  }
+
+  /**
+   * The magic forces (air/forces.ts) acting from the next frame on, until set again; undefined
+   * when none do.
+   */
+  setForces(forces: CellForces | undefined): void {
+    if (forces === this.forces) return;
+    if (!forces && !this.forces) return;
+    this.forces = forces;
+    this.forcesSent = false;
   }
 
   /** What each drawing body got, kg and J, over the frames read back since the last call. */
@@ -173,6 +189,21 @@ export class AirField<K = unknown> {
       this.pushes = [];
     }
 
+    if (!this.forcesSent) {
+      const forces = this.forces;
+      ['forceX', 'forceY', 'forceZ'].forEach((name, axis) => {
+        write.set(
+          name,
+          forces
+            ? Float32Array.from(forces.acceleration.subarray(axis * cells, (axis + 1) * cells))
+            : new Float32Array(cells),
+        );
+      });
+      write.set('sink', forces ? Float32Array.from(forces.sink) : new Float32Array(cells));
+      write.set('damp', forces ? Float32Array.from(forces.damp) : new Float32Array(cells));
+      this.forcesSent = true;
+    }
+
     let steps = 0;
     let dt = 0;
     if (this.owed > 0) {
@@ -180,7 +211,9 @@ export class AirField<K = unknown> {
       // stepped since its copy and by this frame's own time
       let lead = this.owed;
       for (const { time } of this.stepped) lead += time;
-      const gain = this.pushed.reduce((sum, push) => sum + push.gain, 0);
+      const gain =
+        this.pushed.reduce((sum, push) => sum + push.gain, 0) +
+        (this.forces ? forcedSpeed(air, this.forces, lead) : 0);
       dt = evenStep(this.owed, airStableStep(air, lead, gain));
       steps = dt > 0 ? Math.min(MAX_STEPS, Math.round(this.owed / dt)) : 0;
       this.owed = Math.max(0, this.owed - steps * dt);

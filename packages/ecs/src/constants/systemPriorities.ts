@@ -96,6 +96,7 @@ export const SystemPriorities = {
   ANIMATION_DRIVEN: base(SystemGroup.SKILLS) + 40, // Decide state from what the clips wrote this frame (parameters): visibility, toggles
   SOCKETS: base(SystemGroup.SKILLS) + 50, // Place carried entities on their host's composed pose
   MOTION_IMPULSES: base(SystemGroup.SKILLS) + 54, // Work out the momentum the characters' moves give the world from the frame's final poses
+  MEDIUM_FORCES: base(SystemGroup.SKILLS) + 55, // Place the forces the casts put on the medium around where they center
   PROP_ACTIONS: base(SystemGroup.SKILLS) + 56, // Gather what acts on the loose props from the frame's final poses: the wakes' air, strikes, blades
   PROP_WORLD: base(SystemGroup.SKILLS) + 58, // Send the frame's prop changes and actions to the prop simulation; draw its latest result
   PROP_EMITTERS: base(SystemGroup.SKILLS) + 60, // Let the weather's props fall (leaves) at the rate the prop simulation just moved on

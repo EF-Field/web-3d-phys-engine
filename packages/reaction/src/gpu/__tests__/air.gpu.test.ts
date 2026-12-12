@@ -21,6 +21,7 @@ import { bodyBox, flameBox } from '../../core/geometry';
 import { createAir as createMedium } from '../../core/medium';
 import { compileRules } from '../../core/rules';
 import { stepBody } from '../../core/step';
+import { type CellForces, gatherForces } from '../../air/forces';
 import { AirField } from '../AirField';
 
 // The air grid's kernels (run by the renderer's FieldStage as the renderer runs it) against
@@ -67,6 +68,7 @@ async function frame(
   id: number,
   reference: Air,
   deposit?: (share: number) => void,
+  forces?: CellForces,
 ): Promise<FieldJob> {
   const job = field.frame(id)!;
   await compute.run({ fields: [job] });
@@ -77,7 +79,7 @@ async function frame(
       deposit(1 / job.steps);
       settleAir(rules, reference);
     }
-    stepAir(rules, reference, job.params.dt as number);
+    stepAir(rules, reference, job.params.dt as number, undefined, forces);
   }
   return job;
 }
@@ -106,7 +108,8 @@ function books(air: Air) {
   return { mass, energy };
 }
 
-function expectSame(mirror: Air, reference: Air): void {
+// `through` is kg that crossed the boundary both ways: what the net crossing is measured against
+function expectSame(mirror: Air, reference: Air, through = 0): void {
   let fastest = 0;
   for (const field of [reference.u, reference.v, reference.w]) {
     for (const value of field) fastest = Math.max(fastest, Math.abs(value));
@@ -123,7 +126,7 @@ function expectSame(mirror: Air, reference: Air): void {
     }
   }
   for (const s of mirror.gases) {
-    const out = Math.abs(reference.ledger.boundary[s]) + 1e-9;
+    const out = Math.abs(reference.ledger.boundary[s]) + through + 1e-9;
     expect(Math.abs(mirror.ledger.boundary[s] - reference.ledger.boundary[s]) / out).toBeLessThan(
       2e-3,
     );
@@ -157,6 +160,37 @@ describe('the air on the GPU', () => {
     const start = books(room());
     expect(Math.abs(mass - start.mass)).toBeLessThan(1e-6);
     expect(Math.abs(energy - start.energy)).toBeLessThan(2);
+  });
+
+  it('draws air into an attractor and moves it as the forces say, as the reference does', async () => {
+    const id = ++entity;
+    const open = { open: { sides: true, top: true } };
+    const reference = room(open);
+    const mirror = room(open);
+    const field = new AirField(rules, mirror);
+    const forces = gatherForces(mirror, [
+      { kind: 'attract', center: [0.75, 0, 0.75], radius: 0.8, speed: 1.5 },
+      {
+        kind: 'accelerate',
+        shape: { kind: 'column', base: [1.1, 0.5, 0.4], radius: 0.3, height: 0.8 },
+        acceleration: [0, 6, 2],
+      },
+      { kind: 'damp', shape: { kind: 'sphere', center: [0.4, 1.4, 1.1], radius: 0.5 }, rate: 5 },
+    ])!;
+    field.setForces(forces);
+    for (let i = 0; i < 8; i++) {
+      field.owed = 0.04;
+      await frame(field, id, reference, undefined, forces);
+    }
+    field.setForces(undefined);
+    await bringBack(field, id);
+
+    // Air comes in toward the attractor along the floor
+    expect(mirror.u[1 + 7 * (0 + 8 * 3)]).toBeGreaterThan(0.2);
+    // What came in through the sides about balances what the attractor sent out
+    expectSame(mirror, reference, 1e-4);
+    const { mass } = books(mirror);
+    expect(Math.abs(mass - books(room(open)).mass)).toBeLessThan(1e-5);
   });
 
   it('carries a push on as the reference does', async () => {

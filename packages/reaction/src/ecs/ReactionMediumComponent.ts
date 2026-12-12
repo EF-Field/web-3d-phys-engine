@@ -1,3 +1,4 @@
+import type { CellForces } from '../air/forces';
 import type { Push } from '../air/momentum';
 import { FieldSimulationComponent } from '@ecs/components/rendering/FieldSimulationComponent';
 import { Component } from '@ecs/core/ecs/Component';
@@ -79,6 +80,8 @@ export class ReactionMediumComponent extends Component {
   placement: WorldPlacement = { unit: 1, offset: [0, 0, 0] };
   // N·s the world gives the air before its next step: a blade's sweep, a blast
   pushes: Push[] = [];
+  // The magic forces acting on the air's cells now (air/forces.ts), until set again
+  forces: CellForces | undefined = undefined;
   // The GPU takes the air's step (see `airSimulation`)
   airOnGpu = false;
   // The air as the GPU steps it, `air` its mirror; the system's, see `simulatedAir`
