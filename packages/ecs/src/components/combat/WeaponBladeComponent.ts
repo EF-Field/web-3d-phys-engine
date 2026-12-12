@@ -2,7 +2,7 @@ import { Component } from '../../core/ecs/Component';
 import type { Vec3 } from '../../types/types';
 
 export interface WeaponBladeProps {
-  // The entity wielding it, whose strikes it deals (PropStrikesComponent)
+  // The entity wielding it, whose sweeps it deals (CastEffectsComponent)
   host: string;
   // The blade's ends and half width in the weapon's model space, metres
   from: Vec3;
@@ -16,8 +16,9 @@ export interface WeaponBladeProps {
 
 /**
  * The striking part of a held weapon: a segment of its model, thickened. While its wielder has
- * a sweep strike on, PropDynamicsSystem hits the loose props the blade passes through between
- * two frames. It keeps the blade's ends in world space from the last frame for that.
+ * a sweep on, CastEffectSystem deals what the blade passes through between two frames: the
+ * loose props it hits and the air it pushes. It keeps the blade's ends in world space from the
+ * last frame for that.
  */
 export class WeaponBladeComponent extends Component {
   static componentName = 'WeaponBlade';

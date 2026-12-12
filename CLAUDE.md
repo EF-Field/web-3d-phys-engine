@@ -209,8 +209,9 @@ Eight source packages plus an asset submodule:
   and settle with those: `sampleAir` / `depositIntoAir` / `giveToAir`, then `advanceAir`; its flow is the scene's medium
   field: `air/momentum.ts` gives it impulses, `Push`, and reads its velocity at a point, and
   `core/drag.ts` is the force it puts on what it flows past; `ecs/worldFlow.ts` lays the air in the scene and `AirMomentumSystem` runs it: its flow goes out as ecs's
-  `AirFlowComponent`, and the momentum the characters' moves give, ecs's `MotionImpulsesComponent`
-  written by the combat `MotionImpulseSystem`, comes in as pushes).
+  `AirFlowComponent`, and what the characters' casts and moves do to the world, ecs's
+  `WorldActionsComponent` written by the combat `CastEffectSystem`, comes in as pushes and held
+  forces — the loose props read the same record, through `PropActionSystem`).
   `ecs/` holds the components and the system (`ReactionSystem`, logic, `SystemPriorities.REACTION`;
   who touches whom and whose flame reaches whom it finds each update from where the bodies
   rest, `core/geometry.ts`)

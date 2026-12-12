@@ -477,7 +477,8 @@ export function createReactionControls(
       const lift = (settings.swingLift * Math.PI) / 180;
       const impulse = settings.swingImpulse * 1e-3;
       scene.pushes.push({
-        box: {
+        shape: {
+          kind: 'box',
           center: [center[0] - size[0] / 2 - SWING_BLADE[0] / 2, SWING_BLADE[1] / 2, center[2]],
           size: [...SWING_BLADE],
         },

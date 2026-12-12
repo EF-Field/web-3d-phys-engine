@@ -1,17 +1,23 @@
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { ColliderComponent } from '../../../components/physics/ColliderComponent';
 import type { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
+import { WorldActionsComponent } from '../../../components/physics/WorldActionsComponent';
 import type { System } from '../../../core/ecs/System';
 import { World } from '../../../core/ecs/World';
+import { CastEffectSystem } from '../../combat/CastEffectSystem';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
 import { PropActionSystem } from '../PropActionSystem';
 import { LocalPropBackend } from '../props/backend';
 import type { PropField } from '../props/PropWorld';
 import { PropWorldSystem } from '../props/PropWorldSystem';
 
-/** A world with a floor, the collision world and the prop simulation on this thread. */
+/**
+ * A world with a floor, the collision world, what the casts do to the world (`actions`, `unit`
+ * world units a metre) and the prop simulation on this thread.
+ */
 export interface PropTestWorld {
   world: World;
+  actions: WorldActionsComponent;
   collision: CollisionWorldSystem;
   props: PropWorldSystem;
   /** A field as the simulation holds it (its bodies, its pile); it must have been sent. */
@@ -20,7 +26,7 @@ export interface PropTestWorld {
   run(seconds: number, step?: number): Promise<void>;
 }
 
-export async function propTestWorld(before: System[] = []): Promise<PropTestWorld> {
+export async function propTestWorld(before: System[] = [], unit = 1): Promise<PropTestWorld> {
   (World as unknown as { instance: World | null }).instance = null;
   const world = new World();
   const collision = new CollisionWorldSystem();
@@ -28,6 +34,7 @@ export async function propTestWorld(before: System[] = []): Promise<PropTestWorl
   const props = new PropWorldSystem(() => backend);
   world.addSystem(collision);
   for (const system of before) world.addSystem(system);
+  world.addSystem(new CastEffectSystem());
   world.addSystem(new PropActionSystem());
   world.addSystem(props);
   await world.initSystems();
@@ -38,6 +45,11 @@ export async function propTestWorld(before: System[] = []): Promise<PropTestWorl
     }),
   );
   world.addEntity(floor);
+  const actions = new WorldActionsComponent();
+  actions.unit = unit;
+  const scene = world.createEntity('object');
+  scene.addComponent(actions);
+  world.addEntity(scene);
   const field = (component: RigidPropsComponent) => {
     const id = props.fieldId(component);
     const found = id === undefined ? undefined : backend.simulation.world.fields.get(id);
@@ -46,6 +58,7 @@ export async function propTestWorld(before: System[] = []): Promise<PropTestWorl
   };
   return {
     world,
+    actions,
     collision,
     props,
     field,

@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { AttackComboComponent } from '../../../components/combat/AttackComboComponent';
+import {
+  type CastEffect,
+  CastEffectsComponent,
+} from '../../../components/combat/CastEffectsComponent';
 import { JUMP_PARAM, KEY_CAST_PARAMS } from '@animation/locomotion/graph';
 import type { AnimGraphInstance } from '@animation/graph/program';
 import {
@@ -7,7 +11,6 @@ import {
   type CombatModeDef,
   CombatStatesComponent,
 } from '../../../components/combat/CombatStatesComponent';
-import { PropStrikesComponent } from '../../../components/combat/PropStrikesComponent';
 import { SkillCastComponent } from '../../../components/combat/SkillCastComponent';
 import { SkillSlotsComponent } from '../../../components/combat/SkillSlotsComponent';
 import { MoveIntentComponent } from '../../../components/movement/MoveIntentComponent';
@@ -315,17 +318,21 @@ describe('CombatModeSystem', () => {
     expect(mode.cause).toBe('ult');
   });
 
-  it('opens a prop strike at its marker, for its window', async () => {
+  it('opens a cast effect at its marker, for its window', async () => {
     const [character] = world.getEntitiesWithComponents([CombatStatesComponent]);
-    const strikes = new PropStrikesComponent();
+    const strikes = new CastEffectsComponent();
     character.addComponent(strikes);
-    const effect = { kind: 'pull', radius: 5, share: 0.8, flight: 0.4, center: 'caster' } as const;
+    const effect: CastEffect = {
+      kind: 'draw',
+      area: { center: 'caster', radius: 5, height: 1, above: 0 },
+      speed: 6,
+    };
     replace(
       [],
       [
         {
           on: { kind: 'marker', skill: 'sk', at: 0.5 },
-          action: { kind: 'strike', effect, lifetime: { kind: 'window', until: 0.5 } },
+          action: { kind: 'effect', effect, lifetime: { kind: 'window', until: 0.5 } },
         },
       ],
     );
@@ -334,7 +341,7 @@ describe('CombatModeSystem', () => {
     expect(strikes.active).toEqual([]);
     // A hit of no length is on for the frame that reaches it
     await frame(0.3);
-    expect(strikes.active).toEqual([{ effect, dealt: false }]);
+    expect(strikes.active).toEqual([{ effect, seconds: Infinity, dealt: false }]);
     await frame(0.1);
     expect(strikes.active).toEqual([]);
   });

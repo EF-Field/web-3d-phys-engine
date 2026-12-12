@@ -26,7 +26,7 @@ describe('the reaction air as the props read it', () => {
     air.wind = [0.5, 0, 0.2];
     pushAir(air, [
       {
-        box: { center: [0.05, 0.12, 0.1], size: [0.15, 0.1, 0.15] },
+        shape: { kind: 'box', center: [0.05, 0.12, 0.1], size: [0.15, 0.1, 0.15] },
         impulse: [0.004, 0.002, -0.001],
       },
     ]);

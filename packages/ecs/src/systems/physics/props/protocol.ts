@@ -91,7 +91,33 @@ export interface PullInput {
   flight: number;
 }
 
-/** A blast set off at `center` (PropStrike `blast`, in world units). */
+/**
+ * A kick: every prop within the upright column standing on `base`, `radius` around its axis and
+ * `height` tall, gains `velocity` at once, whatever holds it (world units).
+ */
+export interface KickInput {
+  base: Vec3;
+  radius: number;
+  height: number;
+  velocity: Vec3;
+}
+
+/**
+ * What a cast holds on the props within an upright column (KickInput's, world units) for as long
+ * as it is sent: they gain `acceleration` and their motion dies away at `rate` per second.
+ */
+export interface HoldInput {
+  base: Vec3;
+  radius: number;
+  height: number;
+  acceleration: Vec3;
+  rate: number;
+}
+
+/**
+ * A blast's wave set off at `center` (world units): the air at its front `peak` fast, falling as
+ * `width` over the distance it has run, its front running at `speed` out to `reach`.
+ */
 export interface BlastInput {
   center: Vec3;
   width: number;
@@ -101,8 +127,8 @@ export interface BlastInput {
 }
 
 /**
- * A blade's sweep under one of its wielder's sweep strikes: its ends a frame ago (`before`:
- * from, then to) and now, `radius` thick, over `dt` seconds.
+ * A blade's sweep under one of its wielder's sweeps (`strike`: the move's number): its ends a
+ * frame ago (`before`: from, then to) and now, `radius` thick, over `dt` seconds.
  */
 export interface SweepInput {
   strike: number;
@@ -165,8 +191,11 @@ export interface PropInput {
   flow: FlowInput | undefined;
   blasts: BlastInput[];
   pulls: PullInput[];
+  kicks: KickInput[];
   sweeps: SweepInput[];
-  // The sweep strikes going on: what one has hit is forgotten once it ends
+  // What the casts hold on the props now
+  holds: HoldInput[];
+  // The moves going on: what a sweep has hit is forgotten once its move ends
   strikes: number[];
 }
 
@@ -233,7 +262,9 @@ export function emptyInput(): PropInput {
     flow: undefined,
     blasts: [],
     pulls: [],
+    kicks: [],
     sweeps: [],
+    holds: [],
     strikes: [],
   };
 }

@@ -3,9 +3,9 @@ import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
 import { quat, vec3 } from 'gl-matrix';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  PropStrikesComponent,
-  type StrikeCenter,
-} from '../../../components/combat/PropStrikesComponent';
+  type CastCenter,
+  CastEffectsComponent,
+} from '../../../components/combat/CastEffectsComponent';
 import { SkillSpawnsComponent } from '../../../components/combat/SkillSpawnsComponent';
 import {
   type RigidPropKind,
@@ -190,7 +190,7 @@ describe('prop air', () => {
   let world: World;
 
   beforeEach(async () => {
-    t = await propTestWorld();
+    t = await propTestWorld([], UNIT);
     world = t.world;
   });
 
@@ -295,11 +295,12 @@ describe('prop air', () => {
         scale: [UNIT, UNIT, UNIT],
       }),
     );
-    const strikes = world.createComponent(PropStrikesComponent, undefined) as PropStrikesComponent;
+    const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
     caster.addComponent(strikes);
     world.addEntity(caster);
     strikes.active.push({
-      effect: { kind: 'blast', speed: 12, peak: 14, width: 1, reach: 6, center: 'caster' },
+      effect: { kind: 'blast', tier: 'attack', center: 'caster', radius: 1, speed: 14 },
+      seconds: Infinity,
       dealt: false,
     });
     let highest = 0;
@@ -318,14 +319,14 @@ describe('prop air', () => {
   // `landing` under the name `triggerpos`
   const blastFrom = (
     at: [number, number, number],
-    center: StrikeCenter,
+    center: CastCenter,
     landing?: [number, number, number],
   ) => {
     const caster = world.createEntity('object');
     caster.addComponent(
       world.createComponent(Transform3DComponent, { position: at, scale: [UNIT, UNIT, UNIT] }),
     );
-    const strikes = world.createComponent(PropStrikesComponent, undefined) as PropStrikesComponent;
+    const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
     caster.addComponent(strikes);
     const spawns = new SkillSpawnsComponent({
       bySkill: new Map(),
@@ -342,7 +343,8 @@ describe('prop air', () => {
     caster.addComponent(spawns);
     world.addEntity(caster);
     strikes.active.push({
-      effect: { kind: 'blast', speed: 12, peak: 14, width: 1, reach: 6, center },
+      effect: { kind: 'blast', tier: 'attack', center, radius: 1, speed: 14 },
+      seconds: Infinity,
       dealt: false,
     });
   };

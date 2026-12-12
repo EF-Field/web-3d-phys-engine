@@ -6,7 +6,14 @@ import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { type AirFlowSample, airFlowDensity, airFlowVelocity } from '../airFlow';
 import { type AirSource, airAt, type BlastWave, flowGust, type Turbulence } from '../propAir';
-import { flowViews, type PropInput, type PullInput, type SweepInput } from './protocol';
+import {
+  flowViews,
+  type HoldInput,
+  type KickInput,
+  type PropInput,
+  type PullInput,
+  type SweepInput,
+} from './protocol';
 
 // The size of the air's eddies (metres) and how fast they turn over (a second)
 const EDDY_SIZE = 0.3;
@@ -64,6 +71,9 @@ export class PropActions {
   flowPeak = 0;
   waves: RunningWave[] = [];
   readonly pulls: PropPull[] = [];
+  // A kick and a hold act on the props themselves, simulated air or not
+  kicks: KickInput[] = [];
+  holds: HoldInput[] = [];
   readonly sweeps: PropSweep[] = [];
   time = 0;
   private readonly hits = new Map<number, Set<number>>();
@@ -98,6 +108,8 @@ export class PropActions {
         reach: blast.reach,
       });
     }
+    this.kicks = input.kicks;
+    this.holds = input.holds;
     this.pulls.length = 0;
     // A pull is a gathering of the air too: in a simulated air the force that gathers moves the
     // air, which peels and carries the props (PropPiles.stir, flyThroughAir); thrown here, they would be

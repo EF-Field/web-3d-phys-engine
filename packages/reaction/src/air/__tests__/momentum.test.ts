@@ -47,7 +47,10 @@ describe('the air pushed', () => {
   it('gains the impulse it is given, where it is given', () => {
     const air = room();
     pushAir(air, [
-      { box: { center: [0.6, 0.4, 0.6], size: [0.3, 0.2, 0.3] }, impulse: [0.02, 0.01, 0] },
+      {
+        shape: { kind: 'box', center: [0.6, 0.4, 0.6], size: [0.3, 0.2, 0.3] },
+        impulse: [0.02, 0.01, 0],
+      },
     ]);
     const total = momentum(air);
     expect(total[0]).toBeCloseTo(0.02, 3);
@@ -60,7 +63,10 @@ describe('the air pushed', () => {
   it('gives a box thinner than a cell the same impulse', () => {
     const air = room();
     pushAir(air, [
-      { box: { center: [0.6, 0.4, 0.6], size: [0.01, 0.3, 0.3] }, impulse: [0.02, 0, 0] },
+      {
+        shape: { kind: 'box', center: [0.6, 0.4, 0.6], size: [0.01, 0.3, 0.3] },
+        impulse: [0.02, 0, 0],
+      },
     ]);
     expect(momentum(air)[0]).toBeCloseTo(0.02, 3);
   });
@@ -68,7 +74,10 @@ describe('the air pushed', () => {
   it('turns a push into a flow that closes on itself', () => {
     const air = room();
     pushAir(air, [
-      { box: { center: [0.6, 0.4, 0.6], size: [0.2, 0.2, 0.2] }, impulse: [0.03, 0, 0] },
+      {
+        shape: { kind: 'box', center: [0.6, 0.4, 0.6], size: [0.2, 0.2, 0.2] },
+        impulse: [0.03, 0, 0],
+      },
     ]);
     for (let i = 0; i < 6; i++) advanceAir(rules, air, 1 / 60);
     // Ahead the air still moves on; beside the push it comes back to fill in behind
@@ -105,7 +114,10 @@ describe('the floor', () => {
       const air = room();
       air.groundDrag = groundDrag;
       pushAir(air, [
-        { box: { center: [0.6, 0.4, 0.6], size: [0.4, 0.8, 0.4] }, impulse: [0.1, 0, 0] },
+        {
+          shape: { kind: 'box', center: [0.6, 0.4, 0.6], size: [0.4, 0.8, 0.4] },
+          impulse: [0.1, 0, 0],
+        },
       ]);
       for (let i = 0; i < 30; i++) advanceAir(rules, air, 1 / 60);
       return [airVelocityAt(air, [0.7, 0.05, 0.6])[0], airVelocityAt(air, [0.7, 0.65, 0.6])[0]];

@@ -2,12 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SkillSlotChange } from '@ecs/components/combat/SkillSlotsComponent';
 import type { HGRPBattle, HGRPMontage, HGRPSkill, HGRPSkillAction } from '../../formats/battle';
 import { hgrpClipCasts, hgrpCombat, hgrpCombatCasts, hgrpCombatPlan } from '../combat';
-import {
-  HGRP_ATTACK_SWEEP,
-  HGRP_IMPACT_PEAK,
-  HGRP_LANDING_BLAST,
-  hgrpImpactBlast,
-} from '../propStrikes';
+import { HGRP_IMPACT_RADIUS, HGRP_LANDING, HGRP_SWEEP, hgrpImpactBlast } from '../castEffects';
 
 const montage = (clip: string, length: number, loop = false): HGRPMontage => ({
   kind: 'clip',
@@ -696,7 +691,7 @@ describe('the plunge', () => {
     } as unknown as HGRPBattle;
     expect(hgrpCombatPlan(plain, {}).plunge?.dive).toEqual({});
   });
-  it('lands in a blast at each hit of the end skill', () => {
+  it('lands, throwing the air out along the ground, at each hit of the end skill', () => {
     const landing = {
       ...battle,
       skills: {
@@ -705,14 +700,14 @@ describe('the plunge', () => {
       },
     } as unknown as HGRPBattle;
     const blasts = hgrpCombatPlan(landing, {}).hooks.filter(
-      ({ action }) => action.kind === 'strike' && action.effect.kind === 'blast',
+      ({ action }) => action.kind === 'effect' && action.effect.kind === 'landing',
     );
     expect(blasts).toEqual([
       {
         on: { kind: 'marker', skill: 'pl_end', at: 0 },
         action: {
-          kind: 'strike',
-          effect: HGRP_LANDING_BLAST,
+          kind: 'effect',
+          effect: HGRP_LANDING,
           lifetime: { kind: 'window', until: 5 / 30 },
         },
       },
@@ -720,8 +715,8 @@ describe('the plunge', () => {
   });
 });
 
-describe('prop strikes', () => {
-  // The aglina entry of HGRP_PROP_STRIKES: a pull at each hit of the skill key's skill, as far as
+describe('cast effects', () => {
+  // The aglina entry of HGRP_SKILL_EFFECTS: a draw at each hit of the skill key's skill, as far as
   // its blackboard `radius` reaches
   const battle = {
     ...ULT_BATTLE,
@@ -740,27 +735,22 @@ describe('prop strikes', () => {
     },
   } as unknown as HGRPBattle;
 
-  it('opens a pull at each hit of the skill, for as long as the hit lasts', () => {
-    const strikes = hgrpCombatPlan(battle, {}).hooks.filter(
-      ({ action }) => action.kind === 'strike',
+  it('opens a draw at each hit of the skill, for its pulse', () => {
+    const draws = hgrpCombatPlan(battle, {}).hooks.filter(
+      ({ action }) => action.kind === 'effect' && action.effect.kind === 'draw',
     );
-    expect(strikes).toEqual([
-      {
-        on: { kind: 'marker', skill: 'sk', at: 1 },
-        action: {
-          kind: 'strike',
-          effect: { kind: 'pull', radius: 5, share: 0.85, flight: 0.45, center: 'spawned' },
-          lifetime: { kind: 'window', until: 1.1 },
-        },
+    const action = {
+      kind: 'effect',
+      effect: {
+        kind: 'draw',
+        area: { center: 'spawned', radius: 5, height: 1, above: 0 },
+        speed: 6,
       },
-      {
-        on: { kind: 'marker', skill: 'sk', at: 2 },
-        action: {
-          kind: 'strike',
-          effect: { kind: 'pull', radius: 5, share: 0.85, flight: 0.45, center: 'spawned' },
-          lifetime: { kind: 'window', until: 2 },
-        },
-      },
+      lifetime: { kind: 'seconds', seconds: 0.4 },
+    };
+    expect(draws).toEqual([
+      { on: { kind: 'marker', skill: 'sk', at: 1 }, action },
+      { on: { kind: 'marker', skill: 'sk', at: 2 }, action },
     ]);
   });
 
@@ -821,40 +811,45 @@ describe('prop strikes', () => {
       },
     } as unknown as HGRPBattle;
     const blasts = hgrpCombatPlan(shaking, {}, { a1: [0], sk: [0, 1] }).hooks.filter(
-      ({ action }) => action.kind === 'strike' && action.effect.kind === 'blast',
+      ({ action }) => action.kind === 'effect' && action.effect.kind === 'blast',
     );
     expect(blasts).toEqual([
       {
         on: { kind: 'marker', skill: 'a1', at: 0.2 },
         action: {
-          kind: 'strike',
-          effect: hgrpImpactBlast(-0.04, HGRP_LANDING_BLAST.reach),
+          kind: 'effect',
+          effect: hgrpImpactBlast(-0.04, HGRP_IMPACT_RADIUS, 'caster', 'attack'),
           lifetime: { kind: 'window', until: 0.2 },
         },
       },
       {
         on: { kind: 'marker', skill: 'sk', at: 2 },
         action: {
-          kind: 'strike',
-          effect: hgrpImpactBlast(0.4, 5, { context: 'triggerpos' }),
+          kind: 'effect',
+          effect: hgrpImpactBlast(0.4, 5, { context: 'triggerpos' }, 'skill'),
           lifetime: { kind: 'window', until: 2 },
         },
       },
       {
         on: { kind: 'marker', skill: 'sk', at: 61 / 30 },
         action: {
-          kind: 'strike',
-          effect: hgrpImpactBlast(0.1, 5, { context: 'triggerpos' }),
+          kind: 'effect',
+          effect: hgrpImpactBlast(0.1, 5, { context: 'triggerpos' }, 'skill'),
           lifetime: { kind: 'window', until: 61 / 30 },
         },
       },
     ]);
-    expect(hgrpImpactBlast(-0.04, 1)).toMatchObject({ peak: HGRP_IMPACT_PEAK * 0.04 });
+    // A real impact's share of the energy of the air at the speed its shake stands for
+    expect(hgrpImpactBlast(-0.04, 1, 'caster', 'attack')).toMatchObject({
+      speed: 35 * Math.sqrt(0.1) * 0.04,
+    });
   });
 
-  it('pulls nothing for a character the table does not list', () => {
+  it('draws nothing for a character the table does not list', () => {
     const hooks = hgrpCombatPlan({ ...battle, templateId: 'chr_test' }, {}).hooks;
-    expect(hooks.some(({ action }) => action.kind === 'strike')).toBe(false);
+    expect(
+      hooks.some(({ action }) => action.kind === 'effect' && action.effect.kind === 'draw'),
+    ).toBe(false);
   });
 
   it('sweeps with the blade at each hit of an attack', () => {
@@ -866,14 +861,14 @@ describe('prop strikes', () => {
       },
     } as unknown as HGRPBattle;
     const sweeps = hgrpCombatPlan(swinging, {}).hooks.filter(
-      ({ action }) => action.kind === 'strike' && action.effect.kind === 'sweep',
+      ({ action }) => action.kind === 'effect' && action.effect.kind === 'sweep',
     );
     expect(sweeps).toEqual([
       {
         on: { kind: 'marker', skill: 'a1', at: 0.2 },
         action: {
-          kind: 'strike',
-          effect: HGRP_ATTACK_SWEEP,
+          kind: 'effect',
+          effect: HGRP_SWEEP,
           lifetime: { kind: 'window', until: 0.3 },
         },
       },

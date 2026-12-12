@@ -1,4 +1,5 @@
 import { AttackComboComponent } from '../../components/combat/AttackComboComponent';
+import { CastEffectsComponent } from '../../components/combat/CastEffectsComponent';
 import {
   type CombatAction,
   type CombatExitReason,
@@ -8,9 +9,6 @@ import {
   type CombatStateKind,
   CombatStatesComponent,
 } from '../../components/combat/CombatStatesComponent';
-import { MediumForceSourceComponent } from '../../components/combat/MediumForceSourceComponent';
-import { MotionSourceComponent } from '../../components/combat/MotionImpulsesComponent';
-import { PropStrikesComponent } from '../../components/combat/PropStrikesComponent';
 import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
 import { SkillSlotsComponent } from '../../components/combat/SkillSlotsComponent';
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
@@ -161,38 +159,16 @@ function run(at: Combatant, action: CombatAction, source: CombatState): void {
       });
       return;
     }
-    case 'strike': {
-      const strikes = at.entity.tryGetComponent(PropStrikesComponent);
-      if (!strikes) return;
-      open(at, 'strike', action.effect.kind, action.lifetime, source, (state) => {
-        const strike = { effect: action.effect, dealt: false };
-        strikes.active.push(strike);
+    case 'effect': {
+      const casts = at.entity.tryGetComponent(CastEffectsComponent);
+      if (!casts) return;
+      const { lifetime } = action;
+      const seconds = lifetime.kind === 'seconds' ? lifetime.seconds : Infinity;
+      open(at, 'effect', action.effect.kind, lifetime, source, (state) => {
+        const move = { effect: action.effect, seconds, dealt: false };
+        casts.active.push(move);
         state.undo.push(() => {
-          strikes.active = strikes.active.filter((other) => other !== strike);
-        });
-      });
-      return;
-    }
-    case 'impulse': {
-      const motion = at.entity.tryGetComponent(MotionSourceComponent);
-      if (!motion) return;
-      open(at, 'impulse', action.effect.kind, action.lifetime, source, (state) => {
-        const move = { effect: action.effect, dealt: false };
-        motion.active.push(move);
-        state.undo.push(() => {
-          motion.active = motion.active.filter((other) => other !== move);
-        });
-      });
-      return;
-    }
-    case 'force': {
-      const forces = at.entity.tryGetComponent(MediumForceSourceComponent);
-      if (!forces) return;
-      open(at, 'force', action.effect.kind, action.lifetime, source, (state) => {
-        const move = { effect: action.effect, dealt: false };
-        forces.active.push(move);
-        state.undo.push(() => {
-          forces.active = forces.active.filter((other) => other !== move);
+          casts.active = casts.active.filter((other) => other !== move);
         });
       });
     }

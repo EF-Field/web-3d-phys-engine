@@ -57,7 +57,9 @@ describe('the medium forces', () => {
     const damped = field();
     const free = field();
     for (const air of [damped, free]) {
-      pushAir(air, [kickPush({ center: [2, 1, 2], size: [1.2, 0.8, 1.2] }, [3, 0, 0], 1.2)]);
+      pushAir(air, [
+        kickPush({ kind: 'box', center: [2, 1, 2], size: [1.2, 0.8, 1.2] }, [3, 0, 0], 1.2),
+      ]);
     }
     const forces = gatherForces(damped, [
       { kind: 'damp', shape: { kind: 'sphere', center: [2, 1, 2], radius: 1.5 }, rate: 6 },
@@ -75,7 +77,7 @@ describe('the medium forces', () => {
     const forces = gatherForces(air, [
       {
         kind: 'accelerate',
-        shape: { kind: 'column', base: [2, 0, 2], radius: 0.6, height: 1 },
+        shape: { kind: 'cylinder', base: [2, 0, 2], radius: 0.6, height: 1 },
         acceleration: [0, 20, 0],
       },
     ]);

@@ -42,6 +42,8 @@ export class PropSimulation {
     this.actions.take(input);
     // What acts over the call acts over the time it simulates, not the time asked for
     const span = world.span(input.dt);
+    // Before the piles: what a kick lifts out of them leaves with its velocity already
+    this.bodies.kick(this.actions);
     this.piles.update(this.actions, span);
     this.bodies.update(this.actions, span);
     const start = performance.now();

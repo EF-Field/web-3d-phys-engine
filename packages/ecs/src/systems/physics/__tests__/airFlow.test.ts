@@ -2,7 +2,7 @@ import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
 import { vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
 import { AirFlowComponent, type AirFlowField } from '../../../components/physics/AirFlowComponent';
-import { PropStrikesComponent } from '../../../components/combat/PropStrikesComponent';
+import { CastEffectsComponent } from '../../../components/combat/CastEffectsComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { createRigidProps } from '../../../entities/rigidProps';
@@ -171,6 +171,61 @@ describe('the air flow as the props read it', () => {
     expect(lifted[1]).toBeGreaterThan(10);
   });
 
+  it('kicks every leaf of a heap within its column at once, in still air', async () => {
+    const t = await propTestWorld();
+    const air = t.world.createEntity('object');
+    const flow = new AirFlowComponent();
+    air.addComponent(flow);
+    t.world.addEntity(air);
+    const leaves = (x: number) =>
+      Array.from({ length: 60 }, (_, i) => ({
+        kind: 0,
+        position: [x + ((i % 6) - 2.5) * 0.06, 0.02 + 0.01 * Math.floor(i / 6), 0] as [
+          number,
+          number,
+          number,
+        ],
+        rotation: [0, 0, 0, 1] as [number, number, number, number],
+      }));
+    const entity = createRigidProps(t.world, {
+      label: 'leaves',
+      unit: 1,
+      kinds: [
+        {
+          id: 'leaf',
+          halfExtents: [0.04, 0.001, 0.025],
+          mass: 0.001,
+          air: 'plate',
+          material: GLTF_DEFAULT_MATERIAL,
+        },
+      ],
+      // One heap inside the column, one beyond it
+      props: [...leaves(0), ...leaves(3)],
+    });
+    const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+    field.pile = { cellSize: 0.08, bulk: 1, highlight: false };
+    await t.run(2);
+    const piled = field.stats!.piled;
+    expect(piled).toBeGreaterThan(100);
+    flow.field = grid(10, 0.5, 1, [-2.5, 0, -2.5], () => 0);
+    t.actions.dealt.push({
+      kind: 'kick',
+      shape: { kind: 'cylinder', base: [0, 0, 0], radius: 1, height: 2 },
+      velocity: [0, 8, 0],
+      serial: ++t.actions.serial,
+    });
+    await t.run(0.05);
+    // The whole heap in the column leaves it, the bottom layer with the top; the other stays
+    expect(piled - field.stats!.piled).toBeGreaterThan(55);
+    expect(field.stats!.piled).toBeGreaterThan(40);
+    // Thrown up: a leaf's drag slows it fast, but it has risen well clear of the ground
+    const risen = t.bodies(field).filter((body) => body.isEnabled() && body.translation().y > 0.2);
+    expect(risen.length).toBeGreaterThan(5);
+    // Read once: a later frame kicks nothing again
+    await t.run(0.3);
+    expect(t.bodies(field).every((body) => body.linvel().y < 6)).toBe(true);
+  });
+
   it('leaves a pull to a simulated air: still air gathers nothing', async () => {
     const gathered: number[] = [];
     for (const simulated of [false, true]) {
@@ -208,13 +263,18 @@ describe('the air flow as the props read it', () => {
       const caster = t.world.createEntity('object');
       caster.addComponent(t.world.createComponent(Transform3DComponent, { position: [0, 0, 0] }));
       const strikes = t.world.createComponent(
-        PropStrikesComponent,
+        CastEffectsComponent,
         undefined,
-      ) as PropStrikesComponent;
+      ) as CastEffectsComponent;
       caster.addComponent(strikes);
       t.world.addEntity(caster);
       strikes.active.push({
-        effect: { kind: 'pull', radius: 1, share: 0.85, flight: 0.4, center: 'caster' },
+        effect: {
+          kind: 'draw',
+          area: { center: 'caster', radius: 1, height: 1, above: 0 },
+          speed: 2.5,
+        },
+        seconds: 0.4,
         dealt: false,
       });
       await t.run(0.2);

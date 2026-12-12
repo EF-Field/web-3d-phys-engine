@@ -77,13 +77,6 @@ function forEachFace(air: Air, visit: FaceVisitor): void {
   }
 }
 
-/** m/s at a point given in cell units (cell (x, y, z) spans [x, x + 1) …). */
-export function velocityAt(air: Air, x: number, y: number, z: number): [number, number, number] {
-  const out: [number, number, number] = [0, 0, 0];
-  Physics.Grid.Staggered.velocityAt(out, air, x, y, z);
-  return out;
-}
-
 /**
  * The velocity carried along by itself (semi-Lagrangian: each face takes the velocity found
  * where the flow through it came from). Momentum is not a conserved quantity of this model;
@@ -92,6 +85,7 @@ export function velocityAt(air: Air, x: number, y: number, z: number): [number, 
 function advectVelocity(air: Air, dt: number): void {
   const { nx, ny, nz, cellSize } = air;
   const step = dt / cellSize;
+  const at: [number, number, number] = [0, 0, 0];
   const trace = (
     field: Float64Array,
     sx: number,
@@ -106,7 +100,7 @@ function advectVelocity(air: Air, dt: number): void {
       for (let j = 0; j < sy; j++) {
         for (let i = 0; i < sx; i++) {
           const [x, y, z] = position(i, j, k);
-          const [vx, vy, vz] = velocityAt(air, x, y, z);
+          const [vx, vy, vz] = Physics.Grid.Staggered.velocityAt(at, air, x, y, z);
           const carried = Physics.Grid.Staggered.sample(
             field,
             sx,

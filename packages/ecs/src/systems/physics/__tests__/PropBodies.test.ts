@@ -1,7 +1,7 @@
 import { GLTF_DEFAULT_MATERIAL, type GLTFModel } from '@renderer/assets/GltfModel';
 import { mat4 } from 'gl-matrix';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PropStrikesComponent } from '../../../components/combat/PropStrikesComponent';
+import { CastEffectsComponent } from '../../../components/combat/CastEffectsComponent';
 import { ColliderComponent } from '../../../components/physics/ColliderComponent';
 import type { RigidPropKind } from '../../../components/physics/RigidPropsComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
@@ -34,7 +34,7 @@ describe('prop bodies', () => {
     t.bodies(entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName));
 
   beforeEach(async () => {
-    t = await propTestWorld();
+    t = await propTestWorld([], UNIT);
     world = t.world;
     collision = t.collision;
   });
@@ -114,7 +114,7 @@ describe('prop bodies', () => {
         scale: [UNIT, UNIT, UNIT],
       }),
     );
-    const strikes = world.createComponent(PropStrikesComponent, undefined) as PropStrikesComponent;
+    const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
     caster.addComponent(strikes);
     world.addEntity(caster);
     await run(0.3);
@@ -123,12 +123,17 @@ describe('prop bodies', () => {
       Math.hypot(bodies[i].translation().x, bodies[i].translation().z);
     const before = bodies.map((_, i) => distance(i));
     // 3 m reach at the caster's scale: the fourth cube, 10 m out, stays
+    // 0.8 of the way over 0.4 s: 6 m/s across 3 m
     strikes.active.push({
-      effect: { kind: 'pull', radius: 3, share: 0.8, flight: 0.4, center: 'caster' },
+      effect: {
+        kind: 'draw',
+        area: { center: 'caster', radius: 3, height: 1, above: 0 },
+        speed: 6,
+      },
+      seconds: 0.4,
       dealt: false,
     });
     await run(1.5);
-    expect(strikes.active[0].dealt).toBe(true);
     for (let i = 0; i < 3; i++) expect(distance(i)).toBeLessThan(before[i] * 0.5);
     expect(distance(3)).toBeCloseTo(before[3], 3);
   });
@@ -136,7 +141,7 @@ describe('prop bodies', () => {
   it('lets a swinging blade hit each prop it passes through once, carrying it along', async () => {
     const entity = field([[0, 0.1 * UNIT, 0]]);
     const wielder = world.createEntity('object');
-    const strikes = world.createComponent(PropStrikesComponent, undefined) as PropStrikesComponent;
+    const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
     wielder.addComponent(strikes);
     world.addEntity(wielder);
     // A 1 m blade lying along z, a hand's breadth above the floor, swung along x across the cube
@@ -157,7 +162,8 @@ describe('prop bodies', () => {
     await run(0.3);
     const body = bodiesOf(entity)[0];
     const strike = {
-      effect: { kind: 'sweep', transfer: 0.7, lift: 2 } as const,
+      effect: { kind: 'sweep', tier: 'attack', share: 0, transfer: 0.7, lift: 2 } as const,
+      seconds: Infinity,
       dealt: false,
     };
     strikes.active.push(strike);
@@ -183,7 +189,7 @@ describe('prop bodies', () => {
     const failures = vi.spyOn(console, 'error');
     const entity = field([[0, 0.1 * UNIT, 0]]);
     const wielder = world.createEntity('object');
-    const strikes = world.createComponent(PropStrikesComponent, undefined) as PropStrikesComponent;
+    const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
     wielder.addComponent(strikes);
     world.addEntity(wielder);
     const weapon = world.createEntity('object');
@@ -202,7 +208,8 @@ describe('prop bodies', () => {
     world.addEntity(weapon);
     await run(0.3);
     strikes.active.push({
-      effect: { kind: 'sweep', transfer: 0.7, lift: 2 } as const,
+      effect: { kind: 'sweep', tier: 'attack', share: 0, transfer: 0.7, lift: 2 },
+      seconds: Infinity,
       dealt: false,
     });
     // Slid along itself, a hair to the side: a sliver of a quad

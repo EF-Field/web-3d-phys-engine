@@ -4,8 +4,7 @@ import type {
   CombatHook,
   CombatModeDef,
 } from '@ecs/components/combat/CombatStatesComponent';
-import type { MotionEffect, MotionTier } from '@ecs/components/combat/MotionImpulsesComponent';
-import type { StrikeCenter, StrikeEffect } from '@ecs/components/combat/PropStrikesComponent';
+import type { CastCenter, CastEffect, MoveTier } from '@ecs/components/combat/CastEffectsComponent';
 import type { SkillDive, SkillMoveWindow } from '@ecs/components/combat/SkillMovesComponent';
 import type {
   SkillSignalJump,
@@ -32,19 +31,13 @@ import type {
 } from '../formats/battle';
 import { curveOf, keyOf, type Skip, SkillValues } from './context';
 import {
-  HGRP_ATTACK_SWEEP,
-  HGRP_LANDING_BLAST,
-  HGRP_PROP_STRIKES,
-  hgrpImpactBlast,
-} from './propStrikes';
-import {
   HGRP_GROUND_IMPACTS,
   HGRP_IMPACT_RADIUS,
-  HGRP_SLAM,
-  hgrpImpactMotion,
-  hgrpSweepMotion,
-} from './motion';
-import { mediumForceHooks } from './mediumForces';
+  HGRP_LANDING,
+  HGRP_SWEEP,
+  hgrpImpactBlast,
+  skillEffectHooks,
+} from './castEffects';
 import { HGRP_ULTIMATE_STATES, type HGRPUltimateState } from './ultimateStates';
 
 // A character's attacks and skills as its skill data gives them (battle.json): every skill its
@@ -518,9 +511,8 @@ export function hgrpCombatPlan(
     }));
     if (allowed.length > 0) allows.set(id, allowed);
   }
-  hooks.push(...strikeHooks(battle, base, attackLists, plunge?.end, impacts, notes));
-  hooks.push(...motionHooks(battle, base, attackLists, plunge?.end, impacts));
-  hooks.push(...mediumForceHooks(battle, base));
+  hooks.push(...castHooks(battle, base, attackLists, plunge?.end, impacts, notes));
+  hooks.push(...skillEffectHooks(battle, base));
 
   return {
     combo,
@@ -544,61 +536,12 @@ function marker(skill: string, at: number): CombatEvent {
   return { kind: 'marker', skill, at };
 }
 
-// The momentum the moves give the world, each as heavy as its tier (an attack's, a skill's or an
-// ultimate's): every attack's hit is a sweep of the blade through the air for as long as the hit
-// lasts, the plunging attack's landing a slam, and every hit on the ground the content declares
-// (groundImpacts) a blast as strong as it shakes the camera, out to the skill's reach
-function motionHooks(
-  battle: HGRPBattle,
-  base: Partial<Record<SkillKey, string>>,
-  attacks: readonly string[][],
-  landing: string | undefined,
-  declared: Readonly<Record<string, readonly number[]>>,
-): CombatHook[] {
-  const tiers = new Map<string, MotionTier>(attacks.flat().map((id) => [id, 'attack']));
-  for (const key of SKILL_KEYS) {
-    const id = base[key];
-    if (id) tiers.set(id, key === 'ultimate' ? 'ultimate' : 'skill');
-  }
-  const hook = (id: string, effect: MotionEffect, from: number, to: number): CombatHook => {
-    const { frameRate } = skillOf(battle, id);
-    return {
-      on: marker(id, from / frameRate),
-      action: { kind: 'impulse', effect, lifetime: { kind: 'window', until: to / frameRate } },
-    };
-  };
-  const sweeps = attacks.flat().flatMap((id) => {
-    const skill = battle.skills[id];
-    if (!skill || id === landing) return [];
-    return actionsOf(skill, 'damage').map((hit) =>
-      hook(id, hgrpSweepMotion('attack'), hit.start, hit.end),
-    );
-  });
-  const slams =
-    landing && battle.skills[landing]
-      ? actionsOf(battle.skills[landing], 'damage').map((hit) =>
-          hook(landing, HGRP_SLAM, hit.start, hit.end),
-        )
-      : [];
-  const impacts = groundImpacts(battle, [...tiers.keys()], landing, declared).map(
-    ({ id, impact, reach, center }) =>
-      hook(
-        id,
-        hgrpImpactMotion(impact.amplitude, reach ?? HGRP_IMPACT_RADIUS, center, tiers.get(id)!),
-        impact.start,
-        impact.end,
-      ),
-  );
-  return [...sweeps, ...slams, ...impacts];
-}
-
-// The strikes the skills deal to the loose props: the attacks' sweeps (HGRP_ATTACK_SWEEP), the
-// blast of the plunging attack's landing (HGRP_LANDING_BLAST) and what the skills on the keys do
-// (HGRP_PROP_STRIKES), each at every hit of the skill's timeline, for as long as the hit lasts
-// The blackboard entry a skill's area of effect reads its radius from (metres)
-const REACH_KEY = 'radius';
-
-function strikeHooks(
+// What the moves do to the world around, each as heavy as its tier (an attack's, a skill's or an
+// ultimate's): every attack's hit is a sweep of the blade for as long as the hit lasts, the
+// plunging attack's landing throws the air out along the ground, and every hit on the ground the
+// content declares (groundImpacts) is a blast as strong as it shakes the camera, out to the
+// skill's reach
+function castHooks(
   battle: HGRPBattle,
   base: Partial<Record<SkillKey, string>>,
   attacks: readonly string[][],
@@ -606,62 +549,50 @@ function strikeHooks(
   declared: Readonly<Record<string, readonly number[]>>,
   notes: string[],
 ): CombatHook[] {
-  const rules = HGRP_PROP_STRIKES[battle.templateId] ?? {};
-  const effects = new Map<string, StrikeEffect>(
-    attacks.flat().map((id) => [id, HGRP_ATTACK_SWEEP]),
-  );
-  if (landing) effects.set(landing, HGRP_LANDING_BLAST);
+  const tiers = new Map<string, MoveTier>(attacks.flat().map((id) => [id, 'attack']));
   for (const key of SKILL_KEYS) {
-    const rule = rules[key];
     const id = base[key];
-    if (!rule || !id) continue;
-    if (rule.kind === 'blast') {
-      effects.set(id, rule);
-      continue;
-    }
-    // The entry's authored value: a reach the run time widens (a potential's bonus) starts there
-    const radius = skillOf(battle, id).blackboard[rule.radius.blackboard]?.value;
-    if (radius === undefined) {
-      notes.push(`${id} has no blackboard ${rule.radius.blackboard}: it strikes no props`);
-      continue;
-    }
-    effects.set(id, { ...rule, radius });
+    if (id) tiers.set(id, key === 'ultimate' ? 'ultimate' : 'skill');
   }
-  const strike = (id: string, effect: StrikeEffect, from: number, to: number): CombatHook => {
+  const hook = (id: string, effect: CastEffect, from: number, to: number): CombatHook => {
     const { frameRate } = skillOf(battle, id);
     return {
       on: marker(id, from / frameRate),
-      action: { kind: 'strike', effect, lifetime: { kind: 'window', until: to / frameRate } },
+      action: { kind: 'effect', effect, lifetime: { kind: 'window', until: to / frameRate } },
     };
   };
-  const hits = [...effects].flatMap(([id, effect]) => {
+  const sweeps = attacks.flat().flatMap((id) => {
     const skill = battle.skills[id];
-    if (!skill) return [];
-    return actionsOf(skill, 'damage').map((hit) => strike(id, effect, hit.start, hit.end));
+    if (!skill || id === landing) return [];
+    return actionsOf(skill, 'damage').map((hit) => hook(id, HGRP_SWEEP, hit.start, hit.end));
   });
-  const impacts = groundImpacts(
-    battle,
-    [...attacks.flat(), ...Object.values(base)],
-    landing,
-    declared,
-    notes,
-  ).map(({ id, impact, reach, center }) =>
-    strike(
-      id,
-      hgrpImpactBlast(impact.amplitude, reach ?? HGRP_LANDING_BLAST.reach, center),
-      impact.start,
-      impact.end,
-    ),
+  const landings =
+    landing && battle.skills[landing]
+      ? actionsOf(battle.skills[landing], 'damage').map((hit) =>
+          hook(landing, HGRP_LANDING, hit.start, hit.end),
+        )
+      : [];
+  const impacts = groundImpacts(battle, [...tiers.keys()], landing, declared, notes).map(
+    ({ id, impact, reach, center }) =>
+      hook(
+        id,
+        hgrpImpactBlast(impact.amplitude, reach ?? HGRP_IMPACT_RADIUS, center, tiers.get(id)!),
+        impact.start,
+        impact.end,
+      ),
   );
-  return [...hits, ...impacts];
+  return [...sweeps, ...landings, ...impacts];
 }
+
+// The blackboard entry a skill's area of effect reads its radius from (metres)
+const REACH_KEY = 'radius';
 
 interface GroundImpact {
   id: string;
   impact: TimelineAction<'cameraImpulse'>;
   // The skill's area of effect, metres, when it names one
   reach: number | undefined;
-  center: StrikeCenter;
+  center: CastCenter;
 }
 
 // The moves' hits on the ground the content declares (`declared`, HGRP_GROUND_IMPACTS: a
@@ -704,7 +635,7 @@ function groundImpacts(
 // caster, or a point the cast keeps under a context name (where the skill lands). An impact that
 // shakes for no hit is the caster's own. The name of a center the props cannot stand on is
 // returned as it is.
-function impactCenter(skill: HGRPSkill, frame: number): StrikeCenter | string {
+function impactCenter(skill: HGRPSkill, frame: number): CastCenter | string {
   const actions = flatActions(skill.actions);
   const hit = actions.find(
     (action) => action.kind === 'damage' && action.start <= frame && frame <= action.end,

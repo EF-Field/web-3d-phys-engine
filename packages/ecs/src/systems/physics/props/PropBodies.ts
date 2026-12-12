@@ -4,7 +4,7 @@ import { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../../types/types';
 import { aeroForce, quatOf, throwVelocity, type Turbulence } from '../propAir';
 import { type PropActions, type PropPull, type PropSweep, WAKE_TURBULENCE } from './actions';
-import type { FieldKind } from './protocol';
+import type { FieldKind, HoldInput } from './protocol';
 import type { PropWorld } from './PropWorld';
 
 // Air slower than this (world units a second) leaves a resting prop asleep
@@ -16,7 +16,8 @@ const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
  * The loose props' bodies against what acts on them (PropActions): every body takes the force of
  * the air at it (propAir: still air is drag too, which is what makes a leaf flutter down), left
  * on its body for the world's next steps; a pull throws the bodies within its reach toward its
- * center, a sweeping blade carries each body it passes through along. A field that heaps its
+ * center, a sweeping blade carries each body it passes through along, and a hold accelerates and
+ * damps the bodies in its column. A field that heaps its
  * plates is pulled by PropPiles, which also holds the props of its heaps and clusters.
  */
 export class PropBodies {
@@ -43,6 +44,7 @@ export class PropBodies {
     for (const pull of actions.pulls) this.pull(pull);
     for (const sweep of actions.sweeps) this.cut(sweep, deltaTime);
     if (deltaTime <= 0) return;
+    for (const hold of actions.holds) this.hold(hold, deltaTime);
     for (const field of this.world.fields.values()) {
       const eddies = actions.eddies(field.unit);
       for (let i = 0; i < field.bodies.length; i++) {
@@ -51,6 +53,43 @@ export class PropBodies {
         const prop = field.props[i];
         this.blow(actions, body, field.kinds[prop.kind], field.unit, prop.scale, eddies, deltaTime);
       }
+    }
+  }
+
+  /**
+   * Every prop body within a kick's column, of every field, gains its velocity. A cluster's ball
+   * is not a prop's body: PropPiles breaks it up.
+   */
+  kick(actions: PropActions): void {
+    for (const kick of actions.kicks) {
+      const { base, radius, height, velocity } = kick;
+      const column = new this.world.rapier.Cylinder(height / 2, radius);
+      const center: Vec3 = [base[0], base[1] + height / 2, base[2]];
+      for (const body of this.world.propsIn(center, IDENTITY, column, this.reached)) {
+        if (!this.world.propOf(body) || !body.isEnabled()) continue;
+        const v = body.linvel();
+        body.setLinvel({ x: v.x + velocity[0], y: v.y + velocity[1], z: v.z + velocity[2] }, true);
+      }
+    }
+  }
+
+  // A hold accelerates and damps every prop body in its column over `deltaTime`
+  private hold(hold: HoldInput, deltaTime: number): void {
+    const { base, radius, height, acceleration, rate } = hold;
+    const column = new this.world.rapier.Cylinder(height / 2, radius);
+    const center: Vec3 = [base[0], base[1] + height / 2, base[2]];
+    const kept = Math.exp(-rate * deltaTime);
+    for (const body of this.world.propsIn(center, IDENTITY, column, this.reached)) {
+      if (!this.world.propOf(body) || !body.isEnabled()) continue;
+      const v = body.linvel();
+      body.setLinvel(
+        {
+          x: (v.x + acceleration[0] * deltaTime) * kept,
+          y: (v.y + acceleration[1] * deltaTime) * kept,
+          z: (v.z + acceleration[2] * deltaTime) * kept,
+        },
+        true,
+      );
     }
   }
 

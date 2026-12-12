@@ -113,7 +113,9 @@ export class PropWorldSystem extends System {
       input.air = actions.sources;
       input.blasts.push(...actions.blasts);
       input.pulls.push(...actions.pulls);
+      input.kicks.push(...actions.kicks);
       input.sweeps.push(...actions.sweeps);
+      input.holds = [...actions.holds];
       input.strikes = [...actions.strikes];
     }
     this.send();

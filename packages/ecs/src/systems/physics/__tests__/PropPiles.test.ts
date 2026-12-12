@@ -1,6 +1,6 @@
 import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { PropStrikesComponent } from '../../../components/combat/PropStrikesComponent';
+import { CastEffectsComponent } from '../../../components/combat/CastEffectsComponent';
 import {
   type RigidPropKind,
   RigidPropsComponent,
@@ -106,11 +106,16 @@ describe('prop piles', () => {
         scale: [UNIT, UNIT, UNIT],
       }),
     );
-    const strikes = world.createComponent(PropStrikesComponent, undefined) as PropStrikesComponent;
+    const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
     caster.addComponent(strikes);
     world.addEntity(caster);
     strikes.active.push({
-      effect: { kind: 'pull', radius: 1, share: 0.85, flight: 0.4, center: 'caster' },
+      effect: {
+        kind: 'draw',
+        area: { center: 'caster', radius: 1, height: 1, above: 0 },
+        speed: 2.5,
+      },
+      seconds: 0.4,
       dealt: false,
     });
     // Mid-flight the leaves are on their way into the one cluster

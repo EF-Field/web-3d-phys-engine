@@ -1,6 +1,5 @@
-import { MotionImpulsesComponent } from '@ecs/components/combat/MotionImpulsesComponent';
 import { AirFlowComponent } from '@ecs/components/physics/AirFlowComponent';
-import { MediumForcesComponent } from '@ecs/components/physics/MediumForcesComponent';
+import { WorldActionsComponent } from '@ecs/components/physics/WorldActionsComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createAirGrid } from '@reaction/air/air';
@@ -13,10 +12,9 @@ import { airSimulation, ReactionMediumComponent } from '@reaction/ecs/ReactionMe
 import { type ParamSchema, type ParamValues, paramDefaults } from '@renderer/params/schema';
 import { hgrpStage } from './characters';
 
-// The stage's air as cells that carry momentum: what the characters' moves give it (a blade's
-// sweep, a landing) and what their skills' magic does to it (MediumForcesComponent) moves it,
-// and the loose props feel its flow. Off, the props keep to their
-// own strikes and wakes alone.
+// The stage's air as cells that carry momentum: what the characters' moves and casts do to the
+// world (WorldActionsComponent: a blade's sweep, a landing, a skill's magic) moves it, and the
+// loose props feel its flow. Off, the props take what the casts do and the wakes alone.
 export const AIR_PARAMS = {
   airMomentum: { type: 'bool', default: false },
   // Metres: a cell's edge, the grid's side along the ground (centred on the stage) and its height
@@ -28,6 +26,7 @@ export const AIR_PARAMS = {
 export type AirSettings = ParamValues<typeof AIR_PARAMS>;
 
 const AIR = 'hgrp:air';
+const WORLD_ACTIONS = 'hgrp:worldActions';
 // The settings outlive the air they build: it is built anew on every change
 const settings: AirSettings = paramDefaults(AIR_PARAMS);
 
@@ -35,6 +34,16 @@ function airOf(world: World): Entity | undefined {
   return world
     .getEntitiesWithComponents([ReactionMediumComponent])
     .find((entity) => entity.getLabel() === AIR);
+}
+
+/** The scene's record of what the characters' casts and moves do to the world, air or not. */
+export function installHGRPWorldActions(world: World): void {
+  const actions = new WorldActionsComponent();
+  actions.unit = hgrpStage.globalScale;
+  const entity = world.createEntity('object');
+  entity.setLabel(WORLD_ACTIONS);
+  entity.addComponent(actions);
+  world.addEntity(entity);
 }
 
 export function hgrpAir(): AirSettings {
@@ -72,17 +81,9 @@ export function setHGRPAir<K extends keyof AirSettings>(
   });
   scene.airOnGpu = true;
   scene.placement = { unit: hgrpStage.globalScale, offset: [0, hgrpStage.groundY, 0] };
-  const motion = new MotionImpulsesComponent();
-  motion.enabled = true;
-  motion.unit = hgrpStage.globalScale;
-  // What the casts' magic does to the air (MediumForceSystem places it, the air takes it)
-  const forces = new MediumForcesComponent();
-  forces.unit = hgrpStage.globalScale;
   const entity = world.createEntity('object');
   entity.setLabel(AIR);
   entity.addComponent(scene);
-  entity.addComponent(motion);
-  entity.addComponent(forces);
   entity.addComponent(new AirFlowComponent());
   entity.addComponent(airSimulation(scene));
   world.addEntity(entity);

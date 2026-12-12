@@ -1,26 +1,31 @@
-import type { Box, Vec3 } from '../core/geometry';
+import { Physics } from '@physics';
+import type { Vec3 } from '../core/geometry';
 import type { Air } from './air';
-import { airOverlap } from './coupling';
-import { velocityAt } from './step';
 
 /**
- * N·s given to the air in a box at once: a blade sweeping through it, a blast. Momentum is not
- * a conserved quantity of the air's step (see `advectVelocity`), so a push is an input the flow
- * then carries and loses, not an entry of a book.
+ * N·s given to the air within a shape at once, spread over its air by mass: a blade sweeping
+ * through it, a kick (`impulse`, along a direction), or a blast running out from a cylinder's
+ * axis along the ground (`outward`, in all). Momentum is not a conserved quantity of the air's
+ * step (see `advectVelocity`), so a push is an input the flow then carries and loses, not an
+ * entry of a book.
  */
-export interface Push {
-  box: Box;
-  impulse: Vec3;
-}
+export type Push =
+  | { shape: Physics.Volume.Shape; impulse: Vec3 }
+  | { shape: Physics.Volume.Cylinder; outward: number };
 
-/** m/s of the air at a point of the world: the grid's flow, the wind outside beyond it. */
+/** m/s of the air at a point of the world: the grid's flow, the wind beyond it. */
 export function airVelocityAt(air: Air, point: Vec3): Vec3 {
-  const { cellSize, origin, nx, ny, nz } = air;
-  const x = (point[0] - origin[0]) / cellSize;
-  const y = (point[1] - origin[1]) / cellSize;
-  const z = (point[2] - origin[2]) / cellSize;
-  if (x < 0 || y < 0 || z < 0 || x > nx || y > ny || z > nz) return [...air.wind];
-  return velocityAt(air, x, y, z);
+  const { cellSize, origin } = air;
+  const out: Vec3 = [0, 0, 0];
+  Physics.Grid.Staggered.velocityWithin(
+    out,
+    air,
+    (point[0] - origin[0]) / cellSize,
+    (point[1] - origin[1]) / cellSize,
+    (point[2] - origin[2]) / cellSize,
+    air.wind,
+  );
+  return out;
 }
 
 /** kg/m³ of the air at a point of the world, the atmosphere's beyond the grid. */
@@ -37,26 +42,41 @@ export function airDensityAt(air: Air, point: Vec3): number {
 
 /**
  * The m/s each cell's air gains from the pushes, as a mean over the cell (axis a of cell c at
- * `a·cells + c`): a push spreads over the air of its box by mass, and a cell the box covers in
- * part gains that part. What falls beyond the grid is lost to it.
+ * `a·cells + c`): a push spreads over the air of its shape by mass, a cell holding part of the
+ * shape gaining that part, an outward one along the ground away from the axis. What falls beyond
+ * the grid is lost to it.
  */
 export function gatherPushes(air: Air, pushes: Iterable<Push>): Float64Array {
   const { cells, cellSize } = air;
   const gained = new Float64Array(3 * cells);
   const cellVolume = cellSize ** 3;
-  for (const { box, impulse } of pushes) {
-    const thick: Box = {
-      center: box.center,
-      size: [0, 1, 2].map((k) => Math.max(box.size[k], 1e-6)) as Box['size'],
-    };
-    const overlap = airOverlap(air, thick);
-    const volume = overlap.inside + overlap.outside;
-    overlap.cells.forEach((c, i) => {
-      const density = air.density[c];
-      if (!(density > 0)) return;
-      const share = overlap.volumes[i] / (volume * density * cellVolume);
-      for (let a = 0; a < 3; a++) gained[a * cells + c] += impulse[a] * share;
-    });
+  for (const push of pushes) {
+    const parts: { cell: number; volume: number; x: number; z: number }[] = [];
+    const { inside, outside } = Physics.Grid.Uniform.covered(
+      air,
+      push.shape,
+      (cell, volume, at) => {
+        parts.push({ cell, volume, x: at[0], z: at[2] });
+      },
+    );
+    const volume = inside + outside;
+    if (!(volume > 0)) continue;
+    for (const part of parts) {
+      const density = air.density[part.cell];
+      if (!(density > 0)) continue;
+      const share = part.volume / (volume * density * cellVolume);
+      const c = part.cell;
+      if ('impulse' in push) {
+        for (let a = 0; a < 3; a++) gained[a * cells + c] += push.impulse[a] * share;
+        continue;
+      }
+      const dx = part.x - push.shape.base[0];
+      const dz = part.z - push.shape.base[2];
+      const r = Math.hypot(dx, dz);
+      if (!(r > 0)) continue;
+      gained[c] += (push.outward * share * dx) / r;
+      gained[2 * cells + c] += (push.outward * share * dz) / r;
+    }
   }
   return gained;
 }

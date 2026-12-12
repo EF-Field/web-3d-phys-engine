@@ -1,4 +1,4 @@
-import { MotionSourceComponent } from '@ecs/components/combat/MotionImpulsesComponent';
+import { MotionSourceComponent } from '@ecs/components/combat/MotionSourceComponent';
 import { type HGRPPhysics, hgrpMotionSource, hgrpPhysics } from '@hgrp/readers/motion';
 import type { HGRPStageCharacter } from './characters';
 

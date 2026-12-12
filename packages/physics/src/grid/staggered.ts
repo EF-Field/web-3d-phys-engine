@@ -61,3 +61,24 @@ export function velocityAt(
   out[2] = sample(grid.w, nx, ny, nz + 1, x - 0.5, y - 0.5, z);
   return out;
 }
+
+/**
+ * The velocity at a point given in cell units, the grid's within it and `beyond` outside it: the
+ * grid as a window on a still, unbounded atmosphere moving at `beyond` everywhere past it.
+ */
+export function velocityWithin(
+  out: vec3 | [number, number, number],
+  grid: Velocities,
+  x: number,
+  y: number,
+  z: number,
+  beyond: ArrayLike<number>,
+): vec3 | [number, number, number] {
+  if (x < 0 || y < 0 || z < 0 || x > grid.nx || y > grid.ny || z > grid.nz) {
+    out[0] = beyond[0];
+    out[1] = beyond[1];
+    out[2] = beyond[2];
+    return out;
+  }
+  return velocityAt(out, grid, x, y, z);
+}

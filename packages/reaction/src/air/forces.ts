@@ -1,4 +1,5 @@
-import type { Box, Vec3 } from '../core/geometry';
+import { Physics } from '@physics';
+import type { Vec3 } from '../core/geometry';
 import type { Air } from './air';
 import type { Push } from './momentum';
 
@@ -9,12 +10,6 @@ import type { Push } from './momentum';
 
 // 1/s: how fast an attractor brings its layer's air to its speed
 const ATTRACT_RATE = 8;
-
-/** Where a force acts, metres: a ball, an upright cylinder standing on `base`, or a box. */
-export type ForceShape =
-  | { kind: 'sphere'; center: Vec3; radius: number }
-  | { kind: 'column'; base: Vec3; radius: number; height: number }
-  | { kind: 'box'; box: Box };
 
 /**
  * A force on the air held for as long as it is listed:
@@ -27,9 +22,9 @@ export type ForceShape =
  * - `damp`: the air's motion within the shape dies away at `rate` per second.
  */
 export type MediumForce =
-  | { kind: 'accelerate'; shape: ForceShape; acceleration: Vec3 }
+  | { kind: 'accelerate'; shape: Physics.Volume.Shape; acceleration: Vec3 }
   | { kind: 'attract'; center: Vec3; radius: number; height: number; speed: number }
-  | { kind: 'damp'; shape: ForceShape; rate: number };
+  | { kind: 'damp'; shape: Physics.Volume.Shape; rate: number };
 
 /**
  * The forces as each cell feels them: m/s² by axis (axis a of cell c at `a·cells + c`); the
@@ -45,88 +40,16 @@ export interface CellForces {
   speed: number;
 }
 
-// Points per axis a cell is sampled at to find how much of it a shape covers
-const SAMPLES = 2;
-
-function inside(shape: ForceShape, p: Vec3): boolean {
-  switch (shape.kind) {
-    case 'sphere': {
-      const [cx, cy, cz] = shape.center;
-      return (p[0] - cx) ** 2 + (p[1] - cy) ** 2 + (p[2] - cz) ** 2 <= shape.radius ** 2;
-    }
-    case 'column': {
-      const [bx, by, bz] = shape.base;
-      return (
-        p[1] >= by &&
-        p[1] <= by + shape.height &&
-        (p[0] - bx) ** 2 + (p[2] - bz) ** 2 <= shape.radius ** 2
-      );
-    }
-    case 'box': {
-      const { center, size } = shape.box;
-      return [0, 1, 2].every((k) => Math.abs(p[k] - center[k]) <= size[k] / 2);
-    }
-  }
-}
-
-function bounds(shape: ForceShape): { min: Vec3; max: Vec3 } {
-  switch (shape.kind) {
-    case 'sphere': {
-      const { center: c, radius: r } = shape;
-      return { min: [c[0] - r, c[1] - r, c[2] - r], max: [c[0] + r, c[1] + r, c[2] + r] };
-    }
-    case 'column': {
-      const { base: b, radius: r, height } = shape;
-      return { min: [b[0] - r, b[1], b[2] - r], max: [b[0] + r, b[1] + height, b[2] + r] };
-    }
-    case 'box': {
-      const { center: c, size: s } = shape.box;
-      return {
-        min: [c[0] - s[0] / 2, c[1] - s[1] / 2, c[2] - s[2] / 2],
-        max: [c[0] + s[0] / 2, c[1] + s[1] / 2, c[2] + s[2] / 2],
-      };
-    }
-  }
-}
-
-/** Each cell the shape reaches, with the share of the cell it covers and the cell's center. */
-function forEachCovered(
+// Each cell the shape reaches, with the share of the cell it covers and the cell's center
+function covered(
   air: Air,
-  shape: ForceShape,
+  shape: Physics.Volume.Shape,
   visit: (cell: number, share: number, center: Vec3) => void,
 ): void {
-  const { nx, ny, nz, cellSize: h, origin } = air;
-  const { min, max } = bounds(shape);
-  const range = (k: number, n: number) => [
-    Math.max(0, Math.floor((min[k] - origin[k]) / h)),
-    Math.min(n - 1, Math.floor((max[k] - origin[k]) / h)),
-  ];
-  const [x0, x1] = range(0, nx);
-  const [y0, y1] = range(1, ny);
-  const [z0, z1] = range(2, nz);
-  const point: Vec3 = [0, 0, 0];
-  for (let z = z0; z <= z1; z++) {
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) {
-        let hits = 0;
-        for (let i = 0; i < SAMPLES ** 3; i++) {
-          const sx = i % SAMPLES;
-          const sy = Math.floor(i / SAMPLES) % SAMPLES;
-          const sz = Math.floor(i / SAMPLES ** 2);
-          point[0] = origin[0] + (x + (sx + 0.5) / SAMPLES) * h;
-          point[1] = origin[1] + (y + (sy + 0.5) / SAMPLES) * h;
-          point[2] = origin[2] + (z + (sz + 0.5) / SAMPLES) * h;
-          if (inside(shape, point)) hits++;
-        }
-        if (hits === 0) continue;
-        visit(x + nx * (y + ny * z), hits / SAMPLES ** 3, [
-          origin[0] + (x + 0.5) * h,
-          origin[1] + (y + 0.5) * h,
-          origin[2] + (z + 0.5) * h,
-        ]);
-      }
-    }
-  }
+  const cellVolume = air.cellSize ** 3;
+  Physics.Grid.Uniform.covered(air, shape, (cell, volume, center) =>
+    visit(cell, volume / cellVolume, center),
+  );
 }
 
 /**
@@ -147,14 +70,14 @@ export function gatherForces(air: Air, forces: readonly MediumForce[]): CellForc
   for (const force of forces) {
     switch (force.kind) {
       case 'accelerate':
-        forEachCovered(air, force.shape, (c, share) => {
+        covered(air, force.shape, (c, share) => {
           for (let a = 0; a < 3; a++) acceleration[a * cells + c] += force.acceleration[a] * share;
         });
         break;
       case 'attract': {
         const { center, radius, height } = force;
-        const layer: ForceShape = { kind: 'column', base: center, radius, height };
-        forEachCovered(air, layer, (c, share, at) => {
+        const layer: Physics.Volume.Cylinder = { kind: 'cylinder', base: center, radius, height };
+        covered(air, layer, (c, share, at) => {
           const dx = at[0] - center[0];
           const dz = at[2] - center[2];
           const rho = Math.hypot(dx, dz);
@@ -171,7 +94,7 @@ export function gatherForces(air: Air, forces: readonly MediumForce[]): CellForc
         break;
       }
       case 'damp':
-        forEachCovered(air, force.shape, (c, share) => {
+        covered(air, force.shape, (c, share) => {
           relax[c] += force.rate * share;
         });
         break;
@@ -254,13 +177,10 @@ export function forceFaces(air: Air, forces: CellForces, dt: number): void {
 }
 
 /**
- * A kick: the air within a box gains `velocity` m/s at once, as the push of the momentum that
+ * A kick: the air within a shape gains `velocity` m/s at once, as the push of the momentum that
  * takes at `density` kg/m³.
  */
-export function kickPush(box: Box, velocity: Vec3, density: number): Push {
-  const mass = density * box.size[0] * box.size[1] * box.size[2];
-  return {
-    box,
-    impulse: [velocity[0] * mass, velocity[1] * mass, velocity[2] * mass],
-  };
+export function kickPush(shape: Physics.Volume.Shape, velocity: Vec3, density: number): Push {
+  const mass = density * Physics.Volume.measure(shape);
+  return { shape, impulse: [velocity[0] * mass, velocity[1] * mass, velocity[2] * mass] };
 }

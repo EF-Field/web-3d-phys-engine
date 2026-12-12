@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PropStrikesComponent } from '../../../components/combat/PropStrikesComponent';
+import { CastEffectsComponent } from '../../../components/combat/CastEffectsComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../../components/physics/WakeEmitterComponent';
 import { World } from '../../../core/ecs/World';
@@ -12,7 +12,7 @@ describe('PropActionSystem wakes', () => {
     const system = new PropActionSystem();
     world.addSystem(system);
     const wielder = world.createEntity('object');
-    const strikes = new PropStrikesComponent();
+    const strikes = new CastEffectsComponent();
     wielder.addComponent(strikes);
     world.addEntity(wielder);
     const weapon = world.createEntity('object');
@@ -32,7 +32,11 @@ describe('PropActionSystem wakes', () => {
     step(0);
     step(0.05);
     expect(system.actions.sources).toHaveLength(0);
-    strikes.active.push({ effect: { kind: 'sweep', transfer: 0.7, lift: 2.5 }, dealt: false });
+    strikes.active.push({
+      effect: { kind: 'sweep', tier: 'attack', share: 0, transfer: 0.7, lift: 2.5 },
+      seconds: Infinity,
+      dealt: false,
+    });
     step(0.1);
     step(0.15);
     expect(system.actions.sources).toHaveLength(1);

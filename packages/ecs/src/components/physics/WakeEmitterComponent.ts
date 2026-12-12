@@ -15,7 +15,7 @@ export interface WakePoint {
 
 export interface WakeEmitterProps {
   points: WakePoint[];
-  // The entity whose sweep strikes (PropStrikesComponent) alone set the points stirring: a
+  // The entity whose sweeps (CastEffectsComponent) alone set the points stirring: a
   // weapon carried along moves no more air than the hand that holds it; swung, it does
   striker?: string;
 }

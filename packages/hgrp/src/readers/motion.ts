@@ -1,16 +1,8 @@
-import { Physics } from '@physics';
-import type {
-  MotionEffect,
-  MotionSourceProps,
-  MotionTier,
-} from '@ecs/components/combat/MotionImpulsesComponent';
-import type { StrikeCenter } from '@ecs/components/combat/PropStrikesComponent';
+import type { MotionSourceProps } from '@ecs/components/combat/MotionSourceComponent';
 import { type ParamSchema, type ParamValues, withParamDefaults } from '@renderer/params/schema';
-import { HGRP_IMPACT_PEAK } from './propStrikes';
 
-// What a character's moves give the world as momentum (MotionSourceComponent). The skill data
-// says when a skill hits and when a plunge lands, not how heavy anything is: the masses and the
-// shares are the engine's own, written here.
+// A character as what moves (MotionSourceComponent). The skill data says when a skill hits and
+// when a plunge lands, not how heavy anything is: the masses are the engine's own, written here.
 
 /**
  * A character's physics block: its body (what its walk drags the air with), its weapon's mass
@@ -100,49 +92,4 @@ export function hgrpMotionSource(physics: HGRPPhysics): MotionSourceProps {
       },
     },
   };
-}
-
-// The share of its own speed a blade leaves the air it sweeps with: C_d / 2 of a flat plate's. A
-// character's block makes its strikes stronger than real ones (strikeForce)
-export const HGRP_SWEEP_SHARE = Physics.Fluid.Plate.NORMAL / 2;
-
-// The share of an impact's energy that goes into the air along the ground
-const IMPACT_SHARE = 0.1;
-// m: how far out a landing's air goes, and an impact's whose skill names no reach
-export const HGRP_IMPACT_RADIUS = 2;
-
-export const HGRP_SLAM: Extract<MotionEffect, { kind: 'slam' }> = {
-  kind: 'slam',
-  tier: 'attack',
-  share: IMPACT_SHARE,
-  radius: HGRP_IMPACT_RADIUS,
-};
-
-/**
- * The moves that hit the ground, by skill id: the camera shakes of the skill's timeline (by their
- * order in it) at which it does. The data marks no hit as one on the ground, so the content
- * declares them; a plunging attack's landing is one without an entry.
- */
-export const HGRP_GROUND_IMPACTS: Readonly<Record<string, readonly number[]>> = {};
-
-/** A blade's sweep through a hit of a move of `tier`. */
-export function hgrpSweepMotion(tier: MotionTier): MotionEffect {
-  return { kind: 'sweep', tier, share: HGRP_SWEEP_SHARE };
-}
-
-/**
- * The ground impact of a move of `tier` whose camera shake has `amplitude`, out to `radius`
- * metres around `center`: the energy of the air within that hemisphere moving at the speed the
- * shake stands for, its share of which goes into the air. The data says how hard a declared
- * impact shakes, not how much energy it sets free: its shake is the measure.
- */
-export function hgrpImpactMotion(
-  amplitude: number,
-  radius: number,
-  center: StrikeCenter,
-  tier: MotionTier,
-): MotionEffect {
-  const air = Physics.Fluid.AIR_DENSITY * (2 / 3) * Math.PI * radius ** 3;
-  const speed = HGRP_IMPACT_PEAK * Math.abs(amplitude);
-  return { kind: 'blast', tier, energy: 0.5 * air * speed * speed * IMPACT_SHARE, radius, center };
 }

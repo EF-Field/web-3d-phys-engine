@@ -1,0 +1,147 @@
+import { Physics } from '@physics';
+
+// What a move gives the air, metres and seconds: the shapes a blade, a body and an impact act on
+// and the momentum they give it there.
+
+/** Momentum given to the air within a shape at once, N·s. */
+export interface Push {
+  shape: Physics.Volume.Shape;
+  impulse: Physics.Vec3;
+}
+
+/** Momentum given outward from a cylinder's axis to its air, along the ground. */
+export interface Blast {
+  shape: Physics.Volume.Cylinder;
+  // N·s in all, and m/s it sets the air within moving at
+  impulse: number;
+  speed: number;
+}
+
+/**
+ * What a blade gives the air it sweeps through in a step: the blade ran from the segment
+ * (`before`: its two ends) to (`from`, `to`), reaching `radius` around it and meeting the air
+ * `front` wide across its motion (its thickness edge first, its width flat first). The air in
+ * the swept slab takes `share` of the blade's speed there, and never more than `left` N·s, what
+ * the weapon still has of its own momentum to give; it is given to the capsule about the swept
+ * place. Undefined for a blade that did not move.
+ */
+export function sweepPush(
+  before: ArrayLike<number>,
+  from: ArrayLike<number>,
+  to: ArrayLike<number>,
+  radius: number,
+  front: number,
+  dt: number,
+  share: number,
+  left: number,
+): Push | undefined {
+  const moved: Physics.Vec3 = [0, 0, 0];
+  const start: Physics.Vec3 = [0, 0, 0];
+  const end: Physics.Vec3 = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    // The blade's middle
+    moved[k] = 0.5 * (from[k] + to[k]) - 0.5 * (before[k] + before[3 + k]);
+    start[k] = 0.5 * (before[k] + from[k]);
+    end[k] = 0.5 * (before[3 + k] + to[k]);
+  }
+  const distance = Math.hypot(moved[0], moved[1], moved[2]);
+  if (!(distance > 0) || !(dt > 0)) return undefined;
+  const length = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+  // The slab the blade's front went through
+  const volume = length * front * distance;
+  const speed = distance / dt;
+  const given = Math.min(
+    Physics.Fluid.sweptMomentum(Physics.Fluid.AIR_DENSITY, volume, speed, share),
+    Math.max(0, left),
+  );
+  if (!(given > 0)) return undefined;
+  return {
+    shape: { kind: 'capsule', from: start, to: end, radius: radius + distance / 2 },
+    impulse: [
+      (given * moved[0]) / distance,
+      (given * moved[1]) / distance,
+      (given * moved[2]) / distance,
+    ],
+  };
+}
+
+/**
+ * What an impact on the ground at `center` gives the air around it: `energy` J sets the air of
+ * the disc `radius` around it, half as high, moving outward at u, ½·M·u² that energy. A
+ * landing's is a share of the ½·m·v² it comes down with.
+ */
+export function impactBlast(
+  center: ArrayLike<number>,
+  radius: number,
+  energy: number,
+): Blast | undefined {
+  const shape: Physics.Volume.Cylinder = {
+    kind: 'cylinder',
+    base: [center[0], center[1], center[2]],
+    radius,
+    height: radius / 2,
+  };
+  const air = Physics.Fluid.AIR_DENSITY * Physics.Volume.measure(shape);
+  if (!(energy > 0) || !(air > 0)) return undefined;
+  const speed = Math.sqrt((2 * energy) / air);
+  return { shape, impulse: air * speed, speed };
+}
+
+/** The energy of the air within the disc an impact at `radius` sets moving at `speed`. */
+export function blastEnergy(radius: number, speed: number): number {
+  const air = Physics.Fluid.AIR_DENSITY * Math.PI * radius * radius * (radius / 2);
+  return 0.5 * air * speed * speed;
+}
+
+// m/s: faster than this an entity was placed, not moved
+const PLACED = 50;
+
+/**
+ * What a body gives the air it moves through in a step: `volume` m³ standing `height` tall went
+ * from `before` to `at` (its feet) through air moving at `air` m/s. The air takes the body's drag
+ * (an upright one's) over the step, Δv the body's velocity relative to the air: air already
+ * going along with the body takes nothing more, so a walk never drives the air past the walker's
+ * own speed. It is given to the upright capsule about the place the body went through. Undefined
+ * for a body the air keeps pace with, or one put somewhere else.
+ */
+export function wakePush(
+  before: ArrayLike<number>,
+  at: ArrayLike<number>,
+  volume: number,
+  height: number,
+  dt: number,
+  air: ArrayLike<number>,
+): Push | undefined {
+  if (!(dt > 0) || !(volume > 0) || !(height > 0)) return undefined;
+  const moved: Physics.Vec3 = [at[0] - before[0], at[1] - before[1], at[2] - before[2]];
+  const distance = Math.hypot(moved[0], moved[1], moved[2]);
+  if (distance / dt > PLACED) return undefined;
+  const relative: Physics.Vec3 = [
+    moved[0] / dt - air[0],
+    moved[1] / dt - air[1],
+    moved[2] / dt - air[2],
+  ];
+  const speed = Math.hypot(relative[0], relative[1], relative[2]);
+  if (!(speed > 0)) return undefined;
+  // As wide as it is deep
+  const width = Math.sqrt(volume / height);
+  const drag = Physics.Fluid.dragForce(
+    [0, 0, 0],
+    Physics.Fluid.AIR_DENSITY,
+    Physics.Fluid.Upright.dragArea(width, height),
+    relative,
+  );
+  const radius = width / 2 + distance / 2;
+  const x = 0.5 * (at[0] + before[0]);
+  const y = 0.5 * (at[1] + before[1]);
+  const z = 0.5 * (at[2] + before[2]);
+  return {
+    shape: {
+      kind: 'capsule',
+      from: [x, y + Math.min(radius, height / 2), z],
+      to: [x, y + Math.max(height - radius, height / 2), z],
+      radius,
+    },
+    impulse: [drag[0] * dt, drag[1] * dt, drag[2] * dt],
+  };
+}

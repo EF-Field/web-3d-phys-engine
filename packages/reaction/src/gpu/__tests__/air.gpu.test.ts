@@ -172,7 +172,7 @@ describe('the air on the GPU', () => {
       { kind: 'attract', center: [0.75, 0, 0.75], radius: 0.8, height: 0.5, speed: 1.5 },
       {
         kind: 'accelerate',
-        shape: { kind: 'column', base: [1.1, 0.5, 0.4], radius: 0.3, height: 0.8 },
+        shape: { kind: 'cylinder', base: [1.1, 0.5, 0.4], radius: 0.3, height: 0.8 },
         acceleration: [0, 6, 2],
       },
       { kind: 'damp', shape: { kind: 'sphere', center: [0.4, 1.4, 1.1], radius: 0.5 }, rate: 5 },
@@ -201,12 +201,12 @@ describe('the air on the GPU', () => {
     field.owed = 0.05;
     await frame(field, id, reference);
 
-    const push = {
-      box: { center: [0.75, 1, 0.75], size: [0.3, 0.4, 0.3] },
+    const push: Push = {
+      shape: { kind: 'box', center: [0.75, 1, 0.75], size: [0.3, 0.4, 0.3] },
       impulse: [0.4, 0.1, 0],
     };
-    pushAir(reference, [push as Push]);
-    field.addPushes([push as Push]);
+    pushAir(reference, [push]);
+    field.addPushes([push]);
     for (let i = 0; i < 8; i++) {
       field.owed = 0.05;
       await frame(field, id, reference);
@@ -234,7 +234,7 @@ describe('the air on the GPU', () => {
     const mirror = room(small);
     const field = new AirField(rules, mirror);
     const push: Push = {
-      box: { center: [0.21, 0.03, 0.07], size: [0.06, 0.04, 0.12] },
+      shape: { kind: 'box', center: [0.21, 0.03, 0.07], size: [0.06, 0.04, 0.12] },
       impulse: [0.05, 0, 0],
     };
     // m/s along the floor, the fastest over the row through the push

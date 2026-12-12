@@ -397,6 +397,71 @@ export class PropPile {
     });
   }
 
+  /**
+   * The flying props within `radius` (horizontal) of `center` and between heights `low` and
+   * `high` gain `velocity` (world units a second): each flies on from where it is through the
+   * air, no longer aimed into a cluster. `gravity` (world units a second², down) gives a ballistic
+   * prop's velocity now.
+   */
+  kickFlying(
+    center: Vec3,
+    radius: number,
+    low: number,
+    high: number,
+    velocity: Vec3,
+    gravity: number,
+  ): void {
+    this.steerFlying(center, radius, low, high, gravity, (v) => {
+      for (let k = 0; k < 3; k++) this.velocity[v + k] += velocity[k];
+    });
+  }
+
+  /**
+   * The flying props in the same place as kickFlying's are held for `dt` seconds: they gain
+   * `acceleration` (world units a second²) and their motion dies away at `rate` per second.
+   */
+  holdFlying(
+    center: Vec3,
+    radius: number,
+    low: number,
+    high: number,
+    acceleration: Vec3,
+    rate: number,
+    dt: number,
+    gravity: number,
+  ): void {
+    const kept = Math.exp(-rate * dt);
+    this.steerFlying(center, radius, low, high, gravity, (v) => {
+      for (let k = 0; k < 3; k++) {
+        this.velocity[v + k] = (this.velocity[v + k] + acceleration[k] * dt) * kept;
+      }
+    });
+  }
+
+  // The flying props in a place, each turned from a ballistic or bound flight into a free one
+  // before `steer` changes its velocity (at `v` in `velocity`)
+  private steerFlying(
+    center: Vec3,
+    radius: number,
+    low: number,
+    high: number,
+    gravity: number,
+    steer: (v: number) => void,
+  ): void {
+    this.flyingIn(center, radius, (index) => {
+      const s = index * 7;
+      const y = this.pose[s + 1];
+      if (y < low || y > high) return;
+      const v = index * 3;
+      if (this.ballistic[index]) {
+        this.velocity[v + 1] -= gravity * (this.time - this.born[index]);
+        this.ballistic[index] = 0;
+      }
+      this.bound[index] = undefined;
+      steer(v);
+    });
+  }
+
   // The cells whose centers lie within `reach` (horizontal) of `center`: a small reach looks at
   // the cells it covers, a wide one at every cell there is. `visit` may empty and delete its cell
   private cellsIn(center: Vec3, reach: number, visit: (cell: Cell, key: number) => void): void {
