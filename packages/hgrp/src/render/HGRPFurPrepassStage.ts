@@ -14,7 +14,7 @@ import { hgrpPassShaderId } from './shaderModules';
 import { ShaderManager } from '@renderer/webGPU/core/shaders/ShaderManager';
 import { Inject, ServiceTokens } from '@renderer/webGPU/core/decorators';
 import { WebGPUContext } from '@renderer/webGPU/core/WebGPUContext';
-import { DrawItem } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
+import { DrawItem, drawBindGroup } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
 import type { ForwardStageGlobals } from '@renderer/webGPU/core/materialFamily';
 import { drawGeometryId } from '@renderer/webGPU/core/drawOwnership';
 import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/shadingResources';
@@ -37,7 +37,6 @@ import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/sh
  */
 export class HGRPFurPrepassStage {
   private readonly pipelines = new RenderPipelineCache(() => this.device);
-  private frameBindings = new Map<string, GPUBindGroup | undefined>();
 
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
   @Inject(ServiceTokens.WEBGPU_CONTEXT) private accessor context!: WebGPUContext;
@@ -71,7 +70,7 @@ export class HGRPFurPrepassStage {
   }
 
   async prepare(items: DrawItem[]): Promise<void> {
-    this.frameBindings.clear();
+    const bound = new Map<string, GPUBindGroup | undefined>();
 
     for (const item of items) {
       const { renderable } = item;
@@ -81,10 +80,12 @@ export class HGRPFurPrepassStage {
       item.geometry = this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
         geometryData: renderable.geometryData,
       });
-      if (!this.frameBindings.has(renderable.materialKey)) {
-        const bindings = await this.materialBinder.ensureMaterialBindings(renderable);
-        this.frameBindings.set(renderable.materialKey, bindings.group2);
+      let bindGroup = bound.get(renderable.materialKey);
+      if (!bindGroup) {
+        bindGroup = (await this.materialBinder.ensureMaterialBindings(renderable)).group2;
+        bound.set(renderable.materialKey, bindGroup);
       }
+      item.bindGroup = bindGroup;
     }
   }
 
@@ -113,10 +114,7 @@ export class HGRPFurPrepassStage {
         boundPipeline = item.pipeline;
       }
       if (renderable.materialKey !== boundMaterialKey) {
-        const bindGroup = this.frameBindings.get(renderable.materialKey);
-        if (bindGroup) {
-          renderPass.setBindGroup(2, bindGroup);
-        }
+        renderPass.setBindGroup(2, drawBindGroup(item));
         boundMaterialKey = renderable.materialKey;
       }
       if (renderable.geometryId !== boundGeometryId) {

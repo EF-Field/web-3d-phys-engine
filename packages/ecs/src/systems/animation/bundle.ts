@@ -1,0 +1,28 @@
+import { systemBundle, type SystemBundle } from '../../core/ecs/SystemBundle';
+import { ClipEffectSystem } from './ClipEffectSystem';
+import { ClothSystem } from './ClothSystem';
+import { FacialSystem } from './FacialSystem';
+import { FootIKSystem } from './FootIKSystem';
+import { ParameterToggleSystem } from './ParameterToggleSystem';
+import { ParameterVisibilitySystem } from './ParameterVisibilitySystem';
+import { SkeletalAnimationSystem } from './SkeletalAnimationSystem';
+import { SkeletonPoseSystem } from './SkeletonPoseSystem';
+import { SkillEffectSystem } from './SkillEffectSystem';
+import { SocketSystem } from './SocketSystem';
+
+// The skeleton posed from its graph and layers, what rides on the pose, and what clip
+// parameters switch on the model
+export function animationSystems(): SystemBundle {
+  return systemBundle('animation', [
+    new SkeletalAnimationSystem(),
+    new FacialSystem(),
+    new FootIKSystem(),
+    new SkeletonPoseSystem(),
+    new ClothSystem(),
+    new SocketSystem(),
+    new ClipEffectSystem(),
+    new SkillEffectSystem(),
+    new ParameterVisibilitySystem(),
+    new ParameterToggleSystem(),
+  ]);
+}

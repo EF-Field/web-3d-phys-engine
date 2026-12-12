@@ -1,8 +1,7 @@
 import { FactoryComponent } from '@ecs/components/factory/FactoryComponent';
 import { InstanceRenderComponent } from '@ecs/components/rendering/InstanceRenderComponent';
 import type { World } from '@ecs/core/ecs/World';
-import { FactoryRenderSystem } from '@ecs/systems/factory/FactoryRenderSystem';
-import { FactorySimulationSystem } from '@ecs/systems/factory/FactorySimulationSystem';
+import { factorySystems } from '@ecs/systems/factory/bundle';
 import { connectPorts, FactoryWorld, type PlacedPort } from '@factory/index';
 import { loadHGRPFactory } from '@hgrp/prefabs/factory';
 import { sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
@@ -32,8 +31,7 @@ export async function createFactoryStage(
   mountUI: FactoryUIMount,
 ): Promise<StageSetup> {
   showFactoryGround();
-  world.addSystem(new FactorySimulationSystem());
-  world.addSystem(new FactoryRenderSystem());
+  world.addSystems(factorySystems());
   const session = new FactorySession();
   mountUI(session);
   return {

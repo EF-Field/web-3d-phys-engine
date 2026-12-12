@@ -57,6 +57,32 @@ export interface DrawItem {
   pipeline?: GPURenderPipeline;
   /** Resolved in the prepare phase — see the interface note. */
   geometry?: GeometryCacheItem;
+  /**
+   * The bind group its material binds at group 2 in the stage drawing it, resolved in the
+   * prepare phase like the pipeline: what a frame draws with is the frame's own, never a table
+   * on the stage that another prepare refills.
+   */
+  bindGroup?: GPUBindGroup;
+}
+
+/** A draw's prepared group-2 bind group (DrawItem.bindGroup). */
+export function drawBindGroup(item: DrawItem): GPUBindGroup {
+  return preparedBindGroup(item.bindGroup, item.renderable);
+}
+
+/**
+ * A bind group a pass's prepare resolved onto a frame's draw of `renderable`: a draw encoded
+ * without it was not prepared for this frame, an error rather than a reason to keep whatever
+ * group the pass last bound.
+ */
+export function preparedBindGroup(
+  group: GPUBindGroup | undefined,
+  renderable: RenderData,
+): GPUBindGroup {
+  if (!group) {
+    throw new Error(`[draw] ${renderable.materialKey} has no bind group: not prepared`);
+  }
+  return group;
 }
 
 /**
@@ -121,7 +147,7 @@ export function isParticleDraw(item: TransparentDrawItem): item is ParticleDrawI
  * The frame's draws, split by the order ForwardPass has to encode them in.
  *
  * A renderable's main draw lands in at most one of `opaque` / `transparent` / `distortion` /
- * `afterDistortion`, and it may additionally appear in its material family's stage lists,
+ * `afterDistortion` / `late`, and it may additionally appear in its material family's stage lists,
  * which re-draw the same geometry with the stage's own pipelines.
  */
 export interface DrawLists {
@@ -155,6 +181,12 @@ export interface DrawLists {
    * `distortion`, over the distorted image. Sorted like `transparent`.
    */
   afterDistortion: TransparentDrawItem[];
+  /**
+   * Blend draws that come after every other transparent walk, as a queue of their own: no
+   * sorting order or distance moves one of them under a draw of an earlier walk. Sorted like
+   * `transparent`.
+   */
+  late: TransparentDrawItem[];
   /**
    * Each material family's stage lists (MaterialDrawRoute.stageLists), encoded by the family's
    * forward stage. Their draws rely on the depth test, not on order, so each list is in
@@ -333,6 +365,7 @@ export function buildDrawLists(
     transparent: [],
     distortion: [],
     afterDistortion: [],
+    late: [],
     stages: new Map(),
   };
   const viewMatrix = frameData.scene.camera.viewMatrix;
@@ -392,6 +425,7 @@ export function buildDrawLists(
   lists.transparent.sort(byTransparentOrder);
   lists.distortion.sort(byTransparentOrder);
   lists.afterDistortion.sort(byTransparentOrder);
+  lists.late.sort(byTransparentOrder);
   // The stage draws write depth or test against it, so whatever order they are encoded in
   // resolves the same — state cost is the only thing left to optimize.
   for (const stageLists of lists.stages.values()) {
@@ -421,6 +455,8 @@ function walkList(lists: DrawLists, walk: Exclude<DrawWalk, 'opaque'>): Transpar
       return lists.distortion;
     case 'afterDistortion':
       return lists.afterDistortion;
+    case 'late':
+      return lists.late;
     case 'transparent':
       return lists.transparent;
   }

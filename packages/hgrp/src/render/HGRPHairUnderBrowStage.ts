@@ -14,7 +14,7 @@ import { hgrpPassShaderId } from './shaderModules';
 import { ShaderManager } from '@renderer/webGPU/core/shaders/ShaderManager';
 import { Inject, ServiceTokens } from '@renderer/webGPU/core/decorators';
 import { WebGPUContext } from '@renderer/webGPU/core/WebGPUContext';
-import { DrawItem } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
+import { DrawItem, drawBindGroup } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
 import type { ForwardStageGlobals } from '@renderer/webGPU/core/materialFamily';
 import type { HGRPRenderSettings } from './settings';
 import { drawGeometryId } from '@renderer/webGPU/core/drawOwnership';
@@ -46,8 +46,6 @@ type UnderBrowMode = 'yield' | 'over';
 const OVER_BROW_STENCIL: GPUStencilFaceState = { compare: 'less' };
 export class HGRPHairUnderBrowStage {
   private readonly pipelines = new RenderPipelineCache(() => this.device);
-  private overPipelines = new Map<DrawItem, GPURenderPipeline>();
-  private frameBindings = new Map<string, GPUBindGroup | undefined>();
 
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
   @Inject(ServiceTokens.WEBGPU_CONTEXT) private accessor context!: WebGPUContext;
@@ -87,21 +85,20 @@ export class HGRPHairUnderBrowStage {
   }
 
   async prepare(items: DrawItem[]): Promise<void> {
-    this.frameBindings.clear();
-    this.overPipelines.clear();
-
+    const bound = new Map<string, GPUBindGroup | undefined>();
     for (const item of items) {
       const { renderable } = item;
       const material = renderable.material as HGRPMaterialDescriptor;
       item.pipeline = this.pipelines.get(this.pipelineRequest(material, 'yield'));
-      this.overPipelines.set(item, this.pipelines.get(this.pipelineRequest(material, 'over')));
       item.geometry = this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
         geometryData: renderable.geometryData,
       });
-      if (!this.frameBindings.has(renderable.materialKey)) {
-        const bindings = await this.materialBinder.ensureMaterialBindings(renderable);
-        this.frameBindings.set(renderable.materialKey, bindings.group2);
+      let bindGroup = bound.get(renderable.materialKey);
+      if (!bindGroup) {
+        bindGroup = (await this.materialBinder.ensureMaterialBindings(renderable)).group2;
+        bound.set(renderable.materialKey, bindGroup);
       }
+      item.bindGroup = bindGroup;
     }
   }
 
@@ -125,7 +122,11 @@ export class HGRPHairUnderBrowStage {
       return;
     }
     renderPass.setBlendConstant([opacity, opacity, opacity, opacity]);
-    this.encodeWith(renderPass, items, frameData, (item) => this.overPipelines.get(item)!);
+    this.encodeWith(renderPass, items, frameData, (item) =>
+      this.pipelines.get(
+        this.pipelineRequest(item.renderable.material as HGRPMaterialDescriptor, 'over'),
+      ),
+    );
   }
 
   private encodeWith(
@@ -155,10 +156,7 @@ export class HGRPHairUnderBrowStage {
         boundPipeline = pipeline;
       }
       if (renderable.materialKey !== boundMaterialKey) {
-        const bindGroup = this.frameBindings.get(renderable.materialKey);
-        if (bindGroup) {
-          renderPass.setBindGroup(2, bindGroup);
-        }
+        renderPass.setBindGroup(2, drawBindGroup(item));
         renderPass.setStencilReference(
           hgrpHairYieldRef(renderable.material as HGRPMaterialDescriptor),
         );

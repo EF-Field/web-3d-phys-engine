@@ -36,6 +36,7 @@ import {
 import type { HGRPLocomotionSlot } from '@hgrp/formats/clips';
 import type { HGRPMontageClip } from '@hgrp/formats/battle';
 import { type HGRPCombat, hgrpCombat } from '@hgrp/readers/combat';
+import { hgrpMotionSource } from '@hgrp/physique/physique';
 import { hgrpBody, hgrpMovementTuning } from '@hgrp/readers/movement';
 import { attachHGRPModeModels } from '@hgrp/prefabs/modeModels';
 import { attachHGRPSkillVfx, hasHGRPSkillVfx, setHGRPSkillCamera } from '@hgrp/prefabs/skills';
@@ -101,8 +102,6 @@ let session: ControlSession | undefined;
 // What entering control mode waits for, member by member; undefined while it waits for nothing
 let loading: readonly HGRPControlLoad[] | undefined;
 const loadingListeners = new Set<() => void>();
-// The body type each character was last put under control with, by asset id
-const chosenBodyTypes = new Map<string, string>();
 const listeners = new Set<() => void>();
 
 export function onHGRPControlChange(listener: () => void): () => void {
@@ -298,6 +297,7 @@ async function controlOptions(
     }),
   );
   const locomotion = hgrpLocomotionSet(bodyType, (slot) => loaded.get(slot), named);
+  const movement = hgrpMovementTuning(settings.movement, battle, { follower: false });
   return {
     name: `locomotion ${bodyType}`,
     set: {
@@ -321,6 +321,7 @@ async function controlOptions(
       hooks: combat.hooks,
       moves: combat.moves,
       dives: combat.plunge && new Map([[combat.plunge.skill, combat.plunge.dive]]),
+      body: { ...hgrpMotionSource(character), jumpHeight: movement.jumpHeight },
     },
     clip: (name) => {
       const clip = byName.get(name);
@@ -329,7 +330,7 @@ async function controlOptions(
     },
     pivot: character.anchor,
     body: hgrpBody(battle),
-    movement: hgrpMovementTuning(settings.movement, battle, { follower: false }),
+    movement,
     squad: {
       follow: hgrpMovementTuning(settings.movement, battle, { follower: true }),
       speeds: hgrpFollowSpeeds(settings.aiFollow, battle),
@@ -348,8 +349,8 @@ async function bodyTypeOf(
   asked?: string,
   fallback?: string,
 ): Promise<string> {
-  const own = (await hgrpContent().battle(character.source.battlePath))?.bodyType.clipSet;
-  const chosen = chosenBodyTypes.get(character.assetId);
+  const own = (await hgrpContent().battle(character.source.battlePath))?.clipSet;
+  const chosen = character.bodyType;
   const available = hgrpBodyTypes(character);
   const bodyType =
     own ?? asked ?? (chosen && available.includes(chosen) ? chosen : undefined) ?? fallback;
@@ -358,6 +359,7 @@ async function bodyTypeOf(
   if (!available.includes(bodyType)) {
     throw new Error(`[hgrp] ${character.label}: no ${bodyType} locomotion set in the clip pool`);
   }
+  character.bodyType = bodyType;
   return bodyType;
 }
 
@@ -423,7 +425,6 @@ export async function enterHGRPControl(
     member.entity!.removeComponent(RootFrameComponent.componentName);
     if (!hasHGRPSkillVfx(member)) attachHGRPSkillVfx(world, member, skills);
     setHGRPSkillCamera(world, member, skills);
-    chosenBodyTypes.set(member.assetId, bodyType);
     members.push({ character: member, bodyType, playback, lookAt });
   };
   // The leader first: the followers name it

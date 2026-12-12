@@ -1,3 +1,13 @@
+import {
+  AIR_WAVE_PARAMS,
+  type AirSettings,
+  type AirWaveSettings,
+  hgrpAir,
+  hgrpAirWaves,
+  setHGRPAir,
+  setHGRPAirWaves,
+} from '../../stages/hgrp/air';
+import { paramDefaults } from '@renderer/params/schema';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import { AnimGraphComponent } from '@ecs/components/rendering/AnimGraphComponent';
 import { ActiveCameraTag } from '@ecs/components/rendering/camera/ActiveCameraTag';
@@ -40,13 +50,28 @@ import {
   setHGRPSky,
 } from '../../stages/hgrp/environment';
 import { hgrpWeather, hgrpWind } from '../../stages/hgrp/weather';
+import {
+  addHGRPAttractor,
+  type AttractorSettings,
+  hgrpAttractorCount,
+  removeHGRPAttractors,
+} from '../../stages/hgrp/attractors';
+import {
+  hgrpStrikeView,
+  setHGRPStrikeView,
+  STRIKE_VIEW_PARAMS,
+  type StrikeViewSettings,
+} from '../../stages/hgrp/strikeView';
 import type { WeatherComponent } from '@ecs/components/environment/WeatherComponent';
 import { HGRP_SCENERY, type HGRPSceneryId, selectHGRPScenery } from '../../stages/hgrp/scenery';
 import {
   addHGRPCubes,
+  addHGRPLeafPile,
   type CubeSettings,
   hgrpCubes,
+  hgrpLeafPiles,
   removeHGRPCubes,
+  removeHGRPLeafPiles,
   setHGRPCube,
 } from '../../stages/hgrp/props';
 import {
@@ -312,6 +337,10 @@ export interface WorkbenchLoad {
 const presetBaselines = new Map<string, HGRPShadingState>();
 
 let connectedWorld: World | undefined;
+// The store is connected to the world once, at boot: a copy of it swapped in by a hot update would
+// hold none, and every action of the panels on it would do nothing. An update reaching it
+// reloads the page instead
+import.meta.hot?.accept(() => location.reload());
 // The About notice opens by itself until a visitor has closed it once (NOTICE_STORAGE_KEY); with
 // storage unavailable it opens on every visit, which errs on the side of showing the disclaimer
 const NOTICE_STORAGE_KEY = 'hgrp.notice-acknowledged.v1';
@@ -983,6 +1012,27 @@ export function selectScenery(world: World, id: HGRPSceneryId | 'none'): Promise
   return selectHGRPScenery(world, id);
 }
 
+/** The stage's air as cells that carry momentum (AIR_PARAMS). */
+export function stageAir(): AirSettings {
+  return hgrpAir();
+}
+
+export function setStageAir<K extends keyof AirSettings>(name: K, value: AirSettings[K]): void {
+  if (connectedWorld) setHGRPAir(connectedWorld, name, value);
+}
+
+/** Whether the stage's strikes throw air waves, and whether they are drawn (AIR_WAVE_PARAMS). */
+export function stageAirWaves(): AirWaveSettings {
+  return connectedWorld ? hgrpAirWaves(connectedWorld) : paramDefaults(AIR_WAVE_PARAMS);
+}
+
+export function setStageAirWaves<K extends keyof AirWaveSettings>(
+  name: K,
+  value: AirWaveSettings[K],
+): void {
+  if (connectedWorld) setHGRPAirWaves(connectedWorld, name, value);
+}
+
 /** The cubes' settings (CUBE_PARAMS) and how many are out. */
 export function cubes(): (CubeSettings & { count: number; capacity: number }) | undefined {
   return connectedWorld ? hgrpCubes(connectedWorld) : undefined;
@@ -997,9 +1047,51 @@ export function addCubes(count: number): void {
   if (connectedWorld) addHGRPCubes(connectedWorld, count);
 }
 
+/** How many leaves of the heaps dropped by hand are out, of how many they can hold. */
+export function leafPiles(): { count: number; capacity: number } | undefined {
+  return connectedWorld ? hgrpLeafPiles(connectedWorld) : undefined;
+}
+
+/** Lets a heap of `count` leaves down at the controlled character (the camera's target without one). */
+export function addLeafPile(count: number): void {
+  if (connectedWorld) addHGRPLeafPile(connectedWorld, count);
+}
+
+/** Takes every leaf of the heaps dropped by hand away. */
+export function removeLeafPiles(): void {
+  if (connectedWorld) removeHGRPLeafPiles(connectedWorld);
+}
+
 /** Takes cubes away at random: `count` of them, or every one. */
 export function removeCubes(count?: number): void {
   if (connectedWorld) removeHGRPCubes(connectedWorld, count);
+}
+
+/** Whether the strikes' volumes are left drawn, and for how long. */
+export function strikeView(): StrikeViewSettings {
+  return connectedWorld ? hgrpStrikeView(connectedWorld) : paramDefaults(STRIKE_VIEW_PARAMS);
+}
+
+export function setStrikeView<K extends keyof StrikeViewSettings>(
+  name: K,
+  value: StrikeViewSettings[K],
+): void {
+  if (connectedWorld) setHGRPStrikeView(connectedWorld, name, value);
+}
+
+/** How many attractors are laid. */
+export function attractorCount(): number {
+  return connectedWorld ? hgrpAttractorCount(connectedWorld) : 0;
+}
+
+/** Lays an attractor ahead of what the middle of the screen looks at. */
+export function addAttractor(settings: AttractorSettings): void {
+  if (connectedWorld) addHGRPAttractor(connectedWorld, settings);
+}
+
+/** Takes the newest attractor away, or every one. */
+export function removeAttractors(all?: boolean): void {
+  if (connectedWorld) removeHGRPAttractors(connectedWorld, all);
 }
 
 /** The scene's weather: what falls through the air with it (leaves) is the physics tab's. */

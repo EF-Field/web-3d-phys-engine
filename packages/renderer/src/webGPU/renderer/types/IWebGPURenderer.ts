@@ -188,7 +188,16 @@ export abstract class IWebGPURenderer implements IRenderer, IRenderBackend {
   abstract submit(): void;
 
   // ===== Rendering =====
-  abstract render(deltaTime: number, frameData: FrameData): void;
+  /**
+   * Draws a frame, resolved once it is submitted. One frame at a time: every pass writes its
+   * per-frame state and the shared uniform buffers between its prepare and the submit, so a
+   * frame started before the last one submitted would hand it its own matrices. Calling it while
+   * `frameInFlight` is an error; a caller with a frame to draw then skips the tick.
+   */
+  abstract render(deltaTime: number, frameData: FrameData): Promise<void>;
+
+  /** Whether a render() has not yet submitted its frame. */
+  abstract readonly frameInFlight: boolean;
 
   /**
    * Builds every GPU resource drawing `frameData` needs — geometry, material bindings and the

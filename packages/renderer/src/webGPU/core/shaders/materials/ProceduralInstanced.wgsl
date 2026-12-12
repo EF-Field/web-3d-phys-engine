@@ -1,10 +1,10 @@
 // A ProceduralMaterial (material/procedural.ts) drawn once per instance of an InstanceBatch: the
 // permutation's shape (procedural/shapes/*.wgsl) bends the grid and cuts, colours and bumps its
 // surface from the instance's seed (MESH_INSTANCE params.x). Shaded by the scene's Default Lit
-// model, plus the key light let through from behind; double sided, alpha-tested. A drifting
-// batch (InstanceBatch.drift) moves its instances itself: each record's translation is its
+// model, plus the key light let through from behind; double sided, alpha-tested. A precipitation
+// batch (InstanceBatch.precipitation) moves its instances itself: each record's translation is its
 // place in a box kept about the camera, which it falls, sways and turns through, wrapping
-// around the box's faces or landing on a ground (InstanceDrift.ground).
+// around the box's faces or landing on a ground (InstancePrecipitation.ground).
 
 struct InstanceInput {
     @location(8) row0: vec4<f32>,
@@ -34,7 +34,7 @@ fn decode_instance_tint(params: vec2<f32>) -> vec3<f32> {
     return hue / 255.0 * params.y;
 }
 
-struct DriftPose {
+struct PrecipitationPose {
     position: vec3<f32>,
     rotation: vec4<f32>,
     // Shrinks an instance to nothing at the box's faces, where it wraps, at the camera, and at
@@ -42,19 +42,19 @@ struct DriftPose {
     scale: f32,
 }
 
-// Where a drifting instance is now: falling through the box about the camera, wrapping around
+// Where a falling instance is now: falling through the box about the camera, wrapping around
 // its faces, or, over a ground, cycling through a fall from the box's height and a rest on the
 // ground, landing at a new place every cycle
-fn drift_pose(birth: vec3<f32>, seed: u32, size: f32) -> DriftPose {
-    let box = batch.drift.x;
+fn precipitation_pose(birth: vec3<f32>, seed: u32, size: f32) -> PrecipitationPose {
+    let box = batch.precipitation.x;
     let t = time_data.time;
-    let linger = batch.drift_wind.w;
+    let linger = batch.precipitation_wind.w;
     let phase = 6.2831853 * seed_random(seed, 40u);
     let rate = seed_range(seed, 41u, 0.6, 1.4);
-    let fall = batch.drift.y * seed_range(seed, 42u, 0.7, 1.3);
-    let wind = batch.drift_wind.xyz;
+    let fall = batch.precipitation.y * seed_range(seed, 42u, 0.7, 1.3);
+    let wind = batch.precipitation_wind.xyz;
 
-    var pose: DriftPose;
+    var pose: PrecipitationPose;
     pose.scale = 1.0;
     var moved: vec3<f32>;
     var airborne = t;
@@ -68,13 +68,13 @@ fn drift_pose(birth: vec3<f32>, seed: u32, size: f32) -> DriftPose {
         airborne = min(age, fall_time);
         resting = age > fall_time;
         let shift = box * vec2<f32>(seed_random(seed + u32(cycle) * 7919u, 48u), seed_random(seed + u32(cycle) * 7919u, 49u));
-        moved = vec3<f32>(birth.x + shift.x, batch.drift_ground.x + box - fall * airborne, birth.z + shift.y) +
+        moved = vec3<f32>(birth.x + shift.x, batch.precipitation_ground.x + box - fall * airborne, birth.z + shift.y) +
             vec3<f32>(wind.x, 0.0, wind.z) * airborne;
         pose.scale = 1.0 - smoothstep(0.5 * linger, linger, age - fall_time);
     } else {
         moved = birth + (wind - vec3<f32>(0.0, fall, 0.0)) * t;
     }
-    moved += batch.drift.z * vec3<f32>(sin(airborne * rate + phase), 0.0, cos(0.8 * airborne * rate + 1.3 * phase));
+    moved += batch.precipitation.z * vec3<f32>(sin(airborne * rate + phase), 0.0, cos(0.8 * airborne * rate + 1.3 * phase));
 
     let origin = mvp.camera_pos - vec3<f32>(0.5 * box);
     var local = moved - origin - box * floor((moved - origin) / box);
@@ -87,11 +87,11 @@ fn drift_pose(birth: vec3<f32>, seed: u32, size: f32) -> DriftPose {
     pose.position = origin + local;
     if resting {
         // Lying on the ground, clear of it by a little of its own size
-        pose.position.y = batch.drift_ground.x + 0.05 * size;
+        pose.position.y = batch.precipitation_ground.x + 0.05 * size;
         pose.rotation = vec4<f32>(0.0, sin(0.5 * phase), 0.0, cos(0.5 * phase));
     } else {
         let axis = normalize(vec3<f32>(seed_random(seed, 43u), seed_random(seed, 44u), seed_random(seed, 45u)) - 0.5 + vec3<f32>(0.0, 1e-3, 0.0));
-        let angle = batch.drift.w * seed_range(seed, 46u, 0.5, 1.5) * airborne + phase;
+        let angle = batch.precipitation.w * seed_range(seed, 46u, 0.5, 1.5) * airborne + phase;
         pose.rotation = vec4<f32>(axis * sin(0.5 * angle), cos(0.5 * angle));
     }
     let edge = min(gap.x, min(gap.y, gap.z));
@@ -116,10 +116,10 @@ fn vs_main(input: GLTFVertexInput, instance: InstanceInput) -> ProceduralVertexO
     var linear = transpose(mat3x3<f32>(instance.row0.xyz, instance.row1.xyz, instance.row2.xyz));
     var translation = vec3<f32>(instance.row0.w, instance.row1.w, instance.row2.w);
     var scale = 1.0;
-    if batch.drift.x > 0.0 {
-        // A drifting instance's record gives its size and place; its turning is all the drift's
+    if batch.precipitation.x > 0.0 {
+        // A precipitation instance's record gives its size and place; its turning is all the precipitation's
         let size = length(instance.row0.xyz);
-        let pose = drift_pose(translation, seed, size);
+        let pose = precipitation_pose(translation, seed, size);
         translation = pose.position;
         scale = pose.scale;
         linear = mat3x3<f32>(vec3<f32>(size, 0.0, 0.0), vec3<f32>(0.0, size, 0.0), vec3<f32>(0.0, 0.0, size));

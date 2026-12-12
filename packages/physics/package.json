@@ -1,0 +1,13 @@
+{
+  "name": "@web-3d-phys-engine/physics",
+  "version": "0.1.0",
+  "description": "Physics formulas for Web 3D Phys Engine: constants, fluid drag by shape, grid sampling.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "gl-matrix": "3.4.4"
+  },
+  "license": "MIT"
+}

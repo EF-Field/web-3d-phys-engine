@@ -4,17 +4,38 @@ import { PROCEDURAL_SHAPE_PARAMS } from '@renderer/material/procedural';
 import { LEAF_FALL_PARAMS, type LeafFallSettings } from '../../../stages/hgrp/leafFall';
 import { LEAF_PALETTES } from '../../../stages/hgrp/proceduralLooks';
 import { Button } from '@radix-ui/themes';
-import { CUBE_PARAMS, type CubeSettings } from '../../../stages/hgrp/props';
 import {
+  AIR_PARAMS,
+  AIR_WAVE_PARAMS,
+  type AirSettings,
+  type AirWaveSettings,
+} from '../../../stages/hgrp/air';
+import { CUBE_PARAMS, type CubeSettings } from '../../../stages/hgrp/props';
+import { ATTRACTOR_PARAMS, type AttractorSettings } from '../../../stages/hgrp/attractors';
+import { STRIKE_VIEW_PARAMS, type StrikeViewSettings } from '../../../stages/hgrp/strikeView';
+import { paramDefaults } from '@renderer/params/schema';
+import {
+  addAttractor,
   addCubes,
+  addLeafPile,
+  attractorCount,
   cubes,
+  removeAttractors,
   leafFall,
   leafFallStats,
   leafLook,
+  leafPiles,
   removeCubes,
+  removeLeafPiles,
   setCube,
+  setStageAir,
+  setStageAirWaves,
+  stageAir,
+  stageAirWaves,
   setLeafFall,
+  setStrikeView,
   stageWeather,
+  strikeView,
 } from '../store';
 import {
   LazyAccordion,
@@ -41,8 +62,59 @@ export function PhysicsTab() {
   const cube = cubes();
   // How many cubes one press adds or removes
   const [count, setCount] = useState(20);
+  const piles = leafPiles();
+  // How many leaves one press lets down in a heap
+  const [pileCount, setPileCount] = useState(300);
+  const laid = attractorCount();
+  // What the next attractor is laid with: one laid is its entity's to change
+  const [attractor, setAttractor] = useState<AttractorSettings>(() =>
+    paramDefaults(ATTRACTOR_PARAMS),
+  );
 
   const sections: SectionDefinition[] = [
+    {
+      id: 'air',
+      title: t.air,
+      render: () => (
+        <div className="hgrp-field-list">
+          <ParamFields
+            schema={AIR_PARAMS}
+            values={stageAir()}
+            labels={t}
+            onChange={(name, value) => {
+              setStageAir(name as keyof AirSettings, value as never);
+              bump();
+            }}
+          />
+          <ParamFields
+            schema={AIR_WAVE_PARAMS}
+            values={stageAirWaves()}
+            labels={t}
+            onChange={(name, value) => {
+              setStageAirWaves(name as keyof AirWaveSettings, value as never);
+              bump();
+            }}
+          />
+        </div>
+      ),
+    },
+    {
+      id: 'strikes',
+      title: t.strikes,
+      render: () => (
+        <div className="hgrp-field-list">
+          <ParamFields
+            schema={STRIKE_VIEW_PARAMS}
+            values={strikeView()}
+            labels={t}
+            onChange={(name, value) => {
+              setStrikeView(name as keyof StrikeViewSettings, value as never);
+              bump();
+            }}
+          />
+        </div>
+      ),
+    },
     ...(cube
       ? [
           {
@@ -105,6 +177,118 @@ export function PhysicsTab() {
                     }}
                   >
                     {t.removeAllCubes}
+                  </Button>
+                </div>
+              </div>
+            ),
+          },
+        ]
+      : []),
+    ...(piles
+      ? [
+          {
+            id: 'leafPiles',
+            title: t.leafPiles,
+            defaultOpen: true,
+            render: () => (
+              <div className="hgrp-field-list">
+                <SliderField
+                  label={t.leafPileCount}
+                  value={pileCount}
+                  min={20}
+                  max={1000}
+                  step={10}
+                  onChange={setPileCount}
+                />
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">
+                    {t.leafPilesOut(piles.count, piles.capacity)}
+                  </span>
+                </div>
+                <div className="hgrp-field-row">
+                  <Button
+                    size="1"
+                    variant="soft"
+                    disabled={piles.count >= piles.capacity}
+                    onClick={() => {
+                      addLeafPile(pileCount);
+                      bump();
+                    }}
+                  >
+                    {t.addLeafPile}
+                  </Button>
+                  <Button
+                    size="1"
+                    variant="soft"
+                    color="red"
+                    disabled={piles.count === 0}
+                    onClick={() => {
+                      removeLeafPiles();
+                      bump();
+                    }}
+                  >
+                    {t.removeLeafPiles}
+                  </Button>
+                </div>
+              </div>
+            ),
+          },
+        ]
+      : []),
+    ...(cube
+      ? [
+          {
+            id: 'attractors',
+            title: t.attractors,
+            render: () => (
+              <div className="hgrp-field-list">
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">{t.attractorsNext}</span>
+                </div>
+                <ParamFields
+                  schema={ATTRACTOR_PARAMS}
+                  values={attractor}
+                  labels={t}
+                  onChange={(name, value) =>
+                    setAttractor((settings) => ({ ...settings, [name]: value }))
+                  }
+                />
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">{t.attractorsOut(laid)}</span>
+                </div>
+                <div className="hgrp-field-row">
+                  <Button
+                    size="1"
+                    variant="soft"
+                    onClick={() => {
+                      addAttractor(attractor);
+                      bump();
+                    }}
+                  >
+                    {t.addAttractor}
+                  </Button>
+                  <Button
+                    size="1"
+                    variant="soft"
+                    disabled={laid === 0}
+                    onClick={() => {
+                      removeAttractors();
+                      bump();
+                    }}
+                  >
+                    {t.removeAttractor}
+                  </Button>
+                  <Button
+                    size="1"
+                    variant="soft"
+                    color="red"
+                    disabled={laid === 0}
+                    onClick={() => {
+                      removeAttractors(true);
+                      bump();
+                    }}
+                  >
+                    {t.removeAllAttractors}
                   </Button>
                 </div>
               </div>

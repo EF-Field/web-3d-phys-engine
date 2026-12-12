@@ -8,8 +8,8 @@ import { PickupComponent } from '../../components/interaction/PickupComponent';
 import { CharacterMovementComponent } from '../../components/movement/CharacterMovementComponent';
 import { LocomotionAnimComponent } from '../../components/movement/LocomotionAnimComponent';
 import { AttackComboComponent } from '../../components/combat/AttackComboComponent';
+import { CastEffectsComponent } from '../../components/combat/CastEffectsComponent';
 import { CombatStatesComponent } from '../../components/combat/CombatStatesComponent';
-import { PropStrikesComponent } from '../../components/combat/PropStrikesComponent';
 import { EntityBlackboardComponent } from '../../components/combat/EntityBlackboardComponent';
 import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
 import { SkillMovesComponent } from '../../components/combat/SkillMovesComponent';
@@ -17,6 +17,14 @@ import { SkillSlotsComponent } from '../../components/combat/SkillSlotsComponent
 import { SkillSpawnsComponent } from '../../components/combat/SkillSpawnsComponent';
 import { SkillWeaponComponent } from '../../components/combat/SkillWeaponComponent';
 import { SpawnedHostComponent } from '../../components/combat/SpawnedHostComponent';
+import { FieldSimulationComponent } from '../../components/rendering/FieldSimulationComponent';
+import { AirFlowComponent } from '../../components/physics/AirFlowComponent';
+import { PhysicsZoneComponent } from '../../components/physics/PhysicsZoneComponent';
+import { SimplePhysicsComponent } from '../../components/physics/SimplePhysicsComponent';
+import { AirWaveComponent } from '../../components/physics/AirWaveComponent';
+import { AirWaveViewComponent } from '../../components/physics/AirWaveViewComponent';
+import { StrikeTraceComponent } from '../../components/physics/StrikeTraceComponent';
+import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
 import { StateSkillsComponent } from '../../components/combat/StateSkillsComponent';
 import { WeaponBladeComponent } from '../../components/combat/WeaponBladeComponent';
 import { MoveIntentComponent } from '../../components/movement/MoveIntentComponent';
@@ -40,7 +48,7 @@ import { SpiralMovementComponent } from '../../components/projectile/SpiralProje
 import { AnimationComponent } from '../../components/rendering/AnimationComponent';
 import { AnimCurvesComponent } from '../../components/rendering/AnimCurvesComponent';
 import { AnimEventsComponent } from '../../components/rendering/AnimEventsComponent';
-import { DriftFieldComponent } from '../../components/environment/DriftFieldComponent';
+import { PrecipitationFieldComponent } from '../../components/environment/PrecipitationFieldComponent';
 import { WeatherComponent } from '../../components/environment/WeatherComponent';
 import { WeatherExposureComponent } from '../../components/environment/WeatherExposureComponent';
 import { WindComponent } from '../../components/environment/WindComponent';
@@ -74,11 +82,13 @@ import { ClothComponent } from '../../components/rendering/ClothComponent';
 import { ModeModelsComponent } from '../../components/rendering/ModeModelsComponent';
 import { ModelBoundsComponent } from '../../components/rendering/ModelBoundsComponent';
 import { UltimateShowComponent } from '../../components/rendering/UltimateShowComponent';
+import { SelectionMarkerComponent } from '../../components/rendering/SelectionMarkerComponent';
 import { VisibilityParentComponent } from '../../components/rendering/VisibilityParentComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
 import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
 import { CameraControlComponent } from '../../components/rendering/camera/CameraControlComponent';
 import { SkillCameraComponent } from '../../components/rendering/camera/SkillCameraComponent';
+import { CameraShakeComponent } from '../../components/rendering/camera/CameraShakeComponent';
 import { RenderComponent } from '../../components/rendering/render/RenderComponent';
 import { MaterialComponent } from '../../components/rendering/render/MaterialComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
@@ -151,6 +161,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   ModeModelsComponent,
   ModelBoundsComponent,
   VisibilityParentComponent,
+  SelectionMarkerComponent,
   ParticleRenderComponent,
   InstanceRenderComponent,
   FactoryComponent,
@@ -158,6 +169,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   ClipEffectsComponent,
   SkillEffectsComponent,
   SkillCameraComponent,
+  CameraShakeComponent,
   UltimateShowComponent,
   AnimatorStateComponent,
   AnimCurvesComponent,
@@ -178,7 +190,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   LocomotionAnimComponent,
   AttackComboComponent,
   CombatStatesComponent,
-  PropStrikesComponent,
+  CastEffectsComponent,
   EntityBlackboardComponent,
   SkillCastComponent,
   SkillMovesComponent,
@@ -186,13 +198,21 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   SkillSpawnsComponent,
   SkillWeaponComponent,
   SpawnedHostComponent,
+  ForceFieldComponent,
+  AirFlowComponent,
+  PhysicsZoneComponent,
+  SimplePhysicsComponent,
+  FieldSimulationComponent,
+  AirWaveComponent,
+  AirWaveViewComponent,
+  StrikeTraceComponent,
   StateSkillsComponent,
   WeaponBladeComponent,
   SquadComponent,
   SquadFollowerComponent,
   SquadMemberComponent,
   WeatherComponent,
-  DriftFieldComponent,
+  PrecipitationFieldComponent,
   WeatherExposureComponent,
   WindComponent,
 ];

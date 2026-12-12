@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { HGRPSkill, HGRPTimelineAction } from '../../formats/battle';
+import type { HGRPCondition, HGRPSkill, HGRPTimelineAction } from '../../formats/battle';
 import { playedHGRPSkill } from '../skillTimeline';
 
 const animation = (start: number, end: number, montage: string): HGRPTimelineAction => ({
@@ -7,19 +7,15 @@ const animation = (start: number, end: number, montage: string): HGRPTimelineAct
   start,
   end,
   montage,
-  withStep: false,
   blendDuration: 0,
-  blendOut: 0,
-  duration: 0,
   playbackSpeed: 1,
   startTime: 0,
-  exitToIdle: false,
 });
 
 const jump = (
   start: number,
   dest: number,
-  conditions: { type: string }[] = [],
+  conditions: HGRPCondition[] = [],
 ): HGRPTimelineAction => ({ kind: 'jump', start, end: start + 1, dest, conditions });
 
 const skill = (actions: HGRPTimelineAction[], durationFrame: number, exclusiveFrame = 0) =>
@@ -27,15 +23,9 @@ const skill = (actions: HGRPTimelineAction[], durationFrame: number, exclusiveFr
     frameRate: 30,
     durationFrame,
     exclusiveFrame,
-    canMove: false,
-    canCastInAir: false,
-    characterReturnToIdle: true,
-    dontInterruptCombo: undefined,
-    blackboard: null,
-    dummy: { canDummyCast: false, positionOffset: { x: 0, y: 0, z: 0 } },
+    blackboard: {},
+    dummyAim: null,
     actions,
-    otherActions: {},
-    nestedEffects: 0,
   }) as HGRPSkill;
 
 describe('playedHGRPSkill', () => {
@@ -47,7 +37,17 @@ describe('playedHGRPSkill', () => {
         kind: 'branch',
         start: 0,
         end: 0,
-        conditions: [{ type: 'CheckDistanceCondition+Data' }],
+        conditions: [
+          {
+            kind: 'distance',
+            from: { kind: 'source' },
+            to: { kind: 'target' },
+            distance: 3,
+            lessThan: true,
+            targetRadius: false,
+            hittable: false,
+          },
+        ],
         then: [jump(0, 414)],
         else: [],
       },
@@ -87,6 +87,36 @@ describe('playedHGRPSkill', () => {
     expect(playedHGRPSkill(copies).exclusiveFrame).toBe(33 + 239 - 189);
     // In a stretch the jump passes over: where the timeline goes on past it
     expect(playedHGRPSkill({ ...copies, exclusiveFrame: 100 }).exclusiveFrame).toBe(33);
+  });
+
+  it('takes a jump that asks for a buff the skill created on its caster before it', () => {
+    // laevat's skill: a max-energy buff created at the start, a jump on it into the finisher
+    const asks = (buffs: string[]): HGRPCondition => ({
+      kind: 'buffStack',
+      of: { kind: 'owner' },
+      buffs,
+      tags: [],
+      compare: 'ge',
+      value: 1,
+    });
+    const actions = (condition: HGRPCondition): HGRPTimelineAction[] => [
+      { kind: 'createBuff', start: 0, end: 3, buffs: ['max'] },
+      animation(0, 80, 'a'),
+      jump(30, 80, [condition]),
+      jump(37, 215),
+      animation(80, 215, 'finisher'),
+      animation(215, 282, 'tail'),
+    ];
+    const finisher = playedHGRPSkill(skill(actions(asks(['max'])), 282));
+    expect(finisher.actions.map((action) => action.kind === 'animation' && action.montage)).toEqual(
+      [false, 'a', 'finisher', 'tail'],
+    );
+    const other = playedHGRPSkill(skill(actions(asks(['elsewhere'])), 282));
+    expect(other.actions.map((action) => action.kind === 'animation' && action.montage)).toEqual([
+      false,
+      'a',
+      'tail',
+    ]);
   });
 
   it('leaves a timeline without jumps as it is', () => {

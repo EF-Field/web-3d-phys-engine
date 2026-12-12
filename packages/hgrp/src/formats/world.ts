@@ -1,7 +1,9 @@
+import type { HGRPMountSocket } from './battle';
+
 // The world model's own weapons (`<actor>/world/index.json`, hgrp-cook convert
 // convertWorldWeapons): models the character carries apart from the equipped weapon, each with its
 // Animator's base layer.
-export const HGRP_WORLD_WEAPONS_SCHEMA_VERSION = 1;
+export const HGRP_WORLD_WEAPONS_SCHEMA_VERSION = 2;
 
 export interface HGRPWorldWeaponMount {
   // MountPoint name, as battle.json's mountSockets know it
@@ -46,9 +48,18 @@ export interface HGRPModelAnimator {
   }[];
 }
 
+/** A WeaponMountPoint of a world weapon, on its converted glb. */
+export interface HGRPWorldWeaponPoint extends HGRPMountSocket {
+  // The Unity node's frame in the scene's at rest, column-major 4x4: for a model drawn without
+  // its node hierarchy
+  fromScene: number[];
+}
+
 export interface HGRPWorldWeaponRow {
   name: string;
   weaponIndex: number;
+  // By WeaponMountPoint name; one the weapon's table does not name stands on its root
+  mountPoints: Record<string, HGRPWorldWeaponPoint>;
   show: { idle: boolean; fight: boolean };
   // Null: on another weapon (mountToWeapon), which has no counterpart here
   mount: { idle: HGRPWorldWeaponMount | null; fight: HGRPWorldWeaponMount | null };

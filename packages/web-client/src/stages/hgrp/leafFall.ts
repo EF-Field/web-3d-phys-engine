@@ -31,15 +31,16 @@ export const LEAF_FALL_PARAMS = {
   // Leaves a second
   rate: { type: 'f32', default: 12, min: 0, max: 300, step: 1, commit: 'release' },
   // How many can lie about before the oldest falls again; changing it clears the ground
-  capacity: { type: 'i32', default: 1500, min: 100, max: 20000, step: 100, commit: 'release' },
+  capacity: { type: 'i32', default: 3000, min: 100, max: 20000, step: 100, commit: 'release' },
   // Leaves at rest lie in heaps out of the physics, lifted again by wind and strikes
   pile: { type: 'bool', default: true },
   // The height a leaf adds to its heap, in its thickness (loose leaves heap up higher)
   bulk: { type: 'f32', default: 3, min: 1, max: 12, step: 0.5 },
   // Tint each leaf by where it is: in a heap, moving, or asleep out of one
   showPile: { type: 'bool', default: false },
-  // Metres: the disc about the character they fall over (a narrow one heaps them up)
-  radius: { type: 'f32', default: 6, min: 0.5, max: 10, step: 0.5 },
+  // Metres: the disc about the character they fall over (a narrow one heaps them up); by default
+  // it covers the air's window (12 m across) to its corners
+  radius: { type: 'f32', default: 9, min: 0.5, max: 20, step: 0.5 },
   // Times a leaf's size, drawn per leaf
   size: { type: 'range', default: [0.7, 1.4], min: 0.2, max: 3, step: 0.05 },
   palette: { type: 'enum', options: LEAF_PALETTE_NAMES, default: 'mixed' as LeafPalette },
@@ -220,7 +221,7 @@ export function hgrpLeafFallStats(world: World): LeafFallStats | undefined {
     clusters: stats?.clusters ?? 0,
     moving: stats?.moving ?? 0,
     sleeping: stats?.sleeping ?? 0,
-    physicsMs: props?.stepMs ?? 0,
+    physicsMs: props?.callMs ?? 0,
   };
 }
 

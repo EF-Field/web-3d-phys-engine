@@ -1,4 +1,4 @@
-import { Badge, Button, TextField } from '@radix-ui/themes';
+import { Badge, Button, Text, TextField } from '@radix-ui/themes';
 import { Download, RotateCcw, Save, Search, Upload } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -6,11 +6,24 @@ import {
   hgrpContent,
   HGRPStageCharacter,
 } from '../../../stages/hgrp/characters';
+import {
+  resetCharacterPhysics,
+  setCharacterGain,
+  setCharacterPhysique,
+} from '../../../stages/hgrp/physics';
 import { EntityBlackboardComponent } from '@ecs/components/combat/EntityBlackboardComponent';
 import { ClothComponent } from '@ecs/components/rendering/ClothComponent';
 import { resolveGLTFModel } from '@ecs/systems/animation/skeletonModel';
 import { hgrpHasPotentialEffects } from '@hgrp/prefabs/displayEffects';
 import { hgrpWeaponsFor } from '@hgrp/prefabs/weapon';
+import {
+  HGRP_GAIN_PARAMS,
+  HGRP_PHYSIQUE_PARAMS,
+  type HGRPGain,
+  hgrpGain,
+  type HGRPPhysique,
+  hgrpPhysique,
+} from '@hgrp/physique/physique';
 import {
   applyHGRPPlacement,
   collectHGRPMaterials,
@@ -41,6 +54,7 @@ import {
 } from './ControlFields';
 import { hgrpGatedLayers } from '@hgrp/render/material/shadingState';
 import { gameText } from '../../i18n/text';
+import { ParamFields } from './ParamFields';
 import { useMessages } from './messages';
 import { useText, useWorkbench } from './hooks';
 
@@ -187,21 +201,6 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
               />
             );
           })}
-          {(() => {
-            const entity = character.entity;
-            const cloth = entity?.tryGetComponent(ClothComponent);
-            if (!entity || !cloth || !resolveGLTFModel(entity)?.cloth) return null;
-            return (
-              <SwitchField
-                label={t.cloth}
-                checked={cloth.enabled}
-                onCheckedChange={(next) => {
-                  cloth.enabled = next;
-                  bump();
-                }}
-              />
-            );
-          })()}
           {character.weapon &&
             hgrpContent().weapons.find((weapon) => weapon.id === character.weapon?.id)?.refined && (
               <SwitchField
@@ -264,6 +263,75 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
               {t.resetPlacement}
             </Button>
           </div>
+        </div>
+      ),
+    },
+    {
+      id: `${character.assetId}:physics`,
+      title: t.physics,
+      badge:
+        Object.keys(character.physiqueOverrides).length +
+          Object.keys(character.gainOverrides).length >
+        0
+          ? t.overrides
+          : undefined,
+      render: () => (
+        <div className="hgrp-section-stack">
+          {(() => {
+            const entity = character.entity;
+            const cloth = entity?.tryGetComponent(ClothComponent);
+            if (!entity || !cloth || !resolveGLTFModel(entity)?.cloth) return null;
+            return (
+              <SwitchField
+                label={t.cloth}
+                checked={cloth.enabled}
+                onCheckedChange={(next) => {
+                  cloth.enabled = next;
+                  bump();
+                }}
+              />
+            );
+          })()}
+          <Text size="1" color="gray">
+            {t.physique}
+          </Text>
+          <div className="hgrp-field-list">
+            <ParamFields
+              schema={HGRP_PHYSIQUE_PARAMS}
+              values={hgrpPhysique(character)}
+              labels={t.physiqueFields}
+              onChange={(name, value) => {
+                setCharacterPhysique(character, name as keyof HGRPPhysique, value as number);
+                bump();
+              }}
+            />
+          </div>
+          <Text size="1" color="gray">
+            {t.gain}
+          </Text>
+          <div className="hgrp-field-list">
+            <ParamFields
+              schema={HGRP_GAIN_PARAMS}
+              values={hgrpGain(character)}
+              labels={t.gainFields}
+              onChange={(name, value) => {
+                setCharacterGain(character, name as keyof HGRPGain, value as number);
+                bump();
+              }}
+            />
+          </div>
+          <Button
+            size="1"
+            variant="soft"
+            color="gray"
+            onClick={() => {
+              resetCharacterPhysics(character);
+              bump();
+            }}
+          >
+            <RotateCcw size={12} />
+            {t.resetPhysics}
+          </Button>
         </div>
       ),
     },

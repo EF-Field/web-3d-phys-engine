@@ -13,6 +13,7 @@ import { hgrpEnvironment, selectHGRPEnvironment } from './environment';
 import { captureStudioLook } from './lookPresets';
 import { installHGRPAutomation } from './automation';
 import { installHGRPWeather } from './weather';
+import { installHGRPWorldActions } from './air';
 import { hgrpRenderSettings } from './renderSettings';
 
 // Stage B: the converted HGRP characters render through the HGRP material family — materials
@@ -46,6 +47,7 @@ export async function createHGRPStage(world: World, mountUI: (world: World) => u
   await listHGRPScenes();
   void selectHGRPEnvironment(hgrpEnvironment.hdri);
   installHGRPWeather(world);
+  installHGRPWorldActions(world);
 
   // The camera keys frame this stage's characters, and a double-click picks one
   installHGRPFocus(world);

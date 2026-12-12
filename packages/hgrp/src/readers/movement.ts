@@ -25,8 +25,7 @@ const DEFAULT_BODY = { radius: 0.35, height: 1.66 };
  * (metres): its battle data's collision proxy (CharacterMovementComponentData.proxyShape).
  */
 export function hgrpBody(battle: HGRPBattle | undefined): { radius: number; height: number } {
-  const shape = battle?.movement?.proxyShape;
-  return shape ? { radius: shape.radius, height: shape.height } : DEFAULT_BODY;
+  return battle?.movement?.body ?? DEFAULT_BODY;
 }
 
 /**
@@ -40,11 +39,7 @@ export function hgrpMovementTuning(
 ): MovementTuning {
   const setting = settings.settings[DEFAULT_SETTING];
   if (!setting) throw new Error(`[hgrp] movement.json has no ${DEFAULT_SETTING} setting`);
-  const data = battle?.movement?.data ?? {};
-  const multiplier = (name: string) => {
-    const value = data[name];
-    return typeof value === 'number' ? value : 1;
-  };
+  const multipliers = battle?.movement?.speedMultipliers ?? { walk: 1, run: 1, sprint: 1 };
   type Field = keyof HGRPMovementSetting;
   const per = (walk: Field, run: Field, sprint: Field) => {
     const value = (name: Field) => {
@@ -59,9 +54,9 @@ export function hgrpMovementTuning(
   return {
     // A gait's speed: the setting's speed × movementData's multiplier
     gaitSpeeds: {
-      walk: speeds.walk * multiplier('_walkSpeedMultiplier'),
-      run: speeds.run * multiplier('_runSpeedMultiplier'),
-      sprint: speeds.sprint * multiplier('_sprintSpeedMultiplier'),
+      walk: speeds.walk * multipliers.walk,
+      run: speeds.run * multipliers.run,
+      sprint: speeds.sprint * multipliers.sprint,
     },
     // Acceleration: the main character's, or a squad member's
     acceleration: follower

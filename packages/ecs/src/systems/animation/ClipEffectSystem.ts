@@ -13,10 +13,7 @@ import { SocketComponent } from '../../components/rendering/SocketComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
-import {
-  EntityRenderVfxComponent,
-  stopRendererVfx,
-} from '../../components/rendering/EntityRenderVfxComponent';
+import { EntityRenderVfxComponent } from '../../components/rendering/EntityRenderVfxComponent';
 import { effectEnd } from '../rendering/particles/ParticleEffectSimulation';
 import { ClipPoseSampler } from '@animation/clip/pose';
 import type { AnimPlayback } from '@animation/graph/program';
@@ -45,7 +42,8 @@ const STATIONARY_PLACEMENT = { rotation: true, scale: false, offset: [0, 0, 0] }
  * wrapping playhead:
  * an Animator state fires its effects when it is entered, and a looping motion does not
  * re-enter it, so a looping clip's effects run on through its loops on their own timing. When
- * the clip changes, the effects whose trigger finishes on exit go with it, and the others stay
+ * the clip changes, the effects whose trigger finishes on a transition go with it, those that
+ * finish on exit stay until the crossfade out of their state ends, and the others stay
  * on as leftovers the way the client lets them outlive the state that fired them: rebased onto
  * the new clip's playhead so their own time runs on (again at every later change), removed
  * once they are done or when the playhead goes back before the latest change.
@@ -85,50 +83,31 @@ export class ClipEffectSystem extends System {
       // The pose places the effects: nothing spawns before the host's first one
       const model = resolveGLTFModel(host);
       if (!skeleton.initialized || !model) continue;
-      const animGraph = host.tryGetComponent(AnimGraphComponent);
-      const playing = animGraph?.current;
-      const fadingFrom = animGraph?.graph?.machine?.fading?.from;
+      const graph = host.tryGetComponent(AnimGraphComponent);
+      const playing = graph?.current;
+      // The state the host's graph still fades out of, while a crossfade runs
+      const fadingFrom = graph?.graph?.machine?.fading?.from;
       const clip = playing?.clip.name;
       const elapsed = playing?.elapsed ?? 0;
       const vfx = host.tryGetComponent(EntityRenderVfxComponent);
 
       if (clips.restart) {
         clips.restart = false;
-        for (const { entity } of [...clips.spawned, ...clips.exiting, ...clips.leftovers]) {
-          this.remove(entity);
-        }
+        for (const { entity } of [...clips.spawned, ...clips.leftovers]) this.remove(entity);
         clips.spawned = [];
-        clips.exiting = [];
         clips.leftovers = [];
         clips.clip = undefined;
         clips.state = undefined;
         if (vfx) {
-          vfx.timeline = vfx.timeline.filter((e) => !isClipOwnedVfx(e.owner));
+          vfx.timeline = vfx.timeline.filter((e) => e.owner.includes(':playVfx:'));
         }
       }
-      if (clip !== clips.clip) {
-        this.changeClip(clips, model, playing, fadingFrom, vfx);
-      }
-      this.retireExiting(clips, fadingFrom, elapsed, vfx);
-      this.retireLeftovers(clips, elapsed, vfx);
-      this.spawnReady(host, model, clips, playing, fadingFrom, vfx);
+      if (clip !== clips.clip) this.changeClip(clips, model, playing, fadingFrom, vfx);
+      this.retireLeftovers(clips, elapsed, fadingFrom, vfx);
+      this.spawnReady(host, model, clips, playing, vfx);
       clips.state = playing?.state;
       clips.lastElapsed = elapsed;
     }
-  }
-
-  private carryEffect(
-    model: GLTFModel,
-    playing: AnimPlayback | undefined,
-    elapsed: number,
-    entity: string,
-  ): boolean {
-    const fx = this.effectOf(entity);
-    if (!fx) return false;
-    // The effect's own time carries on from where it stands, on the new clip's playhead
-    fx.startTime = elapsed - fx.time;
-    if (playing) fx.emitter?.segments.push(segmentOf(model, playing, fx.time));
-    return true;
   }
 
   private changeClip(
@@ -139,84 +118,65 @@ export class ClipEffectSystem extends System {
     vfx: EntityRenderVfxComponent | undefined,
   ): void {
     const elapsed = playing?.elapsed ?? 0;
-    const prevState = clips.state;
-    const stillFadingFromPrev = prevState !== undefined && fadingFrom === prevState;
-    // finishOnTransition stops immediately on transition start; finishOnExit waits until a
-    // crossfade out of `prevState` finishes; triggers with neither play out as leftovers.
-    const carriedLeftovers: string[] = [...clips.leftovers.map(({ entity }) => entity)];
-    const carriedExiting = [...clips.exiting];
+    // A trigger that finishes on a transition is destroyed as its state is left; one that
+    // finishes on exit stays while the graph still fades out of its state; the rest outlive it
+    const exiting =
+      clips.state !== undefined && fadingFrom === clips.state ? clips.state : undefined;
+    const carried: { entity: string; exitsWith?: string }[] = [...clips.leftovers];
     for (const { entity, trigger } of clips.spawned) {
-      if (trigger.finishOnTransition) {
+      if (!trigger.finishOnExit && !trigger.finishOnTransition) {
+        carried.push({ entity });
+      } else if (!trigger.finishOnTransition && exiting !== undefined) {
+        carried.push({ entity, exitsWith: exiting });
+      } else {
         this.remove(entity);
         if (vfx) stopRendererVfx(vfx, entity, clips.lastElapsed);
-      } else if (trigger.finishOnExit) {
-        if (stillFadingFromPrev && prevState !== undefined && this.carryEffect(model, playing, elapsed, entity)) {
-          carriedExiting.push({ entity, state: prevState, handoff: elapsed });
-        } else {
-          this.remove(entity);
-          if (vfx) stopRendererVfx(vfx, entity, clips.lastElapsed);
-        }
-      } else {
-        carriedLeftovers.push(entity);
       }
     }
     if (vfx) {
       // The calls move onto the new clip's clock with the effects that made them, ending
-      // effects included: their end curves play on (leave skill:* / playVfx entries to their own systems).
+      // effects included: their end curves play on
       const shift = elapsed - clips.lastElapsed;
       vfx.timeline = vfx.timeline.map((event) =>
-        isClipOwnedVfx(event.owner)
-          ? {
+        event.owner.includes(':playVfx:')
+          ? event
+          : {
               ...event,
               at: event.at + shift,
               carriedAt: elapsed,
-            }
-          : event,
+            },
       );
     }
-    for (const entry of carriedExiting) {
-      if (!clips.exiting.includes(entry)) continue;
-      this.carryEffect(model, playing, elapsed, entry.entity);
-      entry.handoff = elapsed;
-    }
-    clips.exiting = carriedExiting.filter(({ entity }) => Boolean(this.effectOf(entity)));
-    clips.leftovers = carriedLeftovers.flatMap((entity) =>
-      this.carryEffect(model, playing, elapsed, entity) ? [{ entity, handoff: elapsed }] : [],
-    );
+    clips.leftovers = carried.flatMap(({ entity, exitsWith }) => {
+      const fx = this.effectOf(entity);
+      if (!fx) return [];
+      // The effect's own time carries on from where it stands, on the new clip's playhead
+      fx.startTime = elapsed - fx.time;
+      if (playing) fx.emitter?.segments.push(segmentOf(model, playing, fx.time));
+      return [{ entity, handoff: elapsed, exitsWith }];
+    });
     clips.spawned = [];
     clips.clip = playing?.clip.name;
-  }
-
-  private retireExiting(
-    clips: ClipEffectsComponent,
-    fadingFrom: string | undefined,
-    elapsed: number,
-    vfx: EntityRenderVfxComponent | undefined,
-  ): void {
-    clips.exiting = clips.exiting.filter(({ entity, state, handoff }) => {
-      const fx = this.effectOf(entity);
-      if (fx && !fx.finished && elapsed >= handoff && fadingFrom === state) return true;
-      this.remove(entity);
-      if (vfx) stopRendererVfx(vfx, entity, elapsed);
-      return false;
-    });
   }
 
   private retireLeftovers(
     clips: ClipEffectsComponent,
     elapsed: number,
+    fadingFrom: string | undefined,
     vfx: EntityRenderVfxComponent | undefined,
   ): void {
-    clips.leftovers = clips.leftovers.filter(({ entity, handoff }) => {
+    clips.leftovers = clips.leftovers.filter(({ entity, handoff, exitsWith }) => {
       const fx = this.effectOf(entity);
-      if (fx && !fx.finished && elapsed >= handoff) return true;
+      const exited = exitsWith !== undefined && fadingFrom !== exitsWith;
+      if (fx && !fx.finished && elapsed >= handoff && !exited) return true;
       this.remove(entity);
+      if (exited && vfx) stopRendererVfx(vfx, entity, elapsed);
       return false;
     });
     if (vfx) {
       vfx.timeline = vfx.timeline.filter(
         ({ owner, carriedAt }) =>
-          !isClipOwnedVfx(owner) || carriedAt === undefined || elapsed >= carriedAt,
+          owner.includes(':playVfx:') || carriedAt === undefined || elapsed >= carriedAt,
       );
     }
   }
@@ -226,30 +186,14 @@ export class ClipEffectSystem extends System {
     model: GLTFModel,
     clips: ClipEffectsComponent,
     playing: AnimPlayback | undefined,
-    fadingFrom: string | undefined,
     vfx: EntityRenderVfxComponent | undefined,
   ) {
     const triggers =
       clips.clip === undefined || !playing ? [] : clips.triggersOf(clips.clip, playing.state);
-    const prevState = clips.state;
-    const elapsed = playing?.elapsed ?? 0;
-    const stillFadingFromPrev = prevState !== undefined && fadingFrom === prevState;
     // The spawned effects are the played state's: another state's go with no play-out, the
-    // clip now stands for an entry that never fired them — except when an active crossfade is
-    // still leaving `prevState`, in which case finishOnExit (without finishOnTransition) waits
-    // for the transition to complete.
+    // clip now stands for an entry that never fired them
     clips.spawned = clips.spawned.filter(({ entity, trigger }) => {
       if (triggers.includes(trigger)) return true;
-      if (
-        stillFadingFromPrev &&
-        prevState !== undefined &&
-        !trigger.finishOnTransition &&
-        trigger.finishOnExit &&
-        this.carryEffect(model, playing, elapsed, entity)
-      ) {
-        clips.exiting.push({ entity, state: prevState, handoff: elapsed });
-        return false;
-      }
       this.remove(entity);
       if (vfx) vfx.timeline = vfx.timeline.filter(({ owner }) => owner !== entity);
       return false;
@@ -328,12 +272,6 @@ export class ClipEffectSystem extends System {
   }
 }
 
-// Clip-owned EntityRenderVfx entries can be safely shifted or cleared on clip transitions/restarts,
-// whereas `skill:*` and `*:playVfx:*` entries belong to SkillEffectSystem / ParticleSimulationSystem.
-function isClipOwnedVfx(owner: string): boolean {
-  return !owner.startsWith('skill:') && !owner.includes(':playVfx:');
-}
-
 // Where an effect carried from effect time `from` on stands: on the playing clip, from its played time
 function segmentOf(model: GLTFModel, playing: AnimPlayback, from: number): EffectEmitterSegment {
   return {
@@ -363,5 +301,16 @@ function playRendererVfx(
     if (Number.isFinite(end)) {
       vfx.timeline.push({ kind: 'stop', name, at: end, helper, force: false, owner });
     }
+  }
+}
+
+// An effect removed at `at`: its calls after then never happen, and what it still plays stops
+function stopRendererVfx(vfx: EntityRenderVfxComponent, owner: string, at: number): void {
+  const own = vfx.timeline.filter((event) => event.owner === owner && event.at <= at);
+  vfx.timeline = vfx.timeline.filter((event) => event.owner !== owner || event.at <= at);
+  for (const play of own) {
+    if (play.kind !== 'play') continue;
+    if (own.some((e) => e.kind === 'stop' && e.name === play.name && e.at >= play.at)) continue;
+    vfx.timeline.push({ ...play, kind: 'stop', at });
   }
 }

@@ -40,8 +40,9 @@ export class MVPUniformManager {
   // - the morph weights under uniformKey (glTF weights belong to the mesh instance, which
   //   every primitive of it shares). The deltas themselves are per geometry
   //   (GeometryCacheItem.morphBuffer).
-  // Palettes and weights upload at most once per frame, so a character's primitives share a
-  // single writeBuffer: these are the keys uploaded in `uploadFrame`.
+  // MVP data, palettes and weights upload at most once per frame, so a character's primitives
+  // and every pass drawing them share a single writeBuffer: these are the keys uploaded in
+  // `uploadFrame`.
   private uploadFrame = -1;
   private readonly uploaded = new Set<string>();
   private identityJointBuffer?: GPUBuffer;
@@ -260,15 +261,18 @@ export class MVPUniformManager {
   }
 
   /**
-   * Update MVP uniform data for a renderable and return the bind group. A pass binds it again
-   * only when mvpBindingKey changes.
+   * The bind group of a renderable's MVP data, uploaded at most once per frame: every pass and
+   * stage that draws the instance shades it with the frame's one camera, so the first one to
+   * bind it uploads what all of them read. A pass binds it again only when mvpBindingKey
+   * changes.
    */
   updateMVPUniforms(
     renderable: RenderData,
     geometry: GeometryCacheItem,
     frameData: FrameData,
   ): GPUBindGroup {
-    const mvpBuffer = this.getOrCreateMVPBuffer(instanceKey(renderable, renderable.uniformKey));
+    const uniformKey = instanceKey(renderable, renderable.uniformKey);
+    const mvpBuffer = this.getOrCreateMVPBuffer(uniformKey);
     const jointBuffer = this.updateJointPalette(renderable, frameData);
     const morphWeightBuffer = this.updateMorphWeights(renderable, geometry, frameData);
     const mvpBindGroup = this.getOrCreateMVPBindGroup(
@@ -278,17 +282,15 @@ export class MVPUniformManager {
       morphWeightBuffer,
     );
 
-    // Calculate MVP matrix and camera data
-    const uniformData = this.calculateMVPUniformData(
-      renderable.worldMatrix,
-      renderable.normalMatrix,
-      frameData,
-      renderable.environmentEffect,
-    );
-
-    // Update the buffer
-    this.device.queue.writeBuffer(mvpBuffer, 0, uniformData.buffer);
-
+    if (this.firstUpload(`mvp:${uniformKey.key}`, frameData)) {
+      const uniformData = this.calculateMVPUniformData(
+        renderable.worldMatrix,
+        renderable.normalMatrix,
+        frameData,
+        renderable.environmentEffect,
+      );
+      this.device.queue.writeBuffer(mvpBuffer, 0, uniformData.buffer);
+    }
     return mvpBindGroup;
   }
 

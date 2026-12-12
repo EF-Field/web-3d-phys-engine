@@ -1,3 +1,4 @@
+import { Physics } from '@physics';
 import { Input3DComponent } from '../../components/interaction/Input3DComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
@@ -6,6 +7,7 @@ import { CameraControlComponent } from '../../components/rendering/camera/Camera
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
 import { isSceneSurfaceEvent } from '../../utils/sceneSurface';
+import { wheelZoomFactor } from './wheelZoom';
 import { mat4, vec3 } from 'gl-matrix';
 
 /**
@@ -73,7 +75,7 @@ export class FollowCameraSystem extends System {
       if (!state.point) {
         state.point = [this.point[0], this.point[1], this.point[2]];
       } else {
-        const k = config.damping > 0 ? 1 - Math.exp(-deltaTime / config.damping) : 1;
+        const k = Physics.approach(deltaTime, config.damping);
         for (let i = 0; i < 3; i++) state.point[i] += (this.point[i] - state.point[i]) * k;
       }
 
@@ -113,7 +115,7 @@ export class FollowCameraSystem extends System {
         config.minDistance,
         Math.min(
           config.maxDistance,
-          state.distance * Math.exp(event.deltaY * config.zoomSensitivity),
+          state.distance * wheelZoomFactor(event.deltaY, config.zoomSensitivity),
         ),
       );
     }

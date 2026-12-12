@@ -94,6 +94,7 @@ describe('SkillWeaponSystem', () => {
     weapon.addComponent(socket);
     skillWeapon = world.createComponent(SkillWeaponComponent, {
       host: host.id,
+      index: 10,
       mounts: {
         idle: { node: 0, local: new Float32Array(16) },
         fight: { node: 5, local: new Float32Array(16) },

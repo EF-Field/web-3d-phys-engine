@@ -17,6 +17,16 @@ export class LifecycleComponent extends Component {
     this.remainingTime -= deltaTime * 1000; // Convert deltaTime to milliseconds
   }
 
+  /** Seconds since it was born (by the updates it has had). */
+  get elapsed(): number {
+    return (this.lifetime - this.remainingTime) / 1000;
+  }
+
+  /** Seconds it has left (Infinity for an infinite lifetime). */
+  get remaining(): number {
+    return this.lifetime === -1 ? Infinity : Math.max(0, this.remainingTime / 1000);
+  }
+
   isExpired(): boolean {
     // -1 means infinite lifetime
     if (this.lifetime === -1) return false;

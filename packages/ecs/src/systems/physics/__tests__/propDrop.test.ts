@@ -67,7 +67,7 @@ describe('dropping and retiring props', () => {
     expect(records().count).toBe(4);
     await t.run(1 / 60, 1e-4);
     for (const i of live()) {
-      const { x, y, z } = bodies()[i].translation();
+      const { x, y, z } = bodies()[i]!.translation();
       expect(Math.hypot(x, z)).toBeLessThanOrEqual(2);
       expect(y).toBeGreaterThanOrEqual(1.5);
     }
@@ -75,14 +75,14 @@ describe('dropping and retiring props', () => {
     expect(records().count).toBe(CAPACITY);
     for (let i = 0; i < 120; i++) await world.updateRender(1 / 60);
     // They fell to the floor
-    for (const body of bodies()) expect(body.translation().y).toBeLessThan(0.5);
+    for (const i of live()) expect(bodies()[i]!.translation().y).toBeLessThan(0.5);
   });
 
   it('draws each frame where the call sent the frame before left the props', async () => {
     dropProps(props, entity, 3, { ...DROP, size: [1, 1] }, mersenne(3));
     await t.run(1 / 60);
     for (let frame = 0; frame < 3; frame++) {
-      const before = live().map((i) => bodies()[i].translation());
+      const before = live().map((i) => bodies()[i]!.translation());
       await t.run(1 / 60);
       live().forEach((i, n) => {
         const at = field.slots[i] * MESH_INSTANCE_FLOATS;
@@ -96,7 +96,7 @@ describe('dropping and retiring props', () => {
   it('makes a bigger prop heavier with its volume', async () => {
     dropProps(props, entity, 1, { ...DROP, size: [2, 2] }, mersenne(1));
     await t.run(1 / 60);
-    expect(bodies()[live()[0]].collider(0).mass()).toBeCloseTo(8, 5);
+    expect(bodies()[live()[0]]!.collider(0).mass()).toBeCloseTo(8, 5);
   });
 
   it('retires random live props, the drawn ones keeping the first slots and their seeds', async () => {
@@ -115,7 +115,7 @@ describe('dropping and retiring props', () => {
     }
     await t.run(1 / 60);
     for (const i of field.props.keys()) {
-      if (!drawn.includes(i)) expect(bodies()[i].isEnabled()).toBe(false);
+      if (!drawn.includes(i)) expect(bodies()[i]).toBeUndefined();
     }
     // What is dropped next takes the next free slot
     dropProps(props, entity, 1, { ...DROP, size: [1, 1] }, generator);

@@ -1,3 +1,4 @@
+import { Physics } from '@physics';
 import type { VfxParticleSystem, VfxTrails } from '@renderer/assets/vfx/types';
 import { PARTICLE_INSTANCE, PARTICLE_INSTANCE_FLOATS } from '@renderer/frame/types';
 import { mat3, mat4, quat, vec3 } from 'gl-matrix';
@@ -14,7 +15,6 @@ import type { ParticleEffectResources, ParticleShapeMesh } from '@renderer/asset
 import { resolveShape, sampleShape, type ResolvedShape, type ShapeTexture } from './shape';
 import { type TrailPath, TrailPaths, TrailWriter } from './trails';
 
-const GRAVITY = -9.81;
 const INITIAL_CAPACITY = 64;
 
 /** What the effect hands a system for one fixed step. */
@@ -170,7 +170,9 @@ function computeBillboardUnrollDelta(towardViewer: vec3, basisRight: vec3, basis
   return Math.atan2(rx * basisUp[0] + rz * basisUp[2], rx * basisRight[0] + rz * basisRight[2]);
 }
 
-function buildMeshCdf(meshes: { mesh: string; weight: number }[] | undefined): Float32Array | undefined {
+function buildMeshCdf(
+  meshes: { mesh: string; weight: number }[] | undefined,
+): Float32Array | undefined {
   if (!meshes || meshes.length <= 1) return undefined;
   const cdf = new Float32Array(meshes.length);
   let total = 0;
@@ -213,8 +215,10 @@ export class ParticleSystemSimulation {
   private time = 0; // system seconds since the effect started (simulationSpeed applied)
   private delay = 0;
   private noiseScroll = 0;
-  private shapeArcPhase = 0;
-  private shapeRadiusPhase = 0;
+  // The shape's arc / radius passes at emitter time `shapePhaseAt` (loop and ping-pong modes)
+  private arcPhase = 0;
+  private radiusPhase = 0;
+  private shapePhaseAt = 0;
   private readonly own: EmitterState = { rate: 0, distance: 0 };
   // The emission rate scalars an animation clip keys now (EffectPose.emissionAt), written by
   // the effect before each step; NaN keeps the authored curve's
@@ -298,8 +302,7 @@ export class ParticleSystemSimulation {
       def.shape?.texture && shapeTextures ? shapeTextures[def.shape.texture] : undefined;
     this.shape = def.shape ? resolveShape(def.shape, shapeMesh, shapeTexture) : undefined;
     this.nodeScaleLocal = [nodeScale[0], nodeScale[1], nodeScale[2]];
-    this.meshCdf =
-      def.renderer.mode === 'mesh' ? buildMeshCdf(def.renderer.meshes) : undefined;
+    this.meshCdf = def.renderer.mode === 'mesh' ? buildMeshCdf(def.renderer.meshes) : undefined;
     if (def.trails) {
       this.trailPaths = def.trails.mode === 'particles' ? new TrailPaths() : undefined;
       this.trailWriter = new TrailWriter(def.trails);
@@ -315,8 +318,9 @@ export class ParticleSystemSimulation {
     this.random.reset(this.baseSeed);
     this.time = 0;
     this.noiseScroll = 0;
-    this.shapeArcPhase = 0;
-    this.shapeRadiusPhase = 0;
+    this.arcPhase = 0;
+    this.radiusPhase = 0;
+    this.shapePhaseAt = 0;
     this.own.rate = 0;
     this.own.distance = 0;
     this.count = 0;
@@ -359,11 +363,6 @@ export class ParticleSystemSimulation {
     if (this.def.noise) {
       this.noiseScroll += evalCurve(this.def.noise.scrollSpeed, tnStep, 0.5) * sysDt;
     }
-    if (this.shape) {
-      const s = this.shape.shape;
-      this.shapeArcPhase += (s.arcSpeed ? evalCurve(s.arcSpeed, tnStep, 0.5) : 1) * sysDt;
-      this.shapeRadiusPhase += (s.radiusSpeed ? evalCurve(s.radiusSpeed, tnStep, 0.5) : 1) * sysDt;
-    }
 
     const spaceCurr = this.custom && input.spaceCurrent ? input.spaceCurrent : input.current;
     mat4.getRotation(rotationCurrent, spaceCurr);
@@ -384,7 +383,9 @@ export class ParticleSystemSimulation {
     this.activeWindMotors = input.windMotors;
 
     this.update(sysDt, e0);
-    if (input.emitting && e1 > 0 && !this.subEmitter) this.emit(e0, e1, input, this.own, false, sysDt);
+    if (input.emitting && e1 > 0 && !this.subEmitter)
+      this.emit(e0, e1, input, this.own, false, sysDt);
+    if (e1 > 0) this.advanceShapePhase(e1);
     if (this.trailPaths) this.layTrails(this.trailPaths, this.def.trails!);
     this.activeForceFields = undefined;
     this.activeWindMotors = undefined;
@@ -498,8 +499,12 @@ export class ParticleSystemSimulation {
     const uSbs = sbs ? speedFraction(speed, sbs.range) : 0;
     for (let k = 0; k < 3; k++) {
       out.rotation[k] = this.rotation[p + k];
-      const rSol = sol?.separate ? this.randoms[s + SOL_SALTS[k]] : this.randoms[s + Salt.SizeOverLifetime];
-      const rSbs = sbs?.curve.separate ? this.randoms[s + SBS_SALTS[k]] : this.randoms[s + Salt.SizeBySpeed];
+      const rSol = sol?.separate
+        ? this.randoms[s + SOL_SALTS[k]]
+        : this.randoms[s + Salt.SizeOverLifetime];
+      const rSbs = sbs?.curve.separate
+        ? this.randoms[s + SBS_SALTS[k]]
+        : this.randoms[s + Salt.SizeBySpeed];
       out.size[k] =
         this.startSize[p + k] *
         (sol ? evalCurve3(sol, k, t, rSol) : 1) *
@@ -539,18 +544,20 @@ export class ParticleSystemSimulation {
 
   // The sub-emitter's pose in simulation space, moving from world `previous` to `current`: at
   // the parent particle, turned as the system's own node (world space) or not at all (local)
-  private placeSubEmitter(previous: vec3, current: vec3, dt = this.stepDt > 0 ? this.stepDt : 1): void {
+  private placeSubEmitter(
+    previous: vec3,
+    current: vec3,
+    dt = this.stepDt > 0 ? this.stepDt : 1,
+  ): void {
     mat4.getRotation(rotationCurrent, this.current);
     quat.normalize(rotationCurrent, rotationCurrent);
     quat.invert(rotationInverse, rotationCurrent);
     quat.copy(rotationEmitter, rotationCurrent);
     quat.copy(rotationEmitterInv, rotationInverse);
     const invDt = dt > 0 ? dt : 1;
-    this.emitterSpeedWorld = Math.hypot(
-      current[0] - previous[0],
-      current[1] - previous[1],
-      current[2] - previous[2],
-    ) / invDt;
+    this.emitterSpeedWorld =
+      Math.hypot(current[0] - previous[0], current[1] - previous[1], current[2] - previous[2]) /
+      invDt;
     vec3.set(
       emitterVelocity,
       (current[0] - previous[0]) / invDt,
@@ -580,6 +587,28 @@ export class ParticleSystemSimulation {
     for (let i = 0; i < steps; i++) this.step(dt, still);
     this.trailPaths?.shift(-this.time);
     this.time = 0;
+    // The passes made while prewarming stand at the new start
+    this.shapePhaseAt = 0;
+  }
+
+  // The shape's speeds are passes per second; a shape that states none makes one
+  private arcSpeed(tn: number): number {
+    const speed = this.shape?.shape.arcSpeed;
+    return speed ? evalCurve(speed, tn, 0.5) : 1;
+  }
+
+  private radiusSpeed(tn: number): number {
+    const speed = this.shape?.shape.radiusSpeed;
+    return speed ? evalCurve(speed, tn, 0.5) : 1;
+  }
+
+  // Carries the shape's passes from where they stand up to emitter time `e`
+  private advanceShapePhase(e: number): void {
+    const from = Math.max(this.shapePhaseAt, 0);
+    const tn = this.normalizedTime(from);
+    this.arcPhase += this.arcSpeed(tn) * (e - from);
+    this.radiusPhase += this.radiusSpeed(tn) * (e - from);
+    this.shapePhaseAt = e;
   }
 
   // Emitter normalized time of emitter time e: the position within the current loop
@@ -602,7 +631,7 @@ export class ParticleSystemSimulation {
     const loopEndFrac = Math.max(loopStartFrac, Math.min(1, ringHi));
 
     // Gravity is a world-space acceleration
-    vec3.set(gravitySim, 0, GRAVITY, 0);
+    vec3.set(gravitySim, 0, -Physics.const.GRAVITY, 0);
     if (inLocal) vec3.transformQuat(gravitySim, gravitySim, rotationInverse);
     const gravityOn = !isZeroCurve(def.gravityModifier);
 
@@ -629,7 +658,8 @@ export class ParticleSystemSimulation {
     const volRadial = vol?.radial && !isZeroCurve(vol.radial);
     const force = def.forceOverLifetime;
     const limit = def.limitVelocityOverLifetime;
-    const inherit = !inLocal && def.inheritVelocity?.mode === 'current' ? def.inheritVelocity : null;
+    const inherit =
+      !inLocal && def.inheritVelocity?.mode === 'current' ? def.inheritVelocity : null;
     const noise = def.noise;
     const rotOL = def.rotationOverLifetime;
     const rotBS = def.rotationBySpeed;
@@ -705,13 +735,31 @@ export class ParticleSystemSimulation {
         vec3.set(
           tmp,
           force
-            ? evalKeyedCurve(force.x, t, rnd[s + Salt.Force], psKeys.forceOverLifetime[0], Number.NaN)
+            ? evalKeyedCurve(
+                force.x,
+                t,
+                rnd[s + Salt.Force],
+                psKeys.forceOverLifetime[0],
+                Number.NaN,
+              )
             : kx,
           force
-            ? evalKeyedCurve(force.y, t, rnd[s + Salt.ForceY], psKeys.forceOverLifetime[1], Number.NaN)
+            ? evalKeyedCurve(
+                force.y,
+                t,
+                rnd[s + Salt.ForceY],
+                psKeys.forceOverLifetime[1],
+                Number.NaN,
+              )
             : ky,
           force
-            ? evalKeyedCurve(force.z, t, rnd[s + Salt.ForceZ], psKeys.forceOverLifetime[2], Number.NaN)
+            ? evalKeyedCurve(
+                force.z,
+                t,
+                rnd[s + Salt.ForceZ],
+                psKeys.forceOverLifetime[2],
+                Number.NaN,
+              )
             : kz,
         );
         this.toSimulationSpace(tmp, force?.space ?? 'local');
@@ -835,7 +883,13 @@ export class ParticleSystemSimulation {
             const cap = Math.abs(
               hasKeyedLimit && !Number.isNaN(psKeys.limitSpeed[k])
                 ? evalKeyedCurve(
-                    limit.speed.separate ? (k === 0 ? limit.speed.x : k === 1 ? limit.speed.y : limit.speed.z) : limit.speed.x,
+                    limit.speed.separate
+                      ? k === 0
+                        ? limit.speed.x
+                        : k === 1
+                          ? limit.speed.y
+                          : limit.speed.z
+                      : limit.speed.x,
                     t,
                     rnd[s + LIMIT_SALTS[k]],
                     psKeys.limitSpeed[k],
@@ -859,7 +913,13 @@ export class ParticleSystemSimulation {
           const speed = Math.hypot(tx, ty, tz);
           const cap =
             hasKeyedLimit && !Number.isNaN(psKeys.limitSpeed[0])
-              ? evalKeyedCurve(limit.speed.x, t, rnd[s + Salt.LimitVelocity], psKeys.limitSpeed[0], Number.NaN)
+              ? evalKeyedCurve(
+                  limit.speed.x,
+                  t,
+                  rnd[s + Salt.LimitVelocity],
+                  psKeys.limitSpeed[0],
+                  Number.NaN,
+                )
               : evalCurve3(limit.speed, 0, t, rnd[s + Salt.LimitVelocity]);
           if (speed > cap && speed > 1e-6) {
             const excess = ((speed - cap) * limit.dampen) / speed;
@@ -1059,11 +1119,7 @@ export class ParticleSystemSimulation {
     }
   }
 
-  private resolveScale(
-    m: mat4,
-    localScale: [number, number, number] | undefined,
-    out: vec3,
-  ): vec3 {
+  private resolveScale(m: mat4, localScale: [number, number, number] | undefined, out: vec3): vec3 {
     if (this.def.scalingMode === 'hierarchy') return signedScale3(m, out);
     if (this.def.scalingMode === 'local') {
       const s = localScale ?? this.nodeScaleLocal;
@@ -1076,16 +1132,23 @@ export class ParticleSystemSimulation {
     const p = i * 3;
     const s = i * PARTICLE_RANDOMS;
     const sol = this.def.sizeOverLifetime;
-    const rSol = sol?.separate ? this.randoms[s + SOL_SALTS[axis]] : this.randoms[s + Salt.SizeOverLifetime];
+    const rSol = sol?.separate
+      ? this.randoms[s + SOL_SALTS[axis]]
+      : this.randoms[s + Salt.SizeOverLifetime];
     const over = sol ? evalCurve3(sol, axis, t, rSol) : 1;
     const sbs = this.def.sizeBySpeed;
     let bySpeed = 1;
     if (sbs) {
       const speed = Math.hypot(this.motion[p], this.motion[p + 1], this.motion[p + 2]);
-      const rSbs = sbs.curve.separate ? this.randoms[s + SBS_SALTS[axis]] : this.randoms[s + Salt.SizeBySpeed];
+      const rSbs = sbs.curve.separate
+        ? this.randoms[s + SBS_SALTS[axis]]
+        : this.randoms[s + Salt.SizeBySpeed];
       bySpeed = evalCurve3(sbs.curve, axis, speedFraction(speed, sbs.range), rSbs);
     }
-    const sc = !this.inLocalFrame && this.def.scalingMode === 'hierarchy' ? this.birthScale[p + axis] : fallbackScale;
+    const sc =
+      !this.inLocalFrame && this.def.scalingMode === 'hierarchy'
+        ? this.birthScale[p + axis]
+        : fallbackScale;
     return this.startSize[p + axis] * over * bySpeed * sc;
   }
 
@@ -1223,7 +1286,13 @@ export class ParticleSystemSimulation {
     if (burst.probability < 1 && this.random.next() >= burst.probability) return;
     const keyedCount = this.psKeys.burstCount.get(burstIndex) ?? Number.NaN;
     const count = Math.round(
-      evalKeyedCurve(burst.count, this.normalizedTime(at), this.random.next(), keyedCount, Number.NaN),
+      evalKeyedCurve(
+        burst.count,
+        this.normalizedTime(at),
+        this.random.next(),
+        keyedCount,
+        Number.NaN,
+      ),
     );
     for (let k = 0; k < count; k++) {
       this.spawn((at - e0) / stepLength, at, input, k, count, sub, stepDt);
@@ -1315,22 +1384,18 @@ export class ParticleSystemSimulation {
     let life = evalCurve(def.startLifetime, tn, rnd[s + Salt.Lifetime]);
     if (def.lifetimeByEmitterSpeed) {
       const uSpeed = speedFraction(this.emitterSpeedWorld, def.lifetimeByEmitterSpeed.range);
-      life *= evalCurve(def.lifetimeByEmitterSpeed.curve, uSpeed, rnd[s + Salt.LifetimeByEmitterSpeed]);
+      life *= evalCurve(
+        def.lifetimeByEmitterSpeed.curve,
+        uSpeed,
+        rnd[s + Salt.LifetimeByEmitterSpeed],
+      );
     }
     this.lifetime[i] = life > 0 ? life : 1e-6;
     this.age[i] = Math.min(remaining, this.lifetime[i] * 0.999999);
 
     const speed = evalCurve(def.startSpeed, tn, rnd[s + Salt.Speed]);
-    const arcPhase = sub
-      ? this.shape?.shape.arcSpeed
-        ? at * evalCurve(this.shape.shape.arcSpeed, tn, 0.5)
-        : at
-      : this.shapeArcPhase;
-    const radiusPhase = sub
-      ? this.shape?.shape.radiusSpeed
-        ? at * evalCurve(this.shape.shape.radiusSpeed, tn, 0.5)
-        : at
-      : this.shapeRadiusPhase;
+    // A sub-emitter's emission is timed by its parent particle's age
+    const from = sub ? 0 : this.shapePhaseAt;
     if (
       !sampleShape(
         this.shape,
@@ -1338,9 +1403,9 @@ export class ParticleSystemSimulation {
         s,
         index,
         count,
-        arcPhase,
+        (sub ? 0 : this.arcPhase) + this.arcSpeed(tn) * (at - from),
+        (sub ? 0 : this.radiusPhase) + this.radiusSpeed(tn) * (at - from),
         shapeOut,
-        radiusPhase,
         this.psKeys.shapeRadius,
         this.psKeys.shapeScale,
       )
@@ -1410,7 +1475,12 @@ export class ParticleSystemSimulation {
       }
     } else if (this.custom) {
       lerpMatrix(emitterBirthMatrix, input.previous, input.current, u);
-      lerpMatrix(spaceBirthMatrix, input.spacePrevious ?? input.previous, input.spaceCurrent ?? input.current, u);
+      lerpMatrix(
+        spaceBirthMatrix,
+        input.spacePrevious ?? input.previous,
+        input.spaceCurrent ?? input.current,
+        u,
+      );
       mat4.invert(invSpaceBirthMatrix, spaceBirthMatrix);
       mat4.multiply(birthMatrix, invSpaceBirthMatrix, emitterBirthMatrix);
       vec3.transformMat4(tmp, tmp, birthMatrix);
@@ -1536,7 +1606,11 @@ export class ParticleSystemSimulation {
     let viewRollDelta = 0;
     if (unrollView && def.renderer.alignment === 'view' && input.cameraForward) {
       vec3.negate(facingToward, input.cameraForward);
-      viewRollDelta = computeBillboardUnrollDelta(facingToward, input.cameraRight!, input.cameraUp!);
+      viewRollDelta = computeBillboardUnrollDelta(
+        facingToward,
+        input.cameraRight!,
+        input.cameraUp!,
+      );
     }
 
     const ringMode = def.ringBufferMode ?? 'disabled';
@@ -1560,7 +1634,8 @@ export class ParticleSystemSimulation {
         }
       }
       const t = age / life;
-      const speed = sbs || cbs ? Math.hypot(this.motion[p], this.motion[p + 1], this.motion[p + 2]) : 0;
+      const speed =
+        sbs || cbs ? Math.hypot(this.motion[p], this.motion[p + 1], this.motion[p + 2]) : 0;
 
       out[o + I.position] = world[p];
       out[o + I.position + 1] = world[p + 1];
@@ -1589,7 +1664,10 @@ export class ParticleSystemSimulation {
         const over = sol ? evalCurve3(sol, k, t, rSol) : 1;
         const rSbs = sbs?.curve.separate ? rnd[s + SBS_SALTS[k]] : rnd[s + Salt.SizeBySpeed];
         const bySpeed = sbs ? evalCurve3(sbs.curve, k, uSbs, rSbs) : 1;
-        const sc = !this.inLocalFrame && def.scalingMode === 'hierarchy' ? this.birthScale[p + k] : liveScale[k];
+        const sc =
+          !this.inLocalFrame && def.scalingMode === 'hierarchy'
+            ? this.birthScale[p + k]
+            : liveScale[k];
         const nMul = k === 0 ? nxSize : k === 1 ? nySize : nzSize;
         out[o + I.size + k] = this.startSize[p + k] * over * bySpeed * sc * nMul;
       }
@@ -1669,7 +1747,9 @@ export class ParticleSystemSimulation {
       const c = counts[mIdx];
       const need = (c + 1) * F;
       if (buffers[mIdx].length < need) {
-        const grown = new Float32Array(Math.max(need, Math.max(INITIAL_CAPACITY * F, buffers[mIdx].length * 2)));
+        const grown = new Float32Array(
+          Math.max(need, Math.max(INITIAL_CAPACITY * F, buffers[mIdx].length * 2)),
+        );
         grown.set(buffers[mIdx]);
         buffers[mIdx] = grown;
       }
@@ -1763,12 +1843,7 @@ export class ParticleSystemSimulation {
       const t = path.tail;
       const span = p[3] - t[3];
       const f = span > 0 ? Math.min(Math.max((evalTime - t[3]) / span, 0), 1) : 1;
-      vec3.set(
-        tmp,
-        t[0] + (p[0] - t[0]) * f,
-        t[1] + (p[1] - t[1]) * f,
-        t[2] + (p[2] - t[2]) * f,
-      );
+      vec3.set(tmp, t[0] + (p[0] - t[0]) * f, t[1] + (p[1] - t[1]) * f, t[2] + (p[2] - t[2]) * f);
       if (fromLocal) vec3.transformMat4(tmp, tmp, m);
       writer.add(tmp[0], tmp[1], tmp[2]);
     }

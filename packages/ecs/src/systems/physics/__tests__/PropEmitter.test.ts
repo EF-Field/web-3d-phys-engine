@@ -79,7 +79,7 @@ describe('PropEmitterSystem', () => {
   it('keeps the field out of the world while the weather asks for none', async () => {
     for (let i = 0; i < 30; i++) await world.updateRender(1 / 30);
     expect(records().count).toBe(0);
-    expect(bodies().every((body) => !body.isEnabled())).toBe(true);
+    expect(bodies().every((body) => body === undefined)).toBe(true);
   });
 
   it('lets props fall at their rate, keeps them where they land, then reuses the oldest', async () => {
@@ -88,13 +88,13 @@ describe('PropEmitterSystem', () => {
     // Five a second for half a second
     for (let i = 0; i < 15; i++) await world.updateRender(1 / 30);
     expect(records().count).toBe(2);
-    expect(bodies().filter((body) => body.isEnabled())).toHaveLength(2);
-    const first = bodies()[0];
-    expect(first.translation().y).toBeGreaterThan(0.5);
+    expect(bodies().filter((body) => body !== undefined)).toHaveLength(2);
+    const first = () => bodies()[0]!;
+    expect(first().translation().y).toBeGreaterThan(0.5);
 
     weather.leavesFalling = false;
     for (let i = 0; i < 90; i++) await world.updateRender(1 / 30);
-    expect(first.translation().y).toBeCloseTo(0.1, 1);
+    expect(first().translation().y).toBeCloseTo(0.1, 1);
     expect(records().count).toBe(2);
 
     weather.leavesFalling = true;
@@ -102,6 +102,6 @@ describe('PropEmitterSystem', () => {
     // Ten a second for a second: the field fills, and the oldest are let fall again
     for (let i = 0; i < 30; i++) await world.updateRender(1 / 30);
     expect(records().count).toBe(CAPACITY);
-    expect(first.translation().y).toBeGreaterThan(0.5);
+    expect(first().translation().y).toBeGreaterThan(0.5);
   });
 });

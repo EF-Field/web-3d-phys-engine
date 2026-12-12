@@ -1,4 +1,5 @@
-import { PropActions } from './actions';
+import { PropFacts } from './facts';
+import { PropModels } from './models';
 import { PropBodies } from './PropBodies';
 import { PropPiles } from './PropPiles';
 import { PropWorld } from './PropWorld';
@@ -7,16 +8,19 @@ import type { PropInput, PropOutput } from './protocol';
 /**
  * The loose props' simulation, off the main thread: one call (`run`) takes in everything that
  * happened since the last — colliders, character bodies, fields, props placed and retired, the
- * air, pulls, blasts and sweeps — acts on the heaps, clusters and bodies, steps the world on, and
+ * wakes, the air, blasts, kicks, force fields and sweeps (PropFacts) — has each prop's level of
+ * physics (PropModels, by the zones) work out what that does to it, steps the world on, and
  * writes every prop's pose into its field's output.
  */
 export class PropSimulation {
-  private readonly actions: PropActions;
+  private readonly facts: PropFacts;
+  private readonly models: PropModels;
   private readonly piles: PropPiles;
   private readonly bodies: PropBodies;
 
   private constructor(readonly world: PropWorld) {
-    this.actions = new PropActions(world.rapier);
+    this.facts = new PropFacts(world.rapier);
+    this.models = new PropModels(this.facts);
     this.piles = new PropPiles(world);
     this.bodies = new PropBodies(world);
   }
@@ -26,6 +30,7 @@ export class PropSimulation {
   }
 
   run(input: PropInput): PropOutput {
+    const start = performance.now();
     const world = this.world;
     world.applyStatics(input.statics);
     world.applyPushers(input.pushers);
@@ -39,12 +44,15 @@ export class PropSimulation {
         world.retireProp(field, command.index);
       }
     }
-    this.actions.take(input);
-    this.piles.update(this.actions, input.dt);
-    this.bodies.update(this.actions, input.dt);
-    const start = performance.now();
+    this.facts.take(input);
+    this.models.take(input);
+    // What acts over the call acts over the time it simulates, not the time asked for
+    const span = world.span(input.dt);
+    // Before the piles: what a kick lifts out of them leaves with its velocity already
+    this.bodies.kick(this.facts);
+    this.piles.update(this.facts, this.models, span);
+    this.bodies.update(this.facts, this.models, span);
     const stepped = world.step(input.dt);
-    const stepMs = performance.now() - start;
     const stats: PropOutput['stats'] = [];
     for (const field of world.fields.values()) {
       world.writeBodies(field);
@@ -63,7 +71,7 @@ export class PropSimulation {
         },
       });
     }
-    return { stepped, stepMs, stats };
+    return { stepped, callMs: performance.now() - start, stats };
   }
 
   free(): void {

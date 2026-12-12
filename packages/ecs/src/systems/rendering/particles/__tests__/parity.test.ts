@@ -17,7 +17,12 @@ import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import { World } from '../../../../core/ecs/World';
 import type { ParticleEffectResources } from '@renderer/assets/vfx/resources';
 import type { VfxEffect, VfxTrailRenderer, VfxTrails } from '@renderer/assets/vfx/types';
-import { noScreenEffects, PARTICLE_INSTANCE, PARTICLE_INSTANCE_FLOATS, TRAIL_SEGMENT } from '@renderer/frame/types';
+import {
+  noScreenEffects,
+  PARTICLE_INSTANCE,
+  PARTICLE_INSTANCE_FLOATS,
+  TRAIL_SEGMENT,
+} from '@renderer/frame/types';
 import { mat4 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
 import { ClothSystem } from '../../../animation/ClothSystem';
@@ -34,7 +39,9 @@ const c = (value: number) => ({ kind: 'const' as const, value });
 
 function makeEffectWithResources(
   sysOverrides: Partial<ReturnType<typeof system>>[],
-  resources: ParticleEffectResources = { materials: { fx: { materialKey: 'fx', material: { type: 'unlit' } as never } } },
+  resources: ParticleEffectResources = {
+    materials: { fx: { materialKey: 'fx', material: { type: 'unlit' } as never } },
+  },
   mutate?: (fx: VfxEffect) => void,
 ): { fx: VfxEffect; sim: ParticleEffectSimulation } {
   const fx = effect(...sysOverrides.map((o) => system(o)));
@@ -139,19 +146,31 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
       system({
         simulationSpace: 'world',
         scalingMode: 'hierarchy',
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
         startSize: { separate: false, x: c(2) },
       }),
       system({
         simulationSpace: 'local',
         scalingMode: 'local',
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
         startSize: { separate: false, x: c(2) },
       }),
       system({
         simulationSpace: 'local',
         scalingMode: 'shape',
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
         startSize: { separate: false, x: c(2) },
       }),
     );
@@ -178,7 +197,12 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
   });
 
   it('partitions multi-mesh particles by weight and maps meshIndex to singleRow sheet', () => {
-    const geomA = { vertices: new Float32Array(0), indices: new Uint16Array(0), vertexCount: 0, bounds: { min: [0, 0, 0], max: [0, 0, 0] } };
+    const geomA = {
+      vertices: new Float32Array(0),
+      indices: new Uint16Array(0),
+      vertexCount: 0,
+      bounds: { min: [0, 0, 0], max: [0, 0, 0] },
+    };
     const geomB = { ...geomA };
     const resources: ParticleEffectResources = {
       materials: { fx: { materialKey: 'fx', material: { materialType: 'normal' } as never } },
@@ -189,7 +213,11 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     };
     const fx = effect(
       system({
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(100), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(100), cycles: 1, interval: 1, probability: 1 }],
+        },
         textureSheet: {
           tilesX: 2,
           tilesY: 2,
@@ -319,7 +347,11 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     const fxLocalTrail = effect(
       system({
         simulationSpace: 'world',
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
         velocityOverLifetime: { linear: { x: c(1), y: c(0), z: c(0) }, space: 'local' },
         trails: tr({ worldSpace: false }),
         renderer: { ...system().renderer, trailMaterial: 'fx' },
@@ -329,7 +361,10 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     run(simLocal, 0.2, 60);
     run(simLocal, 0.25, 60, mat4.fromTranslation(mat4.create(), [0, 10, 0]));
     const trailBatch = simLocal.batches.find((b) => b.mode === 'trail')!;
-    const tailY = trailBatch.instances[(trailBatch.count - 1) * PARTICLE_INSTANCE_FLOATS + TRAIL_SEGMENT.end + 1];
+    const tailY =
+      trailBatch.instances[
+        (trailBatch.count - 1) * PARTICLE_INSTANCE_FLOATS + TRAIL_SEGMENT.end + 1
+      ];
     expect(tailY).toBeCloseTo(10, 4);
 
     // sizeAffectsLifetime uses CURRENT particle size (not startSize * 1)
@@ -339,7 +374,11 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
         startLifetime: c(2),
         startSize: { separate: false, x: c(1) },
         sizeOverLifetime: { separate: false, x: { kind: 'curve', samples: [1, 0.05], scale: 1 } },
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
         velocityOverLifetime: { linear: { x: c(1), y: c(0), z: c(0) }, space: 'local' },
         trails: tr({ lifetime: c(0.4), sizeAffectsLifetime: true, dieWithParticles: true }),
         renderer: { ...system().renderer, trailMaterial: 'fx' },
@@ -361,7 +400,11 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     const fxTail = effect(
       system({
         startLifetime: c(0.4),
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
         velocityOverLifetime: { linear: { x: c(1), y: c(0), z: c(0) }, space: 'local' },
         trails: tr({ lifetime: c(0.5), dieWithParticles: false }),
         renderer: { ...system().renderer, trailMaterial: 'fx' },
@@ -379,7 +422,11 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     // 1. Noise scrollSpeed integration must NOT rewind when scrollSpeed drops to 0, and strength=0 zeroes sizeAmount
     const noiseFx = effect(
       system({
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
         startLifetime: c(10),
         noise: {
           separateAxes: true,
@@ -406,14 +453,31 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     // 2. Rodrigues orbital preserves orbit radius on high omega without outward centrifugal spiral
     const orbitFx = effect(
       system({
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
         startLifetime: c(5),
         startSpeed: c(0),
         shape: {
-          type: 'edge', radius: 1, radiusThickness: 0, angle: 0, arc: Math.PI * 2, arcMode: 'burstSpread',
-          length: 1, donutRadius: 0, boxThickness: [0, 0, 0], position: [1, 0, 0],
-          rotation: [0, 0, 0, 1], scale: [1, 1, 1], alignToDirection: false,
-          randomDirection: 0, sphericalDirection: 0, randomPosition: 0, meshEmitFrom: 'vertex',
+          type: 'edge',
+          radius: 1,
+          radiusThickness: 0,
+          angle: 0,
+          arc: Math.PI * 2,
+          arcMode: 'burstSpread',
+          length: 1,
+          donutRadius: 0,
+          boxThickness: [0, 0, 0],
+          position: [1, 0, 0],
+          rotation: [0, 0, 0, 1],
+          scale: [1, 1, 1],
+          alignToDirection: false,
+          randomDirection: 0,
+          sphericalDirection: 0,
+          randomPosition: 0,
+          meshEmitFrom: 'vertex',
         },
         velocityOverLifetime: {
           linear: { x: c(0), y: c(0), z: c(0) },
@@ -431,18 +495,30 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     // 3. Cone spread atan((r/R)*tan(angle)) + negative shape.scale flipping direction
     const cone = resolveShape(
       {
-        type: 'cone', radius: 2, radiusThickness: 1, angle: Math.PI / 4, arc: Math.PI * 2,
-        arcMode: 'random', length: 1, donutRadius: 0, boxThickness: [0, 0, 0],
-        position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, -1],
-        alignToDirection: false, randomDirection: 0, sphericalDirection: 0,
-        randomPosition: 0, meshEmitFrom: 'vertex',
+        type: 'cone',
+        radius: 2,
+        radiusThickness: 1,
+        angle: Math.PI / 4,
+        arc: Math.PI * 2,
+        arcMode: 'random',
+        length: 1,
+        donutRadius: 0,
+        boxThickness: [0, 0, 0],
+        position: [0, 0, 0],
+        rotation: [0, 0, 0, 1],
+        scale: [1, 1, -1],
+        alignToDirection: false,
+        randomDirection: 0,
+        sphericalDirection: 0,
+        randomPosition: 0,
+        meshEmitFrom: 'vertex',
       },
       undefined,
     );
     const rnd = new ParticleRandom(5);
     const draw = Float32Array.from({ length: PARTICLE_RANDOMS }, () => rnd.next());
     const shapeOut = new Float32Array(10);
-    sampleShape(cone, draw, 0, 0, 1, 0, shapeOut);
+    sampleShape(cone, draw, 0, 0, 1, 0, 0, shapeOut);
     // Z scale = -1 flips emitted +Z direction to negative Z
     expect(shapeOut[5]).toBeLessThan(0);
 
@@ -451,11 +527,22 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
       system({
         startLifetime: c(1),
         startSpeed: c(5),
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
         textureSheet: {
-          tilesX: 4, tilesY: 1, mode: 'wholeSheet', rowMode: 'custom', row: 0,
+          tilesX: 4,
+          tilesY: 1,
+          mode: 'wholeSheet',
+          rowMode: 'custom',
+          row: 0,
           frameOverTime: { kind: 'curve', samples: [0, 1], scale: 1 },
-          startFrame: c(0), cycles: 1, timeMode: 'speed', speedRange: [0, 10],
+          startFrame: c(0),
+          cycles: 1,
+          timeMode: 'speed',
+          speedRange: [0, 10],
         },
       }),
     );
@@ -466,14 +553,22 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     // 5. Birth SubEmitter delay + simulationSpeed
     const birthFx = effect(
       system({
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
         startLifetime: c(2),
         subEmitters: [{ system: 1, type: 'birth', inherit: [], probability: 1 }],
       }),
       system({
         startDelay: c(0.5),
         simulationSpeed: 2,
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
       }),
     );
     const bSim = simulate(birthFx);
@@ -487,7 +582,11 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     const fx = effect(
       system({
         simulationSpace: 'world',
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
         startSpeed: c(0),
       }),
     );
@@ -521,8 +620,22 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
         },
       },
       (fx) => {
-        fx.nodes.push({ name: 'qsf', parent: 0, position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], active: true });
-        fx.nodes.push({ name: 'sfv', parent: 0, position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], active: true });
+        fx.nodes.push({
+          name: 'qsf',
+          parent: 0,
+          position: [0, 0, 0],
+          rotation: [0, 0, 0, 1],
+          scale: [1, 1, 1],
+          active: true,
+        });
+        fx.nodes.push({
+          name: 'sfv',
+          parent: 0,
+          position: [0, 0, 0],
+          rotation: [0, 0, 0, 1],
+          scale: [1, 1, 1],
+          active: true,
+        });
         fx.screenEffects = [
           {
             kind: 'bloom',
@@ -548,8 +661,22 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
             rounded: true,
             useIntensityWeightedBlend: true,
           },
-          { kind: 'screenMaterial', node: 0, enabled: true, priority: 20, material: 'matHigh', meshMode: 'triangle' },
-          { kind: 'screenMaterial', node: 0, enabled: true, priority: 5, material: 'matLow', meshMode: 'triangle' },
+          {
+            kind: 'screenMaterial',
+            node: 0,
+            enabled: true,
+            priority: 20,
+            material: 'matHigh',
+            meshMode: 'triangle',
+          },
+          {
+            kind: 'screenMaterial',
+            node: 0,
+            enabled: true,
+            priority: 5,
+            material: 'matLow',
+            meshMode: 'triangle',
+          },
         ];
         fx.volumes = [
           {
@@ -562,7 +689,11 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
             characterVolume: { charMainLightIntensity: 2.0 },
             vignette: { intensity: 0.8, color: [0, 0.5, 0], smoothness: 0.4, rounded: true },
             colorAdjustments: { saturation: -40, colorFilter: [1, 1, 1] },
-            shadowsMidtonesHighlights: { shadows: [0.5, 0.5, 0.5], midtones: [1, 1, 1], highlights: [1, 1, 1] },
+            shadowsMidtonesHighlights: {
+              shadows: [0.5, 0.5, 0.5],
+              midtones: [1, 1, 1],
+              highlights: [1, 1, 1],
+            },
           },
         ];
         fx.quadScreenFits = [
@@ -658,7 +789,10 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     const b = sim.batches[0];
     expect(b.count).toBe(11);
     expect(b.instances[TRAIL_SEGMENT.startU2]).toBeCloseTo(1, 5);
-    expect(b.instances[(b.count - 1) * PARTICLE_INSTANCE_FLOATS + TRAIL_SEGMENT.endU2]).toBeCloseTo(0, 5);
+    expect(b.instances[(b.count - 1) * PARTICLE_INSTANCE_FLOATS + TRAIL_SEGMENT.endU2]).toBeCloseTo(
+      0,
+      5,
+    );
   });
 
   it('simulates LineRenderer with world/local space, loop, transformZ alignment, and track.line curves', () => {
@@ -828,12 +962,40 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     world.addSystem(new EffectMeshSystem());
 
     const fxDef = effect(
-      system({ node: 1, emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] } }),
-      system({ node: 2, emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] } }),
+      system({
+        node: 1,
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
+      }),
+      system({
+        node: 2,
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
+      }),
     );
     fxDef.nodes.push(
-      { name: 'lod0', parent: 0, position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], active: true },
-      { name: 'lod1', parent: 0, position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], active: true },
+      {
+        name: 'lod0',
+        parent: 0,
+        position: [0, 0, 0],
+        rotation: [0, 0, 0, 1],
+        scale: [1, 1, 1],
+        active: true,
+      },
+      {
+        name: 'lod1',
+        parent: 0,
+        position: [0, 0, 0],
+        rotation: [0, 0, 0, 1],
+        scale: [1, 1, 1],
+        active: true,
+      },
     );
     fxDef.meshRenderers = [
       { node: 1, mesh: 'm0.glb', materials: ['fx'] },
@@ -865,7 +1027,9 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     await world.updateRender(1 / 60);
     const meshes = world.getEntitiesWithComponents([EffectMeshComponent]);
     expect(meshes).toHaveLength(1);
-    expect(meshes[0].getComponent<EffectMeshComponent>(EffectMeshComponent.componentName).node).toBe(1);
+    expect(
+      meshes[0].getComponent<EffectMeshComponent>(EffectMeshComponent.componentName).node,
+    ).toBe(1);
   });
 
   it('applies HGWindMotor + track.windMotor to particles and ClothSystem.wind', () => {
@@ -958,7 +1122,15 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
       {
         meshes: [],
         instances: [],
-        nodes: [{ name: 'root', translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], children: [] }],
+        nodes: [
+          {
+            name: 'root',
+            translation: [0, 0, 0],
+            rotation: [0, 0, 0, 1],
+            scale: [1, 1, 1],
+            children: [],
+          },
+        ],
         roots: [0],
         cloth: rig as never,
       } as never,
@@ -981,7 +1153,9 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     pSys.update(0.1);
     clothSys.update(0.1);
 
-    const pBatch = fxEntity.getComponent<ParticleRenderComponent>(ParticleRenderComponent.componentName).batches[0];
+    const pBatch = fxEntity.getComponent<ParticleRenderComponent>(
+      ParticleRenderComponent.componentName,
+    ).batches[0];
     // Particle at motor origin blown along +Z by animated windSpeed 4 m/s
     expect(pBatch.instances[PARTICLE_INSTANCE.velocity + 2]).toBeGreaterThan(0.2);
 
@@ -999,7 +1173,9 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
 
     const cam = world.createEntity('object');
     cam.addComponent(world.createComponent(Transform3DComponent, { position: [0, 5, 12] }));
-    cam.addComponent(world.createComponent(Camera3DComponent, { fov: 60, aspectRatio: 16 / 9, target: [0, 5, 0] }));
+    cam.addComponent(
+      world.createComponent(Camera3DComponent, { fov: 60, aspectRatio: 16 / 9, target: [0, 5, 0] }),
+    );
     cam.addComponent(world.createComponent(ActiveCameraTag, undefined as never));
     world.addEntity(cam);
 
@@ -1010,8 +1186,20 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
         meshes: [],
         instances: [],
         nodes: [
-          { name: 'Root', translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], children: [1] },
-          { name: 'HandR', translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], children: [] },
+          {
+            name: 'Root',
+            translation: [0, 0, 0],
+            rotation: [0, 0, 0, 1],
+            scale: [1, 1, 1],
+            children: [1],
+          },
+          {
+            name: 'HandR',
+            translation: [0, 0, 0],
+            rotation: [0, 0, 0, 1],
+            scale: [1, 1, 1],
+            children: [],
+          },
         ],
         roots: [0],
       } as never,
@@ -1036,17 +1224,39 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
       system({
         node: 1,
         simulationSpace: 'world',
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
       }),
       system({
         node: 2,
         simulationSpace: 'world',
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
       }),
     );
     fx.nodes.push(
-      { name: 'followHand', parent: 0, position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], active: true },
-      { name: 'followCam', parent: 0, position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], active: true },
+      {
+        name: 'followHand',
+        parent: 0,
+        position: [0, 0, 0],
+        rotation: [0, 0, 0, 1],
+        scale: [1, 1, 1],
+        active: true,
+      },
+      {
+        name: 'followCam',
+        parent: 0,
+        position: [0, 0, 0],
+        rotation: [0, 0, 0, 1],
+        scale: [1, 1, 1],
+        active: true,
+      },
     );
     fx.followBones = [
       { node: 1, targetNode: -1, targetPath: 'Root/HandR', followRotation: false },
@@ -1055,13 +1265,13 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
 
     const fxEntity = world.createEntity('effect');
     fxEntity.addComponent(world.createComponent(Transform3DComponent, { position: [0, 0, 0] }));
-    fxEntity.addComponent(
-      world.createComponent(VisibilityParentComponent, { parent: host.id }),
-    );
+    fxEntity.addComponent(world.createComponent(VisibilityParentComponent, { parent: host.id }));
     fxEntity.addComponent(
       world.createComponent(ParticleEffectComponent, {
         effect: fx,
-        resources: { materials: { fx: { materialKey: 'fx', material: { materialType: 'normal' } as never } } },
+        resources: {
+          materials: { fx: { materialKey: 'fx', material: { materialType: 'normal' } as never } },
+        },
         clock: { kind: 'free' },
       }),
     );
@@ -1069,7 +1279,9 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     world.addEntity(fxEntity);
 
     pSys.update(0.05);
-    const render = fxEntity.getComponent<ParticleRenderComponent>(ParticleRenderComponent.componentName);
+    const render = fxEntity.getComponent<ParticleRenderComponent>(
+      ParticleRenderComponent.componentName,
+    );
     // Node 1 follows host (10,0,0) + HandR (2,3,4) = (12, 3, 4)
     expect(render.batches[0].instances[PARTICLE_INSTANCE.position]).toBeCloseTo(12, 4);
     expect(render.batches[0].instances[PARTICLE_INSTANCE.position + 1]).toBeCloseTo(3, 4);
@@ -1217,7 +1429,11 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     const noRollFx = effect(
       system({
         startRotation: { separate: false, x: c(0.25) },
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
         renderer: { ...system().renderer, allowRoll: false },
       }),
     );
@@ -1245,9 +1461,19 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
         startSpeed: c(5),
         startSize: { separate: false, x: c(1) },
         lifetimeByEmitterSpeed: { curve: c(0.5), range: [0, 10] },
-        colorBySpeed: { color: { kind: 'gradient', samples: [0, 0, 0, 1, 0.5, 1, 0.25, 1] }, range: [0, 10] },
-        sizeBySpeed: { curve: { separate: false, x: { kind: 'curve', samples: [1, 3], scale: 1 } }, range: [0, 10] },
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        colorBySpeed: {
+          color: { kind: 'gradient', samples: [0, 0, 0, 1, 0.5, 1, 0.25, 1] },
+          range: [0, 10],
+        },
+        sizeBySpeed: {
+          curve: { separate: false, x: { kind: 'curve', samples: [1, 3], scale: 1 } },
+          range: [0, 10],
+        },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
       }),
     );
     const spSim = run(simulate(speedFx), 0.1, 60);
@@ -1264,12 +1490,30 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
         simulationSpace: 'custom',
         customSimulationSpaceNode: 2,
         startSpeed: c(0),
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
       }),
     );
     customFx.nodes.push(
-      { name: 'emitter', parent: 0, position: [1, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], active: true },
-      { name: 'customSpace', parent: 0, position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], active: true },
+      {
+        name: 'emitter',
+        parent: 0,
+        position: [1, 0, 0],
+        rotation: [0, 0, 0, 1],
+        scale: [1, 1, 1],
+        active: true,
+      },
+      {
+        name: 'customSpace',
+        parent: 0,
+        position: [0, 0, 0],
+        rotation: [0, 0, 0, 1],
+        scale: [1, 1, 1],
+        active: true,
+      },
     );
     customFx.animations = [
       {
@@ -1295,20 +1539,30 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     world.addSystem(mSys);
 
     const cam = world.createEntity('object');
-    const camTransform = world.createComponent(Transform3DComponent, { position: [0, 0, 5] }) as Transform3DComponent;
+    const camTransform = world.createComponent(Transform3DComponent, {
+      position: [0, 0, 5],
+    }) as Transform3DComponent;
     cam.addComponent(camTransform);
-    cam.addComponent(world.createComponent(Camera3DComponent, { fov: 60, aspectRatio: 16 / 9, target: [0, 0, 0] }));
+    cam.addComponent(
+      world.createComponent(Camera3DComponent, { fov: 60, aspectRatio: 16 / 9, target: [0, 0, 0] }),
+    );
     cam.addComponent(world.createComponent(ActiveCameraTag, undefined as never));
     world.addEntity(cam);
 
     const host = world.createEntity('object');
-    const hostVfx = world.createComponent(EntityRenderVfxComponent, { clock: { kind: 'free' } }) as EntityRenderVfxComponent;
+    const hostVfx = world.createComponent(EntityRenderVfxComponent, {
+      clock: { kind: 'free' },
+    }) as EntityRenderVfxComponent;
     host.addComponent(hostVfx);
     world.addEntity(host);
 
     const fx = effect(
       system({
-        emission: { rateOverTime: c(0), rateOverDistance: c(0), bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }] },
+        emission: {
+          rateOverTime: c(0),
+          rateOverDistance: c(0),
+          bursts: [{ time: 0, count: c(1), cycles: 1, interval: 1, probability: 1 }],
+        },
       }),
     );
     fx.meshRenderers = [{ node: 0, mesh: 'mesh.glb', materials: ['fx'] }];
@@ -1342,9 +1596,14 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     pSys.update(0.1);
     mSys.update();
     expect(hostVfx.timeline).toHaveLength(0);
-    expect(fxEntity.getComponent<ParticleRenderComponent>(ParticleRenderComponent.componentName).batches[0].count).toBe(1);
+    expect(
+      fxEntity.getComponent<ParticleRenderComponent>(ParticleRenderComponent.componentName)
+        .batches[0].count,
+    ).toBe(1);
     const [meshEntity] = world.getEntitiesWithComponents([EffectMeshComponent]);
-    expect(meshEntity.getComponent<MeshRenderComponent>(MeshRenderComponent.componentName).visible).toBe(true);
+    expect(
+      meshEntity.getComponent<MeshRenderComponent>(MeshRenderComponent.componentName).visible,
+    ).toBe(true);
 
     // Past playTime (0.25 >= 0.2): ev_flash triggered on timeline
     pSys.update(0.15);
@@ -1361,8 +1620,13 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     fxComp.elapsed = 0.3;
     pSys.update(0.05);
     mSys.update();
-    expect(fxEntity.getComponent<ParticleRenderComponent>(ParticleRenderComponent.componentName).batches[0].count).toBe(0);
-    expect(meshEntity.getComponent<MeshRenderComponent>(MeshRenderComponent.componentName).visible).toBe(false);
+    expect(
+      fxEntity.getComponent<ParticleRenderComponent>(ParticleRenderComponent.componentName)
+        .batches[0].count,
+    ).toBe(0);
+    expect(
+      meshEntity.getComponent<MeshRenderComponent>(MeshRenderComponent.componentName).visible,
+    ).toBe(false);
 
     // Move camera inside range and rewind before playTime: timeline trigger clears cleanly
     camTransform.setPosition([0, 0, 5]);

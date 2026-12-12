@@ -1,13 +1,19 @@
 // A clip folder's clips/index.json rows, as hgrp-cook convert writes them: what the engine
 // knows about a clip before fetching it, and what the clip is for. A clip's name is its
 // identity in the set and nothing more: no code reads meaning off it.
-import type { JumpKind, LocomotionFoot, LocomotionGait } from '@animation/locomotion/graph';
+import type {
+  JumpKind,
+  LocomotionFoot,
+  LocomotionGait,
+  SlowGait,
+} from '@animation/locomotion/graph';
 
 /**
  * The slot a clip of a body-type set (`_common/<bodyType>`) fills in the locomotion graph
  * (readers/locomotion.ts). A start's and a turn's number is the turn it is animated for, in
  * degrees, positive to the left; a footed clip's foot is the leg it holds up through a flight,
- * plants to stop, or turns about.
+ * plants to stop, steps off to slow down, or turns about. A slowdown's gait is the one it slows
+ * from into the next slower.
  */
 export type HGRPLocomotionSlot =
   | 'stand'
@@ -16,6 +22,7 @@ export type HGRPLocomotionSlot =
   | `turn.${number}`
   | `pivot.${'walk' | 'sprint'}.${LocomotionFoot}`
   | `stop.${LocomotionGait}.${LocomotionFoot}`
+  | `slow.${SlowGait}.${LocomotionFoot}`
   | `takeoff.${JumpKind}.${LocomotionFoot}`
   | `land.${JumpKind}.${LocomotionFoot}`
   | `fall.${LocomotionFoot}`

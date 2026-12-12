@@ -1,10 +1,15 @@
+import { Physics } from '@physics';
 import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
 import { quat, vec3 } from 'gl-matrix';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  PropStrikesComponent,
-  type StrikeCenter,
-} from '../../../components/combat/PropStrikesComponent';
+  type CastCenter,
+  CastEffectsComponent,
+} from '../../../components/combat/CastEffectsComponent';
+import {
+  MotionSourceComponent,
+  realMotionGain,
+} from '../../../components/combat/MotionSourceComponent';
 import { SkillSpawnsComponent } from '../../../components/combat/SkillSpawnsComponent';
 import {
   type RigidPropKind,
@@ -12,10 +17,25 @@ import {
 } from '../../../components/physics/RigidPropsComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../../components/physics/WakeEmitterComponent';
+import type { Entity } from '../../../core/ecs/Entity';
 import type { World } from '../../../core/ecs/World';
+import type { Vec3 } from '../../../types/types';
 import { createRigidProps, scatterProps } from '../../../entities/rigidProps';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
-import { aeroForce, airAt, throwVelocity } from '../propAir';
+import { aeroForce, airAt, flightDrag, liftSpeed, peel } from '../propAir';
+
+// A caster of 10 kg, 1 m tall, landing from IMPACT_DROP m: the energy that sets the air within
+// 1 m going at 14 m/s, all of it the air's
+const IMPACTOR = {
+  mass: 10,
+  volume: 0.01,
+  height: 1,
+  weaponMass: 0,
+  jumpHeight: 1,
+  gain: { ...realMotionGain(), ground: 0 },
+};
+const IMPACT_DROP =
+  (Physics.const.AIR_DENSITY * Math.PI * 0.5 * 0.5 * 14 ** 2) / (10 * Physics.const.GRAVITY);
 
 const UNIT = 4;
 const LEAF: RigidPropKind = {
@@ -32,7 +52,68 @@ const BOX: RigidPropKind = {
   air: 'body',
   material: GLTF_DEFAULT_MATERIAL,
 };
-const scratch = { normal: vec3.create(), along: vec3.create(), axis: vec3.create() };
+const scratch = {
+  flow: vec3.create(),
+  normal: vec3.create(),
+  along: vec3.create(),
+  axis: vec3.create(),
+};
+
+describe('peel', () => {
+  // 30 mg, 2.4 × 1.6 cm: a dry leaf, a layer of 6 mm in its heap
+  const DRY = { halfExtents: [0.012, 0.0005, 0.008] as Vec3, mass: 3e-5, air: 'plate' as const };
+
+  it("lifts a heap's top leaf once the air holds its weight, along the ground or up", () => {
+    // Along the ground the suction holds it from about 1.6 m/s; straight up from about 1 m/s
+    expect(peel(DRY, 1, [1.5, 0, 0], 0.006).time).toBe(Infinity);
+    expect(peel(DRY, 1, [2, 0, 0], 0.006).time).toBeLessThan(0.1);
+    expect(peel(DRY, 1, [0, 0.9, 0], 0.006).time).toBe(Infinity);
+    expect(peel(DRY, 1, [0, 1.2, 0], 0.006).time).toBeLessThan(0.2);
+    expect(liftSpeed(DRY, 1)).toBeCloseTo(1.03, 1);
+  });
+
+  it('lifts a well-exposed leaf in a wind that leaves a tucked-in one lying', () => {
+    expect(peel(DRY, 1, [1.8, 0, 0], 0.006, 1.2, 0.6).time).toBe(Infinity);
+    expect(peel(DRY, 1, [1.8, 0, 0], 0.006, 1.2, 1.6).time).toBeLessThan(0.1);
+  });
+
+  it("peels a stronger wind's leaf faster and sends it off faster", () => {
+    const gust = peel(DRY, 1, [3, 0, 0], 0.006);
+    const blast = peel(DRY, 1, [8, 0, 0], 0.006);
+    expect(blast.time).toBeLessThan(gust.time);
+    expect(blast.speed).toBeGreaterThan(gust.speed);
+  });
+
+  it('needs more wind for a bigger leaf: its weight grows as scale³, its face as scale²', () => {
+    expect(liftSpeed(DRY, 2) / liftSpeed(DRY, 1)).toBeCloseTo(Math.SQRT2, 6);
+  });
+});
+
+describe('a leaf flying through the air', () => {
+  // In metres: a struck leaf of LEAF, broadside
+  const rate = flightDrag(LEAF, 1, 1);
+
+  it("loses a strike's speed to the air within a few of its drag lengths, not a parabola", () => {
+    const position = vec3.create();
+    const velocity = vec3.fromValues(15, 3, 0);
+    for (let i = 0; i < 60; i++)
+      Physics.Fluid.flyThroughAir(position, velocity, [0, 0, 0], rate, 9.81, 1 / 60);
+    // A second on: a throw through no air would be 15 m out; drag holds it to about a metre and
+    // a half, and its speed across is gone
+    expect(position[0]).toBeGreaterThan(0.5);
+    expect(position[0]).toBeLessThan(1.5);
+    expect(Math.abs(velocity[0])).toBeLessThan(0.05);
+  });
+
+  it('agrees with aeroForce at full drag', () => {
+    const force = vec3.create();
+    const offset = vec3.create();
+    // A flat leaf falling at 1 m/s in still air takes its whole face's pressure
+    aeroForce(LEAF, quat.create(), [0, -UNIT, 0], [0, 0, 0], UNIT, 1, 1e-6, force, offset, scratch);
+    const acceleration = force[1] / LEAF.mass;
+    expect(acceleration).toBeCloseTo(flightDrag(LEAF, 1, UNIT) * UNIT * UNIT, 6);
+  });
+});
 
 describe('aeroForce', () => {
   it('holds a falling flat leaf near its broadside terminal speed', () => {
@@ -45,6 +126,7 @@ describe('aeroForce', () => {
       [0, -terminal * UNIT, 0],
       [0, 0, 0],
       UNIT,
+      1,
       1 / 60,
       force,
       vec3.create(),
@@ -62,6 +144,7 @@ describe('aeroForce', () => {
       [0, 0, 0],
       [-4 * UNIT, 0, 0],
       UNIT,
+      1,
       1 / 60,
       force,
       vec3.create(),
@@ -78,6 +161,7 @@ describe('aeroForce', () => {
       [0, 0, 0],
       [0, 1000, 0],
       UNIT,
+      1,
       1 / 60,
       force,
       vec3.create(),
@@ -85,15 +169,27 @@ describe('aeroForce', () => {
     );
     expect((vec3.length(force) / LEAF.mass) * (1 / 60)).toBeLessThanOrEqual(1000 + 1e-6);
   });
-});
 
-describe('throwVelocity', () => {
-  it('lands the throw where it aims, after the time asked', () => {
-    const g = 9.81 * UNIT;
-    const v = throwVelocity(vec3.create(), [3, 0, 1], [0, 0, 0], 0.5, g);
-    const t = 0.5;
-    expect(3 + v[0] * t).toBeCloseTo(0, 6);
-    expect(v[1] * t - (g * t * t) / 2).toBeCloseTo(0, 6);
+  it('draws a leaf lying on the ground off it by the wind over it, not by its own sliding', () => {
+    const lift = (velocity: [number, number, number], air: [number, number, number]) => {
+      const force = vec3.create();
+      aeroForce(
+        LEAF,
+        quat.create(),
+        velocity,
+        air,
+        UNIT,
+        1,
+        1 / 60,
+        force,
+        vec3.create(),
+        scratch,
+        [0, 1, 0],
+      );
+      return force[1];
+    };
+    expect(lift([0, 0, 0], [3 * UNIT, 0, 0])).toBeGreaterThan(LEAF.mass * 9.81 * UNIT);
+    expect(lift([3 * UNIT, 0, 0], [0, 0, 0])).toBe(0);
   });
 });
 
@@ -102,7 +198,7 @@ describe('prop air', () => {
   let world: World;
 
   beforeEach(async () => {
-    t = await propTestWorld();
+    t = await propTestWorld([], UNIT);
     world = t.world;
   });
 
@@ -114,7 +210,7 @@ describe('prop air', () => {
       props: positions.map((position, kind) => ({ kind, position, rotation: [0, 0, 0, 1] })),
     });
     return () =>
-      t.bodies(entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName));
+      t.present(entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName));
   };
 
   it('lets fluttering leaves come to rest on the ground, still and asleep', async () => {
@@ -127,7 +223,7 @@ describe('prop air', () => {
     });
     const entity = createRigidProps(world, { label: 'leaves', unit: UNIT, kinds: [LEAF], props });
     for (let i = 0; i < 4 * 60; i++) await world.updateRender(1 / 60);
-    const bodies = t.bodies(
+    const bodies = t.present(
       entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName),
     );
     // A torque the air left on a leaf the frame before would keep it spinning on the ground
@@ -207,11 +303,14 @@ describe('prop air', () => {
         scale: [UNIT, UNIT, UNIT],
       }),
     );
-    const strikes = world.createComponent(PropStrikesComponent, undefined) as PropStrikesComponent;
+    const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
     caster.addComponent(strikes);
+    caster.addComponent(new MotionSourceComponent(IMPACTOR));
     world.addEntity(caster);
+    await land(caster, [0, 0, 0]);
     strikes.active.push({
-      effect: { kind: 'blast', speed: 12, peak: 14, width: 1, reach: 6, center: 'caster' },
+      effect: { kind: 'impact', center: 'caster' },
+      seconds: Infinity,
       dealt: false,
     });
     let highest = 0;
@@ -226,18 +325,61 @@ describe('prop air', () => {
     expect(Math.hypot(box.x - start[1].x, box.z - start[1].z)).toBeLessThan(0.05 * UNIT);
   });
 
-  // A blast struck by a caster standing at `at`, centered on `center`; its cast keeps a point
+  it('throws a box resting near an impact up and away with the ground, however heavy', async () => {
+    const bodies = bodiesOf([BOX], [[0.4 * UNIT, 0.24, 0]]);
+    for (let i = 0; i < 60; i++) await world.updateRender(1 / 60);
+    const start = { ...bodies()[0].translation() };
+    const caster = world.createEntity('object');
+    caster.addComponent(
+      world.createComponent(Transform3DComponent, {
+        position: [0, 0, 0],
+        scale: [UNIT, UNIT, UNIT],
+      }),
+    );
+    const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
+    caster.addComponent(strikes);
+    // The whole impact into the ground
+    caster.addComponent(
+      new MotionSourceComponent({ ...IMPACTOR, gain: { ...realMotionGain(), ground: 1 } }),
+    );
+    world.addEntity(caster);
+    await land(caster, [0, 0, 0]);
+    strikes.active.push({
+      effect: { kind: 'impact', center: 'caster' },
+      seconds: Infinity,
+      dealt: false,
+    });
+    let highest = start.y;
+    for (let i = 0; i < 60; i++) {
+      await world.updateRender(1 / 60);
+      highest = Math.max(highest, bodies()[0].translation().y);
+    }
+    // About 1.7 m/s up: a hop of some 15 cm
+    expect(highest - start.y).toBeGreaterThan(0.08 * UNIT);
+    expect(bodies()[0].translation().x - start.x).toBeGreaterThan(0);
+  });
+
+  // The caster comes down onto `at` from IMPACT_DROP over its last frames
+  const land = async (caster: Entity, at: [number, number, number]) => {
+    const transform = caster.getComponent<Transform3DComponent>(Transform3DComponent.componentName);
+    for (const k of [0, 2, 1, 0]) {
+      transform.setPosition([at[0], at[1] + (k * IMPACT_DROP * UNIT) / 2, at[2]]);
+      await world.updateRender(1 / 60);
+    }
+  };
+
+  // A blast struck by a caster landing at `at`, centered on `center`; its cast keeps a point
   // `landing` under the name `triggerpos`
-  const blastFrom = (
+  const blastFrom = async (
     at: [number, number, number],
-    center: StrikeCenter,
+    center: CastCenter,
     landing?: [number, number, number],
   ) => {
     const caster = world.createEntity('object');
     caster.addComponent(
       world.createComponent(Transform3DComponent, { position: at, scale: [UNIT, UNIT, UNIT] }),
     );
-    const strikes = world.createComponent(PropStrikesComponent, undefined) as PropStrikesComponent;
+    const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
     caster.addComponent(strikes);
     const spawns = new SkillSpawnsComponent({
       bySkill: new Map(),
@@ -247,13 +389,17 @@ describe('prop air', () => {
         loaded: new Map(),
         models: new Map(),
         durations: new Map(),
+        values: new Map(),
       },
     });
     if (landing) spawns.context.set('triggerpos', [{ point: vec3.fromValues(...landing) }]);
     caster.addComponent(spawns);
+    caster.addComponent(new MotionSourceComponent(IMPACTOR));
     world.addEntity(caster);
+    await land(caster, at);
     strikes.active.push({
-      effect: { kind: 'blast', speed: 12, peak: 14, width: 1, reach: 6, center },
+      effect: { kind: 'impact', center },
+      seconds: Infinity,
       dealt: false,
     });
   };
@@ -268,7 +414,7 @@ describe('prop air', () => {
     );
     for (let i = 0; i < 60; i++) await world.updateRender(1 / 60);
     const start = bodies().map((b) => ({ ...b.translation() }));
-    blastFrom([-20 * UNIT, 0, 0], { context: 'triggerpos' }, [0, 0, 0]);
+    await blastFrom([-20 * UNIT, 0, 0], { context: 'triggerpos' }, [0, 0, 0]);
     for (let i = 0; i < 120; i++) await world.updateRender(1 / 60);
     const [near, under] = bodies().map((b) => b.translation());
     expect(near.x - start[0].x).toBeGreaterThan(0.2 * UNIT);
@@ -279,7 +425,7 @@ describe('prop air', () => {
     const bodies = bodiesOf([LEAF], [[2 * UNIT, 0.004, 0]]);
     for (let i = 0; i < 60; i++) await world.updateRender(1 / 60);
     const start = { ...bodies()[0].translation() };
-    blastFrom([0, 3 * UNIT, 0], 'caster');
+    await blastFrom([0, 3 * UNIT, 0], 'caster');
     for (let i = 0; i < 120; i++) await world.updateRender(1 / 60);
     const leaf = bodies()[0].translation();
     expect(Math.hypot(leaf.x - start.x, leaf.z - start.z)).toBeLessThan(0.01 * UNIT);

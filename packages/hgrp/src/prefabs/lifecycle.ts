@@ -43,6 +43,7 @@ export function loadHGRPCharacter(
       ...options,
       onProgress: progress,
     });
+    character.bodyType ??= (await content.battle(character.source.battlePath))?.clipSet;
     // The entrance is read off the Animator, which the model load attached
     const clips = options.clip !== undefined ? [options.clip] : hgrpEntranceClips(character);
     await Promise.all(clips.map((clip) => ensureHGRPClip(content, character, clip)));

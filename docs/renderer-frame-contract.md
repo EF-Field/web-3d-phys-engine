@@ -133,7 +133,11 @@ draw list, or per primitive) would create them and then skip the draw.
    draws sharing one uniform buffer but writing different values is last-write-wins for *both*
    draws. Therefore: a uniform slot must be unique per distinct matrix set per frame — and
    conversely, equal `uniformKey` guarantees equal matrices, so redundant writes/binds are
-   skipped safely.
+   skipped safely. `MVPUniformManager` uploads a `uniformKey`'s MVP data, a `skinKey`'s palette
+   and a mesh instance's morph weights once per frame (`globalUniforms.frameCount`), whichever
+   pass or stage binds them first; every pass shades with the frame's one camera, so a pass
+   that needs another camera binds its own camera group (the character shadow's light camera)
+   rather than rewriting a draw's MVP.
 
 ## Draw ordering: sorted flat lists, no grouping
 
@@ -156,8 +160,15 @@ transp.: sort by renderOrder → sortPriority → view-space depth, back to fron
          state dedup); the overlay-shadow shells multiply here, gated on the stencil the
          opaque walk left; particle batches sort in alongside (sortingOrder as renderOrder,
          sortingFudge added to the depth — see Particle batches)
+frame:   one at a time — WebGPURenderer.render() refuses a frame while the last has not
+         submitted (frameInFlight), and WebGPURenderSystem skips such a tick, handing the time
+         it skipped to the next frame. Every pass writes per-frame state and the shared uniform
+         buffers between its prepare and the submit, so two frames in flight would draw with
+         each other's matrices
 prepare: async — resolve pipelines (once per pipelineKey), geometry, material bind groups
-         (once per materialKey per frame), PMX animation buffers (once per asset per frame)
+         (once per materialKey per frame, onto the frame's draws: DrawItem.bindGroup, a pass's
+         own draw list), PMX animation buffers (once per asset per frame); encode binds only
+         what its frame's prepare resolved and throws on a draw without it
 preload: the same resolution ahead of the frame that first draws (WebGPURenderer.preload,
          WebGPURenderSystem.preload): renderables that need not be visible, particle batches
          that have not emitted, and every pipeline of every pass compiled with
@@ -166,11 +177,12 @@ preload: the same resolution ahead of the frame that first draws (WebGPURenderer
          while its pipelines compile. Touches no per-frame state.
 encode:  fully synchronous state-cached walk over opaque then transparent, one pass encoder;
          a bind is re-issued only when its identity key changes; drawIndexed per item
-distort: family materials whose route (MaterialFamily.route) walks 'distortion' or
-         'afterDistortion' — meshes and particle batches alike — leave the transparent list for
-         lists of their own, sorted the same way. When the distortion list is non-empty, the
-         scene color is copied once (sceneColor → sceneColorCopy, group 3 binding 9/10) and a
-         second pass (load/store) draws the distortion list, then the afterDistortion list
+distort: family materials whose route (MaterialFamily.route) walks 'distortion',
+         'afterDistortion' or 'late' — meshes and particle batches alike — leave the transparent
+         list for lists of their own, sorted the same way. When the distortion list is
+         non-empty, the scene color is copied once (sceneColor → sceneColorCopy, group 3
+         binding 9/10) and a second pass (load/store) draws the distortion list, then the
+         afterDistortion list; the late list is always the last one encoded
 ```
 
 Bind-slot semantics by material family (group 0 = time, group 1 = MVP, always):

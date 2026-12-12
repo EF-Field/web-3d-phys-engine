@@ -22,42 +22,50 @@ class HeldBackend implements PropBackend {
   }
 
   release(): void {
-    this.answer?.({ stepped: 0, stepMs: 0, stats: [] });
+    this.answer?.({ stepped: 0, callMs: 0, stats: [] });
     this.answer = undefined;
   }
 
   dispose(): void {}
 }
 
+const cubes = (world: World) =>
+  createRigidProps(world, {
+    label: 'cubes',
+    unit: 1,
+    kinds: [
+      {
+        id: 'cube',
+        halfExtents: [0.1, 0.1, 0.1],
+        mass: 1,
+        air: 'body',
+        material: GLTF_DEFAULT_MATERIAL,
+      },
+    ],
+    props: [0, 1, 2].map(() => ({
+      kind: 0,
+      position: [0, 0, 0] as [number, number, number],
+      rotation: [0, 0, 0, 1] as [number, number, number, number],
+      dormant: true,
+    })),
+  });
+
+async function heldWorld() {
+  (World as unknown as { instance: World | null }).instance = null;
+  const world = new World();
+  const backend = new HeldBackend();
+  const props = new PropWorldSystem(() => backend);
+  world.addSystem(new CollisionWorldSystem());
+  world.addSystem(new PropActionSystem());
+  world.addSystem(props);
+  await world.initSystems();
+  return { world, backend, props };
+}
+
 describe('PropWorldSystem', () => {
   it('gathers what happens while the simulation is busy into its next call, losing nothing', async () => {
-    (World as unknown as { instance: World | null }).instance = null;
-    const world = new World();
-    const backend = new HeldBackend();
-    const props = new PropWorldSystem(() => backend);
-    world.addSystem(new CollisionWorldSystem());
-    world.addSystem(new PropActionSystem());
-    world.addSystem(props);
-    await world.initSystems();
-    const entity = createRigidProps(world, {
-      label: 'cubes',
-      unit: 1,
-      kinds: [
-        {
-          id: 'cube',
-          halfExtents: [0.1, 0.1, 0.1],
-          mass: 1,
-          air: 'body',
-          material: GLTF_DEFAULT_MATERIAL,
-        },
-      ],
-      props: [0, 1, 2].map(() => ({
-        kind: 0,
-        position: [0, 0, 0] as [number, number, number],
-        rotation: [0, 0, 0, 1] as [number, number, number, number],
-        dormant: true,
-      })),
-    });
+    const { world, backend, props } = await heldWorld();
+    const entity = cubes(world);
     const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
     await world.updateRender(1 / 60);
     expect(backend.inputs).toHaveLength(1);
@@ -76,5 +84,28 @@ describe('PropWorldSystem', () => {
       0, 1, 2,
     ]);
     expect(next.dt).toBeCloseTo(4 / 60, 9);
+  });
+
+  it('gives a field taken from the pool by another entity a registration of its own', async () => {
+    const { world, backend, props } = await heldWorld();
+    const first = cubes(world);
+    const old = first.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+    await world.updateRender(1 / 60);
+    const oldId = props.fieldId(old);
+    world.removeEntity(first);
+    const reused = cubes(world).getComponent<RigidPropsComponent>(
+      RigidPropsComponent.componentName,
+    );
+    expect(reused).toBe(old);
+    expect(props.fieldId(reused)).toBeUndefined();
+    backend.release();
+    await world.updateRender(1 / 60);
+    await world.updateRender(1 / 60);
+    const changes = backend.inputs[1].fields;
+    expect(changes.map((change) => [change.kind, change.id])).toEqual([
+      ['remove', oldId],
+      ['add', props.fieldId(reused)],
+    ]);
+    expect(props.fieldId(reused)).not.toBe(oldId);
   });
 });

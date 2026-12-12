@@ -21,7 +21,7 @@ import { BufferType } from '../../core/types';
 import type { CullView } from '../compute/cull/InstanceCullStage';
 import { GLTF_MATERIAL_LAYOUT_ID, InstanceStage } from '../instancing/InstanceStage';
 import { sceneSettings, ShadowLookup } from '../sceneSettings';
-import { CharacterShadowPass } from './CharacterShadowPass';
+import { type CasterDraw, CharacterShadowPass } from './CharacterShadowPass';
 
 export interface SceneShadowTargets {
   getShadowView(): GPUTextureView;
@@ -41,7 +41,7 @@ type CasterKind = 'solid' | 'cutout' | ProceduralMaterial;
  * Scene shadow pass
  *
  * Renders the key light's shadow over the near range of the camera, depth-only: the static
- * glTF instance batches (scenery), the procedural ones that do not drift, and the characters
+ * glTF instance batches (scenery), the procedural ones that are not precipitation, and the characters
  * cast, and the Default Lit model
  * (lighting/default_lit.wgsl, lighting/scene_shadow.wgsl) receives it on its direct term.
  * Characters do not receive it: their shading keeps its own self-shadow (CharacterShadowPass),
@@ -152,7 +152,7 @@ export class SceneShadowPass {
     this.device.queue.writeBuffer(this.cameraBuffer(), 0, new Float32Array(this.lightViewProj));
   }
 
-  execute(commandEncoder: GPUCommandEncoder, frameData: FrameData): void {
+  execute(commandEncoder: GPUCommandEncoder, frameData: FrameData, casters: CasterDraw[]): void {
     if (!this.valid) return;
 
     const renderPass = commandEncoder.beginRenderPass({
@@ -196,12 +196,12 @@ export class SceneShadowPass {
       'scene_shadow_character_camera_bind_group',
       this.cameraBuffer(),
     );
-    this.characters.encodeCasters(renderPass, frameData, this.characterCameraBindGroup);
+    this.characters.encodeCasters(renderPass, frameData, casters, this.characterCameraBindGroup);
     renderPass.end();
   }
 
   // The glTF and procedural batches whose records the CPU writes or a cull set holds. A stream's
-  // records, a vertex animation's pose and a drift's places exist only once the forward pass
+  // records, a vertex animation's pose and a precipitation's places exist only once the forward pass
   // draws them, and see-through and unlit batches cast nothing.
   private casters(frameData: FrameData): CasterBatch[] {
     return frameData.instances.filter(
@@ -210,7 +210,7 @@ export class SceneShadowPass {
         batch.records.kind !== 'stream' &&
         (batch.records.kind === 'culled' || batch.records.count > 0) &&
         batch.vat === undefined &&
-        batch.drift === undefined &&
+        batch.precipitation === undefined &&
         batch.ghost === undefined,
     );
   }

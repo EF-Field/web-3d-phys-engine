@@ -1,3 +1,4 @@
+import { Physics } from '@physics';
 import { planFeet } from '@animation/ik/footPlant';
 import { solveTwoBone } from '@animation/ik/twoBone';
 import { HUMAN_BONES } from '@animation/humanoid/humanoid';
@@ -123,7 +124,7 @@ export class FootIKSystem extends System {
         );
         this.grounds[side] = hit ? hit.point[1] - ground[1] : undefined;
         const normal = ik.normals[side];
-        const follow = deltaTime > 0 ? 1 - Math.exp(-deltaTime / SMOOTH_TIME) : 0;
+        const follow = Physics.approach(deltaTime, SMOOTH_TIME);
         vec3.lerp(normal, normal, hit ? hit.normal : [0, 1, 0], follow);
         vec3.normalize(normal, normal);
       }

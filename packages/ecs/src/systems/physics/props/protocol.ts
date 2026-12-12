@@ -1,5 +1,14 @@
+import type { Physics } from '@physics';
+import type { MoveTier } from '../../../components/combat/CastEffectsComponent';
+import type { KickJolt } from '../../../components/physics/WorldActionsComponent';
 import type { RigidPropAir } from '../../../components/physics/RigidPropsComponent';
+import {
+  SIMPLE_PHYSICS,
+  type SimplePhysicsConfig,
+} from '../../../components/physics/SimplePhysicsComponent';
 import type { Vec3 } from '../../../types/types';
+import type { AirFlowGrid } from '../airFlow';
+import type { PlacedZone } from '../physicsZones';
 import type { AirSource } from '../propAir';
 
 /**
@@ -82,15 +91,37 @@ export type PropCommand =
     }
   | { kind: 'retire'; field: number; index: number };
 
-/** A pull: the props within `radius` of `center` thrown `share` of the way to it. */
-export interface PullInput {
-  center: Vec3;
-  radius: number;
-  share: number;
-  flight: number;
+/**
+ * A kick: every prop within `region` (world units) gains `velocity` at once, whatever holds it,
+ * scattered about it by up to `spread` of its speed, each prop its own way. A `ballistic` kick
+ * carries what it lifts clear of the air: each flies on its velocity and gravity alone until it
+ * lands or a field takes it. A `jolt` (KickJolt) reaches only what rests on the ground.
+ */
+export interface KickInput {
+  region: Physics.Volume.Shape;
+  velocity: Vec3;
+  spread: number;
+  ballistic: boolean;
+  // The ground's: only what rests in the region, at a velocity falling off from its axis
+  jolt?: KickJolt;
 }
 
-/** A blast set off at `center` (PropStrike `blast`, in world units). */
+/**
+ * A force field on the props within `region` (world units) for as long as it is sent: every prop
+ * in it, a heap's bottom as much as its top, is accelerated by `law` (world units, a radial one
+ * sourced at `source`), and its motion dies away at `rate` per second.
+ */
+export interface HoldInput {
+  region: Physics.Volume.Shape;
+  law: Physics.Field.Law;
+  source: Vec3;
+  rate: number;
+}
+
+/**
+ * A blast's wave set off at `center` (world units): the air at its front `peak` fast, falling as
+ * `width` over the distance it has run, its front running at `speed` out to `reach`.
+ */
 export interface BlastInput {
   center: Vec3;
   width: number;
@@ -100,18 +131,69 @@ export interface BlastInput {
 }
 
 /**
- * A blade's sweep under one of its wielder's sweep strikes: its ends a frame ago (`before`:
- * from, then to) and now, `radius` thick, over `dt` seconds.
+ * An air wave now (AirWaveComponent), world units: a tube `radius` thick about `arc` (points
+ * relative to `anchor`) whose air moves at `velocity`.
+ */
+export interface AirWaveInput {
+  anchor: Vec3;
+  arc: number[];
+  radius: number;
+  velocity: Vec3;
+}
+
+/**
+ * A blade's sweep under one of its wielder's sweeps (`strike`: the move's number): its ends a
+ * frame ago (`before`: from, then to) and now, `radius` thick, over `dt` seconds, striking with
+ * `mass` kg.
  */
 export interface SweepInput {
   strike: number;
-  transfer: number;
-  lift: number;
+  // kg the blade strikes with
+  mass: number;
+  // How heavy a move it is, for the simple level's coefficients
+  tier: MoveTier;
   before: [number, number, number, number, number, number];
   from: Vec3;
   to: Vec3;
   radius: number;
   dt: number;
+}
+
+/**
+ * The scene's air flow (AirFlowComponent) as a call reads it: its grid, and a buffer the main
+ * thread writes the flow into just before each call (`flowViews`). The buffer is kept while the
+ * grid keeps its size.
+ */
+export interface FlowInput extends AirFlowGrid {
+  buffer: SharedArrayBuffer;
+  wind: Vec3;
+  ambientDensity: number;
+}
+
+/** The flow buffer's parts: the face velocities, then the cells' densities. */
+export interface FlowViews {
+  u: Float32Array;
+  v: Float32Array;
+  w: Float32Array;
+  density: Float32Array;
+}
+
+function flowSizes({ nx, ny, nz }: AirFlowGrid): [number, number, number, number] {
+  return [(nx + 1) * ny * nz, nx * (ny + 1) * nz, nx * ny * (nz + 1), nx * ny * nz];
+}
+
+export function flowBytes(grid: AirFlowGrid): number {
+  return 4 * flowSizes(grid).reduce((a, b) => a + b, 0);
+}
+
+export function flowViews(buffer: SharedArrayBuffer, grid: AirFlowGrid): FlowViews {
+  const [u, v, w, density] = flowSizes(grid);
+  return {
+    u: new Float32Array(buffer, 0, u),
+    v: new Float32Array(buffer, 4 * u, v),
+    w: new Float32Array(buffer, 4 * (u + v), w),
+    density: new Float32Array(buffer, 4 * (u + v + w), density),
+  };
 }
 
 export interface PropInput {
@@ -122,12 +204,22 @@ export interface PropInput {
   pushers: PusherState[];
   fields: FieldChange[];
   commands: PropCommand[];
-  // The moving air now
-  air: AirSource[];
+  // The bodies moving now, each part a ball at its velocity
+  wakes: AirSource[];
+  // The scene's simulated air, when it has one
+  flow: FlowInput | undefined;
+  // The places worked out at a level of their own (PhysicsZoneComponent)
+  zones: PlacedZone[];
+  // The simple level's coefficients
+  simple: SimplePhysicsConfig;
   blasts: BlastInput[];
-  pulls: PullInput[];
+  kicks: KickInput[];
   sweeps: SweepInput[];
-  // The sweep strikes going on: what one has hit is forgotten once it ends
+  // What the casts hold on the props now
+  holds: HoldInput[];
+  // The air waves flying now
+  airWaves: AirWaveInput[];
+  // The moves going on: what a sweep has hit is forgotten once its move ends
   strikes: number[];
 }
 
@@ -144,8 +236,8 @@ export interface FieldStats {
 export interface PropOutput {
   // Simulated seconds this call stepped through: `dt`, up to the most steps a call runs
   stepped: number;
-  // Milliseconds the call's steps took
-  stepMs: number;
+  // Milliseconds the call took
+  callMs: number;
   stats: { id: number; stats: FieldStats }[];
 }
 
@@ -165,21 +257,29 @@ export const PropState = {
  */
 export const ROW_FLOATS = 12;
 
-/** A field's output buffer: `count` props' rows and then a state byte each. */
+/**
+ * A field's output buffer: `count` props' rows, the props whose rows the last call wrote, and a
+ * state byte each.
+ */
 export function outputBytes(count: number): number {
-  // Rows first: the byte states after them start aligned
-  return count * ROW_FLOATS * 4 + Math.ceil(count / 4) * 4;
+  // Rows and the written list first: the byte states after them start aligned
+  return count * ROW_FLOATS * 4 + (count + 1) * 4 + Math.ceil(count / 4) * 4;
 }
 
 export interface FieldOutput {
+  // Every prop's rows as last written: a call writes only those of the props that moved
   rows: Float32Array;
+  // How many props' rows the last call wrote, then which
+  written: Int32Array;
   states: Uint8Array;
 }
 
 export function fieldOutput(buffer: SharedArrayBuffer, count: number): FieldOutput {
+  const rows = count * ROW_FLOATS * 4;
   return {
     rows: new Float32Array(buffer, 0, count * ROW_FLOATS),
-    states: new Uint8Array(buffer, count * ROW_FLOATS * 4, count),
+    written: new Int32Array(buffer, rows, count + 1),
+    states: new Uint8Array(buffer, rows + (count + 1) * 4, count),
   };
 }
 
@@ -190,10 +290,15 @@ export function emptyInput(): PropInput {
     pushers: [],
     fields: [],
     commands: [],
-    air: [],
+    wakes: [],
+    flow: undefined,
+    zones: [],
+    simple: SIMPLE_PHYSICS,
     blasts: [],
-    pulls: [],
+    kicks: [],
     sweeps: [],
+    holds: [],
+    airWaves: [],
     strikes: [],
   };
 }

@@ -1,4 +1,5 @@
 import { mat4, quat, vec3, type ReadonlyMat4 } from 'gl-matrix';
+import { randomizedStart } from '@animation/camera/impulse';
 import { AnimGraphInstance } from '@animation/graph/program';
 import { EntityBlackboardComponent } from '../../components/combat/EntityBlackboardComponent';
 import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
@@ -13,6 +14,7 @@ import {
   type SkillSpawnPoint,
   SkillSpawnsComponent,
   type SkillTargetFinder,
+  type SkillValueOperation,
 } from '../../components/combat/SkillSpawnsComponent';
 import { SpawnedHostComponent } from '../../components/combat/SpawnedHostComponent';
 import { CharacterMovementComponent } from '../../components/movement/CharacterMovementComponent';
@@ -21,6 +23,7 @@ import { Transform3DComponent } from '../../components/physics/Transform3DCompon
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
 import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
+import { CameraShakeComponent } from '../../components/rendering/camera/CameraShakeComponent';
 import { ParticleEffectComponent } from '../../components/rendering/ParticleEffectComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import {
@@ -34,6 +37,7 @@ import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import { lookRotation } from '../animation/SkillEffectSystem';
 import { ParticleRandom } from '../rendering/particles/random';
+import { carriedWeaponFrame } from './carriedWeapon';
 import {
   launchProjectile,
   projectileFinished,
@@ -47,6 +51,7 @@ interface SpawnFrame {
   source: Entity;
   target: vec3 | undefined;
   context: Map<string, SkillContextTarget[]>;
+  values: Map<string, number>;
   // World units per metre
   unit: number;
 }
@@ -178,6 +183,9 @@ export class SkillSpawnSystem extends System {
       spawns.skill = cast.skill;
       spawns.started = new Set();
       spawns.context = new Map();
+      spawns.values = new Map(
+        cast.skill === undefined ? [] : spawns.library.values.get(cast.skill),
+      );
       // A spawned host keeps the target it was born with
       if (!spawned) spawns.target = this.aim(host, spawns, cast.skill);
     }
@@ -188,6 +196,7 @@ export class SkillSpawnSystem extends System {
       source: (spawned && this.world.getEntityById(spawned.source)) || host,
       target: spawns.target,
       context: spawns.context,
+      values: spawns.values,
       unit: spawned?.unit ?? scaleOf(worldOf(host)),
     };
     actions.forEach((action, index) => {
@@ -243,6 +252,13 @@ export class SkillSpawnSystem extends System {
         graph.apply(action.set);
         return;
       }
+      case 'shake':
+        return this.shake(frame, action, ran);
+      case 'value': {
+        const value = frame.values.get(action.key) ?? 0;
+        frame.values.set(action.key, applyValueOperation(value, action.operation, action.operand));
+        return;
+      }
       case 'branch': {
         const taken = action.when.every((condition) => this.holds(frame, condition));
         for (const inner of taken ? action.then : action.else) {
@@ -250,6 +266,35 @@ export class SkillSpawnSystem extends System {
         }
         return;
       }
+    }
+  }
+
+  // CameraImpulseAction: the active camera takes the shake on, `ran` seconds into it
+  private shake(
+    frame: SpawnFrame,
+    action: Extract<SkillSpawnAction, { kind: 'shake' }>,
+    ran: number,
+  ): void {
+    const origin = action.at === 'view' ? null : this.pointOf(frame, action.at);
+    if (origin === undefined) return;
+    for (const camera of this.world.getEntitiesWithComponents([
+      Camera3DComponent,
+      ActiveCameraTag,
+    ])) {
+      let shakes = camera.tryGetComponent(CameraShakeComponent);
+      if (!shakes) {
+        shakes = this.world.createComponent<CameraShakeComponent, typeof CameraShakeComponent>(
+          CameraShakeComponent,
+          {},
+        );
+        camera.addComponent(shakes);
+      }
+      shakes.running.push({
+        impulse: action.impulse,
+        age: ran,
+        start: randomizedStart(action.impulse, this.random.next()),
+        origin,
+      });
     }
   }
 
@@ -326,6 +371,16 @@ export class SkillSpawnSystem extends System {
         frame.source.tryGetComponent(EntityBlackboardComponent)?.values.get(condition.blackboard) ??
         0;
       return compare(value, condition.compare, condition.than);
+    }
+    if ('value' in condition) {
+      return compare(frame.values.get(condition.value) ?? 0, condition.compare, condition.than);
+    }
+    if ('distance' in condition) {
+      const from = this.resolve(frame, condition.distance.from);
+      const to = this.resolve(frame, condition.distance.to);
+      if (!from || !to) return false;
+      const metres = vec3.distance(anchoredPoint(from), anchoredPoint(to)) / frame.unit;
+      return compare(metres, condition.compare, condition.than);
     }
     const { of } = condition;
     let targets: SkillContextTarget[];
@@ -518,14 +573,26 @@ export class SkillSpawnSystem extends System {
     let rotation: quat | undefined;
     const anchored = this.resolve(frame, point.anchor);
     if (!anchored) {
+      const { anchor } = point;
       return this.skip(
-        point.anchor === 'target' ? 'no target: the skill has no aim' : 'no context target',
+        anchor === 'target'
+          ? 'no target: the skill has no aim'
+          : `nothing found for '${typeof anchor === 'object' ? anchor.context : anchor}'`,
       );
     }
     if ('point' in anchored) {
       vec3.copy(out, anchored.point);
     } else {
-      const mounted = this.mountFrame(anchored.entity, point.mount, this.frame);
+      // A weapon the anchor does not carry stands on its root
+      const mounted = point.weapon
+        ? (carriedWeaponFrame(
+            this.world,
+            anchored.entity,
+            point.weapon.index,
+            point.weapon.point,
+            this.frame,
+          ) ?? this.mountFrame(anchored.entity, undefined, this.frame))
+        : this.mountFrame(anchored.entity, point.mount, this.frame);
       if (!mounted) return this.skip('the anchor has no pose yet');
       mat4.getTranslation(out, mounted);
       rotation = mat4.getRotation(quat.create(), mounted);
@@ -574,17 +641,6 @@ export class SkillSpawnSystem extends System {
         const a = this.anchorPoint(frame, direction.from);
         const b = this.anchorPoint(frame, direction.to);
         return a && b ? vec3.subtract(out, b, a) : out;
-      }
-      case 'camera': {
-        const [camera] = this.world.getEntitiesWithComponents([
-          ActiveCameraTag,
-          Camera3DComponent,
-          Transform3DComponent,
-        ]);
-        if (!camera) return out;
-        const eye = camera.getComponent<Transform3DComponent>(Transform3DComponent.componentName);
-        const view = camera.getComponent<Camera3DComponent>(Camera3DComponent.componentName);
-        return vec3.subtract(out, view.getTarget(), eye.getPosition());
       }
     }
   }
@@ -636,6 +692,36 @@ function contextTarget(anchored: Anchored): SkillContextTarget {
   return 'point' in anchored
     ? { point: vec3.clone(anchored.point) }
     : { entity: anchored.entity.id };
+}
+
+// Where an anchor stands: its point, or its entity's root
+function anchoredPoint(anchored: Anchored): vec3 {
+  return 'point' in anchored
+    ? anchored.point
+    : mat4.getTranslation(vec3.create(), worldOf(anchored.entity));
+}
+
+function applyValueOperation(
+  value: number,
+  operation: SkillValueOperation,
+  operand: number,
+): number {
+  switch (operation) {
+    case 'assign':
+      return operand;
+    case 'add':
+      return value + operand;
+    case 'multiply':
+      return value * operand;
+    case 'divide':
+      return value / operand;
+    case 'floor':
+      return Math.floor(value);
+    case 'ceil':
+      return Math.ceil(value);
+    case 'round':
+      return Math.round(value);
+  }
 }
 
 function compare(value: number, op: SkillCondition['compare'], than: number): boolean {

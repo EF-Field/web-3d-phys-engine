@@ -1,3 +1,4 @@
+import { Physics } from '@physics';
 import { Input3DComponent } from '../../components/interaction/Input3DComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
@@ -14,6 +15,7 @@ import { System } from '@ecs/core/ecs/System';
 import { CameraTargetIndicator } from '@ecs/helpers/CameraTargetIndicator';
 import { Vec3 } from '@ecs/types/types';
 import { isSceneSurfaceEvent, isTypingTarget } from '../../utils/sceneSurface';
+import { wheelZoomFactor } from './wheelZoom';
 
 /**
  * A bounding sphere, what the view API frames.
@@ -302,7 +304,7 @@ export class OrbitCameraControlSystem extends System {
     state: NonNullable<CameraControlState['orbit']>,
     deltaTime: number,
   ): void {
-    const k = config.damping > 0 ? 1 - Math.exp(-deltaTime / config.damping) : 1;
+    const k = Physics.approach(deltaTime, config.damping);
     state.azimuth += shortestTurn(state.goalAzimuth - state.azimuth) * k;
     state.elevation += (state.goalElevation - state.elevation) * k;
     state.distance += (state.goalDistance - state.distance) * k;
@@ -517,10 +519,7 @@ export class OrbitCameraControlSystem extends System {
       // Calculate zoom factor based on wheel delta
       // Positive deltaY = scroll down = zoom out (increase distance)
       // Negative deltaY = scroll up = zoom in (decrease distance)
-      const zoomDelta = -event.deltaY * config.zoomSensitivity;
-
-      // Apply zoom with exponential scaling for smoother control
-      const zoomFactor = Math.exp(zoomDelta);
+      const zoomFactor = wheelZoomFactor(event.deltaY, config.zoomSensitivity);
       const previous = state.goalDistance;
       state.goalDistance = Math.max(
         config.minDistance,
@@ -573,10 +572,7 @@ export class OrbitCameraControlSystem extends System {
     // Calculate zoom factor based on wheel delta
     // Positive delta = zoom out (increase distance)
     // Negative delta = zoom in (decrease distance)
-    const zoomDelta = -delta * config.zoomSensitivity;
-
-    // Apply zoom with exponential scaling for smoother control
-    const zoomFactor = Math.exp(zoomDelta);
+    const zoomFactor = wheelZoomFactor(delta, config.zoomSensitivity);
     state.goalDistance = Math.max(
       config.minDistance,
       Math.min(config.maxDistance, state.goalDistance * zoomFactor),

@@ -4,6 +4,7 @@ import { PoolManager } from '../pool/PoolManager';
 import { Entity } from './Entity';
 import { EventEmitter } from './EventEmitter';
 import { System } from './System';
+import { isSystemBundle, type SystemBundle } from './SystemBundle';
 import {
   ComponentConstructor,
   ComponentProps,
@@ -13,6 +14,13 @@ import {
   IWorld,
   isEntityOwnerLink,
 } from './types';
+
+interface AddedBundle {
+  bundle: SystemBundle;
+  // Settles once every system of the bundle runs
+  ready: Promise<void>;
+  removed: boolean;
+}
 
 interface QueryNode {
   children: Map<string, QueryNode>;
@@ -33,6 +41,9 @@ export class World implements IWorld {
   systems: Map<string, ISystem> = new Map();
   renderSystems: ISystem[] = [];
   logicSystems: ISystem[] = [];
+  private readonly bundles = new Map<string, AddedBundle>();
+  // Whether initSystems has run: a system added from then on is initialized before it runs
+  private systemsInitialized = false;
 
   private eventEmitter: EventEmitter = new EventEmitter();
 
@@ -88,6 +99,14 @@ export class World implements IWorld {
         ComponentClass.poolConfig.maxSize,
       );
     });
+  }
+
+  /**
+   * A number that changes whenever an entity or a component is added or removed, and only then:
+   * what is built from the entities that have some components holds while it stays.
+   */
+  get structure(): number {
+    return this.structureVersion;
   }
 
   // Event emitter getters
@@ -230,9 +249,87 @@ export class World implements IWorld {
     this.updateSystemOrder();
   }
 
+  /**
+   * Adds every system of the bundle and of the bundles it holds, after laying what the bundle
+   * lays in the world (SystemBundle.attach). A bundle already added is skipped as a whole, so a
+   * feature may add the bundle it needs without asking first. Added before the world's systems
+   * are initialized, its systems are initialized with them (initSystems); added after, each is
+   * initialized first, in the order of its priority, and runs only once all are: the promise
+   * settles then.
+   */
+  addSystems(bundle: SystemBundle): Promise<void> {
+    const added = this.bundles.get(bundle.name);
+    if (added) return added.ready;
+    const entry: AddedBundle = { bundle, ready: Promise.resolve(), removed: false };
+    this.bundles.set(bundle.name, entry);
+    bundle.attach?.(this);
+    const systems: ISystem[] = [];
+    const nested: Promise<void>[] = [];
+    for (const member of bundle.members) {
+      if (isSystemBundle(member)) nested.push(this.addSystems(member));
+      else systems.push(member);
+    }
+    if (!this.systemsInitialized) {
+      for (const system of systems) this.addSystem(system);
+      entry.ready = Promise.all(nested).then(() => undefined);
+      return entry.ready;
+    }
+    entry.ready = (async () => {
+      systems.sort((a, b) => a.priority - b.priority);
+      for (const system of systems) {
+        // A system's init looks the world up already
+        system.setWorld(this);
+        await system.init();
+      }
+      // Removed while its systems were initializing: they never ran, and go as they would have
+      if (entry.removed) {
+        for (const system of systems) system.destroy();
+        return;
+      }
+      for (const system of systems) this.addSystem(system);
+      await Promise.all(nested);
+    })();
+    return entry.ready;
+  }
+
+  /** Whether a bundle of this name is added. */
+  hasSystems(name: string): boolean {
+    return this.bundles.has(name);
+  }
+
+  /**
+   * Removes every system of the bundle of this name and of the bundles it holds, then takes away
+   * what the bundle laid in the world (SystemBundle.detach), then destroys each system
+   * (System.destroy), so a bundle that is added only while its feature is on leaves nothing
+   * running and nothing of what it made behind once it is off. A system the bundle names that
+   * was added on its own (an earlier one of the same name) is not the bundle's and stays.
+   */
+  removeSystems(name: string): void {
+    const entry = this.bundles.get(name);
+    if (!entry) return;
+    this.bundles.delete(name);
+    entry.removed = true;
+    const { bundle } = entry;
+    // The bundles it holds go first, as they came in after it
+    for (const member of bundle.members) {
+      if (isSystemBundle(member)) this.removeSystems(member.name);
+    }
+    const removed: ISystem[] = [];
+    for (const member of bundle.members) {
+      if (isSystemBundle(member) || this.systems.get(member.name) !== member) continue;
+      this.removeSystem(member.name);
+      removed.push(member);
+    }
+    bundle.detach?.(this);
+    for (const system of removed) system.destroy();
+  }
+
   removeSystem(systemName: string): void {
+    const system = this.systems.get(systemName);
+    if (!system) return;
     this.systems.delete(systemName);
-    this.updateSystemOrder();
+    this.logicSystems = this.logicSystems.filter((s) => s !== system);
+    this.renderSystems = this.renderSystems.filter((s) => s !== system);
   }
 
   /**
@@ -243,6 +340,7 @@ export class World implements IWorld {
    * fully initialized — "initialized" only becomes true when this promise resolves.
    */
   async initSystems(): Promise<void> {
+    this.systemsInitialized = true;
     const systems = Array.from(this.systems.values());
     systems.sort((a, b) => a.priority - b.priority);
     for (const system of systems) {

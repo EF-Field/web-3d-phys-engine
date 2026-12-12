@@ -12,13 +12,14 @@ import { EntityRenderVfxComponent } from '../../components/rendering/EntityRende
 import { LightGroupsComponent } from '../../components/rendering/LightGroupsComponent';
 import { ParticleEffectComponent } from '../../components/rendering/ParticleEffectComponent';
 import { FactoryComponent } from '../../components/factory/FactoryComponent';
+import { FieldSimulationComponent } from '../../components/rendering/FieldSimulationComponent';
 import { InstanceRenderComponent } from '../../components/rendering/InstanceRenderComponent';
 import type { FactoryJob } from '@renderer/frame/factory';
+import type { FieldJob } from '@renderer/frame/fields';
 import { ParticleRenderComponent } from '../../components/rendering/ParticleRenderComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
 import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
-import { SkillCameraComponent } from '../../components/rendering/camera/SkillCameraComponent';
 import { MaterialComponent } from '../../components/rendering/render/MaterialComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
@@ -96,10 +97,12 @@ export class WebGPURenderSystem extends System {
   private viewport: RectArea;
   private cameraTargetId?: string;
   private casters?: ReadonlySet<string>;
-  private hidingRendererEffects = false;
   private cameraFollow: boolean = false;
+  private readonly unshaken = mat4.create();
 
   private dpr: number = 1;
+  // s of the ticks skipped while a frame was in flight
+  private skippedTime = 0;
   private coarseMode: boolean = false;
   private resizeObserver?: ResizeObserver;
 
@@ -333,13 +336,21 @@ export class WebGPURenderSystem extends System {
   }
 
   update(deltaTime: number): void {
+    // One frame at a time (IWebGPURenderer.render): a tick that finds the last frame still in
+    // flight draws nothing, and the next frame takes the time it skipped
+    if (this.renderer.frameInFlight) {
+      this.skippedTime += deltaTime;
+      return;
+    }
+    deltaTime += this.skippedTime;
+    this.skippedTime = 0;
     this.updateGlobalUniforms(deltaTime);
 
     this.casters = ultimateShowCasters(this.world);
     const screenEffects = this.screenEffects();
     const ignoreSceneLights = Boolean(
-      screenEffects.characterDirectionalLight?.active &&
-        screenEffects.characterDirectionalLight.ignoreSceneAdditionalLights,
+      screenEffects?.characterDirectionalLight?.active &&
+      screenEffects.characterDirectionalLight.ignoreSceneAdditionalLights,
     );
     const frameData = this.frameDataOf(
       this.generateRenderData(),
@@ -350,10 +361,11 @@ export class WebGPURenderSystem extends System {
       this.gatherCloth(),
       this.gatherInstances(),
       this.gatherFactories(),
+      this.gatherFields(),
     );
 
-    // call renderer update, passing the new RenderContext
-    this.renderer.render(deltaTime, frameData);
+    // Resolved at submit; render() reports its own errors
+    void this.renderer.render(deltaTime, frameData);
   }
 
   /**
@@ -394,6 +406,7 @@ export class WebGPURenderSystem extends System {
     cloth: ClothJob[] = [],
     instances: InstanceBatch[] = [],
     factories: FactoryJob[] = [],
+    fields: FieldJob[] = [],
   ): FrameData {
     const viewportData: ViewportData = {
       x: this.viewport[0],
@@ -418,6 +431,7 @@ export class WebGPURenderSystem extends System {
       instances,
       cloth,
       factories,
+      fields,
       config: {
         viewport: viewportData,
         renderMode: this.renderMode,
@@ -485,6 +499,16 @@ export class WebGPURenderSystem extends System {
     const jobs: FactoryJob[] = [];
     for (const entity of this.world.getEntitiesWithComponents([FactoryComponent])) {
       const job = entity.tryGetComponent(FactoryComponent)?.job;
+      if (job) jobs.push(job);
+    }
+    return jobs;
+  }
+
+  // Every field simulation runs, whether or not its entity is on screen
+  private gatherFields(): FieldJob[] {
+    const jobs: FieldJob[] = [];
+    for (const entity of this.world.getEntitiesWithComponents([FieldSimulationComponent])) {
+      const job = entity.tryGetComponent(FieldSimulationComponent)?.frame(entity.numericId);
       if (job) jobs.push(job);
     }
     return jobs;
@@ -573,21 +597,10 @@ export class WebGPURenderSystem extends System {
     return isDrawn(this.world, entity) && passesCulling(this.world, entity, this.casters);
   }
 
-  private isHidingRendererEffects(): boolean {
-    for (const entity of this.world.getEntitiesWithComponents([SkillCameraComponent])) {
-      const skills = entity.getComponent<SkillCameraComponent>(SkillCameraComponent.componentName);
-      if (skills.hideAllRendererEffect) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   /**
    * Generate render data from entities
    */
   private generateRenderData(): RenderData[] {
-    this.hidingRendererEffects = this.isHidingRendererEffects();
     const entities = this.filterEntities();
     const renderDataList: RenderData[] = [];
 
@@ -670,15 +683,11 @@ export class WebGPURenderSystem extends System {
     const animated = entity.tryGetComponent(AnimatedMaterialComponent)?.sampledProperties;
     // An afterimage ghost draws every primitive in its effect's material
     const ghost = entity.tryGetComponent(AfterImageGhostComponent);
-    if (!preload && this.hidingRendererEffects && ghost) {
-      return [];
-    }
     // The weather on the entity this frame (WeatherExposureSystem)
     const environmentEffect = entity.tryGetComponent(WeatherExposureComponent)?.effect;
     // A preload draws what every effect registered on the entity will once it plays
     const vfxPreload = preload && vfx ? entityVfxPreload(vfx) : undefined;
     const vfxKey = preload ? 'preload_vfx' : 'vfx';
-    const suppressEntityVfx = !preload && this.hidingRendererEffects;
 
     // One renderable per (mesh instance × primitive): each glTF scene node carries its own
     // baked world matrix, composed here with the entity transform. geometryId identifies the
@@ -713,9 +722,7 @@ export class WebGPURenderSystem extends System {
         ? { override: ghost.override, overlays: [] }
         : drawVfx(
             animated,
-            vfx && !suppressEntityVfx
-              ? instanceEntityVfx(vfx, instanceIndex, vfxPreload?.contributions)
-              : undefined,
+            vfx ? instanceEntityVfx(vfx, instanceIndex, vfxPreload?.contributions) : undefined,
           );
       mesh.primitives.forEach((primitive, primitiveIndex) => {
         const draw: RenderData = {
@@ -1044,6 +1051,9 @@ export class WebGPURenderSystem extends System {
     // Calculate view matrix
     const viewMatrix = mat4.create();
     mat4.lookAt(viewMatrix, position, target, up);
+    if (mat4.invert(this.unshaken, cameraComponent.shake)) {
+      mat4.multiply(viewMatrix, this.unshaken, viewMatrix);
+    }
 
     // Calculate projection matrix
     const projectionMatrix = mat4.create();

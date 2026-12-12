@@ -1,5 +1,6 @@
 import { Component } from '@ecs/core/ecs/Component';
 import { Point, RectArea, Vec3 } from '@ecs/types/types';
+import type { CollisionBody } from '../../systems/physics/collisionBody';
 import { TransformComponent } from './TransformComponent';
 
 export interface Collider2DProps {
@@ -49,6 +50,8 @@ export class ColliderComponent extends Component {
   shape3D: Collider3DShape | undefined = undefined;
   // A disabled collider stays on the entity but takes part in no collision or query
   enabled = true;
+  // The 3D volume's collider in the collision world, while it has one
+  body: CollisionBody | undefined = undefined;
   private isTrigger = false; // If true, this collider will only trigger events without physical collision
   private isColliding: boolean = false; // Current collision state of this collider
   private collidingEntities: Set<string> = new Set(); // Set of entity IDs that are currently colliding with this collider
@@ -70,6 +73,12 @@ export class ColliderComponent extends Component {
   recreate(props: ColliderProps): void {
     this.reset();
     this.apply(props);
+  }
+
+  onDetach(): void {
+    this.body?.release();
+    this.body = undefined;
+    super.onDetach();
   }
 
   private apply(props: ColliderProps): void {
@@ -274,5 +283,6 @@ export class ColliderComponent extends Component {
     this.laser = undefined;
     this.shape3D = undefined;
     this.enabled = true;
+    this.body = undefined;
   }
 }

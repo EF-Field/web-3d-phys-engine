@@ -15,8 +15,9 @@
 //   out       (rgb, TintColorAlpha) × mask; alpha × near fade
 //
 // The reference scene color target is R11G11B10 (URP's default colorBufferFormat),
-// so the alpha its first read contributes is 1. Left out: _USE_SOFTBLEND, _USE_POLARUV and
-// _USE_DIRECTIONAL_BLUR (no shipped material enables them).
+// so the alpha its first read contributes is 1. The mask reads the polar UV set when
+// _MaskSwitchUV is 2 (_UsePolarUV); the alpha takes the soft fade (_UseSoftBlend). Left out:
+// _USE_DIRECTIONAL_BLUR (no shipped material enables it).
 
 struct HGRPEffectVaryings {
     @builtin(position) position: vec4<f32>,
@@ -83,7 +84,10 @@ fn fs_main(input: HGRPEffectVaryings) -> @location(0) vec4<f32> {
             + hgrp_vfxradialblur_scene(screen_uv - d * (fi - 0.5) * s));
     }
     let blurred = vec4<f32>(sum / 3.0, p.tint_alpha)
-        * hgrp_vfxradialblur_mask(input.texcoord0.xy, input.texcoord1.w);
+        * hgrp_vfxradialblur_mask(
+            hgrp_vfxradialblur_layer_base(unity_uv(input.texcoord0.xy), p.mask_switch_uv),
+            input.texcoord1.w,
+        );
 
     let view_depth = hgrp_vfx_view_metres(input.world_position);
     let alpha = clamp(

@@ -1,27 +1,35 @@
+import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../../types/types';
-import { aeroForce, quatOf, throwVelocity, type Turbulence } from '../propAir';
-import type { PropActions, PropPull, PropSweep } from './actions';
-import type { FieldKind } from './protocol';
-import { GRAVITY, type PropWorld } from './PropWorld';
+import { ParticleRandom } from '../../rendering/particles/random';
+import { aeroForce, quatOf, type Turbulence } from '../propAir';
+import { type PropFacts, type PropSweep, WAKE_TURBULENCE } from './facts';
+import { kickVelocity } from './kick';
+import type { PropModels } from './models';
+import type { FieldKind, HoldInput } from './protocol';
+import type { PropWorld } from './PropWorld';
 
-// How strongly a wake swirls, as a share of its speed
-const TURBULENCE = 0.6;
+// m/s: a body slower than this rests where it is, for the ground to throw it
+const RESTING = 0.5;
 // Air slower than this (world units a second) leaves a resting prop asleep
 const STILL_AIR = 1e-3;
 const DOWN: Vec3 = [0, -1, 0];
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 
 /**
- * The loose props' bodies against what acts on them (PropActions): every body takes the force of
- * the air at it (propAir: still air is drag too, which is what makes a leaf flutter down), left
- * on its body for the world's next steps; a pull throws the bodies within its reach toward its
- * center, a sweeping blade carries each body it passes through along. A field that heaps its
- * plates is pulled by PropPiles, which also holds the props of its heaps and clusters.
+ * The loose props' bodies against what happens to them (PropFacts), as the level of physics
+ * where each lies answers it (PropModels): every body takes the force of the air at it (propAir:
+ * still air is drag too, which is what makes a leaf flutter down), left on its body for the
+ * world's next steps; a sweeping blade strikes each body it passes through, and a hold
+ * accelerates and damps the bodies in its region. The heaps and clusters of a field that heaps
+ * its plates are PropPiles'.
  */
 export class PropBodies {
   private readonly reached: RAPIER.RigidBody[] = [];
+  private readonly random = new ParticleRandom(0x4b1c);
+  private readonly kicked = new Float32Array(3);
+  private readonly held = new Float32Array(3);
 
   private readonly orientation = quat.create();
   private readonly point = vec3.create();
@@ -31,47 +39,98 @@ export class PropBodies {
   private readonly velocity = vec3.create();
   private readonly force = vec3.create();
   private readonly offset = vec3.create();
-  private readonly scratch = { normal: vec3.create(), along: vec3.create(), axis: vec3.create() };
+  private readonly scratch = {
+    flow: vec3.create(),
+    normal: vec3.create(),
+    along: vec3.create(),
+    axis: vec3.create(),
+  };
 
   constructor(private readonly world: PropWorld) {}
 
-  update(actions: PropActions, deltaTime: number): void {
-    for (const pull of actions.pulls) this.pull(pull);
-    for (const sweep of actions.sweeps) this.cut(sweep, deltaTime);
+  update(facts: PropFacts, models: PropModels, deltaTime: number): void {
+    for (const sweep of facts.sweeps) this.cut(sweep, models, deltaTime);
     if (deltaTime <= 0) return;
+    for (const hold of facts.holds) this.hold(hold, deltaTime);
     for (const field of this.world.fields.values()) {
-      const eddies = actions.eddies(field.unit);
-      for (let i = 0; i < field.bodies.length; i++) {
-        const body = field.bodies[i];
-        if (!body.isEnabled()) continue;
-        const kind = field.kinds[field.props[i].kind];
-        this.blow(actions, body, kind, field.unit, eddies, deltaTime);
+      const eddies = facts.eddies(field.unit);
+      for (const i of field.live) {
+        const body = field.bodies[i]!;
+        const prop = field.props[i];
+        this.blow(models, body, field.kinds[prop.kind], field.unit, prop.scale, eddies, deltaTime);
       }
     }
   }
 
-  // A pull throws the bodies within its reach `share` of the way toward its center, landing after
-  // its flight
-  private pull(pull: PropPull): void {
-    const { center, radius, share, flight } = pull;
-    const ball = new this.world.rapier.Ball(radius);
-    for (const body of this.world.propsIn(center, IDENTITY, ball, this.reached)) {
-      const owner = this.world.propOf(body);
-      if (!owner || owner.field.pile) continue;
-      const t = body.translation();
-      vec3.set(this.point, t.x, t.y, t.z);
-      vec3.lerp(this.target, this.point, center, share);
-      this.target[1] = this.point[1];
-      throwVelocity(this.velocity, this.point, this.target, flight, GRAVITY * body.gravityScale());
-      body.setLinvel({ x: this.velocity[0], y: this.velocity[1], z: this.velocity[2] }, true);
+  /**
+   * Every prop body within a kick's column, of every field, gains its velocity, scattered its
+   * own way. A cluster's ball is not a prop's body: PropPiles breaks it up.
+   */
+  kick(facts: PropFacts): void {
+    const added = this.kicked;
+    const at: Vec3 = [0, 0, 0];
+    for (const kick of facts.kicks) {
+      for (const body of this.bodiesIn(kick.region)) {
+        if (!this.world.propOf(body)) continue;
+        const t = body.translation();
+        at[0] = t.x;
+        at[1] = t.y;
+        at[2] = t.z;
+        if (!Physics.Volume.contains(kick.region, at)) continue;
+        const v = body.linvel();
+        // The ground throws what rests on it, not what goes by over it
+        const resting =
+          body.isSleeping() || Math.hypot(v.x, v.y, v.z) < RESTING * body.gravityScale();
+        if (kick.jolt && !resting) continue;
+        kickVelocity(added, 0, kick, this.random, at);
+        body.setLinvel({ x: v.x + added[0], y: v.y + added[1], z: v.z + added[2] }, true);
+      }
     }
   }
 
-  // A blade's sweep hits each body it passed through once a strike, carrying it on at the blade's
-  // velocity there
-  private cut(sweep: PropSweep, deltaTime: number): void {
+  // The bodies whose colliders meet the box about a region
+  private bodiesIn(region: Physics.Volume.Shape): RAPIER.RigidBody[] {
+    const [low, high] = Physics.Volume.bounds(region);
+    const box = new this.world.rapier.Cuboid(
+      (high[0] - low[0]) / 2,
+      (high[1] - low[1]) / 2,
+      (high[2] - low[2]) / 2,
+    );
+    const center: Vec3 = [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2];
+    return this.world.propsIn(center, IDENTITY, box, this.reached);
+  }
+
+  // A hold accelerates every prop body in its region over `deltaTime` and damps its motion
+  private hold(hold: HoldInput, deltaTime: number): void {
+    const { region, law, source, rate } = hold;
+    const kept = Math.exp(-rate * deltaTime);
+    const a = this.held;
+    const at: Vec3 = [0, 0, 0];
+    for (const body of this.bodiesIn(region)) {
+      if (!this.world.propOf(body)) continue;
+      const t = body.translation();
+      at[0] = t.x;
+      at[1] = t.y;
+      at[2] = t.z;
+      if (!Physics.Volume.contains(region, at)) continue;
+      Physics.Field.accelerationAt(a, 0, law, source, at);
+      const v = body.linvel();
+      body.setLinvel(
+        {
+          x: (v.x + a[0] * deltaTime) * kept,
+          y: (v.y + a[1] * deltaTime) * kept,
+          z: (v.z + a[2] * deltaTime) * kept,
+        },
+        true,
+      );
+    }
+  }
+
+  // A blade's sweep strikes each body it passed through once a strike, as the level where the
+  // body lies answers it, on its side facing the blade
+  private cut(sweep: PropSweep, models: PropModels, deltaTime: number): void {
     if (deltaTime <= 0) return;
-    const { hits, transfer, lift, radius } = sweep;
+    const { hits, radius } = sweep;
     for (const body of this.world.propsIn(sweep.at, sweep.rotation, sweep.shape, this.reached)) {
       // Only a prop's own body: a blade cuts through a cluster rather than batting its ball away
       if (hits.has(body.handle) || !this.world.propOf(body)) continue;
@@ -80,16 +139,16 @@ export class PropBodies {
       vec3.set(this.point, t.x, t.y, t.z);
       sweep.bladeAt(this.point, this.target, this.velocity);
       vec3.subtract(this.offset, this.target, this.point);
-      // The blade's velocity carried over, lifted, less what the prop already had; struck on its
-      // side facing the blade
       const unit = body.gravityScale();
       const moving = body.linvel();
       const mass = body.mass();
+      const struck = vec3.set(this.velocity, moving.x, moving.y, moving.z);
+      models.at(this.point).strike(struck, 0, sweep, this.point, mass, unit);
       vec3.set(
         this.force,
-        (this.velocity[0] * transfer - moving.x) * mass,
-        (this.velocity[1] * transfer + lift * unit - moving.y) * mass,
-        (this.velocity[2] * transfer - moving.z) * mass,
+        (struck[0] - moving.x) * mass,
+        (struck[1] - moving.y) * mass,
+        (struck[2] - moving.z) * mass,
       );
       const reach = vec3.length(this.offset);
       const surface = Math.min(reach, radius) / Math.max(reach, 1e-6);
@@ -107,10 +166,11 @@ export class PropBodies {
 
   // Leaves on a prop's body the force of the air at it until the next frame
   private blow(
-    actions: PropActions,
+    models: PropModels,
     body: RAPIER.RigidBody,
     kind: FieldKind,
     unit: number,
+    scale: number,
     eddies: Turbulence,
     deltaTime: number,
   ): void {
@@ -119,7 +179,8 @@ export class PropBodies {
     body.resetTorques(false);
     const t = body.translation();
     vec3.set(this.point, t.x, t.y, t.z);
-    actions.air(this.air, this.point, TURBULENCE, eddies, this.swirl);
+    const air = models.at(this.point).air;
+    air.velocity(this.air, this.point, WAKE_TURBULENCE, eddies, this.swirl);
     if (body.isSleeping() && vec3.length(this.air) < STILL_AIR) return;
     const v = body.linvel();
     vec3.set(this.velocity, v.x, v.y, v.z);
@@ -135,11 +196,13 @@ export class PropBodies {
       this.velocity,
       this.air,
       unit,
+      scale,
       deltaTime,
       this.force,
       this.offset,
       this.scratch,
       ground,
+      air.density(this.point),
     );
     const f = this.force;
     const o = this.offset;

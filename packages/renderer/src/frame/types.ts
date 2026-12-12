@@ -3,6 +3,7 @@ import { mat4 } from 'gl-matrix';
 import { GLTFMaterial } from '../assets/GltfModel';
 import { VfxVertexStream } from '../assets/vfx/types';
 import type { FactoryJob, InstanceStream } from './factory';
+import type { FieldJob } from './fields';
 import { GeometryData } from '../geometry/GeometryFactory';
 import type { FlowMaterial } from '../material/flow';
 import type { IconMaterial } from '../material/icon';
@@ -296,6 +297,9 @@ export interface ParticleBatch {
   cameraVelocityScale?: number;
   minParticleSize?: number;
   maxParticleSize?: number;
+  // mode === 'billboard': the smallest and largest a particle is drawn, in fractions of the
+  // viewport height at its depth; absent: drawn at its own size
+  screenSize?: [number, number];
   // Set when a trail/line batch provides a secondary UV2 channel (TRAIL_SEGMENT.startU2/endU2).
   useTrailUV2?: boolean;
   // Set when the batch may flip mesh winding (non-zero flip or negative scale determinant).
@@ -405,10 +409,10 @@ export type InstanceMaterial = GLTFMaterial | FlowMaterial | IconMaterial | Proc
  * Instances that move themselves through a box kept about the camera (weather: snow, falling
  * leaves): space is tiled by copies of the box, and each record's translation, world units in
  * [0, box) on every axis, is its starting place in a tile; from there it falls, sways, turns and
- * drifts with the wind, and is drawn in the one tile that lies about the camera (across it,
+ * goes with the wind, and is drawn in the one tile that lies about the camera (across it,
  * when it lands on a ground). A procedural material's batch only.
  */
-export interface InstanceDrift {
+export interface InstancePrecipitation {
   // World units: the box's edge
   box: number;
   // World units per second, each instance within ±30%
@@ -455,7 +459,7 @@ export interface InstanceBatch {
   // the camera than its target, in a circle about the target this fraction of the view's half
   // height across (one size on screen at every depth and zoom). A glTF material's batch only
   cameraClearance?: number;
-  drift?: InstanceDrift;
+  precipitation?: InstancePrecipitation;
   records: InstanceRecords;
 }
 
@@ -830,6 +834,8 @@ export interface FrameData {
   cloth: ClothJob[];
   // Factory simulations ticked on the GPU (webGPU/renderer/compute/factory)
   factories: FactoryJob[];
+  // The field simulations the GPU steps this frame
+  fields: FieldJob[];
   config: RenderConfig;
   globalUniforms: GlobalUniforms;
 }

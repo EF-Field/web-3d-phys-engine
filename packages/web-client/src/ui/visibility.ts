@@ -9,6 +9,8 @@ const STYLE = `
 body.${HIDDEN_CLASS} #hgrp-workbench-root,
 body.${HIDDEN_CLASS} #factory-ui-root,
 body.${HIDDEN_CLASS} #showcase-root,
+body.${HIDDEN_CLASS} #reaction-status-root,
+body.${HIDDEN_CLASS} #reaction-ui-root,
 body.${HIDDEN_CLASS} #debug-panel,
 body.${HIDDEN_CLASS} #debug-panel-hint,
 body.${HIDDEN_CLASS} #camera-panel-host,

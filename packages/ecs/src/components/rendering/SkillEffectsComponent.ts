@@ -12,22 +12,11 @@ export interface SkillEffectMount {
 }
 
 /**
- * A mount reference resolved at runtime by SkillEffectSystem when an effect does not sit on a
- * static node of the host's own skeleton:
- * - `camera`: the active camera's Unity-mirrored world frame (`FollowCamera`)
- * - `weapon`: a weapon entity (`weaponIndex`) and node (`WeaponMountPoint`), falling back to `fallback`
- * - `target`: a target anchor (`'target'`, `{ context }`, or `'host'` + `finderOffset`), falling back to `fallback` or a forward target point
+ * A frame an effect is placed on: a mount of the host's pose, a mount point of a weapon the host
+ * carries (SkillWeaponComponent `index`; the host's root when it carries none), or the active
+ * camera's view (+Z forward, +Y up).
  */
-export type SkillEffectMountRef =
-  | { kind: 'camera'; fallback: SkillEffectMount }
-  | { kind: 'weapon'; weaponIndex: number; mountPoint: number; fallback: SkillEffectMount }
-  | {
-      kind: 'target';
-      anchor: 'target' | { context: string } | 'host';
-      finderOffset?: ReadonlyVec3;
-      grounded?: boolean;
-      fallback: SkillEffectMount;
-    };
+export type SkillEffectFrame = SkillEffectMount | { weapon: number; point: string } | 'camera';
 
 /**
  * Where an effect stands while it is placed, the effect's root: a point and a rotation in world
@@ -37,9 +26,7 @@ export type SkillEffectMountRef =
 export interface SkillEffectPlacement {
   // Follows `mount` every frame, or placed on it once when spawned
   follow: boolean;
-  mount: SkillEffectMount;
-  // Optional runtime-resolved mount reference overriding `mount` (camera, weapon, target)
-  mountRef?: SkillEffectMountRef;
+  mount: SkillEffectFrame;
   // A following effect lets go of the point / the rotation once it has run this many seconds
   // (0: never)
   unpackPointAfter: number;
@@ -56,20 +43,9 @@ export interface SkillEffectPlacement {
   // `mount`: the mount's rotation, followed. `rotationMount`: that frame's rotation, followed,
   // times `selfRotation`. `spawn`: the look along `direction` times `selfRotation`, kept.
   rotation: 'mount' | 'rotationMount' | 'spawn';
-  rotationMount: SkillEffectMount;
-  // Optional runtime-resolved mount reference overriding `rotationMount`
-  rotationMountRef?: SkillEffectMountRef;
-  // `rotationMount`: its forward; `world`: world +z; `none`: no direction (identity look);
-  // `sourceToTarget` / `targetToSource`: vector between host and target; `camera`: active camera forward;
-  // `target`: target forward (world +z for a point)
-  direction:
-    | 'rotationMount'
-    | 'world'
-    | 'none'
-    | 'sourceToTarget'
-    | 'targetToSource'
-    | 'camera'
-    | 'target';
+  rotationMount: SkillEffectFrame;
+  // `rotationMount`: its forward; `world`: world +z; `none`: no direction (identity look)
+  direction: 'rotationMount' | 'world' | 'none';
   directionReversed: boolean;
   selfRotation: ReadonlyQuat;
   scale: ReadonlyVec3;
@@ -88,26 +64,14 @@ export interface SkillEffectRelease {
 }
 
 /** One effect action of a skill's timeline, in seconds of the cast. */
-export type SkillEffectAction =
-  | {
-      kind?: 'prefab';
-      // Key into SkillEffectsComponent.effects
-      effect: string;
-      start: number;
-      end: number;
-      placement: SkillEffectPlacement;
-      release: SkillEffectRelease;
-    }
-  | {
-      kind: 'entityVfx';
-      // Key into EntityRenderVfxComponent.effects
-      effect: string;
-      start: number;
-      end: number;
-      release: SkillEffectRelease;
-      // Optional target anchor when not applied to the host itself (skipped if no target entity exists)
-      target?: 'target' | { context: string };
-    };
+export interface SkillEffectAction {
+  // Key into SkillEffectsComponent.effects
+  effect: string;
+  start: number;
+  end: number;
+  placement: SkillEffectPlacement;
+  release: SkillEffectRelease;
+}
 
 export interface LoadedSkillEffect {
   effect: VfxEffect;
@@ -124,10 +88,6 @@ export interface SpawnedSkillEffect {
   // rotation mount
   followsMount: boolean;
   followsRotationMount: boolean;
-  // True for entityVfx actions (no particle entity, driven on host's EntityRenderVfxComponent)
-  isEntityVfx?: boolean;
-  // Timeline owner key on EntityRenderVfxComponent.timeline (for entityVfxAction or EffectSetting.entityVfx)
-  vfxOwner?: string;
 }
 
 export interface SkillEffectsProps {
@@ -145,12 +105,6 @@ export class SkillEffectsComponent extends Component {
   bySkill: ReadonlyMap<string, readonly SkillEffectAction[]> = new Map();
   // Loaded by name; an action whose effect is not here when it starts is skipped
   effects = new Map<string, LoadedSkillEffect>();
-  // Weapon entities keyed by Battle weaponIndex (0/1 = equipped weapon copies, 10+ = world weapons)
-  weapons = new Map<number, string>();
-  // Optional target entity ID for Target/Context/InstantSearch placement
-  targetEntity: string | undefined = undefined;
-  // Optional world-space target point override when no targetEntity or SkillSpawns target is set
-  targetPoint: ReadonlyVec3 | undefined = undefined;
   // The cast last seen (SkillCastComponent.cast), its skill and the time it had reached
   cast = 0;
   skill: string | undefined = undefined;
@@ -158,8 +112,6 @@ export class SkillEffectsComponent extends Component {
   // Indices into the cast skill's actions that have started
   started = new Set<number>();
   spawned: SpawnedSkillEffect[] = [];
-  nextVfxOwner = 0;
-  lastVfxClock: number | undefined = undefined;
 
   constructor(props: SkillEffectsProps) {
     super(SkillEffectsComponent.componentName);
@@ -175,15 +127,10 @@ export class SkillEffectsComponent extends Component {
     super.reset();
     this.bySkill = new Map();
     this.effects = new Map();
-    this.weapons = new Map();
-    this.targetEntity = undefined;
-    this.targetPoint = undefined;
     this.cast = 0;
     this.skill = undefined;
     this.elapsed = 0;
     this.started = new Set();
     this.spawned = [];
-    this.nextVfxOwner = 0;
-    this.lastVfxClock = undefined;
   }
 }

@@ -216,6 +216,7 @@ export function retireProps(
       records.data[a] = records.data[b];
       records.data[b] = param;
     }
+    props.reslot(field, last);
     props.retireProp(field, index);
   }
   showLive(entity);

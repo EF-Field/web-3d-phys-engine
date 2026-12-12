@@ -1,24 +1,15 @@
+import { Physics } from '@physics';
 import { quat, vec3, type ReadonlyQuat, type ReadonlyVec3 } from 'gl-matrix';
 import type { RigidPropKind } from '../../components/physics/RigidPropsComponent';
+import { type AirFlowSample, airFlowVelocity } from './airFlow';
 
 /** What the air acts on: a prop kind's size, weight and shape. */
 export type AirShape = Pick<RigidPropKind, 'halfExtents' | 'mass' | 'air'>;
 
-// Air density, kg/m³
-const AIR_DENSITY = 1.2;
-// Force coefficients: a flat plate across the flow (pressure on its face), along it (skin
-// friction), and a compact body's drag
-const PLATE_NORMAL = 1.2;
-const PLATE_SKIN = 0.05;
-const BODY_DRAG = 1.05;
-// Suction on a plate lying on a surface while air runs over it and not under it (Bernoulli:
-// the pressure drop of the flow above), as a coefficient of its dynamic pressure
-const GROUND_SUCTION = 0.5;
-// Where a plate's pressure acts: a quarter of its chord from the edge the air meets first
-const CENTER_OF_PRESSURE = 0.25;
-const UP: ReadonlyVec3 = [0, 1, 0];
-const X: ReadonlyVec3 = [1, 0, 0];
-const Z: ReadonlyVec3 = [0, 0, 1];
+// A clump of loose props is rough and porous: it takes a cube's drag, not a smooth ball's
+const CLUMP_DRAG = Physics.Fluid.Box.DRAG;
+// Von Kármán's constant: a mixing length is this share of the distance to the wall
+const KARMAN = 0.41;
 
 /** Moving air around a point: at `velocity` at the center, fading out to `radius`. */
 export interface AirSource {
@@ -87,11 +78,13 @@ export function airAt(
  * of the flow across its face, along its normal — which lifts and tips it as much as it pushes —
  * plus a little skin friction along it, acting a quarter chord from its leading edge, so the flow
  * turns it broadside; a body takes drag along the flow at its center. `velocity` is the prop's
- * own, `air` the air's at it, both world units a second; `unit` world units a metre.
+ * own, `air` the air's at it, both world units a second; `unit` world units a metre; `scale`
+ * the prop's size over its kind's (its area goes as scale², its mass as scale³).
  *
  * A plate lying on a surface (`ground`: the surface's normal, when one lies within a chord under
  * it) is also drawn off it by the air running over it along the surface: still, the plate stays
- * put; a gust lifts it.
+ * put; a gust lifts it. The air's own speed over the ground draws it, not its speed relative to
+ * the plate. `density` is the air's, kg/m³.
  *
  * Drag can at most bring the prop to the air's speed: over `dt` the force never changes its
  * velocity by more than the difference, which keeps a light leaf in a strong gust from
@@ -103,77 +96,318 @@ export function aeroForce(
   velocity: ReadonlyVec3,
   air: ReadonlyVec3,
   unit: number,
+  scale: number,
   dt: number,
   outForce: vec3,
   outOffset: vec3,
-  scratch: { normal: vec3; along: vec3; axis: vec3 },
+  scratch: { flow: vec3; normal: vec3; along: vec3; axis: vec3 },
   ground?: ReadonlyVec3,
+  density = Physics.const.AIR_DENSITY,
 ): void {
-  const [hx, hy, hz] = kind.halfExtents;
   // Relative flow, metres a second
-  const flow = vec3.subtract(outForce, air, velocity);
+  const flow = vec3.subtract(scratch.flow, air, velocity);
   vec3.scale(flow, flow, 1 / unit);
   const speed = vec3.length(flow);
+  vec3.zero(outForce);
   vec3.zero(outOffset);
   if (speed === 0) return;
   if (kind.air === 'plate') {
-    const normal = vec3.transformQuat(scratch.normal, UP, rotation);
-    const across = vec3.dot(flow, normal);
-    const along = vec3.scaleAndAdd(scratch.along, flow, normal, -across);
-    const area = 4 * hx * hz;
-    const alongSpeed = vec3.length(along);
-    // Pressure on the face along the normal, friction along the plate
-    vec3.scale(
-      outForce,
-      normal,
-      0.5 * AIR_DENSITY * PLATE_NORMAL * area * across * Math.abs(across),
-    );
-    vec3.scaleAndAdd(outForce, outForce, along, 0.5 * AIR_DENSITY * PLATE_SKIN * area * alongSpeed);
-    if (alongSpeed > 0) {
-      // The chord along the flow: the plate's extent in that direction
-      const u = vec3.transformQuat(scratch.axis, X, rotation);
-      const chordX = Math.abs(vec3.dot(along, u)) / alongSpeed;
-      vec3.transformQuat(u, Z, rotation);
-      const chordZ = Math.abs(vec3.dot(along, u)) / alongSpeed;
-      const chord = 2 * (chordX * hx + chordZ * hz);
-      vec3.scale(outOffset, along, (-CENTER_OF_PRESSURE * chord * unit) / alongSpeed);
-    }
+    const hx = kind.halfExtents[0] * scale;
+    const hz = kind.halfExtents[2] * scale;
+    Physics.Fluid.Plate.force(outForce, outOffset, rotation, hx, hz, flow, density, scratch);
     if (ground) {
-      const into = vec3.dot(flow, ground);
-      const over = Math.max(0, speed * speed - into * into);
-      vec3.scaleAndAdd(
-        outForce,
+      // The flow over the plate along the surface: the air's own across the ground, not the
+      // plate's sliding (a leaf skating over still air is not drawn off the ground)
+      const wind = vec3.scale(scratch.axis, air, 1 / unit);
+      Physics.Fluid.Plate.addGroundSuction(
         outForce,
         ground,
-        0.5 * AIR_DENSITY * GROUND_SUCTION * area * over,
+        wind,
+        Physics.Fluid.Plate.area(hx, hz),
+        density,
       );
     }
   } else {
-    // A convex body's mean cross-section is a quarter of its surface
-    const area = 2 * (hx * hy + hy * hz + hx * hz);
-    vec3.scale(outForce, flow, 0.5 * AIR_DENSITY * BODY_DRAG * area * speed);
+    Physics.Fluid.dragForce(outForce, density, dragArea(kind, scale), flow);
   }
-  // Newtons, then world units
+  // Newtons and metres, then world units
   vec3.scale(outForce, outForce, unit);
-  const change = (vec3.length(outForce) * dt) / kind.mass;
+  vec3.scale(outOffset, outOffset, unit);
+  const change = (vec3.length(outForce) * dt) / (kind.mass * scale ** 3);
   if (change > speed * unit) vec3.scale(outForce, outForce, (speed * unit) / change);
 }
 
 /**
- * The velocity that carries a body from `from` to `to` in `time` seconds under `gravity`
- * (world units a second², pulling down): a ballistic throw.
+ * C_d·A, m², of a prop drawn `scale` times its kind's size at full drag: a plate broadside to
+ * the flow (where the pressure a quarter chord from its leading edge turns it, aeroForce), a
+ * body by its mean cross-section.
  */
-export function throwVelocity(
+function dragArea(kind: AirShape, scale: number): number {
+  const [hx, hy, hz] = kind.halfExtents;
+  const area =
+    kind.air === 'plate'
+      ? Physics.Fluid.Plate.dragArea(hx, hz)
+      : Physics.Fluid.Box.dragArea(hx, hy, hz);
+  return area * scale * scale;
+}
+
+/**
+ * The drag rate of a prop flying whose orientation is not followed (a pile's flying props),
+ * per world unit: ½·ρ·C_d·A / m of aeroForce's law at full drag, for the prop drawn `scale`
+ * times its kind's size (its area goes as scale², its mass as scale³). A flying plate is
+ * broadside to its relative flow, which is also why its fall in still air is a leaf's, slow:
+ * √(g / rate).
+ */
+export function flightDrag(
+  kind: AirShape,
+  scale: number,
+  unit: number,
+  density = Physics.const.AIR_DENSITY,
+): number {
+  return Physics.Fluid.dragRate(density, dragArea(kind, scale), kind.mass * scale ** 3) / unit;
+}
+
+/**
+ * The least air speed, m/s, that can lift a prop's plate lying flat, drawn `scale` times its
+ * kind's size (Physics.Fluid.Plate.liftSpeed).
+ */
+export function liftSpeed(
+  kind: AirShape,
+  scale: number,
+  density = Physics.const.AIR_DENSITY,
+  gravity = Physics.const.GRAVITY,
+): number {
+  const area = Physics.Fluid.Plate.area(kind.halfExtents[0], kind.halfExtents[2]) * scale * scale;
+  return Physics.Fluid.Plate.liftSpeed(kind.mass * scale ** 3, area, density, gravity);
+}
+
+/**
+ * How a plate lying on top of a heap leaves it in the air at `air` (m/s): the seconds it takes
+ * to rise clear of its own layer (`layer`, m) under Physics.Fluid.Plate.restingLift less its
+ * weight, and the speed up it has then (m/s). Never, while the air does not hold its weight: the
+ * one threshold a heap's top has, in any air, whatever moves it. `exposure` is how much of its
+ * face the air takes hold of as it lies (curled, an edge up, half under its neighbours: about 1
+ * for a flat leaf lying free).
+ */
+export function peel(
+  kind: AirShape,
+  scale: number,
+  air: ReadonlyVec3,
+  layer: number,
+  density = Physics.const.AIR_DENSITY,
+  exposure = 1,
+  gravity = Physics.const.GRAVITY,
+): { time: number; speed: number } {
+  const area =
+    Physics.Fluid.Plate.area(kind.halfExtents[0], kind.halfExtents[2]) * scale * scale * exposure;
+  const mass = kind.mass * scale ** 3;
+  const lift = Physics.Fluid.Plate.restingLift(area, air, density);
+  // Only a lift that exceeds the weight peels the plate; one that does not, or reads as no
+  // number at all, never does
+  if (!(lift > mass * gravity)) return { time: Infinity, speed: 0 };
+  const rise = lift / mass - gravity;
+  return { time: Math.sqrt((2 * layer) / rise), speed: Math.sqrt(2 * layer * rise) };
+}
+
+/**
+ * The impulse (kg world-units a second) the air at `air` gives a clump of props, a ball of
+ * `radius` world units and `mass` kg moving at `velocity` over `dt`: its drag solved over the
+ * step (Physics.Fluid.dragImpulse), so it never takes the ball past the air.
+ */
+export function ballDrag(
   out: vec3,
-  from: ReadonlyVec3,
-  to: ReadonlyVec3,
-  time: number,
-  gravity: number,
+  radius: number,
+  mass: number,
+  velocity: ReadonlyVec3,
+  air: ReadonlyVec3,
+  unit: number,
+  dt: number,
+  density = Physics.const.AIR_DENSITY,
 ): vec3 {
-  vec3.subtract(out, to, from);
-  vec3.scale(out, out, 1 / time);
-  out[1] += (gravity * time) / 2;
-  return out;
+  const rate =
+    Physics.Fluid.dragRate(
+      density,
+      Physics.Fluid.Sphere.dragArea(radius / unit, CLUMP_DRAG),
+      mass,
+    ) / unit;
+  return Physics.Fluid.dragImpulse(out, mass, velocity, air, rate, dt);
+}
+
+/**
+ * The size of the gusts the grid of `field` does not resolve at `point` (world units a second):
+ * a mixing length times the strain rate, u' = l·|S| (Prandtl). l is κ times the distance from a
+ * wall, capped at half a cell, no eddy the grid leaves out being larger: κ·h/2, since a point
+ * nearer the floor than half a cell is inside the grid's first cell, whose turbulence the grid
+ * holds at that height (a surface layer's gusts hardly change with height through it). |S| is
+ * the flow's strain over a cell (central differences); within a cell of the floor at least the
+ * shear of the flow along it against the still floor, |u_t| / (h/2), which the grid's free floor
+ * does not hold: there the gusts are κ·|u_t|, a log layer's.
+ */
+export function flowGust(field: AirFlowSample, point: ArrayLike<number>, scratch: vec3[]): number {
+  const strain = flowStrain(field, point, scratch);
+  return gustOf(field, point, strain, airFlowVelocity(scratch[1], field, point));
+}
+
+// |S| of the flow of `field` at `point`, a second⁻¹: central differences of its velocity half a
+// cell either way along each axis
+function flowStrain(field: AirFlowSample, point: ArrayLike<number>, scratch: vec3[]): number {
+  const h = field.cellSize * field.unit;
+  const [p, a, b] = scratch;
+  const g = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (let axis = 0; axis < 3; axis++) {
+    vec3.set(p, point[0], point[1], point[2]);
+    p[axis] += h / 2;
+    airFlowVelocity(a, field, p);
+    p[axis] -= h;
+    airFlowVelocity(b, field, p);
+    for (let k = 0; k < 3; k++) g[3 * k + axis] = (a[k] - b[k]) / h;
+  }
+  let strain = 0;
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      const s = 0.5 * (g[3 * i + j] + g[3 * j + i]);
+      strain += 2 * s * s;
+    }
+  }
+  return Math.sqrt(strain);
+}
+
+// flowGust from the strain at `point` and the flow's velocity there
+function gustOf(
+  field: AirFlowSample,
+  point: ArrayLike<number>,
+  strain: number,
+  velocity: ArrayLike<number>,
+): number {
+  const h = field.cellSize * field.unit;
+  let rate = strain;
+  if (point[1] - field.origin[1] < h) {
+    rate = Math.max(rate, Math.hypot(velocity[0], velocity[2]) / (h / 2));
+  }
+  return KARMAN * (h / 2) * rate;
+}
+
+/**
+ * flowGust for many points in one state of a flow: the strain is the flow's over a cell, so it is
+ * worked out once at each cell's center, the first time a point near it asks, and interpolated
+ * between the centers; the floor's shear is the point's own. `renew` takes the flow's next state.
+ */
+export class FlowGusts {
+  private field: AirFlowSample | undefined;
+  private strain = new Float32Array(0);
+  private known = new Uint8Array(0);
+  private readonly gradient = new Float64Array(9);
+
+  renew(field: AirFlowSample): void {
+    this.field = field;
+    const cells = field.nx * field.ny * field.nz;
+    if (this.strain.length !== cells) {
+      this.strain = new Float32Array(cells);
+      this.known = new Uint8Array(cells);
+    } else {
+      this.known.fill(0);
+    }
+  }
+
+  /** The gusts at `point`, where the flow moves at `velocity` (airFlowVelocity there). */
+  at(point: ArrayLike<number>, velocity: ArrayLike<number>): number {
+    const field = this.field!;
+    const { origin, nx, ny, nz } = field;
+    const h = field.cellSize * field.unit;
+    const x = (point[0] - origin[0]) / h;
+    const y = (point[1] - origin[1]) / h;
+    const z = (point[2] - origin[2]) / h;
+    const inside = x >= 0 && y >= 0 && z >= 0 && x <= nx && y <= ny && z <= nz;
+    return gustOf(field, point, inside ? this.interpolate(x - 0.5, y - 0.5, z - 0.5) : 0, velocity);
+  }
+
+  // The strain at (x, y, z) in the cells' centers' index space, clamped to them
+  private interpolate(x: number, y: number, z: number): number {
+    const { nx, ny, nz } = this.field!;
+    x = Math.min(Math.max(x, 0), nx - 1);
+    y = Math.min(Math.max(y, 0), ny - 1);
+    z = Math.min(Math.max(z, 0), nz - 1);
+    const x0 = Math.min(Math.floor(x), Math.max(nx - 2, 0));
+    const y0 = Math.min(Math.floor(y), Math.max(ny - 2, 0));
+    const z0 = Math.min(Math.floor(z), Math.max(nz - 2, 0));
+    const x1 = Math.min(x0 + 1, nx - 1);
+    const y1 = Math.min(y0 + 1, ny - 1);
+    const z1 = Math.min(z0 + 1, nz - 1);
+    const fx = x - x0;
+    const fy = y - y0;
+    const fz = z - z0;
+    const a = this.cell(x0, y0, z0) + (this.cell(x1, y0, z0) - this.cell(x0, y0, z0)) * fx;
+    const b = this.cell(x0, y1, z0) + (this.cell(x1, y1, z0) - this.cell(x0, y1, z0)) * fx;
+    const c = this.cell(x0, y0, z1) + (this.cell(x1, y0, z1) - this.cell(x0, y0, z1)) * fx;
+    const d = this.cell(x0, y1, z1) + (this.cell(x1, y1, z1) - this.cell(x0, y1, z1)) * fx;
+    const near = a + (b - a) * fy;
+    return near + (c + (d - c) * fy - near) * fz;
+  }
+
+  // The strain at the center of cell (i, j, k): the flow's gradient there from its faces, each
+  // component's along its own axis across the cell, along the others between the centers either
+  // side (a cell's own at the grid's edge) — what central differences of the interpolated
+  // velocity half a cell either way give (flowStrain), without interpolating
+  private cell(i: number, j: number, k: number): number {
+    const field = this.field!;
+    const { nx, ny, nz, u, v, w } = field;
+    const index = i + nx * (j + ny * k);
+    if (this.known[index]) return this.strain[index];
+    const g = this.gradient;
+    const at = [i, j, k];
+    const sizes = [nx, ny, nz];
+    const center = (axis: number, x: number, y: number, z: number) => {
+      if (axis === 0) {
+        const f = x + (nx + 1) * (y + ny * z);
+        return (u[f] + u[f + 1]) / 2;
+      }
+      if (axis === 1) {
+        const f = x + nx * (y + (ny + 1) * z);
+        return (v[f] + v[f + nx]) / 2;
+      }
+      const f = x + nx * (y + ny * z);
+      return (w[f] + w[f + nx * ny]) / 2;
+    };
+    for (let a = 0; a < 3; a++) {
+      for (let b = 0; b < 3; b++) {
+        if (a === b) {
+          const near = [i, j, k];
+          near[a]++;
+          const face = (n: number[]) =>
+            a === 0
+              ? u[n[0] + (nx + 1) * (n[1] + ny * n[2])]
+              : a === 1
+                ? v[n[0] + nx * (n[1] + (ny + 1) * n[2])]
+                : w[n[0] + nx * (n[1] + ny * n[2])];
+          g[3 * a + b] = (face(near) - face(at)) / field.cellSize;
+          continue;
+        }
+        const low = Math.max(at[b] - 1, 0);
+        const high = Math.min(at[b] + 1, sizes[b] - 1);
+        if (high === low) {
+          g[3 * a + b] = 0;
+          continue;
+        }
+        const p = [i, j, k];
+        const q = [i, j, k];
+        p[b] = high;
+        q[b] = low;
+        g[3 * a + b] =
+          (center(a, p[0], p[1], p[2]) - center(a, q[0], q[1], q[2])) /
+          ((high - low) * field.cellSize);
+      }
+    }
+    let strain = 0;
+    for (let a = 0; a < 3; a++) {
+      for (let b = 0; b < 3; b++) {
+        const e = 0.5 * (g[3 * a + b] + g[3 * b + a]);
+        strain += 2 * e * e;
+      }
+    }
+    this.strain[index] = Math.sqrt(strain);
+    this.known[index] = 1;
+    return this.strain[index];
+  }
 }
 
 /** The rotation of a rapier body as gl-matrix's. */

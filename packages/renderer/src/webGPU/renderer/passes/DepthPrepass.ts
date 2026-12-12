@@ -1,4 +1,5 @@
 import { FrameData, RenderData } from '@renderer/frame/types';
+import { preparedBindGroup } from '../frame/DrawListBuilder';
 import { Inject, ServiceTokens } from '../../core/decorators';
 import { WebGPUContext } from '../../core/WebGPUContext';
 import gltfMorphingShader from '../../core/shaders/core/gltf_morphing.wgsl';
@@ -19,11 +20,16 @@ import {
 } from '../../core/shadingResources';
 
 // A renderable a material family draws into the prepass
-interface PrepassDraw {
+/**
+ * A draw of a frame's depth prepass, with the bind group its dissolve clip binds, resolved by
+ * `prepare`: the frame's own, never a table on the pass.
+ */
+export interface PrepassDraw {
   renderable: RenderData;
   family: MaterialFamily;
   depth: FamilyDepthHooks;
   clips: boolean;
+  dissolveGroup?: GPUBindGroup;
 }
 
 /** The prepass depth texture is recreated on resize, so its view arrives as a closure. */
@@ -55,7 +61,6 @@ export class DepthPrepass {
   private readonly shaderModules = new Map<MaterialFamily, GPUShaderModule>();
   private readonly pipelines = new RenderPipelineCache(() => this.device);
   // This frame's dissolve clip bind group per dissolving material, resolved in prepare
-  private readonly dissolveBindings = new Map<string, GPUBindGroup>();
 
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
   @Inject(ServiceTokens.GPU_PASS_TIMER) private accessor gpuPassTimer!: GPUPassTimer;
@@ -83,19 +88,20 @@ export class DepthPrepass {
     await Promise.all(compiling);
   }
 
-  /** Resolves the dissolving materials' clip bindings, which the synchronous encode reads. */
-  async prepare(frameData: FrameData): Promise<void> {
-    this.dissolveBindings.clear();
-    for (const { renderable, depth, clips } of this.draws(frameData)) {
-      if (clips && !this.dissolveBindings.has(renderable.materialKey)) {
-        this.dissolveBindings.set(renderable.materialKey, await depth.bindClip(renderable));
-      }
+  /** The frame's draws, with the dissolving materials' clip bindings the synchronous encode reads. */
+  async prepare(frameData: FrameData): Promise<PrepassDraw[]> {
+    const draws = this.draws(frameData);
+    const dissolves = new Map<string, GPUBindGroup>();
+    for (const draw of draws) {
+      if (!draw.clips) continue;
+      const key = draw.renderable.materialKey;
+      draw.dissolveGroup = dissolves.get(key) ?? (await draw.depth.bindClip(draw.renderable));
+      dissolves.set(key, draw.dissolveGroup);
     }
+    return draws;
   }
 
-  execute(commandEncoder: GPUCommandEncoder, frameData: FrameData): void {
-    const draws = this.draws(frameData);
-
+  execute(commandEncoder: GPUCommandEncoder, frameData: FrameData, draws: PrepassDraw[]): void {
     // The pass always runs: rim sampling expects a cleared (far-plane) texture even when
     // nothing is drawn into it.
     const renderPass = commandEncoder.beginRenderPass({
@@ -120,8 +126,8 @@ export class DepthPrepass {
       let boundDissolve: GPUBindGroup | undefined;
       let boundGeometryId: string | undefined;
       let boundMvpKey: string | undefined;
-      for (const { renderable, family, clips } of ordered) {
-        const dissolve = clips ? this.dissolveBindings.get(renderable.materialKey) : undefined;
+      for (const { renderable, family, clips, dissolveGroup } of ordered) {
+        const dissolve = clips ? preparedBindGroup(dissolveGroup, renderable) : undefined;
         const pipeline = this.pipelines.get(this.pipelineRequest(family, !!dissolve));
         if (pipeline !== boundPipeline) {
           renderPass.setPipeline(pipeline);

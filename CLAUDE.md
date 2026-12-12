@@ -43,7 +43,8 @@ ecs (`packages/ecs/vitest.config.ts`, jsdom + setup file), renderer
 animation (`packages/animation/vitest.config.ts`, node environment, its own alias only) and
 web-client (`packages/web-client/vitest.config.ts`, node environment, the renderer's aliases;
 the stage modules' pure data resolution), factory (`packages/factory/vitest.config.ts`, node
-environment, its own alias only) and hgrp (`packages/hgrp/vitest.config.ts`, node
+environment, its own alias only), physics (`packages/physics/vitest.config.ts`, node environment,
+its own alias only) and hgrp (`packages/hgrp/vitest.config.ts`, node
 environment, every alias below web-client):
 
 ```bash
@@ -55,10 +56,20 @@ pnpm --filter @web-3d-phys-engine/hgrp exec vitest run src/render   # HGRP mater
 pnpm --filter @web-3d-phys-engine/renderer test       # everything (green)
 pnpm --filter @web-3d-phys-engine/animation test      # pose graph, humanoid solver, face rig
 pnpm --filter @web-3d-phys-engine/web-client test     # hgrp gameplay data resolution
+pnpm --filter @web-3d-phys-engine/web-client test:assets   # every local HGRP character loaded and taken under control (HGRP_CHARACTERS=a,b narrows)
 pnpm --filter @web-3d-phys-engine/hgrp test           # the asset set, formats and readers
 pnpm --filter @web-3d-phys-engine/factory test        # factory simulation: layout, graph, tick
+pnpm --filter @web-3d-phys-engine/reaction test       # reaction core: enthalpy, ledger, states, fire
+pnpm --filter @web-3d-phys-engine/physics test        # physics formulas: drag laws, grid sampling
 pnpm --filter @web-3d-phys-engine/ecs test:gpu        # the GPU factory tick against the CPU reference
+pnpm --filter @web-3d-phys-engine/reaction test:gpu   # the surface kernels against the CPU step
 ```
+
+`test:assets` boots the HGRP stage in Chromium on the machine's own GPU (`vitest.assets.config.ts`;
+SwiftShader loses its device compiling the character shaders) against the gitignored converted set,
+and for every character does what entering control mode does — the model, every clip its
+locomotion and skills play, every skill effect, their pipelines compiled — failing on anything the
+stage throws or logs as an error. It is skipped without a set. Run it after a re-cook.
 
 Tests that load a converted glb (clip sampling, root motion, gait speeds, the humanoid binding)
 live in renderer's `assets/__tests__/`: they need the glTF import, which is the renderer's, and
@@ -91,8 +102,10 @@ Test infrastructure caveats:
 5. `pnpm --filter @web-3d-phys-engine/web-client exec vite build` — catches resolution/bundling
    errors that typecheck cannot
 6. Rendering behavior can only be confirmed in the browser — ask the user to check.
-   **A shading / rendering change is not committed until the user has confirmed it in the
-   browser** (user rule, 2026-09-03: “没修好禁止提交”). Leave it in the working tree, hand over
+   **A change the user could see in the HGRP stage — shading, rendering, animation, physics,
+   gameplay, tuned values — is not committed until the user has confirmed it in the browser**
+   (user rules, 2026-09-03: “没修好禁止提交”; 2026-12-12: “没目验不能提交，这是绝对规则”). No
+   agent commits one as "browser check pending" on its own; the details are the kb's. Leave it in the working tree, hand over
    the exact things to look at, commit after the OK. Contract/tooling changes that provably
    leave the picture identical (tests, dump) may commit as before.
 
@@ -137,7 +150,7 @@ went into carving one working tree into six per-problem commits.
 
 ### Monorepo layout and module resolution (read this first)
 
-Six source packages plus an asset submodule:
+Eight source packages plus an asset submodule:
 
 - `packages/ecs` — ECS core plus all game components/systems (including the render *systems*).
 - `packages/animation` — animation data and evaluation, no GPU and no ECS: the clip model and
@@ -149,6 +162,19 @@ Six source packages plus an asset submodule:
   under the player's keys with such a set (`takeCharacterControl` / `releaseCharacterControl`). `AnimatedModel` (`rig.ts`) is the model as animation sees it; the renderer's
   `GLTFModel` extends it. The glTF importer of clips (`convertGLTFAnimations`,
   `attachGLTFClips`) stays in the renderer's `assets/`.
+- `packages/physics` — the physics formulas every other package shares, pure functions in SI
+  units that import no package: the physical constants (`constants.ts`, reached as `Physics.const`;
+  the GPU kernels get the same values generated, reaction `gpu/wgslConstants.ts`), frame-rate independent smoothing
+  (`relax.ts`), the laws of force fields (`field/`: a plane field's uniform acceleration, a point
+source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid drag (`fluid/`: the law and its exact step in `drag.ts`, one file per
+  shape for its C_d·A and forces — `plate`, `box`, `sphere`, `upright` — the momentum a body
+  sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`), the shapes things act on
+  (`volume/`: sphere, cylinder, capsule, box — containment, bounds, volume) and the grids
+  (`grid/staggered.ts`: staggered-grid sampling; `grid/uniform.ts`: the volume of a shape in each
+  cell). A formula a second package needs lives here, never as a copy; world
+  units are converted at the caller. Callers import only the namespace, `import { Physics } from
+  '@physics'`, so every call names the subset it comes from (`Physics.Fluid.Plate.force`,
+  `Physics.Grid.Staggered.velocityAt`). Design: the kb's `design/physics/physics-package.md`.
 - `packages/factory` — the factory-building simulation, no GPU and no ECS: grid placement
   (`layout.ts`), the layout compiled into flat arrays (`graph.ts`: belt lines, building slots,
   recipes, port links), the running state (`state.ts`) and the deterministic fixed-step tick
@@ -162,6 +188,52 @@ Six source packages plus an asset submodule:
   kernels (`shaders/compute/factory/`); the renderer still never imports factory. `state` is
   its read-back mirror: ecs's `factoryJob` stops the GPU, reads back, syncs and re-uploads on an
   edit. Content comes in as `FactoryRules`; the package imports no other package.
+- `packages/reaction` — the reaction engine (heat, phase, burning; the design is the kb's
+  `design/reaction/reaction-engine.md`). `core/` is pure and imports no package but `@physics`: the substance
+  table (`substance.ts`: bulk properties grouped thermo / surface / mechanics, compiled into an
+  enthalpy curve per substance), a lumped carrier of conserved quantities (`body.ts`: a mass per
+  substance and one enthalpy; temperature and the phase split are derived by `equilibrate`, so
+  melting and boiling are plateaus of the curve and not rules), the medium a body sits in and its
+  contact laws (`medium.ts`), what passes between carriers as channels one settlement works out
+  (`channel.ts`: a `Carrier` reads out a `Store` per conserved quantity, a `Link` joins two; the
+  design is the kb's `design/reaction/structure.md`), irreversible reactions as table rows (`process.ts`), states derived
+  from the quantities with enter / exit thresholds (`state.ts`) and the step (`step.ts`:
+  sub-stepped, every flow booked in the body's ledger). `content/standard.ts` is the first table.
+  A thick body is several such carriers, layers from its surface to its middle with heat links
+  between them (`layers.ts`; the system cuts them by the exchange at the surface, and only the
+  outermost meets the world).
+  `solver/` holds the grid kernels as CPU references (conservative exchange, Jacobi,
+  virtual-pipe flow) and the step of a network of carriers of one conserved quantity
+  (`network.ts`: what heat contacts, layers and the conductor network settle through), `surface/` the ground as a carrier (a grid of cells holding a layer of
+  liquid over a slab; `coupling.ts`: bodies shed onto the cells under them and stand in the
+  layer through the body contact laws) and `electric/` the conductor network (charge, Joule
+  heat by energy, breakdown arcs).
+  `air/` holds the air as a carrier with a place (a 3D grid of well-mixed cells and the flow
+  between them; set as the scene's `air`, every body and the ground sample the cells they lie in
+  and settle with those: `sampleAir` / `depositIntoAir` / `giveToAir`, then `advanceAir`; its flow is the scene's medium
+  field: `air/momentum.ts` gives it impulses, `Push`, and reads its velocity at a point, and
+  `core/drag.ts` is the force it puts on what it flows past; `air/window.ts` moves the grid by whole cells as a window on an atmosphere without end, what it leaves and what it comes to cover crossing the boundary, and `AirWindowSystem` keeps it on the player's character (`air.absorb`: a layer along the open boundary where the flow is brought to the atmosphere's); `ecs/worldFlow.ts` lays the air in the scene and `AirMomentumSystem` runs it: its flow goes out as ecs's
+  `AirFlowComponent`, and what the characters' moves do to the world by their momentum (sweeps, impacts: ecs's
+  `WorldActionsComponent`, written by the combat `MotionEffectSystem`) comes in as pushes; the body forces of the
+  casts — magic: pulls, kicks, and the force fields laid in the world as entities of their own
+  (`ForceFieldComponent`, type `areaEffect`, laid by `ForceFieldSystem`, removed by `LifecycleSystem` when their
+  time is up) — reach the loose props, through `PropActionSystem`, and of them only a field's damping the air,
+  a force over a body of still air being held by the pressure it raises).
+  `ecs/` holds the components and the system (`ReactionSystem`, logic, `SystemPriorities.REACTION`;
+  who touches whom and whose flame reaches whom it finds each update from where the bodies
+  rest, `core/geometry.ts`)
+  and imports `@ecs`; ecs never imports reaction. `render/` holds what reacting matter is drawn
+  with: the package's own WGSL (`render/shaders/`, include paths `reaction/<file>`), the
+  parameter schemas and the shader modules, handed to the renderer as a `ShaderLibrary`
+  (`RendererExtensions.shaderLibraries`: shaders for the renderer's standard material that
+  another package supplies; unlike a `MaterialFamily` it defines no material and binds
+  nothing). `gpu/` holds the solvers that run on the GPU: the ground surface's kernels
+  (`surface.wgsl`), their field and parameter tables (`surfaceProgram.ts`, a `FieldProgram`)
+  and `SurfaceField`, which hands the renderer a `FieldJob` each frame. The GPU's copy is the
+  authority and the CPU `Surface` its mirror: what the CPU side did to the mirror goes up as a
+  change, a copy read back replaces the mirror with the changes since put on top. The CPU step
+  (`substepSurface`) stays the reference the kernels are tested against
+  (`gpu/__tests__/*.gpu.test.ts`, `test:gpu`). Its bench is the `reaction` stage.
 - `packages/renderer` — WebGPU renderer, shared canvas-layer base (`src/base/`), and the legacy
   CPU rayTracing subsystem. Material families the engine does not define plug in through
   `MaterialFamily` (`webGPU/core/materialFamily.ts`), handed to the renderer at creation
@@ -171,10 +243,14 @@ Six source packages plus an asset submodule:
   manifest (`assets/`: the file-kind table, `HGRPAssetSet` — the one way a cooked file is
   located and read — the character sources, the weapon library and the roster), what a set's
   characters share (`content.ts`: `HGRPContent` — the set, the weapon library, `HGRPEffects`,
-  the battle and gameplay setting reads), the cooked files' types (`formats/`), the pure readers
+  the battle and gameplay setting reads), the cooked files' types (`formats/`; the battle contract a
+  set delivers is described in `packages/hgrp/docs/battle-contract.md`), the pure readers
   that translate them into engine vocabulary (`readers/`: combat, movement, squad, skill
-  timelines, effect actions, skill spawns and cameras, locomotion sets, Animator controllers),
-  the prefabs that assemble entities from that data (`prefabs/`: character, weapon, Animator
+  timelines, effect actions, skill spawns and cameras, locomotion sets, Animator controllers;
+  every number a reader yields comes from a cooked file), the numbers the data does not carry
+  and the set needs, ours (`physique/`: body type builds, weapon masses, a character's own build
+  — physical quantities in SI — and apart from them the gain, the factors by which moves push
+  harder than real ones), the prefabs that assemble entities from that data (`prefabs/`: character, weapon, Animator
   playback, clip / display / weapon effects, world weapons, light rig, skills — each takes the
   `HGRPContent` and an `HGRPCharacter`, never stage state; `lifecycle.ts` loads and unloads a
   character, and `HGRPCharacter.reset()` forgets what loading built) and the Unity → engine frame
@@ -195,7 +271,7 @@ Six source packages plus an asset submodule:
   live there too.
 
 **Nothing is ever built as a package.** All cross-package imports go through the `@ecs/*` /
-`@renderer/*` / `@animation/*` / `@factory/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
+`@renderer/*` / `@animation/*` / `@factory/*` / `@physics/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
 across directories. Package-name imports (`@web-3d-phys-engine/*`) do not appear in source, and
 ecs/renderer deliberately declare no workspace dependency on each other (doing so created a pnpm
 cyclic-dependency warning). `packages/renderer`'s `main: dist` + `tsc -b` build script is
@@ -203,7 +279,7 @@ vestigial — nothing consumes `dist`.
 
 Aliases are declared in **places that must stay in sync**: root `tsconfig.json` `paths`,
 `packages/web-client/vite.config.ts` `resolve.alias`, and the vitest configs of ecs, renderer,
-animation, factory, hgrp and web-client (a package's config lists the aliases of what it may import).
+animation, factory, physics, reaction, hgrp and web-client (a package's config lists the aliases of what it may import).
 
 TypeScript uses `module: ESNext` + `moduleResolution: bundler`. Why (and why NodeNext doesn't
 work here, and how to handle a dependency whose `exports` map blocks deep type imports) is
@@ -213,7 +289,8 @@ documented in `docs/toolchain.md` — read it before touching module/resolution 
 
 Target rule: dependencies flow one way — `web-client → hgrp → ecs → renderer → animation →
 (third-party only)`; ecs, hgrp and web-client also import animation and factory directly
-(`packages/factory`, like animation, imports no other package; the renderer never imports it), and an `@hgrp`
+(`packages/factory`, like animation, imports no other package; the renderer never imports it);
+`packages/physics` imports no other package and any package may import it; and an `@hgrp`
 import below web-client is a layering violation. `packages/animation`
 imports no other package: a `@renderer` / `@ecs` import there is a layering violation.
 The renderer owns its input vocabulary (`geometry/`, `assets/`, `material/`, `frame/` — the
@@ -433,20 +510,23 @@ models or extending glTF rendering.
 Current state that is easy to misread as bugs or dead code — check here before "fixing":
 
 - **The PMX stages are dormant.** `main.ts` defaults to the geometry stage and switches with
-  `?stage=` (`gltfModel`, `hgrp`); the PMX/zzz stage branches and imports are commented out
+  `?stage=` (`gltfModel`, `hgrp`, `particles`, `factory`, `reaction`); the PMX/zzz stage branches and imports are commented out
   (intentional, commits `305753b`, `07028f8`). Touching PMX paths requires re-enabling a stage
   first.
 - **Per-frame compute is `ComputePass`** (`webGPU/renderer/compute/`): one compute pass ahead of
   every render pass, running `ComputeStage`s in dependency order (bone cloth, `ClothStage`, which
   rewrites skin palettes after the CPU upload; `FactoryStage`, the factory simulation's
   authoritative tick, whose belt items it writes straight into an instance stream drawn
-  indirectly; `InstanceCullStage`, which culls every instance cull set — scenery's static
+  indirectly; `FieldStage`, grid simulations another package supplies as a `FieldProgram`
+  (`@renderer/frame/fields`: named f32 fields per cell in one storage buffer, kernels one thread
+  per cell, a kernel never reading at another cell a field it writes, but for a program's `rearrange` kernels, which run ahead of a frame's writes over a copy of the state and so may move it between cells; jobs come in through
+  ecs's `FieldSimulationComponent`), with read-back to the owner; `InstanceCullStage`, which culls every instance cull set — scenery's static
   instances, `records: { kind: 'culled' }` — per instance against the camera and the scene
   shadow's light into indirect draws). Only work whose result the GPU alone reads this frame goes
   there; IK stays on the CPU. Kernel tests are `*.gpu.test.ts` (`pnpm --filter @web-3d-phys-engine/renderer test:gpu`,
   headless Chromium on SwiftShader; run `pnpm exec playwright install chromium` once); ecs has
   the same runner (`test:gpu`) for kernels checked against a CPU reference the renderer may not
-  import (the factory tick against `packages/factory`). Both take their config from
+  import (the factory tick against `packages/factory`), and reaction for its own kernels. All take their config from
   `scripts/vitest-gpu.ts` (`gpuTestConfig`), and a kernel test drives the production stage
   through `HeadlessCompute` (`compute/HeadlessCompute.ts`: the renderer's `WebGPUContext` with
   no canvas, its services via `provideRendererServices` + `initializeRendererServices`, its
@@ -702,7 +782,7 @@ Non-obvious specifics that are easy to get wrong:
   (`FacialSystem`, FACIAL), then
   `SkeletonPoseSystem` (SKELETON_POSE) composes world matrices and palettes; later slots
   read the result (and what the playing state plays, `AnimGraphComponent.current`, never the
-  skeleton — `SkeletonComponent` holds pose buffers only): `ANIMATION_DRIVEN` decides state from the clip's parameters, then `SocketSystem`
+  skeleton — `SkeletonComponent` holds the pose buffers and what blends them across frames, never what plays): `ANIMATION_DRIVEN` decides state from the clip's parameters, then `SocketSystem`
   (SOCKETS) carries an entity on a node of another
   entity's pose (`SocketComponent`: an HGRP weapon in a hand) by writing
   `Transform3DComponent.parentMatrix` — the frame that entity's own TRS is expressed in. A layer adds to the sampled pose, so the sampling stage must define

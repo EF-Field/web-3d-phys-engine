@@ -14,7 +14,7 @@ import { type HGRPWeaponSource, hgrpWeaponAssetId } from '../assets/sources';
 import type { HGRPContent } from '../content';
 import type { HGRPClipTag } from '../formats/clips';
 import type { HGRPWeaponRefined } from '../formats/weapons';
-import { characterMounts } from '../readers/effectActions';
+import { characterMounts } from '../readers/context';
 import { type HGRPCharacter, HGRP_TEAM_CLIPS } from './character';
 import { attachHGRPWeaponVfx, playHGRPWeaponChangeEffects } from './displayEffects';
 import { removeHGRPWeaponEffects, spawnHGRPWeaponEffects } from './weaponEffects';

@@ -997,7 +997,7 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
       hooks: [{ fn: 'hgrp_vfxrefract_soft_blend', off: '1.0' }],
     },
   },
-  // _USE_POLARUV: centered PolarUV base selection for refract/mask/blend layers. Off: MeshUV.
+  // _UsePolarUV: a layer with _<Layer>SwitchUV 2 reads the polar set. Off: every layer reads uv0.
   {
     id: 'refractPolarUv',
     gate: '_UsePolarUV',
@@ -1006,7 +1006,7 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
     shaders: ['VFXRefract'],
     wgsl: {
       include: 'lighting/hgrp/vfxrefract_polar_uv.wgsl',
-      hooks: [{ fn: 'hgrp_vfxrefract_uv_base', off: 'uv0' }],
+      hooks: [{ fn: 'hgrp_vfxrefract_layer_base', off: 'uv0' }],
     },
   },
   // _USE_FRESNEL_MASK: view-angle fresnel attenuating the refraction offset. Off: unmasked.
@@ -1035,7 +1035,7 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
       hooks: [{ fn: 'hgrp_vfxradialblur_mask', off: 'vec4<f32>(1.0)' }],
     },
   },
-  // _USE_POLARUV: centered PolarUV base selection for radial blur mask. Off: MeshUV.
+  // _UsePolarUV: the mask reads the polar set when _MaskSwitchUV is 2. Off: uv0.
   {
     id: 'radialBlurPolarUv',
     gate: '_UsePolarUV',
@@ -1044,7 +1044,7 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
     shaders: ['VFXRadialBlur'],
     wgsl: {
       include: 'lighting/hgrp/vfxradialblur_polar_uv.wgsl',
-      hooks: [{ fn: 'hgrp_vfxradialblur_uv_base', off: 'uv0' }],
+      hooks: [{ fn: 'hgrp_vfxradialblur_layer_base', off: 'uv0' }],
     },
   },
   // _USE_SOFTBLEND: opacity over the view-depth gap to the opaque scene. Off: opaque.

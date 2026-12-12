@@ -1,0 +1,10 @@
+// m/s², standard gravity
+export const GRAVITY = 9.81;
+// kg/m³ of air at sea level, where nothing says otherwise
+export const AIR_DENSITY = 1.2;
+// Pa; the pressure boiling points are tabulated at
+export const STANDARD_PRESSURE = 101325;
+// J/(mol·K)
+export const GAS_CONSTANT = 8.314462618;
+// W/(m²·K⁴)
+export const STEFAN_BOLTZMANN = 5.670374419e-8;

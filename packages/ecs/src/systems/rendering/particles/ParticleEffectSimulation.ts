@@ -430,7 +430,9 @@ export class ParticleEffectSimulation {
         continue;
       }
       const hasStaticPoints =
-        !!def.staticPoints && def.staticPoints.points.length >= 2 && !def.staticPoints.isErosionLine;
+        !!def.staticPoints &&
+        def.staticPoints.points.length >= 2 &&
+        !def.staticPoints.isErosionLine;
       const batch = ribbonBatch(
         `${batchKeyPrefix}:trailRenderer:${this.trails.length}`,
         this.entityId,
@@ -582,8 +584,7 @@ export class ParticleEffectSimulation {
     if (mode === 'none') return { batches: [] };
     const materials = [renderer.material, ...(renderer.submeshMaterials ?? [])];
     const sheet = def.textureSheet;
-    const hasFlipAxes =
-      renderer.flip[0] !== 0 || renderer.flip[1] !== 0 || renderer.flip[2] !== 0;
+    const hasFlipAxes = renderer.flip[0] !== 0 || renderer.flip[1] !== 0 || renderer.flip[2] !== 0;
 
     const buildMeshSubmeshes = (
       submeshes: { geometryId: string; geometry: ParticleBatch['meshGeometry'] }[] | undefined,
@@ -612,6 +613,10 @@ export class ParticleEffectSimulation {
             cameraVelocityScale: renderer.cameraVelocityScale,
             minParticleSize: renderer.minParticleSize,
             maxParticleSize: renderer.maxParticleSize,
+            screenSize:
+              mode === 'billboard'
+                ? [renderer.minParticleSize, renderer.maxParticleSize]
+                : undefined,
             hasOddFlip: hasFlipAxes,
             sheetTiles: sheet ? [Math.max(1, sheet.tilesX), Math.max(1, sheet.tilesY)] : [1, 1],
             vertexStreams: [...renderer.vertexStreams],
@@ -849,8 +854,22 @@ export class ParticleEffectSimulation {
           const spacePrev = (input.spacePrevious ??= mat4.create());
           const spaceCurr = (input.spaceCurrent ??= mat4.create());
           if (hasHelpers) {
-            this.placeNodeWorld(customNode, this.rootStart, this.cameraWorld, spacePrev, 0, stepStartTime);
-            this.placeNodeWorld(customNode, this.rootEnd, this.cameraWorld, spaceCurr, 0, stepEndTime);
+            this.placeNodeWorld(
+              customNode,
+              this.rootStart,
+              this.cameraWorld,
+              spacePrev,
+              0,
+              stepStartTime,
+            );
+            this.placeNodeWorld(
+              customNode,
+              this.rootEnd,
+              this.cameraWorld,
+              spaceCurr,
+              0,
+              stepEndTime,
+            );
           } else {
             mat4.multiply(spacePrev, this.rootStart, system.customStart);
             mat4.multiply(spaceCurr, this.rootEnd, system.customEnd);
@@ -897,7 +916,12 @@ export class ParticleEffectSimulation {
    */
   sampleWindMotors(worldPos: vec3, out: vec3): boolean {
     if (!this.onStage || !this.effect.windMotors?.length) return false;
-    this.collectWindMotors(this.effectTime, this.worldFrameRoot, this.worldUnitsPerMetre, this.activeWindMotors);
+    this.collectWindMotors(
+      this.effectTime,
+      this.worldFrameRoot,
+      this.worldUnitsPerMetre,
+      this.activeWindMotors,
+    );
     let hit = false;
     for (let i = 0; i < this.activeWindMotors.length; i++) {
       if (accumulateWindMotorVelocity(this.activeWindMotors[i], worldPos, out)) hit = true;
@@ -923,7 +947,14 @@ export class ParticleEffectSimulation {
     for (const ff of this.effect.forceFields ?? []) {
       if (ff.enabled === false || this.culledLodNodes.has(ff.node)) continue;
       const worldMatrix = mat4.create();
-      const active = this.placeNodeWorld(ff.node, this.rootEnd, this.cameraWorld, worldMatrix, 0, time);
+      const active = this.placeNodeWorld(
+        ff.node,
+        this.rootEnd,
+        this.cameraWorld,
+        worldMatrix,
+        0,
+        time,
+      );
       if (!active) continue;
       const invWorld = mat4.create();
       if (!mat4.invert(invWorld, worldMatrix)) continue;
@@ -943,12 +974,7 @@ export class ParticleEffectSimulation {
     this.collectWindMotors(time, this.rootEnd, 1, this.activeWindMotors);
   }
 
-  private collectWindMotors(
-    time: number,
-    root: mat4,
-    units: number,
-    out: ActiveWindMotor[],
-  ): void {
+  private collectWindMotors(time: number, root: mat4, units: number, out: ActiveWindMotor[]): void {
     out.length = 0;
     const motors = this.effect.windMotors;
     if (!motors?.length) return;
@@ -960,13 +986,26 @@ export class ParticleEffectSimulation {
         on = this.pose.windMotorAt(motor, this.windMotorScratch);
       } else {
         restWindMotor(motor, this.windMotorScratch);
-        on = motor.enabled !== false && effectNodeToRoot(this.effect, motor.node, this.frameNode).active;
+        on =
+          motor.enabled !== false &&
+          effectNodeToRoot(this.effect, motor.node, this.frameNode).active;
       }
       if (!on || this.windMotorScratch.windSpeed === 0) continue;
-      const active = this.placeNodeWorld(motor.node, root, this.cameraWorld, this.systemMatrix, 0, time);
+      const active = this.placeNodeWorld(
+        motor.node,
+        root,
+        this.cameraWorld,
+        this.systemMatrix,
+        0,
+        time,
+      );
       if (!active) continue;
       const pos = mat4.getTranslation(vec3.create(), this.systemMatrix);
-      const forward = vec3.fromValues(this.systemMatrix[8], this.systemMatrix[9], this.systemMatrix[10]);
+      const forward = vec3.fromValues(
+        this.systemMatrix[8],
+        this.systemMatrix[9],
+        this.systemMatrix[10],
+      );
       if (vec3.length(forward) > 1e-6) vec3.normalize(forward, forward);
       else vec3.set(forward, 0, 0, 1);
       out.push({
@@ -1026,7 +1065,11 @@ export class ParticleEffectSimulation {
       const active = hasFollow
         ? this.nodeToRoot(system.node, system.nodeEnd, time)
         : pose!.nodeToRoot(system.node, system.nodeEnd);
-      if (system.customStart && system.customEnd && system.simulation.def.customSimulationSpaceNode !== undefined) {
+      if (
+        system.customStart &&
+        system.customEnd &&
+        system.simulation.def.customSimulationSpaceNode !== undefined
+      ) {
         mat4.copy(system.customStart, system.customEnd);
         const customNode = system.simulation.def.customSimulationSpaceNode;
         if (hasFollow) this.nodeToRoot(customNode, system.customEnd, time);
@@ -1277,9 +1320,15 @@ export class ParticleEffectSimulation {
       quat.fromMat3(
         this.helperScratchRot,
         mat3.fromValues(
-          camRight[0], camRight[1], camRight[2],
-          camUp[0], camUp[1], camUp[2],
-          camBack[0], camBack[1], camBack[2],
+          camRight[0],
+          camRight[1],
+          camRight[2],
+          camUp[0],
+          camUp[1],
+          camUp[2],
+          camBack[0],
+          camBack[1],
+          camBack[2],
         ),
       );
       quat.multiply(this.helperScratchRot, this.helperScratchRot, rotOffset);
@@ -1314,12 +1363,7 @@ export class ParticleEffectSimulation {
     );
   }
 
-  private applyBillboard(
-    bb: VfxBillboard,
-    parentWorld: mat4,
-    cameraWorld: mat4,
-    out: mat4,
-  ): void {
+  private applyBillboard(bb: VfxBillboard, parentWorld: mat4, cameraWorld: mat4, out: mat4): void {
     mat4.getTranslation(this.helperScratchPos, out);
     mat4.getScaling(this.helperScratchScale, out);
 
@@ -1342,9 +1386,15 @@ export class ParticleEffectSimulation {
       quat.fromMat3(
         basisQ,
         mat3.fromValues(
-          camRight[0], camRight[1], camRight[2],
-          camUp[0], camUp[1], camUp[2],
-          camToward[0], camToward[1], camToward[2],
+          camRight[0],
+          camRight[1],
+          camRight[2],
+          camUp[0],
+          camUp[1],
+          camUp[2],
+          camToward[0],
+          camToward[1],
+          camToward[2],
         ),
       );
       quat.multiply(basisQ, basisQ, offsetQ);
@@ -1372,9 +1422,15 @@ export class ParticleEffectSimulation {
         quat.fromMat3(
           basisQ,
           mat3.fromValues(
-            right[0], right[1], right[2],
-            refUp[0], refUp[1], refUp[2],
-            proj[0], proj[1], proj[2],
+            right[0],
+            right[1],
+            right[2],
+            refUp[0],
+            refUp[1],
+            refUp[2],
+            proj[0],
+            proj[1],
+            proj[2],
           ),
         );
         if (bb.mode === 'parentUpAxis') quat.multiply(basisQ, basisQ, offsetQ);
@@ -1555,7 +1611,8 @@ export class ParticleEffectSimulation {
         on = effect.enabled && this.nodeToRoot(effect.node, this.frameNode);
       }
       if (!on) continue;
-      const pri = effect.priority !== undefined || state.priority !== 0 ? state.priority : undefined;
+      const pri =
+        effect.priority !== undefined || state.priority !== 0 ? state.priority : undefined;
 
       switch (effect.kind) {
         case 'radialBlur': {
@@ -1648,20 +1705,18 @@ export class ParticleEffectSimulation {
             colorInverse: state.colorInverse,
             useFlashTex: effect.useFlashTex,
             centerPosition: [effect.centerPosition[0], effect.centerPosition[1]],
-            flashTexture:
-              effect.flashTexture
-                ? (this.resources.textures?.[effect.flashTexture] ?? effect.flashTexture)
-                : null,
+            flashTexture: effect.flashTexture
+              ? (this.resources.textures?.[effect.flashTexture] ?? effect.flashTexture)
+              : null,
             flashTextureWrap: effect.flashTextureWrap,
             flashTexTiling: [effect.flashTexTiling[0], effect.flashTexTiling[1]],
             flashTexOffset: [effect.flashTexOffset[0], effect.flashTexOffset[1]],
             flashTexSpeed: [effect.flashTexSpeed[0], effect.flashTexSpeed[1]],
             flashIntensity: [state.flashIntensity[0], state.flashIntensity[1]],
             useMaskTex: effect.useMaskTex,
-            maskTexture:
-              effect.maskTexture
-                ? (this.resources.textures?.[effect.maskTexture] ?? effect.maskTexture)
-                : null,
+            maskTexture: effect.maskTexture
+              ? (this.resources.textures?.[effect.maskTexture] ?? effect.maskTexture)
+              : null,
             maskTextureWrap: effect.maskTextureWrap,
             maskIntensity: state.maskIntensity,
             maskUsePolarUV: effect.maskUsePolarUV,
@@ -1701,7 +1756,9 @@ export class ParticleEffectSimulation {
           break;
         }
         case 'characterBloom': {
-          if (!winsPriority(pri, out.characterBloom?.priority, Boolean(out.characterBloom?.active))) {
+          if (
+            !winsPriority(pri, out.characterBloom?.priority, Boolean(out.characterBloom?.active))
+          ) {
             continue;
           }
           out.characterBloom = {
@@ -1798,11 +1855,7 @@ export class ParticleEffectSimulation {
           out.characterRimLight = {
             active: true,
             priority: pri,
-            rimLightColor: [
-              state.rimLightColor[0],
-              state.rimLightColor[1],
-              state.rimLightColor[2],
-            ],
+            rimLightColor: [state.rimLightColor[0], state.rimLightColor[1], state.rimLightColor[2]],
             rimAngle: state.rimAngle,
             rimIntensity: state.rimIntensity,
             rimWidth: state.rimWidth,
@@ -1822,7 +1875,9 @@ export class ParticleEffectSimulation {
         }
         case 'cutsceneEffect': {
           if (effect.effectList.length === 0) continue;
-          if (!winsPriority(pri, out.cutsceneEffect?.priority, Boolean(out.cutsceneEffect?.active))) {
+          if (
+            !winsPriority(pri, out.cutsceneEffect?.priority, Boolean(out.cutsceneEffect?.active))
+          ) {
             continue;
           }
           out.cutsceneEffect = {
@@ -1851,7 +1906,9 @@ export class ParticleEffectSimulation {
             gridMask: effect.gridMask,
           };
           (out.screenMaterials ??= []).push(layer);
-          if (winsPriority(pri, out.screenMaterial?.priority, Boolean(out.screenMaterial?.active))) {
+          if (
+            winsPriority(pri, out.screenMaterial?.priority, Boolean(out.screenMaterial?.active))
+          ) {
             out.screenMaterial = layer;
           }
           break;
@@ -1869,7 +1926,8 @@ export class ParticleEffectSimulation {
   private applyVolumes(out: SceneScreenEffects): void {
     const volumes = this.effect.volumes;
     if (!volumes || volumes.length === 0) return;
-    const ordered = volumes.length > 1 ? [...volumes].sort((a, b) => a.priority - b.priority) : volumes;
+    const ordered =
+      volumes.length > 1 ? [...volumes].sort((a, b) => a.priority - b.priority) : volumes;
     const vState = this.volumeKeysScratch;
     for (const vol of ordered) {
       let on: boolean;
@@ -1886,24 +1944,28 @@ export class ParticleEffectSimulation {
       if (w <= 0) continue;
       const pri = vol.priority;
       const lerpNum = (a: number, b: number) => a + (b - a) * w;
-      const lerpV3 = (
-        a: ArrayLike<number>,
-        b: ArrayLike<number>,
-      ): [number, number, number] => [
+      const lerpV3 = (a: ArrayLike<number>, b: ArrayLike<number>): [number, number, number] => [
         a[0] + (b[0] - a[0]) * w,
         a[1] + (b[1] - a[1]) * w,
         a[2] + (b[2] - a[2]) * w,
       ];
 
-      if (vol.characterVolume && winsPriority(pri, out.characterVolume?.priority, Boolean(out.characterVolume?.active))) {
+      if (
+        vol.characterVolume &&
+        winsPriority(pri, out.characterVolume?.priority, Boolean(out.characterVolume?.active))
+      ) {
         const cv = vol.characterVolume;
         const prev = out.characterVolume;
         out.characterVolume = {
           ...(prev ?? {}),
           active: true,
           priority: pri,
-          ...(cv.charMainLightControl !== undefined ? { charMainLightControl: cv.charMainLightControl } : {}),
-          ...(cv.charMainLightMode !== undefined ? { charMainLightMode: cv.charMainLightMode } : {}),
+          ...(cv.charMainLightControl !== undefined
+            ? { charMainLightControl: cv.charMainLightControl }
+            : {}),
+          ...(cv.charMainLightMode !== undefined
+            ? { charMainLightMode: cv.charMainLightMode }
+            : {}),
           ...(cv.charCameraFollowMainLightBias
             ? {
                 cameraFollowBias: [
@@ -1913,10 +1975,20 @@ export class ParticleEffectSimulation {
               }
             : {}),
           ...(cv.charEnvLightMultiplier !== undefined
-            ? { envLightMultiplier: lerpNum(prev?.envLightMultiplier ?? 0.8, cv.charEnvLightMultiplier) }
+            ? {
+                envLightMultiplier: lerpNum(
+                  prev?.envLightMultiplier ?? 0.8,
+                  cv.charEnvLightMultiplier,
+                ),
+              }
             : {}),
           ...(cv.charEnvShadowMultiplier !== undefined
-            ? { envShadowMultiplier: lerpNum(prev?.envShadowMultiplier ?? 0.8, cv.charEnvShadowMultiplier) }
+            ? {
+                envShadowMultiplier: lerpNum(
+                  prev?.envShadowMultiplier ?? 0.8,
+                  cv.charEnvShadowMultiplier,
+                ),
+              }
             : {}),
           ...(cv.charMainLightRangeBias !== undefined
             ? { rampBias: lerpNum(prev?.rampBias ?? -0.4, cv.charMainLightRangeBias) }
@@ -1928,19 +2000,36 @@ export class ParticleEffectSimulation {
             ? { intensity: lerpNum(prev?.intensity ?? 0.9, cv.charMainLightIntensity) }
             : {}),
           ...(cv.charMainLightSpecularIntensity !== undefined
-            ? { specularIntensity: lerpNum(prev?.specularIntensity ?? 1, cv.charMainLightSpecularIntensity) }
+            ? {
+                specularIntensity: lerpNum(
+                  prev?.specularIntensity ?? 1,
+                  cv.charMainLightSpecularIntensity,
+                ),
+              }
             : {}),
           ...(cv.charMainLightColor
             ? { lightColor: lerpV3(prev?.lightColor ?? [1, 1, 1], cv.charMainLightColor) }
             : {}),
           ...(cv.charSkinMainLightOverrideColor
-            ? { skinLightColor: lerpV3(prev?.skinLightColor ?? [1, 1, 1], cv.charSkinMainLightOverrideColor) }
+            ? {
+                skinLightColor: lerpV3(
+                  prev?.skinLightColor ?? [1, 1, 1],
+                  cv.charSkinMainLightOverrideColor,
+                ),
+              }
             : {}),
           ...(cv.charShadowTintColor
-            ? { shadowTintColor: lerpV3(prev?.shadowTintColor ?? [1, 1, 1], cv.charShadowTintColor) }
+            ? {
+                shadowTintColor: lerpV3(prev?.shadowTintColor ?? [1, 1, 1], cv.charShadowTintColor),
+              }
             : {}),
           ...(cv.charSkinShadowTintColor
-            ? { skinShadowTintColor: lerpV3(prev?.skinShadowTintColor ?? [1, 1, 1], cv.charSkinShadowTintColor) }
+            ? {
+                skinShadowTintColor: lerpV3(
+                  prev?.skinShadowTintColor ?? [1, 1, 1],
+                  cv.charSkinShadowTintColor,
+                ),
+              }
             : {}),
           ...(cv.charEyeBaseLightMultiplier !== undefined
             ? { eyeBaseLight: lerpNum(prev?.eyeBaseLight ?? 0, cv.charEyeBaseLightMultiplier) }
@@ -1949,15 +2038,32 @@ export class ParticleEffectSimulation {
             ? { eyeHighlight: lerpNum(prev?.eyeHighlight ?? 0, cv.charEyeHighlightMultiplier) }
             : {}),
           ...(cv.charEyeScatteringMultiplier !== undefined
-            ? { eyeScatterLight: lerpNum(prev?.eyeScatterLight ?? 0, cv.charEyeScatteringMultiplier) }
+            ? {
+                eyeScatterLight: lerpNum(
+                  prev?.eyeScatterLight ?? 0,
+                  cv.charEyeScatteringMultiplier,
+                ),
+              }
             : {}),
           ...(cv.charIgnoreSceneEnv !== undefined ? { ignoreSceneEnv: cv.charIgnoreSceneEnv } : {}),
-          ...(cv.charIgnoreSceneShadow !== undefined ? { ignoreSceneShadow: cv.charIgnoreSceneShadow } : {}),
+          ...(cv.charIgnoreSceneShadow !== undefined
+            ? { ignoreSceneShadow: cv.charIgnoreSceneShadow }
+            : {}),
           ...(cv.charAmbientLightBaseIntensity !== undefined
-            ? { ambientBaseIntensity: lerpNum(prev?.ambientBaseIntensity ?? 0.5, cv.charAmbientLightBaseIntensity) }
+            ? {
+                ambientBaseIntensity: lerpNum(
+                  prev?.ambientBaseIntensity ?? 0.5,
+                  cv.charAmbientLightBaseIntensity,
+                ),
+              }
             : {}),
           ...(cv.charAmbientLightDirIntensity !== undefined
-            ? { ambientDirIntensity: lerpNum(prev?.ambientDirIntensity ?? 0, cv.charAmbientLightDirIntensity) }
+            ? {
+                ambientDirIntensity: lerpNum(
+                  prev?.ambientDirIntensity ?? 0,
+                  cv.charAmbientLightDirIntensity,
+                ),
+              }
             : {}),
           ...(cv.charAmbientLightDirParam !== undefined
             ? { ambientDirParam: lerpNum(prev?.ambientDirParam ?? 0, cv.charAmbientLightDirParam) }
@@ -2008,12 +2114,18 @@ export class ParticleEffectSimulation {
       ) {
         const vv = vol.vignette;
         out.vignette.volumePriority = pri;
-        out.vignette.volumeIntensity = lerpNum(out.vignette.volumeIntensity ?? 0, vv.intensity ?? 0);
+        out.vignette.volumeIntensity = lerpNum(
+          out.vignette.volumeIntensity ?? 0,
+          vv.intensity ?? 0,
+        );
         if (vv.color) {
           out.vignette.volumeColor = lerpV3(out.vignette.volumeColor ?? [0, 0, 0], vv.color);
         }
         if (vv.smoothness !== undefined) {
-          out.vignette.volumeSmoothness = lerpNum(out.vignette.volumeSmoothness ?? 0.2, vv.smoothness);
+          out.vignette.volumeSmoothness = lerpNum(
+            out.vignette.volumeSmoothness ?? 0.2,
+            vv.smoothness,
+          );
         }
         if (vv.rounded !== undefined && w >= 0.5) {
           out.vignette.volumeRounded = vv.rounded;
@@ -2026,10 +2138,15 @@ export class ParticleEffectSimulation {
       ) {
         const vca = vol.colorAdjustments;
         const prevCa = out.colorAdjustments;
-        const sat = vca.saturation !== undefined ? lerpNum(prevCa?.saturation ?? 0, vca.saturation) : (prevCa?.saturation ?? 0);
+        const sat =
+          vca.saturation !== undefined
+            ? lerpNum(prevCa?.saturation ?? 0, vca.saturation)
+            : (prevCa?.saturation ?? 0);
         const col: [number, number, number] = vca.colorFilter
           ? lerpV3(prevCa?.color ?? [1, 1, 1], vca.colorFilter)
-          : (prevCa?.color ? [prevCa.color[0], prevCa.color[1], prevCa.color[2]] : [1, 1, 1]);
+          : prevCa?.color
+            ? [prevCa.color[0], prevCa.color[1], prevCa.color[2]]
+            : [1, 1, 1];
         if (
           Math.abs(sat) > 1e-4 ||
           Math.abs(col[0] - 1) > 1e-4 ||
@@ -2047,20 +2164,42 @@ export class ParticleEffectSimulation {
 
       if (
         vol.shadowsMidtonesHighlights &&
-        winsPriority(pri, out.shadowsMidtonesHighlights?.priority, Boolean(out.shadowsMidtonesHighlights?.active))
+        winsPriority(
+          pri,
+          out.shadowsMidtonesHighlights?.priority,
+          Boolean(out.shadowsMidtonesHighlights?.active),
+        )
       ) {
         const smh = vol.shadowsMidtonesHighlights;
         const prevSmh = out.shadowsMidtonesHighlights;
         out.shadowsMidtonesHighlights = {
           active: true,
           priority: pri,
-          shadows: smh.shadows ? lerpV3(prevSmh?.shadows ?? [1, 1, 1], smh.shadows) : (prevSmh?.shadows ?? [1, 1, 1]),
-          midtones: smh.midtones ? lerpV3(prevSmh?.midtones ?? [1, 1, 1], smh.midtones) : (prevSmh?.midtones ?? [1, 1, 1]),
-          highlights: smh.highlights ? lerpV3(prevSmh?.highlights ?? [1, 1, 1], smh.highlights) : (prevSmh?.highlights ?? [1, 1, 1]),
-          shadowsStart: smh.shadowsStart !== undefined ? lerpNum(prevSmh?.shadowsStart ?? 0, smh.shadowsStart) : (prevSmh?.shadowsStart ?? 0),
-          shadowsEnd: smh.shadowsEnd !== undefined ? lerpNum(prevSmh?.shadowsEnd ?? 0.3, smh.shadowsEnd) : (prevSmh?.shadowsEnd ?? 0.3),
-          highlightsStart: smh.highlightsStart !== undefined ? lerpNum(prevSmh?.highlightsStart ?? 0.55, smh.highlightsStart) : (prevSmh?.highlightsStart ?? 0.55),
-          highlightsEnd: smh.highlightsEnd !== undefined ? lerpNum(prevSmh?.highlightsEnd ?? 1, smh.highlightsEnd) : (prevSmh?.highlightsEnd ?? 1),
+          shadows: smh.shadows
+            ? lerpV3(prevSmh?.shadows ?? [1, 1, 1], smh.shadows)
+            : (prevSmh?.shadows ?? [1, 1, 1]),
+          midtones: smh.midtones
+            ? lerpV3(prevSmh?.midtones ?? [1, 1, 1], smh.midtones)
+            : (prevSmh?.midtones ?? [1, 1, 1]),
+          highlights: smh.highlights
+            ? lerpV3(prevSmh?.highlights ?? [1, 1, 1], smh.highlights)
+            : (prevSmh?.highlights ?? [1, 1, 1]),
+          shadowsStart:
+            smh.shadowsStart !== undefined
+              ? lerpNum(prevSmh?.shadowsStart ?? 0, smh.shadowsStart)
+              : (prevSmh?.shadowsStart ?? 0),
+          shadowsEnd:
+            smh.shadowsEnd !== undefined
+              ? lerpNum(prevSmh?.shadowsEnd ?? 0.3, smh.shadowsEnd)
+              : (prevSmh?.shadowsEnd ?? 0.3),
+          highlightsStart:
+            smh.highlightsStart !== undefined
+              ? lerpNum(prevSmh?.highlightsStart ?? 0.55, smh.highlightsStart)
+              : (prevSmh?.highlightsStart ?? 0.55),
+          highlightsEnd:
+            smh.highlightsEnd !== undefined
+              ? lerpNum(prevSmh?.highlightsEnd ?? 1, smh.highlightsEnd)
+              : (prevSmh?.highlightsEnd ?? 1),
         };
       }
     }
@@ -2136,7 +2275,9 @@ export class ParticleEffectSimulation {
     if (!this.started) return false;
     const { sceneDarks, screenEffects, lights, volumes, windMotors } = this.effect;
     const holdUntil =
-      stopEmittingAt !== undefined ? stopEmittingAt + (this.hasAutoFade ? this.fadeOut : 0) : Infinity;
+      stopEmittingAt !== undefined
+        ? stopEmittingAt + (this.hasAutoFade ? this.fadeOut : 0)
+        : Infinity;
     if (
       (sceneDarks?.length || screenEffects?.length || lights?.length || volumes?.length) &&
       this.effectTime < holdUntil
@@ -2165,7 +2306,12 @@ export class ParticleEffectSimulation {
     const camPosWorld =
       camera ??
       (this.cameraWorld
-        ? vec3.set(this.cameraFallbackPos, this.cameraWorld[12], this.cameraWorld[13], this.cameraWorld[14])
+        ? vec3.set(
+            this.cameraFallbackPos,
+            this.cameraWorld[12],
+            this.cameraWorld[13],
+            this.cameraWorld[14],
+          )
         : undefined);
     const drawn = this.onStage && this.withinDistanceLod(camPosWorld);
     const alpha = this.alpha;
@@ -2232,7 +2378,12 @@ export class ParticleEffectSimulation {
       if (system.simulation.custom && sysDef.customSimulationSpaceNode !== undefined) {
         const customNode = sysDef.customSimulationSpaceNode;
         if (hasHelpers) {
-          this.placeNodeWorld(customNode, this.frameRoot, this.cameraWorld, this.customWriteScratch);
+          this.placeNodeWorld(
+            customNode,
+            this.frameRoot,
+            this.cameraWorld,
+            this.customWriteScratch,
+          );
         } else {
           this.rawNodeToRoot(customNode, this.customWriteScratch);
           mat4.multiply(this.customWriteScratch, this.frameRoot, this.customWriteScratch);

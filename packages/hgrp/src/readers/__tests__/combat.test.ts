@@ -1,34 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { mat4 } from 'gl-matrix';
 import type { SkillSlotChange } from '@ecs/components/combat/SkillSlotsComponent';
-import type { HGRPAssetSet } from '../../assets/assetSet';
 import type { HGRPBattle, HGRPMontage, HGRPSkill, HGRPSkillAction } from '../../formats/battle';
 import { hgrpClipCasts, hgrpCombat, hgrpCombatCasts, hgrpCombatPlan } from '../combat';
-import { loadHGRPSkillCameras, readSkillCameraDirectives } from '../skillCamera';
-import {
-  EffectActionReader,
-  type EffectActionCfg,
-  type EffectActionData,
-  ROOT_MOUNTS,
-  SELF_SOURCES,
-  Skips,
-  readSkillEffects,
-} from '../effectActions';
-import {
-  HGRP_ATTACK_SWEEP,
-  HGRP_IMPACT_PEAK,
-  HGRP_LANDING_BLAST,
-  hgrpImpactBlast,
-} from '../propStrikes';
+import { Physics } from '@physics';
+import { HGRP_LANDING, HGRP_LAUNCH_SPREAD, HGRP_SWEEP } from '../castEffects';
 
 const montage = (clip: string, length: number, loop = false): HGRPMontage => ({
   kind: 'clip',
   clips: { main: { clip, folder: 'laevat', length, humanoid: true, loop } },
-  transitionDuration: 0,
-  fixedDuration: false,
-  autoBlendOut: false,
-  blendOutTime: 0,
-  layerIndex: 0,
 });
 
 const animation = (
@@ -41,20 +20,16 @@ const animation = (
   start,
   end,
   montage: name,
-  withStep: false,
   blendDuration,
-  blendOut: 0,
-  duration: 0,
   playbackSpeed,
   startTime,
-  exitToIdle: false,
 });
 
 const cache = (start: number, end: number, skillId: string): HGRPSkillAction => ({
   kind: 'comboCache',
   start,
   end,
-  mappings: [{ cmdType: 0, skillId }],
+  mappings: [{ command: 'attack', skill: skillId }],
 });
 
 const skill = (
@@ -65,26 +40,22 @@ const skill = (
   frameRate: 30,
   durationFrame,
   exclusiveFrame,
-  canMove: false,
-  canCastInAir: false,
-  characterReturnToIdle: true,
-  dontInterruptCombo: undefined,
-  blackboard: null,
-  dummy: { canDummyCast: false, positionOffset: { x: 0, y: 0, z: 0 } },
+  blackboard: {},
+  dummyAim: null,
   actions,
-  otherActions: {},
-  nestedEffects: 0,
 });
 
 // Shaped after laevat's attack1 / attack2 and normal skill, bounda's attack3 branch, and
 // sweetpie's combo cache to another character's normal skill
 const BATTLE = {
   bundle: {
-    normalAttackList: ['a1', 'a2'],
-    normalSkillId: 'sk',
-    allNormalAttackId: ['a1', 'a2', 'a2_1'],
-    allActiveSkillId: ['sk'],
-    allPassiveSkillId: [],
+    attacks: ['a1', 'a2'],
+    skill: 'sk',
+    comboSkill: null,
+    ultimate: null,
+    dodge: null,
+    held: ['a1', 'a2', 'a2_1', 'sk'],
+    plunge: null,
   },
   modes: [],
   modeBuffs: {},
@@ -192,34 +163,34 @@ describe('hgrpCombat', () => {
   it('refuses a montage a skill lacks', () => {
     const broken = {
       ...BATTLE,
-      bundle: { normalAttackList: ['a1'] },
+      bundle: { attacks: ['a1'], held: [] },
       montages: {},
     } as unknown as HGRPBattle;
     expect(() => hgrpCombat(broken, (clip) => clip.clip)).toThrow(/no montage Attack01/);
   });
 });
 
-const blackboard = (key: string, value: number) => ({
-  key,
-  valueDouble: value,
-  valueStr: '',
-  isDynamic: false,
+const blackboard = (key: string, value: number, dynamic = false) => ({
+  [key]: { value, dynamic },
 });
-const fixed = (value: number) => ({ useBlackboardKey: false, value, blackboardKey: '' });
+const fixed = (value: number) => value;
 
 // Shaped after liino's ultimate (a loop the player moves in, ended early by the skill key's end
 // skill) and lizhiyan's (a finisher on the ultimate key while its field lives)
 const ULT_BATTLE = {
   templateId: 'chr_test',
   bundle: {
-    normalAttackList: ['a1'],
-    normalSkillId: 'sk',
-    ultimateSkillId: 'ult',
-    comboSkillId: 'cs',
+    attacks: ['a1'],
+    skill: 'sk',
+    ultimate: 'ult',
+    comboSkill: 'cs',
+    dodge: null,
+    held: [],
+    plunge: null,
   },
   modes: [],
   modeBuffs: {},
-  entityBlackboard: [],
+  entityBlackboard: {},
   skills: {
     a1: skill(30, 10, [animation(0, 30, 'Attack01')]),
     sk: skill(60, 30, [animation(0, 60, 'Skill01')]),
@@ -244,15 +215,12 @@ const ULT_BATTLE = {
           kind: 'receiveMoveInput',
           start: 60,
           end: 240,
-          data: {
-            duration: fixed(15),
-            speedType: 0,
-            speed: fixed(3),
-            speedScale: fixed(1),
-            faceToMoveDir: true,
-            overrideRotateSpeed: true,
-            rotateSpeed: fixed(180),
-          },
+          duration: 15,
+          speed: { kind: 'fixed', value: 3 },
+          speedScale: 1,
+          faceMove: true,
+          turnSpeed: 180,
+          withRootMotion: false,
         },
         {
           kind: 'listen',
@@ -260,9 +228,16 @@ const ULT_BATTLE = {
           end: 240,
           listeners: [
             {
-              event: 9,
+              event: 'onAddedBuff',
               conditions: [
-                { type: 'CheckBuffStackNumAdvanced+Data', buffSettings: { buffIdList: ['ends'] } },
+                {
+                  kind: 'buffStack',
+                  of: { kind: 'owner' },
+                  buffs: ['ends'],
+                  tags: [],
+                  compare: 'gt',
+                  value: 0,
+                },
               ],
               actions: [{ kind: 'jump', start: 0, end: 0, dest: 255, conditions: [] }],
             },
@@ -270,7 +245,7 @@ const ULT_BATTLE = {
         },
         { kind: 'allowNext', start: 30, end: 240, skills: ['sk_end'] },
       ]),
-      blackboard: [blackboard('duration_aura', 60)],
+      blackboard: blackboard('duration_aura', 60),
     },
     ult2: skill(90, 80, [
       animation(0, 90, 'Attack02'),
@@ -379,12 +354,12 @@ describe('hgrpCombatPlan', () => {
       ...ULT_BATTLE,
       modes: [
         {
-          modeId: 'm',
-          modeLayer: 0,
-          overrideNormalAttackList: true,
-          normalAttackList: ['a1'],
-          overrideCmdMapping: false,
-          cmdMapping: { _keyData: [], _valueData: [] },
+          id: 'm',
+          layer: 0,
+          attacks: ['a1'],
+          commands: null,
+          model: null,
+          locomotion: false,
         },
       ],
     } as unknown as HGRPBattle;
@@ -409,15 +384,15 @@ describe('hgrpCombatPlan', () => {
       ...ULT_BATTLE,
       modes: [
         {
-          modeId: 'm',
-          modeLayer: 0,
-          overrideNormalAttackList: true,
-          normalAttackList: ['a1'],
-          overrideCmdMapping: false,
-          cmdMapping: { _keyData: [], _valueData: [] },
+          id: 'm',
+          layer: 0,
+          attacks: ['a1'],
+          commands: null,
+          model: null,
+          locomotion: false,
         },
       ],
-      modeBuffs: { ring: { modes: ['m'], lifeType: 1, duration: fixed(15) } },
+      modeBuffs: { ring: { modes: ['m'], endless: true } },
     } as unknown as HGRPBattle;
     expect(modeHooks(hgrpCombatPlan(ring, { mode: { id: 'm', seconds: 30 } }))).toEqual([
       {
@@ -432,15 +407,15 @@ describe('hgrpCombatPlan', () => {
   it('maps the table’s keys while its mode is on, and pauses it where a timeline creates its pause buff', () => {
     const ring = {
       ...ULT_BATTLE,
-      bundle: { ...ULT_BATTLE.bundle, allActiveSkillId: ['sk', 'sk_ult', 'ult'] },
+      bundle: { ...ULT_BATTLE.bundle, held: ['sk', 'sk_ult', 'ult'] },
       modes: [
         {
-          modeId: 'm',
-          modeLayer: 0,
-          overrideNormalAttackList: false,
-          normalAttackList: [],
-          overrideCmdMapping: false,
-          cmdMapping: { _keyData: [], _valueData: [] },
+          id: 'm',
+          layer: 0,
+          attacks: null,
+          commands: null,
+          model: null,
+          locomotion: false,
         },
       ],
       skills: {
@@ -467,18 +442,18 @@ describe('hgrpCombatPlan', () => {
   it('opens the table’s mode where the ultimate creates the buff switching it', () => {
     const henshin = {
       ...ULT_BATTLE,
-      bundle: { ...ULT_BATTLE.bundle, allActiveSkillId: ['ult'] },
+      bundle: { ...ULT_BATTLE.bundle, held: ['ult'] },
       modes: [
         {
-          modeId: 'm',
-          modeLayer: 0,
-          overrideNormalAttackList: true,
-          normalAttackList: ['a1'],
-          overrideCmdMapping: false,
-          cmdMapping: { _keyData: [], _valueData: [] },
+          id: 'm',
+          layer: 0,
+          attacks: ['a1'],
+          commands: null,
+          model: null,
+          locomotion: false,
         },
       ],
-      modeBuffs: { base: { modes: ['m'], lifeType: 0, duration: fixed(10) } },
+      modeBuffs: { base: { modes: ['m'], endless: false } },
       skills: {
         ...ULT_BATTLE.skills,
         ult: {
@@ -503,18 +478,18 @@ describe('hgrpCombatPlan', () => {
   it('opens a mode where a timeline creates its endless buff, and closes it where one finishes it', () => {
     const floating = {
       ...ULT_BATTLE,
-      bundle: { ...ULT_BATTLE.bundle, allNormalAttackId: ['fa'], allActiveSkillId: ['sk', 'ult'] },
+      bundle: { ...ULT_BATTLE.bundle, held: ['fa', 'sk', 'ult'] },
       modes: [
         {
-          modeId: 'float',
-          modeLayer: 'float',
-          overrideNormalAttackList: true,
-          normalAttackList: ['fa'],
-          overrideCmdMapping: false,
-          cmdMapping: { _keyData: [], _valueData: [] },
+          id: 'float',
+          layer: 'float',
+          attacks: ['fa'],
+          commands: null,
+          model: null,
+          locomotion: false,
         },
       ],
-      modeBuffs: { b: { modes: ['float'], lifeType: 1, duration: fixed(10) } },
+      modeBuffs: { b: { modes: ['float'], endless: true } },
       skills: {
         ...ULT_BATTLE.skills,
         sk: skill(60, 30, [
@@ -529,10 +504,12 @@ describe('hgrpCombatPlan', () => {
             end: 60,
             conditions: [
               {
-                type: 'CheckBuffStackNumAdvanced+Data',
-                buffSettings: { buffIdList: ['b'] },
-                compareType: 4,
-                value: fixed(0),
+                kind: 'buffStack',
+                of: { kind: 'owner' },
+                buffs: ['b'],
+                tags: [],
+                compare: 'eq',
+                value: 0,
               },
             ],
             then: [{ kind: 'createBuff', start: 0, end: 60, buffs: ['b'] }],
@@ -611,20 +588,19 @@ describe('hgrpCombatPlan', () => {
 // section of its own timeline, one shot each, and the mode's attack list goes from one to the
 // next by the attacks counted, the last ending the mode
 describe('a timeline in sections', () => {
-  const angle = (compare: number, value: number) => ({
-    type: 'CompareFloat+Data',
-    valueA: { useBlackboardKey: true, value: 0, blackboardKey: 'move_input_angle' },
+  const angle = (compare: 'lt' | 'gt', value: number) => ({
+    kind: 'compare',
+    a: { key: 'move_input_angle' },
     compare,
-    valueB: fixed(value),
+    b: value,
   });
-  // LT 0, GT 2 as the enum table numbers them
   const sectioned = (name: string) =>
     skill(120, 999, [
       {
         kind: 'branch',
         start: 0,
         end: 3,
-        conditions: [angle(2, -45), angle(0, 45)],
+        conditions: [angle('gt', -45), angle('lt', 45)],
         then: [{ kind: 'jump', start: 0, end: 3, dest: 30, conditions: [] }],
         else: [{ kind: 'jump', start: 0, end: 3, dest: 60, conditions: [] }],
       },
@@ -636,8 +612,7 @@ describe('a timeline in sections', () => {
     ] as HGRPSkillAction[]);
   const battle = {
     ...BATTLE,
-    enums: { CompareType: { LT: 0, LE: 1, GT: 2, GE: 3, Equals: 4 } },
-    bundle: { ...BATTLE.bundle, normalAttackList: ['f1', 'f2'], allNormalAttackId: ['f1', 'f2'] },
+    bundle: { ...BATTLE.bundle, attacks: ['f1', 'f2'], held: ['f1', 'f2', 'sk'] },
     skills: { ...BATTLE.skills, f1: sectioned('Attack01'), f2: sectioned('Attack02') },
   } as unknown as HGRPBattle;
 
@@ -658,18 +633,18 @@ describe('a timeline in sections', () => {
   it('goes on along a mode’s attack list from the attack it starts with', () => {
     const moded = {
       ...battle,
-      bundle: { ...battle.bundle, normalAttackList: ['a1'], allNormalAttackId: ['a1', 'f1', 'f2'] },
+      bundle: { ...battle.bundle, attacks: ['a1'], held: ['a1', 'f1', 'f2', 'sk'] },
       modes: [
         {
-          modeId: 'float',
-          modeLayer: 'float',
-          overrideNormalAttackList: true,
-          normalAttackList: ['f1', 'f2'],
-          overrideCmdMapping: true,
-          cmdMapping: { _keyData: [0], _valueData: ['f1'] },
+          id: 'float',
+          layer: 'float',
+          attacks: ['f1', 'f2'],
+          commands: [{ command: 'attack', skill: 'f1' }],
+          model: null,
+          locomotion: false,
         },
       ],
-      modeBuffs: { b: { modes: ['float'], lifeType: 1, duration: fixed(10) } },
+      modeBuffs: { b: { modes: ['float'], endless: true } },
       skills: {
         ...battle.skills,
         sk: skill(60, 30, [
@@ -688,13 +663,7 @@ describe('a timeline in sections', () => {
 describe('the plunge', () => {
   const battle = {
     ...ULT_BATTLE,
-    bundle: { ...ULT_BATTLE.bundle, plungingAttackStartId: 'pl', plungingAttackEndId: 'pl_end' },
-    plungingAttack: {
-      startDuration: 0.6,
-      endDuration: 2,
-      enableOverridePlungingAttackDownSpeed: 1,
-      overridePlungingAttackDownSpeed: 20,
-    },
+    bundle: { ...ULT_BATTLE.bundle, plunge: { start: 'pl', end: 'pl_end', speed: 20 } },
     skills: {
       ...ULT_BATTLE.skills,
       pl: skill(1500, 1500, [animation(0, 30, 'Attack01'), animation(30, 1500, 'Skill01_end')]),
@@ -717,10 +686,13 @@ describe('the plunge', () => {
     const casts = hgrpCombatCasts(battle);
     expect(casts.pl_2).toEqual({ skill: 'pl', cast: 'pl', offset: 1 });
     expect(casts.pl_end).toEqual({ skill: 'pl_end', cast: 'pl_end', offset: 0 });
-    const plain = { ...battle, plungingAttack: null } as unknown as HGRPBattle;
+    const plain = {
+      ...battle,
+      bundle: { ...battle.bundle, plunge: { start: 'pl', end: 'pl_end', speed: null } },
+    } as unknown as HGRPBattle;
     expect(hgrpCombatPlan(plain, {}).plunge?.dive).toEqual({});
   });
-  it('lands in a blast at each hit of the end skill', () => {
+  it('lands, an impact of the caster’s fall, at each of the end skill’s hits', () => {
     const landing = {
       ...battle,
       skills: {
@@ -728,15 +700,15 @@ describe('the plunge', () => {
         pl_end: skill(90, 20, [animation(0, 90, 'Attack02'), { kind: 'damage', start: 0, end: 5 }]),
       },
     } as unknown as HGRPBattle;
-    const blasts = hgrpCombatPlan(landing, {}).hooks.filter(
-      ({ action }) => action.kind === 'strike' && action.effect.kind === 'blast',
+    const impacts = hgrpCombatPlan(landing, {}).hooks.filter(
+      ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
     );
-    expect(blasts).toEqual([
+    expect(impacts).toEqual([
       {
         on: { kind: 'marker', skill: 'pl_end', at: 0 },
         action: {
-          kind: 'strike',
-          effect: HGRP_LANDING_BLAST,
+          kind: 'effect',
+          effect: HGRP_LANDING,
           lifetime: { kind: 'window', until: 5 / 30 },
         },
       },
@@ -744,9 +716,9 @@ describe('the plunge', () => {
   });
 });
 
-describe('prop strikes', () => {
-  // The aglina entry of HGRP_PROP_STRIKES: a pull at each hit of the skill key's skill, as far as
-  // its blackboard `radius` reaches
+describe('cast effects', () => {
+  // The aglina entry of HGRP_SKILL_EFFECTS: a core over the skill key's skill's center at each of
+  // its pulses (the hits before its burst), as far as its blackboard `radius` reaches
   const battle = {
     ...ULT_BATTLE,
     templateId: 'chr_0013_aglina',
@@ -756,114 +728,122 @@ describe('prop strikes', () => {
         ...skill(120, 30, [
           animation(0, 120, 'Skill01'),
           { kind: 'damage', start: 30, end: 33 },
+          { kind: 'damage', start: 45, end: 45 },
           { kind: 'damage', start: 60, end: 60 },
+          { kind: 'damage', start: 75, end: 75 },
+          { kind: 'damage', start: 105, end: 106 },
         ]),
         // A reach the run time widens: its authored value
-        blackboard: [{ ...blackboard('radius', 5), isDynamic: true }],
+        blackboard: blackboard('radius', 5, true),
+      },
+      cs: {
+        ...ULT_BATTLE.skills.cs,
+        actions: [...ULT_BATTLE.skills.cs.actions, { kind: 'damage', start: 48, end: 50 }],
+        blackboard: blackboard('radius', 3),
+      },
+      ult: {
+        ...ULT_BATTLE.skills.ult,
+        actions: [...ULT_BATTLE.skills.ult.actions, { kind: 'damage', start: 60, end: 60 }],
+        blackboard: { ...blackboard('radius', 5), ...blackboard('duration', 6) },
       },
     },
   } as unknown as HGRPBattle;
 
-  it('opens a pull at each hit of the skill, for as long as the hit lasts', () => {
-    const strikes = hgrpCombatPlan(battle, {}).hooks.filter(
-      ({ action }) => action.kind === 'strike',
-    );
-    expect(strikes).toEqual([
-      {
-        on: { kind: 'marker', skill: 'sk', at: 1 },
-        action: {
-          kind: 'strike',
-          effect: { kind: 'pull', radius: 5, share: 0.85, flight: 0.45, center: 'spawned' },
-          lifetime: { kind: 'window', until: 1.1 },
-        },
-      },
-      {
-        on: { kind: 'marker', skill: 'sk', at: 2 },
-        action: {
-          kind: 'strike',
-          effect: { kind: 'pull', radius: 5, share: 0.85, flight: 0.45, center: 'spawned' },
-          lifetime: { kind: 'window', until: 2 },
-        },
-      },
-    ]);
-  });
-
-  it('blasts at each impact as hard as it shakes the camera, out to the skill’s reach, where it lands', () => {
-    const impulse = (start: number, amplitude: number): HGRPSkillAction => ({
-      kind: 'cameraImpulse',
-      start,
-      end: start,
-      amplitude,
-      frequency: 1,
-      duration: 0.2,
-      signal: 'shake',
-      radius: 100,
-      mountPoint: 0,
-      offset: { x: 0, y: 0, z: 0 },
-    });
-    // The slam's hit searches around the point the cast keeps as `triggerpos`
-    const selector = {
-      kind: 'findTarget',
-      start: 60,
-      end: 61,
-      data: { center: 4, centerContextKey: 'triggerpos' },
-    };
-    const shaking = {
+  it('rejects a rule reading a blackboard value its skill does not hold', () => {
+    const lacking = {
       ...battle,
-      templateId: 'chr_test',
-      enums: { ...battle.enums, ActionTargetType: { ActionSource: 0, ContextTarget: 4 } },
-      skills: {
-        ...battle.skills,
-        // An attack's hit that shakes lightly, a skill's slam that shakes hard
-        a1: skill(30, 10, [animation(0, 30, 'Attack01'), impulse(6, -0.04)]),
-        sk: {
-          ...battle.skills.sk,
-          // Its aftershock two frames on lands where the hit does
-          actions: [
-            ...battle.skills.sk.actions,
-            { kind: 'damage', start: 60, end: 61 },
-            selector,
-            impulse(60, 0.4),
-            impulse(61, 0.1),
-          ],
-        },
-      },
+      skills: { ...battle.skills, cs: { ...battle.skills.cs, blackboard: {} } },
     } as unknown as HGRPBattle;
-    const blasts = hgrpCombatPlan(shaking, {}).hooks.filter(
-      ({ action }) => action.kind === 'strike' && action.effect.kind === 'blast',
-    );
-    expect(blasts).toEqual([
-      {
-        on: { kind: 'marker', skill: 'a1', at: 0.2 },
-        action: {
-          kind: 'strike',
-          effect: hgrpImpactBlast(-0.04, HGRP_LANDING_BLAST.reach),
-          lifetime: { kind: 'window', until: 0.2 },
-        },
-      },
-      {
-        on: { kind: 'marker', skill: 'sk', at: 2 },
-        action: {
-          kind: 'strike',
-          effect: hgrpImpactBlast(0.4, 5, { context: 'triggerpos' }),
-          lifetime: { kind: 'window', until: 2 },
-        },
-      },
-      {
-        on: { kind: 'marker', skill: 'sk', at: 61 / 30 },
-        action: {
-          kind: 'strike',
-          effect: hgrpImpactBlast(0.1, 5, { context: 'triggerpos' }),
-          lifetime: { kind: 'window', until: 61 / 30 },
-        },
-      },
-    ]);
-    expect(hgrpImpactBlast(-0.04, 1)).toMatchObject({ peak: HGRP_IMPACT_PEAK * 0.04 });
+    expect(() => hgrpCombatPlan(lacking, {})).toThrow(/cs: no blackboard value radius/);
   });
 
-  it('pulls nothing for a character the table does not list', () => {
+  it('lays a core over the skill’s center for a moment at each pulse, lifting all its reach', () => {
+    const cores = hgrpCombatPlan(battle, {}).hooks.filter(
+      ({ on, action }) =>
+        on.kind === 'marker' &&
+        on.skill === 'sk' &&
+        action.kind === 'effect' &&
+        action.effect.kind === 'field',
+    );
+    expect(cores.map(({ on }) => on)).toEqual(
+      [1, 1.5, 2, 2.5].map((at) => ({ kind: 'marker', skill: 'sk', at })),
+    );
+    const [{ action }] = cores;
+    expect(action).toMatchObject({
+      effect: {
+        area: { center: 'spawned', radius: 5, above: 0 },
+        at: 1.5,
+        law: { kind: 'radial' },
+      },
+      lifetime: { kind: 'seconds', seconds: 0.4 },
+    });
+    if (action.kind !== 'effect' || action.effect.kind !== 'field') throw new Error('no field');
+    const { area, at, law } = action.effect;
+    if (law.kind !== 'radial') throw new Error('not radial');
+    // Its column holds the core, which draws inward, and at the rim of its reach (beyond the
+    // core) its pull up beats gravity
+    expect(area.height).toBeGreaterThan(at!);
+    const rim = Math.hypot(5, at!);
+    expect(law.core).toBeLessThan(rim);
+    expect((-law.strength * at!) / rim).toBeGreaterThan(9.81);
+  });
+
+  it('launches what lies over the combo skill’s target, floats it weightless, and holds the ultimate’s place still', () => {
+    const plan = hgrpCombatPlan(battle, {});
+    const effects = (kind: string) =>
+      plan.hooks.flatMap(({ on, action }) =>
+        action.kind === 'effect' && action.effect.kind === kind ? [{ on, action }] : [],
+      );
+    // Thrown 2 m up against gravity alone, each thing its own way
+    const [launch] = effects('kick').map(({ action }) => action);
+    expect(launch).toMatchObject({
+      effect: {
+        area: { center: { context: 'triggerpos' }, radius: 3 },
+        spread: 0.3,
+        ballistic: true,
+      },
+    });
+    const up = Math.sqrt(2 * 9.81 * 2);
+    expect(
+      launch.kind === 'effect' && launch.effect.kind === 'kick' && launch.effect.velocity[1],
+    ).toBeCloseTo(up);
+    const fields = effects('field');
+    expect(fields.map(({ on }) => on.kind === 'marker' && on.skill)).toEqual([
+      'sk',
+      'sk',
+      'sk',
+      'sk',
+      'cs',
+      'ult',
+    ]);
+    const [lift, hold] = fields.slice(4).map(({ action }) => action);
+    // Weightless for 3 s from where the launch would stop
+    expect(lift).toMatchObject({
+      effect: { law: { kind: 'uniform', acceleration: [0, 9.81, 0] }, rate: 0 },
+      lifetime: { kind: 'seconds', seconds: 3 },
+    });
+    expect(lift.kind === 'effect' && lift.effect.kind === 'field' && lift.effect.delay).toBeCloseTo(
+      up / 9.81,
+    );
+    expect(hold).toMatchObject({
+      effect: { law: { kind: 'uniform', acceleration: [0, 0, 0] }, rate: 20 },
+      lifetime: { kind: 'seconds', seconds: 6 },
+    });
+    // The ultimate does not hit the ground
+    expect(
+      hgrpCombatPlan(battle, {}).hooks.some(
+        ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
+      ),
+    ).toBe(false);
+  });
+
+  it('lays no skill effect for a character the table does not list', () => {
     const hooks = hgrpCombatPlan({ ...battle, templateId: 'chr_test' }, {}).hooks;
-    expect(hooks.some(({ action }) => action.kind === 'strike')).toBe(false);
+    expect(
+      hooks.some(
+        ({ action }) => action.kind === 'effect' && ['field', 'kick'].includes(action.effect.kind),
+      ),
+    ).toBe(false);
   });
 
   it('sweeps with the blade at each hit of an attack', () => {
@@ -875,452 +855,337 @@ describe('prop strikes', () => {
       },
     } as unknown as HGRPBattle;
     const sweeps = hgrpCombatPlan(swinging, {}).hooks.filter(
-      ({ action }) => action.kind === 'strike' && action.effect.kind === 'sweep',
+      ({ action }) =>
+        action.kind === 'effect' &&
+        action.effect.kind === 'sweep' &&
+        action.effect.tier === 'attack',
     );
     expect(sweeps).toEqual([
       {
         on: { kind: 'marker', skill: 'a1', at: 0.2 },
         action: {
-          kind: 'strike',
-          effect: HGRP_ATTACK_SWEEP,
+          kind: 'effect',
+          effect: HGRP_SWEEP,
           lifetime: { kind: 'window', until: 0.3 },
         },
       },
     ]);
   });
-});
 
-describe('EffectActionReader & readSkillEffects', () => {
-  const ENUMS: Record<string, Record<string, number>> = {
-    TargetSource: {
-      Source: 0,
-      Owner: 1,
-      MainCharacter: 2,
-      Target: 3,
-      Context: 4,
-      InstantSearch: 5,
-    },
-    ActionTargetType: {
-      InputTarget: 0,
-      ContextTarget: 1,
-      ActionSource: 2,
-    },
-    BattleEffectType: {
-      Normal: 0,
-      WeaponVfx: 1,
-    },
-    EffectMoveType: {
-      Stationary: 0,
-      FollowTarget: 1,
-      FollowSource: 2,
-      FollowCamera: 3,
-      FollowSlot: 4,
-    },
-    OffsetDir: {
-      Self: 0,
-      Source: 1,
-      Target: 2,
-    },
-    EffectRotType: {
-      Stationary: 0,
-      FollowTarget: 1,
-    },
-    EffectDirectionType: {
-      World: 0,
-      Source: 1,
-      Target: 2,
-      SourceToTarget: 3,
-      TargetToSource: 4,
-      CameraForward: 5,
-    },
-    MountPoint: {
-      None: 0,
-      ModelRoot: 1,
-    },
-    CompareType: {
-      Equals: 0,
-      GT: 1,
-    },
-  };
-
-  const baseCfg = (overrides: Partial<EffectActionCfg> = {}): EffectActionCfg => ({
-    effectName: 'prefab_fx',
-    fxType: 0,
-    moveType: 0,
-    mountPoint: 0,
-    useWeaponMountPoint: false,
-    rotType: 0,
-    rotMountPoint: 0,
-    rotUseWeaponMountPoint: false,
-    directionRef: 1,
-    revertDir: false,
-    useTargetRotation: false,
-    positionOffset: { x: 0, y: 0, z: 0 },
-    usePositionOffsetBB: false,
-    offsetDir: 0,
-    offsetDirRevert: false,
-    selfRotation: { x: 0, y: 0, z: 0 },
-    useSelfRotationBB: false,
-    scale: { x: 1, y: 1, z: 1 },
-    useScaleBB: false,
-    grounded: false,
-    followGrounded: false,
-    useCameraViewportAnchor: false,
-    releaseByAction: true,
-    interruptTime: 0.2,
-    unpackFollowTargetOnRelease: false,
-    unpackFollowTargetRotOnRelease: false,
-    unpackPosDelayFrame: 0,
-    unpackRotDelayFrame: 0,
-    ...overrides,
+  it('sweeps with the blade over the frames its hit box searches, touching ones as one', () => {
+    const search = (start: number, end: number) =>
+      ({
+        kind: 'findTarget',
+        key: 'tar',
+        search: { finder: { kind: 'hitBox', faction: 'anti', shapes: [] } },
+        start,
+        end,
+      }) as unknown as HGRPSkillAction;
+    const swinging = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        a1: skill(30, 10, [animation(0, 30, 'Attack01'), search(12, 13), search(13, 15)]),
+      },
+    } as unknown as HGRPBattle;
+    const windows = hgrpCombatPlan(swinging, {})
+      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
+      .flatMap(({ on, action }) =>
+        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'sweep'
+          ? [[on.at, action.lifetime.kind === 'window' ? action.lifetime.until : -1]]
+          : [],
+      );
+    expect(windows).toEqual([[0.4, 0.5]]);
   });
 
-  const effectAction = (
-    start: number,
-    end: number,
-    effect: string,
-    cfgOverrides: Partial<EffectActionCfg> = {},
-    targetOverrides: Partial<EffectActionData['targetSettings']> = {},
-  ): HGRPSkillAction => ({
-    kind: 'effect',
-    start,
-    end,
-    effect,
-    data: {
-      targetSettings: { targetSource: 0, ...targetOverrides },
-      effectSource: { targetSource: 0 },
-      effectActionCfg: baseCfg({ effectName: effect, ...cfgOverrides }),
-    },
-  });
-
-  const fxBattle = {
-    ...BATTLE,
-    enums: ENUMS,
-    effects: {
-      prefab_fx: { prefab: 'effects/prefab_fx.vfx.json' },
-      entity_fx: { entityVfx: 'dissolve_glow' },
-    },
-  } as unknown as HGRPBattle;
-
-  it('un-skips entityVfxAction, FollowCamera, FollowSlot, weapon mounts, and nonSelfTarget', () => {
-    const skips = new Skips();
-    const reader = new EffectActionReader(fxBattle, ROOT_MOUNTS, SELF_SOURCES.character, skips);
-
-    // 1. Self entityVfxAction
-    const selfVfx = reader.read(
-      effectAction(0, 15, 'entity_fx') as Extract<HGRPSkillAction, { kind: 'effect' }>,
-      30,
-    );
-    expect(selfVfx).toEqual({
-      kind: 'entityVfx',
-      effect: 'dissolve_glow',
-      start: 0,
-      end: 0.5,
-      release: {
-        byAction: true,
-        interruptTime: 0.2,
-        unpackPosition: false,
-        unpackRotation: false,
-      },
-    });
-
-    // 2. Non-self entityVfxAction retains target tag so SkillEffectSystem guards against casting on host
-    const targetVfx = reader.read(
-      effectAction(0, 15, 'entity_fx', {}, { targetSource: 3 }) as Extract<
-        HGRPSkillAction,
-        { kind: 'effect' }
-      >,
-      30,
-    );
-    expect(targetVfx).toMatchObject({ kind: 'entityVfx', effect: 'dissolve_glow', target: 'target' });
-
-    // 3. FollowCamera
-    const camFx = reader.read(
-      effectAction(3, 18, 'prefab_fx', { moveType: 3 }) as Extract<
-        HGRPSkillAction,
-        { kind: 'effect' }
-      >,
-      30,
-    );
-    expect(camFx).toMatchObject({
-      effect: 'prefab_fx',
-      placement: {
-        follow: true,
-        mountRef: { kind: 'camera' },
-        rotation: 'rotationMount',
-        rotationMountRef: { kind: 'camera' },
-        direction: 'camera',
-      },
-    });
-
-    // 4. FollowSlot
-    const slotFx = reader.read(
-      effectAction(0, 10, 'prefab_fx', { moveType: 4 }) as Extract<
-        HGRPSkillAction,
-        { kind: 'effect' }
-      >,
-      30,
-    );
-    expect(slotFx).toMatchObject({
-      effect: 'prefab_fx',
-      placement: { follow: true },
-    });
-
-    // 5. Weapon mount & rotation mount
-    const weaponFx = reader.read(
-      effectAction(0, 12, 'prefab_fx', {
-        moveType: 2,
-        useWeaponMountPoint: true,
-        weaponIndex: 1,
-        weaponMountPoint: 100,
-        rotType: 1,
-        rotUseWeaponMountPoint: true,
-        rotWeaponIndex: 1,
-        rotWeaponMountPoint: 1,
-      }) as Extract<HGRPSkillAction, { kind: 'effect' }>,
-      30,
-    );
-    expect(weaponFx).toMatchObject({
-      effect: 'prefab_fx',
-      placement: {
-        follow: true,
-        mountRef: { kind: 'weapon', weaponIndex: 1, mountPoint: 100 },
-        rotation: 'rotationMount',
-        rotationMountRef: { kind: 'weapon', weaponIndex: 1, mountPoint: 1 },
-      },
-    });
-
-    // 6. InstantSearch with FixedPointFinder, Context, & SourceToTarget direction
-    const searchFx = reader.read(
-      effectAction(
-        6,
-        24,
-        'prefab_fx',
-        { moveType: 0, directionRef: 3 },
-        {
-          targetSource: 5,
-          centerType: 1,
-          centerContextKey: 'AimCtx',
-          centerToGround: true,
-          selectorData: {
-            finderData: {
-              $type: 'Beyond.Gameplay.Core.FixedPointFinder',
-              positionOffset: { x: 1, y: 0, z: 3 },
-            },
+  it('aims a sweep flat the way its hit volumes on the caster reach, and none without them', () => {
+    const search = (start: number, end: number, offset: number[], positionRef = 0) =>
+      ({
+        kind: 'findTarget',
+        key: 'tar',
+        search: {
+          center: { kind: 'source' },
+          finder: {
+            kind: 'hitBox',
+            faction: 'anti',
+            shapes: [
+              {
+                kind: 'sphere',
+                positionRef,
+                positionMount: 'None',
+                offset,
+                rotation: [0, 0, 0, 1],
+                radius: 1,
+              },
+            ],
           },
         },
-      ) as Extract<HGRPSkillAction, { kind: 'effect' }>,
-      30,
-    );
-    expect(searchFx).toMatchObject({
-      effect: 'prefab_fx',
-      placement: {
-        follow: false,
-        mountRef: {
-          kind: 'target',
-          anchor: { context: 'AimCtx' },
-          finderOffset: new Float32Array([-1, 0, 3]),
-          grounded: true,
-        },
-        direction: 'sourceToTarget',
+        start,
+        end,
+      }) as unknown as HGRPSkillAction;
+    const damage = (start: number, end: number) =>
+      ({ kind: 'damage', start, end }) as unknown as HGRPSkillAction;
+    const swinging = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        a1: skill(30, 10, [
+          animation(0, 30, 'Attack01'),
+          search(6, 7, [1, 1, 1]),
+          search(20, 21, [0, 0, 2], 1),
+          damage(20, 21),
+        ]),
       },
-    });
-    expect(skips.counts.size).toBe(0);
+    } as unknown as HGRPBattle;
+    const aims = hgrpCombatPlan(swinging, {})
+      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
+      .flatMap(({ action }) =>
+        action.kind === 'effect' && action.effect.kind === 'sweep' ? [action.effect.aim] : [],
+      );
+    expect(aims[1]).toBeUndefined();
+    aims[0]!.forEach((value, i) =>
+      expect(value).toBeCloseTo([Math.SQRT1_2, 0, Math.SQRT1_2][i], 12),
+    );
   });
 
-  it('traverses nested branch EffectActions for character and spawned hosts', () => {
-    const readerChar = new EffectActionReader(fxBattle, ROOT_MOUNTS, SELF_SOURCES.character);
-    const readerSpawned = new EffectActionReader(fxBattle, ROOT_MOUNTS, SELF_SOURCES.spawned);
-
-    const elseOwnerAction: HGRPSkillAction = {
-      kind: 'effect',
-      start: 15,
-      end: 30,
-      effect: 'entity_fx',
-      data: {
-        targetSettings: { targetSource: 1 },
-        effectSource: { targetSource: 1 },
-        effectActionCfg: baseCfg({ effectName: 'entity_fx' }),
-      },
+  it('opens the volumes of a hit box search as a hit area over its frames', () => {
+    const box = {
+      kind: 'box',
+      positionRef: 0,
+      positionMount: 'None',
+      offset: [0, 1, 1],
+      rotation: [0, 0, 0, 1],
+      size: [2, 2, 3],
     };
-    const dynCamAction: HGRPSkillAction = {
-      kind: 'effect',
-      start: 30,
-      end: 45,
-      effect: 'prefab_fx',
-      data: {
-        targetSettings: { targetSource: 1 },
-        effectSource: { targetSource: 1 },
-        effectActionCfg: baseCfg({ effectName: 'prefab_fx', moveType: 3 }),
-      },
+    const sector = {
+      kind: 'cylinder',
+      positionRef: 1,
+      positionMount: 'None',
+      offset: [0, 0, 0],
+      rotation: [0, 0, 0, 1],
+      radius: 3,
+      innerRadius: 0,
+      height: 2,
+      angle: 120,
     };
-
-    const branchedSkill: HGRPSkill = {
-      ...skill(60, 10, [
-        {
-          kind: 'branch',
-          start: 0,
-          end: 60,
-          conditions: [{ type: 'CheckMainCharacterCondition+Data', checkTarget: { targetSource: 1 } }],
-          then: [effectAction(0, 15, 'prefab_fx')],
-          else: [elseOwnerAction],
-        },
-        {
-          kind: 'branch',
-          start: 0,
-          end: 60,
-          conditions: [
+    const sized = { ...sector, radius: { key: 'radius' } };
+    const swinging = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        a1: skill(30, 10, [
+          animation(0, 30, 'Attack01'),
+          {
+            kind: 'findTarget',
+            key: 'tar',
+            search: { finder: { kind: 'hitBox', faction: 'anti', shapes: [box, sector, sized] } },
+            start: 12,
+            end: 13,
+          } as unknown as HGRPSkillAction,
+        ]),
+      },
+    } as unknown as HGRPBattle;
+    const areas = hgrpCombatPlan(swinging, {})
+      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
+      .flatMap(({ on, action }) =>
+        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'hitArea'
+          ? [{ at: on.at, effect: action.effect }]
+          : [],
+      );
+    expect(areas).toEqual([
+      {
+        at: 0.4,
+        effect: {
+          kind: 'hitArea',
+          shapes: [
             {
-              type: 'CompareFloat+Data',
-              valueA: { useBlackboardKey: true, value: 0, blackboardKey: 'dyn' },
-              valueB: { useBlackboardKey: false, value: 1 },
-              compare: 0,
+              known: true,
+              offset: [0, 1, 1],
+              rotation: [0, 0, 0, 1],
+              shape: 'box',
+              size: [2, 2, 3],
+            },
+            {
+              known: false,
+              offset: [0, 0, 0],
+              rotation: [0, 0, 0, 1],
+              shape: 'cylinder',
+              radius: 3,
+              inner: 0,
+              height: 2,
+              angle: 120,
             },
           ],
-          then: [],
-          else: [dynCamAction],
         },
-      ]),
-      blackboard: [{ key: 'dyn', valueDouble: 0, isDynamic: true }],
-    };
-
-    // Character host evaluates CheckMainCharacterCondition(Owner) -> true (then); empty primary then falls back to else
-    const charEffects = readSkillEffects(fxBattle, branchedSkill, readerChar, 'character');
-    expect(charEffects).toHaveLength(2);
-    expect(charEffects[0]).toMatchObject({ effect: 'prefab_fx', start: 0, end: 0.5 });
-    expect(charEffects[1]).toMatchObject({
-      effect: 'prefab_fx',
-      start: 1,
-      placement: { mountRef: { kind: 'camera' } },
-    });
-
-    // Spawned host evaluates CheckMainCharacterCondition(Owner) -> false (else -> Owner entity_fx)
-    const spawnedEffects = readSkillEffects(fxBattle, branchedSkill, readerSpawned, 'spawned');
-    expect(spawnedEffects).toHaveLength(2);
-    expect(spawnedEffects[0]).toMatchObject({
-      kind: 'entityVfx',
-      effect: 'dissolve_glow',
-      start: 0.5,
-      end: 1,
-    });
-    expect(spawnedEffects[1]).toMatchObject({
-      effect: 'prefab_fx',
-      start: 1,
-      placement: { mountRef: { kind: 'camera' } },
-    });
-  });
-});
-
-describe('skillCamera flags & otherActions', () => {
-  it('reads AnimatedCameraAction flags (easeIn, hideAllRendererEffect, pitch/zoom inherit) and directives', async () => {
-    const camTrack = {
-      schemaVersion: 1,
-      clip: 'ult_cam',
-      sampleRate: 30,
-      frameCount: 2,
-      position: [0, 1, 3, 0, 1, 2],
-      rotation: [0, 0, 0, 1, 0, 0, 0, 1],
-      fov: [45, 35],
-    };
-    const camBattle = {
-      ...BATTLE,
-      cameras: {
-        UltCam: { clip: 'ult_cam', track: 'cameras/ult_cam.json' },
       },
+    ]);
+  });
+
+  it('slams the ground where a hit lands about a center on the ground, by its coefficient over the plunge landing’s', () => {
+    const search = (key: string, center: unknown, centerToGround: boolean, start: number) =>
+      ({
+        kind: 'findTarget',
+        key,
+        search: { center, centerToGround, finder: { kind: 'none' } },
+        start,
+        end: start,
+      }) as unknown as HGRPSkillAction;
+    const hit = (start: number) =>
+      ({ kind: 'damage', start, end: start + 3 }) as unknown as HGRPSkillAction;
+    const caster = { kind: 'source' };
+    const aim = { kind: 'context', key: 'aim' };
+    const slamming = {
+      ...battle,
+      bundle: { ...battle.bundle, plunge: { start: 'pl', end: 'pl_end', speed: null } },
       skills: {
-        ult: {
-          ...skill(90, 90, [
+        ...battle.skills,
+        pl: skill(30, 30, [animation(0, 30, 'Attack01')]),
+        pl_end: {
+          ...skill(30, 10, [animation(0, 30, 'Attack02'), hit(3)]),
+          blackboard: { atk_scale: { value: 0.5, dynamic: false } },
+        },
+        a1: {
+          ...skill(60, 10, [
+            animation(0, 60, 'Attack01'),
+            // Aimed on the ground ahead of its hits: no hit of its own
+            search('aim', caster, true, 0),
+            // The same hit on the ground twice (a branch's alternatives) is one slam
+            search('tar', caster, true, 12),
+            search('tar', caster, true, 12),
+            hit(12),
+            // About the point aimed on the ground
+            search('tar', aim, false, 30),
+            hit(30),
+            // Off the ground, or about a target
+            search('tar', caster, false, 45),
+            search('tar', { kind: 'target' }, true, 45),
+            hit(45),
+            // An entity born on the point aimed on the ground deals its first hit from there
             {
-              kind: 'camera',
-              start: 0,
-              end: 60,
-              key: 'UltCam',
-              data: {
-                duration: 2,
-                easeIn: true,
-                easeInTime: 0.25,
-                easeOut: true,
-                easeOutTime: 0.5,
-                followPosition: true,
-                followRotation: true,
-                hideAllRendererEffect: true,
-                affectedByTimeScale: true,
-                horizontalInheritType: 2,
-                outRelativeHorizontalAngle: 30,
-                verticalInheritType: 2,
-                outVerticalValue: 0.65,
-                zoomScaleInheritType: 2,
-                outZoomScale: 0.8,
-              },
-            },
-            {
-              kind: 'cameraImpulse',
-              start: 15,
-              end: 21,
-              amplitude: 0.5,
-              frequency: 2,
-              duration: 0.3,
-              signal: 'shake',
-              radius: 50,
-              mountPoint: 0,
-              offset: { x: 1, y: 2, z: 3 },
-            },
+              kind: 'spawn',
+              entity: 'bolt',
+              skill: 'a1_bolt',
+              at: aim,
+              start: 48,
+              end: 48,
+            } as unknown as HGRPSkillAction,
           ]),
-          otherActions: {
-            'CameraImpulseAction+CameraImpulseActionData': 1,
-            'HitStopAction+Data': [
-              { start: 6, end: 12, data: { timeScale: 0.05, onlySelf: true } },
-            ],
-            'TimeDilationAction+Data': [
-              { start: 12, end: 27, data: { timeScale: 0.5, affectWorld: true } },
-            ],
-            'UltimateTimeAction+Data': [
-              { start: 0, end: 45, data: { timeScale: 0.1 } },
-            ],
-            'ShowHideActorAction+ShowHideActorData': [
-              { start: 15, end: 30, data: { isShow: false } },
-            ],
-          },
+          blackboard: { atk_scale: { value: 2.5, dynamic: false } },
+        },
+        a1_bolt: {
+          ...skill(30, 10, [hit(3), hit(9)]),
+          blackboard: { atk_scale: { value: 0.25, dynamic: false } },
         },
       },
     } as unknown as HGRPBattle;
-
-    const assets = {
-      file: (p: string) => p === 'aglina/cameras/ult_cam.json',
-      json: async () => camTrack,
-    } as unknown as HGRPAssetSet;
-
-    const loaded = await loadHGRPSkillCameras(assets, 'aglina', camBattle, ['ult'], {
-      node: 0,
-      local: mat4.create(),
-    });
-    const [cam] = loaded.bySkill.get('ult')!;
-    expect(cam).toMatchObject({
-      start: 0,
-      duration: 2,
-      easeIn: 0.25,
-      easeOut: 0.5,
-      hideAllRendererEffect: true,
-      affectedByTimeScale: true,
-      yaw: { kind: 'custom', degrees: 30 },
-      pitch: { kind: 'custom', value: 0.65 },
-      zoom: { kind: 'custom', scale: 0.8 },
-    });
-
-    expect(loaded.impulses.get('ult')).toEqual([
-      { start: 0.5, duration: 0.3, amplitude: 0.5, frequency: 2, radius: 50, offset: [-1, 2, 3] },
+    const slams = hgrpCombatPlan(slamming, {})
+      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
+      .flatMap(({ on, action }) =>
+        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'impact'
+          ? [{ at: on.at, effect: action.effect }]
+          : [],
+      );
+    expect(slams).toEqual([
+      { at: 0.4, effect: { kind: 'impact', center: 'caster', slam: 5 } },
+      { at: 1, effect: { kind: 'impact', center: { context: 'aim' }, slam: 5 } },
+      { at: 1.7, effect: { kind: 'impact', center: { context: 'aim' }, slam: 0.5 } },
     ]);
-    expect(loaded.timeScales.get('ult')).toEqual([
-      { kind: 'hitStop', start: 0.2, end: 0.4, timeScale: 0.05, scope: 'host', affectSelf: true },
-      { kind: 'timeDilation', start: 0.4, end: 0.9, timeScale: 0.5, scope: 'world', affectSelf: true },
-      { kind: 'ultimateTime', start: 0, end: 1.5, timeScale: 0.1, scope: 'world', affectSelf: false },
-    ]);
-    expect(loaded.actorVisibilities.get('ult')).toEqual([{ start: 0.5, end: 1, visible: false }]);
+    // Without a plunging attack to weigh them against, no slam
+    const unweighed = hgrpCombatPlan({ ...slamming, bundle: battle.bundle }, {}).hooks.filter(
+      ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
+    );
+    expect(unweighed).toEqual([]);
+  });
 
-    // Numeric-only otherActions counts from existing battle.json files produce empty directive maps cleanly.
-    const countsOnly = readSkillCameraDirectives(BATTLE, ['a1', 'sk']);
-    expect(countsOnly.impulses.size).toBe(0);
-    expect(countsOnly.timeScales.size).toBe(0);
-    expect(countsOnly.actorVisibilities.size).toBe(0);
+  it('launches what lies in the hit volumes its targets were found in, up to the data’s height', () => {
+    const box = {
+      kind: 'box',
+      positionRef: 0,
+      positionMount: 'None',
+      offset: [0, 1, 2],
+      rotation: [0, 0, 0, 1],
+      size: [3, 2, 3],
+    };
+    const found = (center: unknown, shapes: unknown[], start: number) =>
+      ({
+        kind: 'findTarget',
+        key: 'tar',
+        search: { center, finder: { kind: 'hitBox', faction: 'anti', shapes } },
+        start,
+        end: start + 1,
+      }) as unknown as HGRPSkillAction;
+    const airborne = (height: unknown, start: number) =>
+      ({
+        kind: 'airborne',
+        target: { kind: 'context', key: 'tar' },
+        forced: false,
+        height,
+        duration: 1,
+        speedFactor: 3,
+        start,
+        end: start + 3,
+      }) as unknown as HGRPSkillAction;
+    const elsewhere = { ...box, positionRef: 1 };
+    const launching = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        a1: {
+          ...skill(90, 10, [
+            animation(0, 90, 'Attack01'),
+            found({ kind: 'owner' }, [box], 12),
+            airborne({ key: 'h' }, 12),
+            // No throw up: no launch
+            airborne(0, 13),
+            // Volumes on a center that is not the caster
+            found({ kind: 'context', key: 'aim' }, [elsewhere], 40),
+            airborne(2, 41),
+          ]),
+          blackboard: { h: { value: 2.1, dynamic: false } },
+        },
+      },
+    } as unknown as HGRPBattle;
+    const plan = hgrpCombatPlan(launching, {});
+    const kicks = plan.hooks
+      .filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
+      .flatMap(({ on, action }) =>
+        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'kick'
+          ? [{ at: on.at, effect: action.effect }]
+          : [],
+      );
+    expect(kicks).toEqual([
+      {
+        at: 0.4,
+        effect: {
+          kind: 'kick',
+          area: {
+            center: 'caster',
+            shapes: [
+              {
+                known: true,
+                offset: [0, 1, 2],
+                rotation: [0, 0, 0, 1],
+                shape: 'box',
+                size: [3, 2, 3],
+              },
+            ],
+          },
+          velocity: [0, Math.sqrt(2 * Physics.const.GRAVITY * 2.1), 0],
+          spread: HGRP_LAUNCH_SPREAD,
+          ballistic: true,
+        },
+      },
+    ]);
+    expect(plan.notes.some((note) => note.includes('a1 launches at frame 41'))).toBe(true);
+  });
+
+  it('sweeps with the blade at each hit of a skill on a key, as heavy as its key', () => {
+    const tiers = hgrpCombatPlan(battle, {})
+      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'sk')
+      .flatMap(({ action }) =>
+        action.kind === 'effect' && action.effect.kind === 'sweep' ? [action.effect.tier] : [],
+      );
+    expect(tiers.length).toBeGreaterThan(0);
+    expect(tiers.every((tier) => tier === 'skill')).toBe(true);
   });
 });

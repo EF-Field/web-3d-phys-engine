@@ -25,32 +25,6 @@ const WEIGHT_UNSET = 1e-6;
 const WEIGHT_RISE_RATE = 8;
 const WEIGHT_FALL_RATE = 6;
 
-// Per rig and clip, which particles the clip animates: the weight curve asks the garment to
-// keep to the clip's animation, and a bone the clip does not animate has none to keep to (a clip
-// made for another character leaves this one's garments at their bind pose). A bone is animated
-// when the clip keys it or a bone above it in its chain; a derived bone when both its sources are
-const animatedParticles = new WeakMap<ClothRig, WeakMap<AnimationClip, Uint8Array>>();
-
-function animatedBy(rig: ClothRig, model: GLTFModel, clip: AnimationClip): Uint8Array {
-  let byClip = animatedParticles.get(rig);
-  if (!byClip) animatedParticles.set(rig, (byClip = new WeakMap()));
-  let animated = byClip.get(clip);
-  if (!animated) {
-    const keyed = new Set(clip.channels.map((channel) => channel.node));
-    for (const d of model.derivedNodes ?? []) {
-      if (keyed.has(d.a) && keyed.has(d.b)) keyed.add(d.node);
-    }
-    // Parents come before their children
-    const flags = new Uint8Array(rig.particleCount);
-    for (let i = 0; i < rig.particleCount; i++) {
-      const parent = rig.parent[i];
-      flags[i] = keyed.has(rig.node[i]) || (parent >= 0 && flags[parent] === 1) ? 1 : 0;
-    }
-    byClip.set(clip, (animated = flags));
-  }
-  return animated;
-}
-
 /**
  * Hands each character's bone cloth (ClothComponent, `model.cloth`) its frame: the animated
  * pose of the cloth bones and the colliders' nodes, how the character itself moved since the
@@ -65,6 +39,12 @@ function animatedBy(rig: ClothRig, model: GLTFModel, clip: AnimationClip): Uint8
  * it steps with the world's time, scale included.
  */
 export class ClothSystem extends System {
+  // Per rig and clip, which particles the clip animates: the weight curve asks the garment to
+  // keep to the clip's animation, and a bone the clip does not animate has none to keep to (a
+  // clip made for another character leaves this one's garments at their bind pose). A bone is
+  // animated when the clip keys it or a bone above it in its chain; a derived bone when both its
+  // sources are. Derived from the assets alone, so it is shared by every entity of the rig.
+  private readonly animatedParticles = new WeakMap<ClothRig, WeakMap<AnimationClip, Uint8Array>>();
   private readonly world4 = mat4.create();
   private readonly inverse = mat4.create();
   private readonly delta = mat4.create();
@@ -219,7 +199,7 @@ export class ClothSystem extends System {
     }
     const clip = entity.tryGetComponent(AnimGraphComponent)?.current?.clip;
     if (clip && cloth.weight < 1) {
-      const animated = animatedBy(rig, model, clip);
+      const animated = this.animatedBy(rig, model, clip);
       for (let i = 0; i < rig.particleCount; i++) job.weights[i] = animated[i] ? cloth.weight : 1;
     } else {
       job.weights.fill(1);
@@ -228,5 +208,25 @@ export class ClothSystem extends System {
     job.dt = deltaTime;
     job.swingDamping = cloth.swingDamping;
     job.reset = reset;
+  }
+
+  private animatedBy(rig: ClothRig, model: GLTFModel, clip: AnimationClip): Uint8Array {
+    let byClip = this.animatedParticles.get(rig);
+    if (!byClip) this.animatedParticles.set(rig, (byClip = new WeakMap()));
+    let animated = byClip.get(clip);
+    if (!animated) {
+      const keyed = new Set(clip.channels.map((channel) => channel.node));
+      for (const d of model.derivedNodes ?? []) {
+        if (keyed.has(d.a) && keyed.has(d.b)) keyed.add(d.node);
+      }
+      // Parents come before their children
+      const flags = new Uint8Array(rig.particleCount);
+      for (let i = 0; i < rig.particleCount; i++) {
+        const parent = rig.parent[i];
+        flags[i] = keyed.has(rig.node[i]) || (parent >= 0 && flags[parent] === 1) ? 1 : 0;
+      }
+      byClip.set(clip, (animated = flags));
+    }
+    return animated;
   }
 }

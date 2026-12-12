@@ -63,6 +63,7 @@ import { SceneShadowPass } from './passes/SceneShadowPass';
 import { ClothStage } from './compute/cloth/ClothStage';
 import { CullView, InstanceCullStage } from './compute/cull/InstanceCullStage';
 import { FactoryStage } from './compute/factory/FactoryStage';
+import { FieldStage } from './compute/fields/FieldStage';
 import { ComputePass } from './compute/ComputePass';
 import { EnvironmentBakePass } from './passes/EnvironmentBakePass';
 import { SharpenPass, sharpenSettings } from './passes/SharpenPass';
@@ -192,9 +193,10 @@ export class WebGPURenderer implements IWebGPURenderer {
   private readonly sceneShadowPass: SceneShadowPass;
   private readonly depthPrepass: DepthPrepass;
   private readonly entityVfxResolver: EntityVfxResolver;
-  // Frames and preloads encoding now: GPU resources are released only while there are none,
-  // since any of them may hold one (render is not awaited by its caller, so frames overlap)
+  // The frame and the preloads encoding now: GPU resources are released only while there are
+  // none, since any of them may hold one (preloads run beside the frames)
   private encoding = 0;
+  private framePending = false;
   private readonly stopAssetEvictions: () => void;
   private readonly forwardPass: ForwardPass;
   private readonly dofPass: DofPass;
@@ -508,7 +510,12 @@ export class WebGPURenderer implements IWebGPURenderer {
 
     return {
       // In dependency order: a stage reading another's output comes after it
-      computePass: new ComputePass([new ClothStage(), new FactoryStage(), new InstanceCullStage()]),
+      computePass: new ComputePass([
+        new ClothStage(),
+        new FactoryStage(),
+        new FieldStage(),
+        new InstanceCullStage(),
+      ]),
       environmentBakePass,
       sharpenPass: new SharpenPass(),
       characterShadowPass,
@@ -937,15 +944,21 @@ export class WebGPURenderer implements IWebGPURenderer {
     }
   }
 
-  /**
-   * Main render loop
-   */
+  get frameInFlight(): boolean {
+    return this.framePending;
+  }
+
+  /** Draws a frame; one at a time (IWebGPURenderer.render). */
   async render(deltaTime: number, frameData: FrameData): Promise<void> {
+    if (this.framePending) {
+      throw new Error('[WebGPURenderer] render() while a frame is in flight');
+    }
     if (!frameData.scene.camera) {
       console.warn('No camera entity provided in render context');
       return;
     }
 
+    this.framePending = true;
     this.encoding++;
     try {
       // Begin frame
@@ -961,6 +974,7 @@ export class WebGPURenderer implements IWebGPURenderer {
     } catch (error) {
       console.error('Render loop error:', error);
     } finally {
+      this.framePending = false;
       this.encodingDone();
     }
   }
@@ -1054,8 +1068,8 @@ export class WebGPURenderer implements IWebGPURenderer {
       frameData.scene.lights,
       this.materialFamilies,
     );
-    await this.characterShadowPass.prepare(frameData);
-    await this.depthPrepass.prepare(frameData);
+    const casters = await this.characterShadowPass.prepare(frameData);
+    const prepassDraws = await this.depthPrepass.prepare(frameData);
     if (lightCount > 0) {
       this.device.queue.writeBuffer(
         this.getPunctualLightBuffer(),
@@ -1089,16 +1103,20 @@ export class WebGPURenderer implements IWebGPURenderer {
     );
     this.computePass.encode(commandEncoder);
     this.environmentBakePass.execute(commandEncoder);
-    this.characterShadowPass.execute(commandEncoder, frameData);
-    this.sceneShadowPass.execute(commandEncoder, frameData);
-    this.depthPrepass.execute(commandEncoder, frameData);
-    await this.forwardPass.execute(commandEncoder, frameData);
-    if (debugView === 'off' || debugView === 'diff' || debugView === 'bloom') {
+    this.characterShadowPass.execute(commandEncoder, frameData, casters);
+    this.sceneShadowPass.execute(commandEncoder, frameData, casters);
+    this.depthPrepass.execute(commandEncoder, frameData, prepassDraws);
+    const runPostScreenEffects =
+      debugView === 'off' || debugView === 'diff' || debugView === 'bloom';
+    const deferLate = Boolean(runPostScreenEffects && frameData.scene.screenEffects.dof?.active);
+    const encodeLate = await this.forwardPass.execute(commandEncoder, frameData, { deferLate });
+    if (runPostScreenEffects) {
       this.dofPass.execute(
         commandEncoder,
         frameData.scene.screenEffects.dof,
         frameData.scene.camera,
       );
+      encodeLate?.();
       this.encodeScreenMaterials(commandEncoder, preparedScreenMaterials, frameData);
       this.cutsceneEffectPass.execute(
         commandEncoder,
@@ -1154,9 +1172,7 @@ export class WebGPURenderer implements IWebGPURenderer {
     this.submitFrame(commandEncoder);
   }
 
-  private async prepareScreenMaterials(
-    frameData: FrameData,
-  ): Promise<PreparedScreenMaterial[]> {
+  private async prepareScreenMaterials(frameData: FrameData): Promise<PreparedScreenMaterial[]> {
     const active = collectSortedScreenMaterials(frameData.scene.screenEffects);
     if (active.length === 0) return [];
 
@@ -1524,12 +1540,7 @@ function buildScreenMaterialRenderable(
   const halfH = isOrtho
     ? 1 / Math.max(Math.abs(P[5]), 1e-6)
     : dist / Math.max(Math.abs(P[5]), 1e-6);
-  const local = mat4.fromValues(
-    halfW, 0, 0, 0,
-    0, halfH, 0, 0,
-    0, 0, 1, 0,
-    0, 0, -dist, 1,
-  );
+  const local = mat4.fromValues(halfW, 0, 0, 0, 0, halfH, 0, 0, 0, 0, 1, 0, 0, 0, -dist, 1);
   const worldMatrix = mat4.multiply(mat4.create(), camera.inverseViewMatrix, local);
   const normalMatrix = mat4.clone(camera.inverseViewMatrix);
   normalMatrix[12] = 0;

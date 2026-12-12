@@ -66,12 +66,12 @@ export function provideRendererServices(
   console.log(`[DI] ${RENDERER_SERVICES.length} services registered, built on first use`);
 
   // The values the container cannot build: the device and context come from the async WebGPU
-  // setup, the material families from whoever creates the renderer.
+  // setup, the material families and shader libraries from whoever creates the renderer.
   globalContainer.provideValue(ServiceTokens.WEBGPU_DEVICE, device);
   globalContainer.provideValue(ServiceTokens.WEBGPU_CONTEXT, context);
   globalContainer.provideValue(
     ServiceTokens.MATERIAL_FAMILIES,
-    new MaterialFamilies(extensions.materialFamilies),
+    new MaterialFamilies(extensions.materialFamilies, extensions.shaderLibraries),
   );
 
   return globalContainer;

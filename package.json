@@ -10,8 +10,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
-    "format": "oxfmt packages/ecs/src packages/renderer/src packages/animation/src packages/factory/src packages/hgrp/src packages/web-client/src scripts/vite-asset-loaders.ts",
-    "format:check": "oxfmt --check packages/ecs/src packages/renderer/src packages/animation/src packages/factory/src packages/hgrp/src packages/web-client/src scripts/vite-asset-loaders.ts"
+    "format": "oxfmt packages/ecs/src packages/renderer/src packages/animation/src packages/factory/src packages/reaction/src packages/hgrp/src packages/web-client/src scripts/vite-asset-loaders.ts",
+    "format:check": "oxfmt --check packages/ecs/src packages/renderer/src packages/animation/src packages/factory/src packages/reaction/src packages/hgrp/src packages/web-client/src scripts/vite-asset-loaders.ts"
   },
   "keywords": [
     "webgpu",

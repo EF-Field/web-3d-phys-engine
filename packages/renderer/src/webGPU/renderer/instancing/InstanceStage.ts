@@ -35,7 +35,7 @@ import { getOrCreateShadingFrameBindGroupLayout } from '../../core/shadingResour
 
 const TRANSFORM_LAYOUT_ID = 'instanceTransformBindGroupLayout';
 export const GLTF_MATERIAL_LAYOUT_ID = 'gltfPbrMaterialBindGroupLayout';
-// materials/GltfInstanced.wgsl InstanceBatchUniforms, then core/procedural_types.wgsl's drift
+// materials/GltfInstanced.wgsl InstanceBatchUniforms, then core/procedural_types.wgsl's precipitation
 const BATCH_UNIFORM_FLOATS = 40;
 
 /**
@@ -273,15 +273,25 @@ export class InstanceStage {
       target[1] - position[1],
       target[2] - position[2],
     );
-    const { drift } = batch;
-    data.set(drift ? [drift.box, drift.fall, drift.sway, drift.spin] : [0, 0, 0, 0], 28);
+    const { precipitation } = batch;
     data.set(
-      drift
-        ? [drift.wind[0], drift.wind[1], drift.wind[2], drift.ground?.linger ?? 0]
+      precipitation
+        ? [precipitation.box, precipitation.fall, precipitation.sway, precipitation.spin]
+        : [0, 0, 0, 0],
+      28,
+    );
+    data.set(
+      precipitation
+        ? [
+            precipitation.wind[0],
+            precipitation.wind[1],
+            precipitation.wind[2],
+            precipitation.ground?.linger ?? 0,
+          ]
         : [0, 0, 0, 0],
       32,
     );
-    data.set([drift?.ground?.y ?? 0, 0, 0, 0], 36);
+    data.set([precipitation?.ground?.y ?? 0, 0, 0, 0], 36);
     this.device.queue.writeBuffer(uniforms, 0, data);
 
     const atlas = this.materialBinder.resolveTexture(

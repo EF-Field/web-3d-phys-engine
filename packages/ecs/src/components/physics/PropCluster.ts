@@ -1,5 +1,12 @@
+import type { Physics } from '@physics';
 import { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../types/types';
+
+export interface ClusterPull {
+  law: Physics.Field.Law;
+  source: Vec3;
+  rate: number;
+}
 
 /**
  * Props of a pile gathered into one clump: a ball as big as their loose volume, the volume they
@@ -20,8 +27,13 @@ export class PropCluster {
   floor: number;
   // Pile seconds until which a gather is still bringing props in
   gathering = 0;
-  // Whether its members moved in its frame (joined, left, packed) since they were last posed
-  dirty = false;
+  // The fields holding it this step, world units: each's law about its source and its damping
+  readonly pulls: ClusterPull[] = [];
+  // Members making their way to their slots in its frame (PropPile.seat)
+  readonly moving: number[] = [];
+  // The ball's pose its members were last posed at
+  readonly posedAt = vec3.create();
+  readonly posedRotation = quat.create();
   alive = true;
 
   constructor(position: Vec3, floor: number) {
@@ -32,6 +44,12 @@ export class PropCluster {
   /** The radius of a ball of its volume. */
   get radius(): number {
     return radiusOf(this.volume);
+  }
+
+  /** How far a member at the ball's surface has moved since the members were last posed. */
+  get drift(): number {
+    const turned = quat.getAngle(this.rotation, this.posedRotation);
+    return vec3.distance(this.position, this.posedAt) + turned * this.radius;
   }
 }
 

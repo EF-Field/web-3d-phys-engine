@@ -274,7 +274,8 @@ function sampleMesh(
     if (cols && cols.length > Math.max(vi0, vi1) * 4 + 3) {
       const c0 = vi0 * 4;
       const c1 = vi1 * 4;
-      for (let ch = 0; ch < 4; ch++) meshColor[ch] = cols[c0 + ch] + (cols[c1 + ch] - cols[c0 + ch]) * edgeT;
+      for (let ch = 0; ch < 4; ch++)
+        meshColor[ch] = cols[c0 + ch] + (cols[c1 + ch] - cols[c0 + ch]) * edgeT;
     }
   } else {
     if (u + v > 1) {
@@ -309,7 +310,14 @@ function sampleMesh(
   vec3.normalize(d, d);
 }
 
-function readTexel(tex: ShapeTexture, x: number, y: number, out: Float32Array, weight: number, add: boolean): void {
+function readTexel(
+  tex: ShapeTexture,
+  x: number,
+  y: number,
+  out: Float32Array,
+  weight: number,
+  add: boolean,
+): void {
   const xi = Math.max(0, Math.min(tex.width - 1, x));
   const yi = Math.max(0, Math.min(tex.height - 1, y));
   const o = (yi * tex.width + xi) * 4;
@@ -381,8 +389,8 @@ export function sampleShape(
   index: number,
   count: number,
   arcTime: number,
+  radiusPhase: number,
   out: Float32Array,
-  radiusPhase = arcTime,
   radiusOverride = Number.NaN,
   scaleOverride?: readonly [number, number, number],
 ): boolean {
@@ -461,12 +469,11 @@ export function sampleShape(
       break;
     }
     case 'edge': {
-      const f =
-        shape.radiusMode
-          ? ru
-          : shape.arcMode === 'random'
-            ? ub
-            : arcAngle(shape, randoms, base, index, count, arcTime) / TAU;
+      const f = shape.radiusMode
+        ? ru
+        : shape.arcMode === 'random'
+          ? ub
+          : arcAngle(shape, randoms, base, index, count, arcTime) / TAU;
       vec3.set(p, (2 * f - 1) * radius, 0, 0);
       vec3.set(d, 0, 1, 0);
       break;

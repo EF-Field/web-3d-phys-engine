@@ -231,6 +231,31 @@ export const FIRE_MATERIAL_DEFAULT_PARAMS = {
   },
 };
 
+/** The tint shader's parameters: what it shows and how far it inflates the surface. */
+export const TINT_PARAMS = {
+  color: {
+    type: 'color',
+    default: [1.0, 1.0, 1.0],
+    description: 'Color of the surface, linear',
+  },
+  opacity: {
+    type: 'f32',
+    default: 0.2,
+    description: 'Opacity where the surface faces the eye; it thickens toward the silhouette',
+    min: 0.0,
+    max: 1.0,
+    step: 0.01,
+  },
+  inflate: {
+    type: 'f32',
+    default: 0.0,
+    description: 'How far each vertex is moved out along its normal, in world units',
+    min: 0.0,
+    max: 100.0,
+    step: 0.01,
+  },
+} as const satisfies ParamSchema;
+
 /**
  * The checkerboard's parameters: a floor of two-colour cells that fades into the backdrop.
  * Ranges are what a user interface offers.

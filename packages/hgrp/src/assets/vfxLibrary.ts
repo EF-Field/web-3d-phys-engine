@@ -11,7 +11,8 @@ import {
   type HGRPMaterialDescriptor,
 } from '../render/material/descriptor';
 import { hgrpCurvedMaterialAlpha } from '../render/material/override';
-import type { HGRPPreset, HGRPPresetMaterial } from '../formats/preset';
+import type { HGRPPreset, HGRPPresetMaterial, HGRPPresetRawTexture } from '../formats/preset';
+import type { RawTexture } from '@renderer/assets/rawTexture';
 import { hgrpParticleVariantForShader } from '../render/material/particle';
 import { WebGPUMaterialDescriptor } from '@renderer/material/types';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
@@ -74,6 +75,8 @@ export interface VfxLibrary {
   // Every entity render VFX the manifest publishes, by name
   entityEffects: string[];
   readonly entityLoads: Map<string, Promise<LoadedEntityVfx>>;
+  // Textures published as their texels, by source id, shared by the materials naming them
+  readonly rawTextureLoads: Map<string, Promise<void>>;
 }
 
 export interface VfxMaterialReport {
@@ -105,6 +108,7 @@ export function createVfxLibrary(source: VfxLibrarySource): VfxLibrary {
       .flatMap((path) => ENTITY_EFFECT.exec(path)?.[1] ?? [])
       .sort(),
     entityLoads: new Map(),
+    rawTextureLoads: new Map(),
   };
 }
 
@@ -510,16 +514,16 @@ async function presetMaterial(
   );
 }
 
-// Every effect's textures sit in one folder, many shared between effects: each is one asset,
-// registered under its source's id
-function vfxTextureId(library: VfxLibrary, file: string): string {
-  return vfxFile(library, `textures/${file}`).id;
+// Every effect's textures sit in a few folders, many shared between effects: each is one asset,
+// registered under its source's id. `path` is the texture's in the library (`textures/<file>`).
+function vfxTextureId(library: VfxLibrary, path: string): string {
+  return vfxFile(library, path).id;
 }
 
 /**
- * Registers a material's textures (vfxTextureId) and returns its texture table without the
- * files the manifest does not publish. Those are reported: a dropped slot turns its subsystem
- * off rather than sampling a silent white.
+ * Registers a material's textures (vfxTextureId) and returns its texture table, each slot's
+ * texture by its path in the library, without the files the manifest does not publish. Those are
+ * reported: a dropped slot turns its subsystem off rather than sampling a silent white.
  */
 async function loadMaterialTextures(
   library: VfxLibrary,
@@ -527,18 +531,65 @@ async function loadMaterialTextures(
   report: VfxMaterialReport,
 ): Promise<Record<string, string>> {
   const textures: Record<string, string> = {};
-  await Promise.all(
-    Object.entries(source.textures).map(async ([slot, file]) => {
-      const texture = library.source.file(`textures/${file}`);
+  await Promise.all([
+    ...Object.entries(source.textures).map(async ([slot, file]) => {
+      const path = `textures/${file}`;
+      const texture = library.source.file(path);
       if (!texture) {
         report.missingTextures.push(file);
         return;
       }
       await AssetLoader.loadTexture(texture);
-      textures[slot] = file;
+      textures[slot] = path;
     }),
-  );
+    ...Object.entries(source.rawTextures ?? {}).map(async ([slot, raw]) => {
+      const texture = library.source.file(raw.file);
+      if (!texture) {
+        report.missingTextures.push(raw.file);
+        return;
+      }
+      await loadRawTexture(library, texture, raw);
+      textures[slot] = raw.file;
+    }),
+  ]);
   return textures;
+}
+
+// RGBA half floats, 8 bytes a texel, its rows top down
+const RAW_TEXEL_BYTES = 8;
+
+function loadRawTexture(
+  library: VfxLibrary,
+  source: ByteSource,
+  raw: HGRPPresetRawTexture,
+): Promise<void> {
+  let load = library.rawTextureLoads.get(source.id);
+  if (!load) {
+    load = registerRawTexture(source, raw);
+    library.rawTextureLoads.set(source.id, load);
+  }
+  return load;
+}
+
+async function registerRawTexture(source: ByteSource, raw: HGRPPresetRawTexture): Promise<void> {
+  if (assetRegistry.getAssetDescriptor(source.id)) return;
+  const data = await source.read();
+  if (data.byteLength !== raw.width * raw.height * RAW_TEXEL_BYTES) {
+    throw new Error(`[vfx] ${raw.file} is not ${raw.width}×${raw.height} RGBA16F`);
+  }
+  const texture: RawTexture = {
+    kind: 'raw',
+    format: 'rgba16float',
+    width: raw.width,
+    height: raw.height,
+    bytesPerTexel: RAW_TEXEL_BYTES,
+    data,
+  };
+  assetRegistry.register(source.id, texture, {
+    type: 'texture',
+    dependencies: [],
+    memorySize: data.byteLength,
+  });
 }
 
 /**

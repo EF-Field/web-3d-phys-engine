@@ -5,11 +5,17 @@ import { createGeometryStage } from './stages/geometry';
 import { createGLTFStage } from './stages/gltf';
 import { createHGRPStage, HGRP_CAMERA, hgrpRendererExtensions } from './stages/hgrp';
 import { createParticlesStage, PARTICLES_CAMERA } from './stages/particles';
+import {
+  createReactionStage,
+  REACTION_CAMERA,
+  reactionRendererExtensions,
+} from './stages/reaction';
 import { mountCameraPanel } from './ui/cameraPanel';
 import { registerDebugTab } from './ui/debugPanel';
 import { createEntityTab } from './ui/entityTab';
 import { mountFactoryUI } from './ui/factory/mount';
 import { mountHGRPWorkbench } from './ui/hgrp/mount';
+import { mountReactionUI } from './ui/reaction/mount';
 import { mountShortcutHint } from './ui/shortcuts';
 import { createSpawnTab } from './ui/spawnTab';
 // import { createEndfieldStage } from './stages/endfield';
@@ -35,7 +41,7 @@ window.addEventListener('load', () => {
     // The factory frames no character, and its digits are the build hotbar
     cameraShortcuts: stage !== 'factory',
     // Every stage may draw the HGRP effect library's materials
-    rendererExtensions: hgrpRendererExtensions(),
+    rendererExtensions: { ...hgrpRendererExtensions(), ...reactionRendererExtensions() },
   });
 });
 
@@ -48,7 +54,8 @@ type Stage =
   | 'gltfModel'
   | 'hgrp'
   | 'particles'
-  | 'factory';
+  | 'factory'
+  | 'reaction';
 
 const stages: Stage[] = [
   'geometry',
@@ -60,6 +67,7 @@ const stages: Stage[] = [
   'hgrp',
   'particles',
   'factory',
+  'reaction',
 ];
 
 function resolveStage(): Stage {
@@ -86,6 +94,7 @@ const stageCameraConfig: Partial<Record<Stage, CameraConfig>> = {
   hgrp: HGRP_CAMERA,
   particles: PARTICLES_CAMERA,
   factory: FACTORY_CAMERA,
+  reaction: REACTION_CAMERA,
 };
 
 // For the stages without UI of their own
@@ -124,6 +133,8 @@ async function createStage(world: World): Promise<StageSetup | undefined> {
     case 'particles':
       await createParticlesStage(world);
       break;
+    case 'reaction':
+      return createReactionStage(world, mountReactionUI);
     case 'factory':
       return createFactoryStage(world, mountFactoryUI);
     case 'endfield':

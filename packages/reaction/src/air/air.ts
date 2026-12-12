@@ -1,0 +1,329 @@
+import { Physics } from '@physics';
+import { createGasVolume, type GasVolume, type GasVolumeProps } from '../core/gas';
+import type { Vec3 } from '../core/geometry';
+import type { Rules } from '../core/rules';
+import { phaseEnthalpy } from '../core/substance';
+import { vaporPressure } from '../core/vapor';
+import { AirChanges } from './tiles';
+
+// Halvings of the bracket around a cell's droplet mass: past 2^-48 of it nothing changes
+const SETTLE_BISECTIONS = 48;
+
+/** kg and J that crossed the air's boundary since creation; positive into the air. */
+export interface AirLedger {
+  // Net in through the open faces, by substance index, and the enthalpy that came with it
+  boundary: Float64Array;
+  boundaryEnthalpy: number;
+  // From the bodies in it: heat, the gases they gave off less what they took, and the
+  // enthalpy that came and went with those
+  heat: number;
+  deposited: Float64Array;
+  depositedEnthalpy: number;
+  // What a body asked for that the cells did not hold
+  unmet: Float64Array;
+  // Droplets that fell out of the air onto the ground, and their enthalpy
+  fallen: Float64Array;
+  fallenEnthalpy: number;
+}
+
+/**
+ * The air of a scene as a carrier: a 3D grid of cubic cells, each a well-mixed volume of gases
+ * (a mass of each gas and one enthalpy, the same quantities and laws as a `GasVolume`), and the
+ * velocity on the faces between them. y points up; the floor is closed, the other faces open
+ * to the reservoir (the open atmosphere) where `open` says so.
+ *
+ * Cell (x, y, z) is at `x + nx·(y + ny·z)`; a field of one value per cell per substance holds
+ * substance s of cell c at `s·cells + c`. The x faces are (nx + 1)·ny·nz, face (x, y, z) the
+ * west face of cell (x, y, z); y and z faces likewise.
+ */
+export interface Air {
+  readonly nx: number;
+  readonly ny: number;
+  readonly nz: number;
+  // m
+  readonly cellSize: number;
+  // m, the corner of cell (0, 0, 0)
+  readonly origin: Vec3;
+  // How many times the grid has moved (window.ts moveOrigin): what was laid on its cells for
+  // one place is to be laid again
+  moves: number;
+  readonly cells: number;
+  // Indices of the substances the air carries: those with a gas phase and a molar mass
+  readonly gases: readonly number[];
+  // The one gas that condenses (its index), -1 when none does
+  readonly vapour: number;
+  readonly open: { readonly sides: boolean; readonly top: boolean };
+  // The atmosphere outside, per m³: what flows in through an open face
+  readonly reservoir: GasVolume;
+  // m/s of the atmosphere outside, which open faces it blows through
+  wind: Vec3;
+  // m²/s, the mixing the grid is too coarse to resolve
+  diffusivity: number;
+  // The floor's skin friction coefficient C_f: 0.003 for a smooth floor, 0.01 for rough ground
+  groundDrag: number;
+  // m/s the droplets that condense out fall at: a fog's 10 µm droplets settle at about 1 cm/s
+  // (Stokes), drizzle at a few dm/s
+  settlingSpeed: number;
+  // The layer along the open boundary where the flow is brought to the atmosphere's (m deep;
+  // none at 0) and the rate (1/s) it is at the boundary itself
+  absorb: AirAbsorb;
+
+  // Conserved
+  masses: Float64Array;
+  enthalpy: Float64Array;
+  // m/s through the faces
+  u: Float64Array;
+  v: Float64Array;
+  w: Float64Array;
+  // Pressure correction of the last step, the next one's first guess
+  pressure: Float64Array;
+
+  // Derived by `settleAir`
+  temperature: Float64Array;
+  // Pa the cell's gas would exert in its fixed volume
+  cellPressure: Float64Array;
+  // kg/m³, J/K
+  density: Float64Array;
+  heatCapacity: Float64Array;
+  // Droplets of liquid suspended in each cell: a fog. They ride the flow, fall at
+  // `settlingSpeed` and evaporate again into air that is not saturated
+  condensed: Float64Array;
+  condensedEnthalpy: Float64Array;
+  // What fell onto the ground under each column (x + nx·z; substance s at s·nx·nz + column),
+  // and its J, waiting for the ground or a body there to take it
+  fallen: Float64Array;
+  fallenEnthalpy: Float64Array;
+
+  ledger: AirLedger;
+  // What was changed in the cells from outside the air's own step (what the bodies and the ground
+  // gave and took: `addGas`, `addHeat`), by tile: what the GPU, where it steps the air, is yet
+  // to be told
+  changes: AirChanges;
+  // A gas volume of one cell, the laws of `core/gas` run on
+  readonly scratch: GasVolume;
+}
+
+export interface AirAbsorb {
+  // m the layer is deep along the open sides
+  depth: number;
+  rate: number;
+  // m it is deep under the open top, where the sides' depth would take too much of a low grid;
+  // the sides' when left out
+  top?: number;
+  // The sides' layer is measured in from the circle inscribed in the grid's ground, so the flow
+  // dies at the same distance from the middle every way and the corners beyond it are all layer
+  round?: boolean;
+}
+
+/**
+ * The absorbing layer of a grid that stands for a window on an open atmosphere: what its flow
+ * carries out meets the wind beyond with little jump. A gust of 6 m/s running out leaves a
+ * quarter m/s between the last face and the wind (0.6 m/s without); what remains is the outflow
+ * the projection keeps for the air carried out. The rise as the square of the depth keeps the
+ * layer from reflecting what comes into it. It is round: what lies in the window is at the middle
+ * of it, and a flow that dies along a square leaves the square's shape in what it carried.
+ */
+export const WINDOW_ABSORB: AirAbsorb = { depth: 1, top: 0.5, rate: 40, round: true };
+
+export interface AirProps {
+  size: [number, number, number];
+  cellSize: number;
+  origin?: Vec3;
+  open?: { sides: boolean; top: boolean };
+  // The atmosphere, inside at the start and outside throughout
+  atmosphere: Omit<GasVolumeProps, 'volume'>;
+  wind?: Vec3;
+  diffusivity?: number;
+  groundDrag?: number;
+  settlingSpeed?: number;
+  absorb?: AirAbsorb;
+}
+
+/**
+ * The atmosphere around the grid becomes another: what the open sides let in from now on. The
+ * air inside is left as it is and comes to it by its flow.
+ */
+export function setAtmosphere(rules: Rules, air: Air, atmosphere: AirProps['atmosphere']): void {
+  Object.assign(air.reservoir, createGasVolume(rules, { ...atmosphere, volume: 1 }));
+}
+
+export function createAirGrid(rules: Rules, props: AirProps): Air {
+  const [nx, ny, nz] = props.size;
+  if (![nx, ny, nz].every((n) => Number.isInteger(n) && n >= 1)) {
+    throw new Error(`air: ${props.size.join(' x ')} is not a size`);
+  }
+  const cells = nx * ny * nz;
+  const count = rules.substances.length;
+  const volume = props.cellSize ** 3;
+  const reservoir = createGasVolume(rules, { ...props.atmosphere, volume: 1 });
+  const scratch = createGasVolume(rules, { ...props.atmosphere, volume });
+  const gases = rules.substances
+    .filter((s) => s.gas >= 0 && s.def.thermo.molarMass !== undefined)
+    .map((s) => s.index);
+  const condensing = gases.filter((s) => rules.substances[s].liquid >= 0);
+  if (condensing.length > 1) {
+    throw new Error('air: one condensing gas is modelled, the content has several');
+  }
+  const air: Air = {
+    nx,
+    ny,
+    nz,
+    cellSize: props.cellSize,
+    origin: props.origin ?? [0, 0, 0],
+    moves: 0,
+    cells,
+    gases,
+    vapour: condensing.length > 0 ? condensing[0] : -1,
+    open: props.open ?? { sides: true, top: true },
+    reservoir,
+    wind: props.wind ?? [0, 0, 0],
+    diffusivity: props.diffusivity ?? 1e-3,
+    groundDrag: props.groundDrag ?? 0.01,
+    settlingSpeed: props.settlingSpeed ?? 0.01,
+    absorb: props.absorb ?? { depth: 0, rate: 0 },
+    masses: new Float64Array(count * cells),
+    enthalpy: new Float64Array(cells),
+    u: new Float64Array((nx + 1) * ny * nz),
+    v: new Float64Array(nx * (ny + 1) * nz),
+    w: new Float64Array(nx * ny * (nz + 1)),
+    pressure: new Float64Array(cells),
+    temperature: new Float64Array(cells),
+    cellPressure: new Float64Array(cells),
+    density: new Float64Array(cells),
+    heatCapacity: new Float64Array(cells),
+    condensed: new Float64Array(count * cells),
+    condensedEnthalpy: new Float64Array(cells),
+    fallen: new Float64Array(count * nx * nz),
+    fallenEnthalpy: new Float64Array(nx * nz),
+    ledger: {
+      boundary: new Float64Array(count),
+      boundaryEnthalpy: 0,
+      heat: 0,
+      deposited: new Float64Array(count),
+      depositedEnthalpy: 0,
+      unmet: new Float64Array(count),
+      fallen: new Float64Array(count),
+      fallenEnthalpy: 0,
+    },
+    changes: AirChanges.create(nx, ny, nz, gases, count),
+    scratch,
+  };
+  // The wind blows through the open grid from the start
+  if (air.open.sides) {
+    air.u.fill(air.wind[0]);
+    air.w.fill(air.wind[2]);
+  }
+  for (let c = 0; c < cells; c++) {
+    for (const s of gases) air.masses[s * cells + c] = reservoir.masses[s] * volume;
+    air.enthalpy[c] = reservoir.enthalpy * volume;
+  }
+  settleAir(rules, air);
+  return air;
+}
+
+/**
+ * Temperature, pressure, density and heat capacity of every cell from its masses and enthalpy,
+ * with its vapour and its droplets in equilibrium: the droplets are what the vapour holds past
+ * saturation at the temperature the cell comes to, which their latent heat moves. That makes the
+ * droplet mass d the root of (w − d) = m_sat(T(d)), w the cell's water in both phases:
+ *
+ *   T(d) = (H − Σ m·base_gas + d·L₀) / (Σ m·cp_gas − d·Δcp)
+ *
+ * (every gas on its gas line, the water as all vapour; L(T) = L₀ + Δcp·T the latent heat), with
+ * m_sat from the vapour pressure law of `core/vapor`. The left side falls and the right rises as d
+ * grows, so the root is bracketed and halved to.
+ */
+export function settleAir(rules: Rules, air: Air): void {
+  settleAirCells(rules, air);
+}
+
+/** `settleAir` for the cells of `only`, every cell when it is left out. */
+export function settleAirCells(rules: Rules, air: Air, only?: ArrayLike<number>): void {
+  const { cells, gases, vapour } = air;
+  const volume = air.cellSize ** 3;
+  const water = vapour >= 0 ? rules.substances[vapour] : undefined;
+  const latentBase = water ? water.base[water.gas] - water.base[water.liquid] : 0;
+  const latentSlope = water ? water.cp[water.gas] - water.cp[water.liquid] : 0;
+  const saturated = (temperature: number): number =>
+    water
+      ? (vaporPressure(water, temperature, Infinity) * water.def.thermo.molarMass! * volume) /
+        (Physics.const.GAS_CONSTANT * temperature)
+      : 0;
+  const count = only ? only.length : cells;
+  for (let j = 0; j < count; j++) {
+    const c = only ? only[j] : j;
+    let offset = 0;
+    let capacity = 0;
+    let total = 0;
+    let moles = 0;
+    for (const s of gases) {
+      const substance = rules.substances[s];
+      let mass = air.masses[s * cells + c];
+      if (s === vapour) mass += air.condensed[s * cells + c];
+      offset += mass * substance.base[substance.gas];
+      capacity += mass * substance.cp[substance.gas];
+      total += mass;
+      moles += mass / substance.def.thermo.molarMass!;
+    }
+    const enthalpy = air.enthalpy[c] + air.condensedEnthalpy[c];
+    const at = (drops: number) =>
+      (enthalpy - offset + drops * latentBase) / (capacity - drops * latentSlope);
+    let drops = 0;
+    if (water && capacity > 0) {
+      const w = air.masses[vapour * cells + c] + air.condensed[vapour * cells + c];
+      if (w - saturated(at(0)) > 0) {
+        let low = 0;
+        let high = w;
+        for (let i = 0; i < SETTLE_BISECTIONS; i++) {
+          const mid = 0.5 * (low + high);
+          if (w - mid - saturated(at(mid)) > 0) low = mid;
+          else high = mid;
+        }
+        drops = 0.5 * (low + high);
+      }
+      air.masses[vapour * cells + c] = w - drops;
+      air.condensed[vapour * cells + c] = drops;
+    }
+    const temperature = capacity > 0 ? at(drops) : NaN;
+    const wet = water && drops > 0 ? drops * phaseEnthalpy(water, water.liquid, temperature) : 0;
+    air.condensedEnthalpy[c] = wet;
+    air.enthalpy[c] = enthalpy - wet;
+    air.temperature[c] = temperature;
+    const gasMoles = water ? moles - drops / water.def.thermo.molarMass! : moles;
+    const gasMass = total - drops;
+    air.cellPressure[c] =
+      capacity > 0 ? (gasMoles * Physics.const.GAS_CONSTANT * temperature) / volume : 0;
+    air.density[c] = gasMass / volume;
+    air.heatCapacity[c] = water ? capacity - drops * water.cp[water.gas] : capacity;
+  }
+}
+
+/** kg of gas `s` into cell `c` (out when negative), from outside the air's own step. */
+export function addGas(air: Air, c: number, s: number, mass: number): void {
+  air.masses[s * air.cells + c] += mass;
+  air.changes.add(c, air.changes.gasOf[s], mass);
+}
+
+/** J into cell `c` (out when negative), from outside the air's own step. */
+export function addHeat(air: Air, c: number, joules: number): void {
+  air.enthalpy[c] += joules;
+  air.changes.add(c, air.changes.width - 1, joules);
+}
+
+export function cellOf(air: Air, x: number, y: number, z: number): number {
+  return x + air.nx * (y + air.ny * z);
+}
+
+/** kg of each substance, and J, in the air and in what condensed out of it. */
+export function airTotals(air: Air): { masses: Float64Array; enthalpy: number } {
+  const count = air.masses.length / air.cells;
+  const masses = new Float64Array(count);
+  let enthalpy = 0;
+  for (let s = 0; s < count; s++) {
+    for (let c = 0; c < air.cells; c++) {
+      masses[s] += air.masses[s * air.cells + c] + air.condensed[s * air.cells + c];
+    }
+  }
+  for (let c = 0; c < air.cells; c++) enthalpy += air.enthalpy[c] + air.condensedEnthalpy[c];
+  return { masses, enthalpy };
+}

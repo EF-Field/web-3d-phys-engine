@@ -1,3 +1,5 @@
+import type { AnimPoseTarget, PoseAccumulator } from '@animation/graph/accumulator';
+import type { PoseInertializer } from '@animation/graph/inertialization';
 import { Component } from '@ecs/core/ecs/Component';
 
 /**
@@ -6,6 +8,11 @@ import { Component } from '@ecs/core/ecs/Component';
  * the entity's AnimGraphComponent. Buffers are allocated lazily by SkeletalAnimationSystem once
  * the asset is resolvable — their sizes come from the document's node and joint counts, so the
  * component cannot size them at construction.
+ *
+ * Beside the buffers it keeps what blends them across frames, for the model the animation plays
+ * on: the accumulator, the decay of an inertial cut and, for an entity posed through another
+ * model (GLTFModel.proxy), the pose on that model. They belong to the entity, so a pooled
+ * component taken by another entity starts without them.
  */
 export class SkeletonComponent extends Component {
   static componentName = 'Skeleton';
@@ -30,6 +37,12 @@ export class SkeletonComponent extends Component {
   // Per document node, whether its object is active (GameObject.m_IsActive): 1 unless a clip
   // playing this frame switches it off. Reset every frame, like the local pose.
   nodeActive?: Uint8Array;
+
+  // Built by SkeletalAnimationSystem for `accumulator.model`; all three are replaced together
+  // when the model the animation plays on changes
+  accumulator?: PoseAccumulator;
+  inertializer?: PoseInertializer;
+  sourceTarget?: AnimPoseTarget;
 
   constructor() {
     super(SkeletonComponent.componentName);
@@ -57,5 +70,8 @@ export class SkeletonComponent extends Component {
     this.worldMatrices = undefined;
     this.palettes = [];
     this.morphWeights = [];
+    this.accumulator = undefined;
+    this.inertializer = undefined;
+    this.sourceTarget = undefined;
   }
 }

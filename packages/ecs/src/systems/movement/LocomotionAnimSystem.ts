@@ -9,6 +9,7 @@ import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponen
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
 import { wrapAngle } from './angles';
+import { OVER_CAP } from './motion';
 import type { AnimGraphInstance } from '@animation/graph/program';
 import { animatorHash } from '@animation/clip/parameters';
 
@@ -69,6 +70,13 @@ export class LocomotionAnimSystem extends System {
       const [dx, dz] = intent.direction;
       const moving = dx !== 0 || dz !== 0;
       if (params.speed) graph.set(params.speed, movement.speed);
+      const [vx, vz] = movement.velocity;
+      if (params.pace) graph.set(params.pace, Math.hypot(vx, vz));
+      if (params.slowing) {
+        // Over the asked gait's speed, the code brakes the character down to it
+        const cap = movement.tuning.gaitSpeeds[intent.gait] * intent.speedScale;
+        graph.set(params.slowing, moving && vx * vx + vz * vz > OVER_CAP * cap * cap);
+      }
       if (params.moving) graph.set(params.moving, moving);
       if (params.turn) {
         graph.set(params.turn, moving ? wrapAngle(Math.atan2(dx, dz) - movement.yaw) : 0);

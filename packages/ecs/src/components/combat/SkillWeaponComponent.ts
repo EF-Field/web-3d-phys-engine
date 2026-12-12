@@ -41,6 +41,10 @@ export interface SkillWeaponProps {
   // The entity whose casts (SkillCastComponent) drive the weapon, and whose clips tell its
   // weapon state
   host: string;
+  // The index the host's skills address the weapon by
+  index: number;
+  // Its own mount points, by name, on its model; one it lacks stands on its root
+  points?: ReadonlyMap<string, SkillWeaponMount>;
   // Where it is carried in each weapon state when no cast moves it
   mounts: SkillWeaponMounts;
   bySkill: ReadonlyMap<string, SkillWeaponTimeline>;
@@ -60,6 +64,8 @@ export class SkillWeaponComponent extends Component {
   static componentName = 'SkillWeapon';
 
   host = '';
+  index = 0;
+  points: ReadonlyMap<string, SkillWeaponMount> = new Map();
   mounts: SkillWeaponMounts = {};
   bySkill: ReadonlyMap<string, SkillWeaponTimeline> = new Map();
   shown = { idle: false, fight: false };
@@ -78,6 +84,8 @@ export class SkillWeaponComponent extends Component {
 
   private assign(props: SkillWeaponProps): void {
     this.host = props.host;
+    this.index = props.index;
+    this.points = props.points ?? new Map();
     this.mounts = props.mounts;
     this.bySkill = props.bySkill;
     this.shown = { ...props.shown };
@@ -92,6 +100,8 @@ export class SkillWeaponComponent extends Component {
   reset(): void {
     super.reset();
     this.host = '';
+    this.index = 0;
+    this.points = new Map();
     this.mounts = {};
     this.bySkill = new Map();
     this.shown = { idle: false, fight: false };

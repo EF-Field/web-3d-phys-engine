@@ -193,11 +193,13 @@ export function packBatchUniforms(
   out[25] = batch.velocityScale;
   out[26] = batch.sheetTiles[0];
   out[27] = batch.sheetTiles[1];
-  out[28] = Math.max(0, batch.minParticleSize ?? 0);
+  const minSize = batch.screenSize?.[0] ?? batch.minParticleSize ?? 0;
+  const maxRaw = batch.screenSize?.[1] ?? batch.maxParticleSize;
+  out[28] = Math.max(0, minSize);
   // Explicit 0.0 must clamp particle size to 0; undefined leaves the
   // upper clamp disabled via bit 0 of flags.
-  const hasMax = batch.maxParticleSize !== undefined;
-  out[29] = hasMax ? Math.max(0, batch.maxParticleSize!) : 1e6;
+  const hasMax = maxRaw !== undefined;
+  out[29] = hasMax ? Math.max(0, maxRaw!) : 1e6;
   out[30] = batch.cameraVelocityScale ?? 0;
   out[31] = (hasMax ? 1 : 0) | (batch.hasOddFlip ? 2 : 0) | (batch.useTrailUV2 ? 4 : 0);
   if (out.length >= 36) {

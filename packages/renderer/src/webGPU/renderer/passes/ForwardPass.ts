@@ -147,6 +147,7 @@ export class ForwardPass {
       ...lists.transparent,
       ...lists.distortion,
       ...lists.afterDistortion,
+      ...lists.late,
     ]) {
       if (isParticleDraw(item)) {
         compiling.push(this.stages.particleStage.preload(item));
@@ -182,15 +183,16 @@ export class ForwardPass {
     await Promise.all(compiling);
   }
 
-  async execute(commandEncoder: GPUCommandEncoder, frameData: FrameData): Promise<void> {
+  async execute(
+    commandEncoder: GPUCommandEncoder,
+    frameData: FrameData,
+    options?: { deferLate?: boolean },
+  ): Promise<(() => void) | undefined> {
     // Prepare phase (async): build the ordered draw lists and resolve every GPU resource up
     // front, so the encode phase below is fully synchronous — no await between beginRenderPass
     // and end.
-    const { opaque, instanced, transparent, distortion, afterDistortion, stages } = buildDrawLists(
-      frameData,
-      this.families,
-      { cull: frameData.config.enableFrustumCulling },
-    );
+    const { opaque, instanced, transparent, distortion, afterDistortion, late, stages } =
+      buildDrawLists(frameData, this.families, { cull: frameData.config.enableFrustumCulling });
     const frame: FrameResources = {
       pipelines: new Map(),
       materials: new Map(),
@@ -207,6 +209,7 @@ export class ForwardPass {
     await this.prepare(transparent, frame, frameData);
     await this.prepare(distortion, frame, frameData);
     await this.prepare(afterDistortion, frame, frameData);
+    await this.prepare(late, frame, frameData);
     for (const [family, stage] of this.stages.familyStages) {
       await stage.prepare(stages.get(family) ?? NO_STAGE_DRAWS);
     }
@@ -292,16 +295,29 @@ export class ForwardPass {
     this.encode(transparentPass, transparent, frameData, frame, {});
     encodeStages('afterTransparent', transparentPass);
 
+    const deferLate = Boolean(options?.deferLate && late.length > 0);
+    const encodeDeferredLate = deferLate
+      ? () => {
+          const latePass = this.beginOverPass(commandEncoder, 'late_transparent_render_pass');
+          this.setFrameBindGroups(latePass);
+          this.encode(latePass, late, frameData, frame, {});
+          latePass.end();
+        }
+      : undefined;
+
     if (distortion.length === 0) {
       this.encode(transparentPass, afterDistortion, frameData, frame, {});
+      if (!deferLate) {
+        this.encode(transparentPass, late, frameData, frame, {});
+      }
       transparentPass.end();
-      return;
+      return encodeDeferredLate;
     }
     transparentPass.end();
 
     // The distortion pass: scene color copied once (_SceneColorTexture), then the
     // distortion objects draw over the live target while sampling the copy — so they never see
-    // each other — then the transparents that asked to come after them. A copy cannot be taken
+    // each other — then the transparents that asked to come after them, then the late walk. A copy cannot be taken
     // inside a render pass, hence the second pass over the same attachments.
     this.copySceneColor(commandEncoder);
     const distortionPass = this.beginOverPass(
@@ -312,7 +328,11 @@ export class ForwardPass {
     this.setFrameBindGroups(distortionPass);
     this.encode(distortionPass, distortion, frameData, frame, {});
     this.encode(distortionPass, afterDistortion, frameData, frame, {});
+    if (!deferLate) {
+      this.encode(distortionPass, late, frameData, frame, {});
+    }
     distortionPass.end();
+    return encodeDeferredLate;
   }
 
   private copySceneColor(commandEncoder: GPUCommandEncoder): void {
