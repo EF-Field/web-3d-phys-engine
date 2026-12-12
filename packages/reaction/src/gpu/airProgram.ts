@@ -58,13 +58,17 @@ const FIELDS = [
   'pushX',
   'pushY',
   'pushZ',
-  // The magic forces on the cell (air/forces.ts): m/s² by axis (consecutive), the share of
-  // itself it sends away per second, the rate its motion dies away at
+  // The magic forces on the cell (air/forces.ts): m/s² by axis, the rate it is brought toward a
+  // velocity and that velocity times the rate by axis (each axis triple consecutive), the share
+  // of itself it sends away per second
   'forceX',
   'forceY',
   'forceZ',
+  'relax',
+  'driveX',
+  'driveY',
+  'driveZ',
   'sink',
-  'damp',
   // The bodies tied to each cell: ΣG (W/K) and ΣG·(T − T_ref) (W)
   'tieConductance',
   'tieWeighted',

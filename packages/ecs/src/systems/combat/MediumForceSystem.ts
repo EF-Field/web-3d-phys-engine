@@ -49,6 +49,7 @@ export class MediumForceSystem extends System {
             kind: 'attract',
             center: at,
             radius: effect.radius * unit,
+            height: effect.height * unit,
             speed: effect.speed,
           });
           continue;

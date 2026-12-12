@@ -23,8 +23,8 @@ export const HGRP_MEDIUM_FORCES: Readonly<
   Record<string, Partial<Record<SkillKey, readonly HGRPForceRule[]>>>
 > = {
   chr_0013_aglina: {
-    // Each pull of the skill draws the air of its reach in toward where it was released; the
-    // last hit (its burst) pulls nothing
+    // Each pull of the skill draws the air along the ground of its reach in toward where it was
+    // released; the last hit (its burst) pulls nothing
     skill: [
       {
         hits: [0, 1, 2, 3],
@@ -33,7 +33,8 @@ export const HGRP_MEDIUM_FORCES: Readonly<
           kind: 'attract',
           center: 'spawned',
           radius: bb('radius', 5),
-          speed: 2.5,
+          height: 1,
+          speed: 3,
           above: 0,
         }),
       },

@@ -32,7 +32,7 @@ describe('the medium forces', () => {
   it('an attractor draws the air around in at about its speed, and sends it out of the book', () => {
     const air = field();
     const forces = gatherForces(air, [
-      { kind: 'attract', center: [2, 0, 2], radius: 1.2, speed: 2 },
+      { kind: 'attract', center: [2, 0, 2], radius: 1.2, height: 0.6, speed: 2 },
     ]);
     const before = airTotals(air);
     const boundaryBefore = air.ledger.boundary.slice();

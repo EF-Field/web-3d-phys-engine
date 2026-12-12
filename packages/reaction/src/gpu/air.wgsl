@@ -393,11 +393,15 @@ fn sink(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 // The forces on the faces the cell holds between it and the next cell: a face takes the mean
-// of the two cells, gains a·dt and then dies away by e^(-rate·dt)
+// of the two cells, gains a·dt and then relaxes toward the drive's velocity by e^(-rate·dt)
 fn forced(i: u32, j: u32, velocity: f32, axis: u32) -> f32 {
-    let gain = 0.5 * (field(F_FORCE_X + axis, i) + field(F_FORCE_X + axis, j)) * p.dt;
-    let rate = 0.5 * (field(F_DAMP, i) + field(F_DAMP, j));
-    return (velocity + gain) * exp(-rate * p.dt);
+    let moved = velocity + 0.5 * (field(F_FORCE_X + axis, i) + field(F_FORCE_X + axis, j)) * p.dt;
+    let rate = 0.5 * (field(F_RELAX, i) + field(F_RELAX, j));
+    if (rate <= 0.0) {
+        return moved;
+    }
+    let toward = 0.5 * (field(F_DRIVE_X + axis, i) + field(F_DRIVE_X + axis, j)) / rate;
+    return toward + (moved - toward) * exp(-rate * p.dt);
 }
 
 @compute @workgroup_size(64)

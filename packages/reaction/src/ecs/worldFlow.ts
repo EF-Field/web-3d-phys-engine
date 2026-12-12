@@ -124,6 +124,7 @@ export function forcesOf(
           kind: 'attract',
           center: metres(force.center),
           radius: force.radius / placement.unit,
+          height: force.height / placement.unit,
           speed: force.speed,
         };
       case 'accelerate':

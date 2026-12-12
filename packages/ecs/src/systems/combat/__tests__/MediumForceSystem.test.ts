@@ -32,6 +32,7 @@ describe('MediumForceSystem', () => {
         kind: 'attract' as const,
         center: 'caster' as const,
         radius: 5,
+        height: 1,
         speed: 2.5,
         above: 0.5,
       },
@@ -39,7 +40,9 @@ describe('MediumForceSystem', () => {
     };
     source.active.push(attract);
     world.updateRender(1 / 60);
-    expect(out.active).toEqual([{ kind: 'attract', center: [4, 1, -2], radius: 10, speed: 2.5 }]);
+    expect(out.active).toEqual([
+      { kind: 'attract', center: [4, 1, -2], radius: 10, height: 2, speed: 2.5 },
+    ]);
     source.active.length = 0;
     world.updateRender(1 / 60);
     expect(out.active).toHaveLength(0);

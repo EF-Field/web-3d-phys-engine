@@ -169,7 +169,7 @@ describe('the air on the GPU', () => {
     const mirror = room(open);
     const field = new AirField(rules, mirror);
     const forces = gatherForces(mirror, [
-      { kind: 'attract', center: [0.75, 0, 0.75], radius: 0.8, speed: 1.5 },
+      { kind: 'attract', center: [0.75, 0, 0.75], radius: 0.8, height: 0.5, speed: 1.5 },
       {
         kind: 'accelerate',
         shape: { kind: 'column', base: [1.1, 0.5, 0.4], radius: 0.3, height: 0.8 },

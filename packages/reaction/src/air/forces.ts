@@ -3,9 +3,12 @@ import type { Air } from './air';
 import type { Push } from './momentum';
 
 // What no law of the air gives it, and magic does (design: reaction/medium-forces): a force on
-// all the air of a place, a sink that sends the air of a place far out into the atmosphere, and
-// a damping of the motion in a place. Everything after (the projection, transport, the drag on
-// what the air carries) is the air's own step.
+// all the air of a place, a drive that holds the air of a place at a velocity, and a sink that
+// sends the air of a place far out into the atmosphere. Everything after (the projection,
+// transport, the drag on what the air carries) is the air's own step.
+
+// 1/s: how fast an attractor brings its layer's air to its speed
+const ATTRACT_RATE = 8;
 
 /** Where a force acts, metres: a ball, an upright cylinder standing on `base`, or a box. */
 export type ForceShape =
@@ -17,25 +20,28 @@ export type ForceShape =
  * A force on the air held for as long as it is listed:
  * - `accelerate`: the air within the shape gains `acceleration` m/s² (a force per unit mass,
  *   like gravity's);
- * - `attract`: the air within `radius` of `center` is sent away at a rate that draws the air
- *   around in at about `speed` m/s everywhere within the radius, falling off as (radius / r)²
- *   beyond. What is sent away leaves the grid as through its open boundary;
+ * - `attract`: the air of a layer `height` thick standing on `center`, within `radius` of its
+ *   axis, is driven in toward the axis at `speed` m/s along the layer, and sent away as it
+ *   converges there (what is sent away leaves the grid as through its open boundary), so the
+ *   flow the drive makes is one the air can hold: it comes in from all around along the layer;
  * - `damp`: the air's motion within the shape dies away at `rate` per second.
  */
 export type MediumForce =
   | { kind: 'accelerate'; shape: ForceShape; acceleration: Vec3 }
-  | { kind: 'attract'; center: Vec3; radius: number; speed: number }
+  | { kind: 'attract'; center: Vec3; radius: number; height: number; speed: number }
   | { kind: 'damp'; shape: ForceShape; rate: number };
 
 /**
- * The forces as each cell feels them: m/s² by axis (axis a of cell c at `a·cells + c`), the
- * share of itself a cell sends away per second, the rate its motion dies away at, and the
+ * The forces as each cell feels them: m/s² by axis (axis a of cell c at `a·cells + c`); the
+ * rate (1/s) its air is brought toward a velocity, and that velocity times the rate by axis (a
+ * damping drives toward rest); the share of itself a cell sends away per second; and the
  * fastest (m/s) the forces themselves drive the air (what a step must be sized for).
  */
 export interface CellForces {
   acceleration: Float64Array;
+  relax: Float64Array;
+  drive: Float64Array;
   sink: Float64Array;
-  damp: Float64Array;
   speed: number;
 }
 
@@ -124,16 +130,19 @@ function forEachCovered(
 }
 
 /**
- * The forces on each cell. An attractor sends away 2·speed / r of a cell's air a second at r
- * from its center (r no less than a cell): the flux through every sphere within the radius is
- * then 4π·r²·speed, which is the inflow at `speed` across it. Undefined when nothing acts.
+ * The forces on each cell. An attractor drives its layer in at `speed` toward its axis and
+ * sends away speed / ρ of a cell's air a second at ρ from the axis (ρ no less than a cell): the
+ * inflow through every cylinder of the layer within the radius, 2π·ρ·height·speed, is then what
+ * the layer inside it sends away, so the driven flow converges nowhere. Undefined when nothing
+ * acts.
  */
 export function gatherForces(air: Air, forces: readonly MediumForce[]): CellForces | undefined {
   if (forces.length === 0) return undefined;
   const { cells, cellSize } = air;
   const acceleration = new Float64Array(3 * cells);
+  const relax = new Float64Array(cells);
+  const drive = new Float64Array(3 * cells);
   const sink = new Float64Array(cells);
-  const damp = new Float64Array(cells);
   let speed = 0;
   for (const force of forces) {
     switch (force.kind) {
@@ -143,22 +152,32 @@ export function gatherForces(air: Air, forces: readonly MediumForce[]): CellForc
         });
         break;
       case 'attract': {
-        const { center, radius } = force;
-        forEachCovered(air, { kind: 'sphere', center, radius }, (c, share, at) => {
-          const r = Math.hypot(at[0] - center[0], at[1] - center[1], at[2] - center[2]);
-          sink[c] += ((2 * force.speed) / Math.max(r, cellSize)) * share;
+        const { center, radius, height } = force;
+        const layer: ForceShape = { kind: 'column', base: center, radius, height };
+        forEachCovered(air, layer, (c, share, at) => {
+          const dx = at[0] - center[0];
+          const dz = at[2] - center[2];
+          const rho = Math.hypot(dx, dz);
+          const reach = Math.max(rho, cellSize);
+          // Inward along the layer, slowing to rest on the axis
+          const inward = (force.speed * Math.min(1, rho / cellSize)) / Math.max(rho, 1e-9);
+          const rate = ATTRACT_RATE * share;
+          relax[c] += rate;
+          drive[c] -= rate * inward * dx;
+          drive[2 * cells + c] -= rate * inward * dz;
+          sink[c] += (force.speed / reach) * share;
         });
         speed = Math.max(speed, force.speed);
         break;
       }
       case 'damp':
         forEachCovered(air, force.shape, (c, share) => {
-          damp[c] += force.rate * share;
+          relax[c] += force.rate * share;
         });
         break;
     }
   }
-  return { acceleration, sink, damp, speed };
+  return { acceleration, relax, drive, sink, speed };
 }
 
 /**
@@ -204,17 +223,23 @@ export function sinkAir(air: Air, forces: CellForces, dt: number): void {
 }
 
 /**
- * The accelerations and the damping on the faces between cells: a face takes the mean of the
- * two cells it parts, gains a·dt and then dies away by e^(−rate·dt). The boundary's faces are
- * the walls' and the atmosphere's.
+ * The accelerations and the drives on the faces between cells: a face takes the mean of the two
+ * cells it parts, gains a·dt and then relaxes toward the drive's velocity by e^(−rate·dt). The
+ * boundary's faces are the walls' and the atmosphere's.
  */
 export function forceFaces(air: Air, forces: CellForces, dt: number): void {
   const { nx, ny, nz, cells } = air;
-  const { acceleration, damp } = forces;
+  const { acceleration, relax, drive } = forces;
   const apply = (field: Float64Array, face: number, a: number, b: number, axis: number) => {
-    const gain = 0.5 * (acceleration[axis * cells + a] + acceleration[axis * cells + b]) * dt;
-    const rate = 0.5 * (damp[a] + damp[b]);
-    field[face] = (field[face] + gain) * (rate > 0 ? Math.exp(-rate * dt) : 1);
+    const moved =
+      field[face] + 0.5 * (acceleration[axis * cells + a] + acceleration[axis * cells + b]) * dt;
+    const rate = 0.5 * (relax[a] + relax[b]);
+    if (!(rate > 0)) {
+      field[face] = moved;
+      return;
+    }
+    const target = (0.5 * (drive[axis * cells + a] + drive[axis * cells + b])) / rate;
+    field[face] = target + (moved - target) * Math.exp(-rate * dt);
   };
   for (let z = 0; z < nz; z++) {
     for (let y = 0; y < ny; y++) {

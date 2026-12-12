@@ -5,13 +5,21 @@ import type { StrikeCenter } from './PropStrikesComponent';
 /**
  * A force a cast puts on the medium around where it centers (metres, m/s, m/s², 1/s;
  * MediumForcesComponent says what each does):
- * - `attract`: while it lasts, an attractor `above` metres over the center;
+ * - `attract`: while it lasts, an attractor drawing in a layer `height` thick standing `above`
+ *   metres over the center;
  * - `accelerate` / `damp`: while it lasts, on a column `radius` wide and `height` high standing
  *   `above` metres over the center;
  * - `kick`: once, the column's medium gains `velocity`.
  */
 export type MediumForceEffect =
-  | { kind: 'attract'; center: StrikeCenter; radius: number; speed: number; above: number }
+  | {
+      kind: 'attract';
+      center: StrikeCenter;
+      radius: number;
+      height: number;
+      speed: number;
+      above: number;
+    }
   | {
       kind: 'accelerate';
       center: StrikeCenter;

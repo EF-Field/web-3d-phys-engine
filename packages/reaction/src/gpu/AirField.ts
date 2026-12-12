@@ -191,16 +191,20 @@ export class AirField<K = unknown> {
 
     if (!this.forcesSent) {
       const forces = this.forces;
-      ['forceX', 'forceY', 'forceZ'].forEach((name, axis) => {
-        write.set(
-          name,
-          forces
-            ? Float32Array.from(forces.acceleration.subarray(axis * cells, (axis + 1) * cells))
-            : new Float32Array(cells),
-        );
-      });
-      write.set('sink', forces ? Float32Array.from(forces.sink) : new Float32Array(cells));
-      write.set('damp', forces ? Float32Array.from(forces.damp) : new Float32Array(cells));
+      const axes = (names: string[], values: Float64Array | undefined) => {
+        names.forEach((name, axis) => {
+          write.set(
+            name,
+            values
+              ? Float32Array.from(values.subarray(axis * cells, (axis + 1) * cells))
+              : new Float32Array(cells),
+          );
+        });
+      };
+      axes(['forceX', 'forceY', 'forceZ'], forces?.acceleration);
+      axes(['driveX', 'driveY', 'driveZ'], forces?.drive);
+      axes(['relax'], forces?.relax);
+      axes(['sink'], forces?.sink);
       this.forcesSent = true;
     }
 
