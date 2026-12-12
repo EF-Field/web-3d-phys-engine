@@ -132,27 +132,48 @@ function advectVelocity(air: Air, dt: number): void {
   air.w.set(w);
 }
 
+/** An absorbing layer in cell units (`AirAbsorb`). */
+export interface AbsorbLayer {
+  sides: number;
+  top: number;
+  rate: number;
+  round: boolean;
+}
+
+export function absorbLayer(air: Air): AbsorbLayer {
+  const { depth, top, rate, round } = air.absorb;
+  return {
+    sides: depth / air.cellSize,
+    top: (top ?? depth) / air.cellSize,
+    rate,
+    round: round ?? false,
+  };
+}
+
 /**
  * 1/s the flow at a point (cell units) is brought to the atmosphere's: `rate` at the open
- * boundary, falling off as the square of the depth to none `depthCells` in.
+ * boundary, falling off as the square of the depth to none a layer's depth in. The nearer of
+ * the sides and the top counts, each by its own depth.
  */
 export function absorbRate(
   nx: number,
   ny: number,
   nz: number,
   open: Air['open'],
-  depthCells: number,
-  rate: number,
+  layer: AbsorbLayer,
   x: number,
   y: number,
   z: number,
 ): number {
-  let depth = Infinity;
-  if (open.sides) depth = Math.min(x, nx - x, z, nz - z);
-  if (open.top) depth = Math.min(depth, ny - y);
-  if (!(depth < depthCells)) return 0;
-  const near = 1 - depth / depthCells;
-  return rate * near * near;
+  let near = 0;
+  if (open.sides && layer.sides > 0) {
+    const depth = layer.round
+      ? Math.min(nx, nz) / 2 - Math.hypot(x - nx / 2, z - nz / 2)
+      : Math.min(x, nx - x, z, nz - z);
+    near = Math.max(near, 1 - Math.max(depth, 0) / layer.sides);
+  }
+  if (open.top && layer.top > 0) near = Math.max(near, 1 - (ny - y) / layer.top);
+  return layer.rate * near * near;
 }
 
 /**
@@ -163,7 +184,7 @@ export function absorbRate(
 function absorb(air: Air, dt: number): void {
   const { nx, ny, nz, open, wind } = air;
   if ((!open.sides && !open.top) || !(air.absorb.depth > 0)) return;
-  const depth = air.absorb.depth / air.cellSize;
+  const layer = absorbLayer(air);
   const relax = (
     field: Float64Array,
     sx: number,
@@ -180,8 +201,7 @@ function absorb(air: Air, dt: number): void {
             ny,
             nz,
             open,
-            depth,
-            air.absorb.rate,
+            layer,
             i + offset[0],
             j + offset[1],
             k + offset[2],

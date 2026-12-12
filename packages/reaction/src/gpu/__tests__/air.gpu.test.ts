@@ -238,7 +238,7 @@ describe('the air on the GPU', () => {
     const windy: Partial<AirProps> = {
       open: { sides: true, top: true },
       wind: [0.5, 0, 0],
-      absorb: { depth: 0.5, rate: 40 },
+      absorb: { depth: 0.5, top: 0.25, rate: 40, round: true },
     };
     const reference = room(windy);
     const mirror = room(windy);

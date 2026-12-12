@@ -611,17 +611,17 @@ fn advect(@builtin(global_invocation_id) id: vec3<u32>) {
 // 1/s the flow at a point (cell units) is brought to the atmosphere's (air/step.ts absorbRate)
 fn absorb_rate(at: vec3<f32>) -> f32 {
     let n = vec3<f32>(size());
-    var depth = 3.0e38;
-    if (sides_open()) {
-        depth = min(min(at.x, n.x - at.x), min(at.z, n.z - at.z));
+    var near = 0.0;
+    if (sides_open() && p.absorb_depth > 0.0) {
+        var depth = min(min(at.x, n.x - at.x), min(at.z, n.z - at.z));
+        if (p.absorb_round != 0) {
+            depth = 0.5 * min(n.x, n.z) - length(vec2<f32>(at.x - 0.5 * n.x, at.z - 0.5 * n.z));
+        }
+        near = max(near, 1.0 - max(depth, 0.0) / p.absorb_depth);
     }
-    if (top_open()) {
-        depth = min(depth, n.y - at.y);
+    if (top_open() && p.absorb_top > 0.0) {
+        near = max(near, 1.0 - (n.y - at.y) / p.absorb_top);
     }
-    if (depth >= p.absorb_depth) {
-        return 0.0;
-    }
-    let near = 1.0 - depth / p.absorb_depth;
     return p.absorb_rate * near * near;
 }
 
@@ -634,7 +634,7 @@ fn absorbed(value: f32, toward: f32, at: vec3<f32>) -> f32 {
 @compute @workgroup_size(64)
 fn absorb(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
-    if (i >= u32(p.cells) || closed() || p.absorb_depth <= 0.0) {
+    if (i >= u32(p.cells) || closed() || p.absorb_rate <= 0.0) {
         return;
     }
     let c = vec3<f32>(coords(i));

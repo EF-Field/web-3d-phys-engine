@@ -4,7 +4,13 @@ import type { ParamSchema } from '@renderer/params/schema';
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
 import type { Air } from '../air/air';
-import { AIR_DRAIN, AIR_PRESSURE_SWEEPS, AIR_SOR, AIR_TRANSPORT_STEPS } from '../air/step';
+import {
+  absorbLayer,
+  AIR_DRAIN,
+  AIR_PRESSURE_SWEEPS,
+  AIR_SOR,
+  AIR_TRANSPORT_STEPS,
+} from '../air/step';
 import { float, PHYSICS_WGSL } from './wgslConstants';
 
 // The air grid's step as GPU kernels: the twin of `air/step.ts`, which is its reference. The
@@ -128,9 +134,12 @@ const PARAMS = {
   settling: f32,
   diffusivity: f32,
   ground_drag: f32,
-  // The absorbing layer along the open boundary: cells deep, and its rate (1/s) at the boundary
+  // The absorbing layer along the open boundary: cells deep at the sides and under the top,
+  // its rate (1/s) at the boundary, and whether the sides' is round
   absorb_depth: f32,
+  absorb_top: f32,
   absorb_rate: f32,
+  absorb_round: i32,
   reservoir_pressure: f32,
   reservoir_temperature: f32,
   reservoir_capacity: f32,
@@ -263,6 +272,7 @@ export function airParams(
   shift: readonly [number, number] = [0, 0],
 ): Record<string, number> {
   const { reservoir, open, wind } = air;
+  const layer = absorbLayer(air);
   let heat = reservoir.enthalpy;
   air.gases.forEach((s, k) => (heat -= reservoir.masses[s] * references[k]));
   const params: Record<string, number> = {
@@ -283,8 +293,10 @@ export function airParams(
     settling: air.settlingSpeed,
     diffusivity: air.diffusivity,
     ground_drag: air.groundDrag,
-    absorb_depth: air.absorb.depth / air.cellSize,
-    absorb_rate: air.absorb.rate,
+    absorb_depth: layer.sides,
+    absorb_top: layer.top,
+    absorb_rate: layer.rate,
+    absorb_round: layer.round ? 1 : 0,
     reservoir_pressure: reservoir.pressure,
     reservoir_temperature: reservoir.temperature,
     reservoir_capacity: reservoir.heatCapacity / reservoir.volume,

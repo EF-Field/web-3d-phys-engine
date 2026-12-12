@@ -20,8 +20,8 @@ export const AIR_PARAMS = {
   // Metres: a cell's edge, the grid's side along the ground (laid around the stage's middle, then
   // kept around the controlled character) and its height
   airCell: { type: 'f32', default: 0.25, min: 0.1, max: 0.5, step: 0.05, commit: 'release' },
-  airExtent: { type: 'f32', default: 12, min: 4, max: 24, step: 1, commit: 'release' },
-  airHeight: { type: 'f32', default: 3, min: 2, max: 6, step: 0.5, commit: 'release' },
+  airExtent: { type: 'f32', default: 18, min: 4, max: 24, step: 1, commit: 'release' },
+  airHeight: { type: 'f32', default: 2, min: 2, max: 6, step: 0.5, commit: 'release' },
 } as const satisfies ParamSchema;
 
 export type AirSettings = ParamValues<typeof AIR_PARAMS>;

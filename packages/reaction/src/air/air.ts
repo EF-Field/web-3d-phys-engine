@@ -104,8 +104,15 @@ export interface Air {
 }
 
 export interface AirAbsorb {
+  // m the layer is deep along the open sides
   depth: number;
   rate: number;
+  // m it is deep under the open top, where the sides' depth would take too much of a low grid;
+  // the sides' when left out
+  top?: number;
+  // The sides' layer is measured in from the circle inscribed in the grid's ground, so the flow
+  // dies at the same distance from the middle every way and the corners beyond it are all layer
+  round?: boolean;
 }
 
 /**
@@ -113,9 +120,10 @@ export interface AirAbsorb {
  * carries out meets the wind beyond with little jump. A gust of 6 m/s running out leaves a
  * quarter m/s between the last face and the wind (0.6 m/s without); what remains is the outflow
  * the projection keeps for the air carried out. The rise as the square of the depth keeps the
- * layer from reflecting what comes into it.
+ * layer from reflecting what comes into it. It is round: what lies in the window is at the middle
+ * of it, and a flow that dies along a square leaves the square's shape in what it carried.
  */
-export const WINDOW_ABSORB: AirAbsorb = { depth: 1, rate: 40 };
+export const WINDOW_ABSORB: AirAbsorb = { depth: 1, top: 0.5, rate: 40, round: true };
 
 export interface AirProps {
   size: [number, number, number];
