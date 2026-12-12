@@ -104,7 +104,7 @@ export const SystemPriorities = {
   EFFECT_MESH: base(SystemGroup.EFFECTS) + 10, // Place and show effect mesh renderers from the frame's simulated effects
   ENTITY_VFX: base(SystemGroup.EFFECTS) + 20, // Evaluate entity render VFX on the frame's final transforms
   LIGHT_GROUPS: base(SystemGroup.EFFECTS) + 30, // Step light group cross-fades into the member lights' weights
-  DRIFT_FIELDS: base(SystemGroup.EFFECTS) + 40, // Show as much of the drift fields as the weather asks, on its wind
+  PRECIPITATION_FIELDS: base(SystemGroup.EFFECTS) + 40, // Show as much of the precipitation fields as the weather asks, on its wind
 
   CLOTH: base(SystemGroup.GPU_HANDOFF) + 0, // Hand the bone cloth the frame's final pose and transform (simulated on the GPU)
   FACTORY_RENDER: base(SystemGroup.GPU_HANDOFF) + 10, // Turn the factories' layouts and belt items into instance batches

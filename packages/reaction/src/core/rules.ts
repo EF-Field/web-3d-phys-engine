@@ -51,7 +51,7 @@ export interface ReactionContent {
     // Growth of a plume's radius per meter of rise, as it draws in the air around it
     entrainment: number;
     // m/s a plume rises at with nothing to lift it: the stir of still air
-    drift: number;
+    stillRise: number;
     // What a gas does to light once it is in the air, by substance. A gas with no entry is
     // invisible
     optics: Record<string, PlumeOptics>;

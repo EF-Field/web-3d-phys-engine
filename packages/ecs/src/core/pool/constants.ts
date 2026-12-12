@@ -40,7 +40,7 @@ import { SpiralMovementComponent } from '../../components/projectile/SpiralProje
 import { AnimationComponent } from '../../components/rendering/AnimationComponent';
 import { AnimCurvesComponent } from '../../components/rendering/AnimCurvesComponent';
 import { AnimEventsComponent } from '../../components/rendering/AnimEventsComponent';
-import { DriftFieldComponent } from '../../components/environment/DriftFieldComponent';
+import { PrecipitationFieldComponent } from '../../components/environment/PrecipitationFieldComponent';
 import { WeatherComponent } from '../../components/environment/WeatherComponent';
 import { WeatherExposureComponent } from '../../components/environment/WeatherExposureComponent';
 import { WindComponent } from '../../components/environment/WindComponent';
@@ -194,7 +194,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   SquadFollowerComponent,
   SquadMemberComponent,
   WeatherComponent,
-  DriftFieldComponent,
+  PrecipitationFieldComponent,
   WeatherExposureComponent,
   WindComponent,
 ];

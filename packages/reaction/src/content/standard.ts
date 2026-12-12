@@ -16,7 +16,7 @@ export const STANDARD_CONTENT: ReactionContent = {
   contact: { reach: 1e-3, gap: 5e-5, air: 0.026 },
   plume: {
     entrainment: 0.12,
-    drift: 0.15,
+    stillRise: 0.15,
     optics: {
       // Fog droplets of about 5 µm radius: 3 / (2 ρ r)
       water: { extinction: 300, albedo: 1, condenses: true },

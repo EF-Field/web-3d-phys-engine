@@ -1,5 +1,5 @@
 // Scene shadow casters drawn from procedural instance batches (materials/ProceduralInstanced.wgsl
-// without drift): the permutation's shape bends the grid as the forward pass does and cuts its
+// without precipitation): the permutation's shape bends the grid as the forward pass does and cuts its
 // outline out of the occluder, depth-only from the key light.
 
 struct InstanceInput {

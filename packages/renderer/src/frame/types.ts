@@ -381,10 +381,10 @@ export type InstanceMaterial = GLTFMaterial | FlowMaterial | IconMaterial | Proc
  * Instances that move themselves through a box kept about the camera (weather: snow, falling
  * leaves): space is tiled by copies of the box, and each record's translation, world units in
  * [0, box) on every axis, is its starting place in a tile; from there it falls, sways, turns and
- * drifts with the wind, and is drawn in the one tile that lies about the camera (across it,
+ * goes with the wind, and is drawn in the one tile that lies about the camera (across it,
  * when it lands on a ground). A procedural material's batch only.
  */
-export interface InstanceDrift {
+export interface InstancePrecipitation {
   // World units: the box's edge
   box: number;
   // World units per second, each instance within ±30%
@@ -431,7 +431,7 @@ export interface InstanceBatch {
   // the camera than its target, in a circle about the target this fraction of the view's half
   // height across (one size on screen at every depth and zoom). A glTF material's batch only
   cameraClearance?: number;
-  drift?: InstanceDrift;
+  precipitation?: InstancePrecipitation;
   records: InstanceRecords;
 }
 

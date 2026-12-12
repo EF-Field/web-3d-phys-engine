@@ -1,5 +1,5 @@
 import type { World } from '@ecs/core/ecs/World';
-import { createDriftField } from '@ecs/entities/driftField';
+import { createPrecipitationField } from '@ecs/entities/precipitationField';
 import { createGltfGrid } from '@renderer/geometry/gltfGrid';
 import { hgrpStage } from './characters';
 import { hgrpSnowLook } from './proceduralLooks';
@@ -7,16 +7,16 @@ import { hgrpSnowLook } from './proceduralLooks';
 // What falls about the camera while it snows: procedural snowflakes
 
 /** The scene's snow, shown as the weather's snowing asks. */
-export function installHGRPDriftFields(world: World): void {
+export function installHGRPPrecipitationFields(world: World): void {
   const unit = hgrpStage.globalScale;
-  createDriftField(world, {
+  createPrecipitationField(world, {
     label: 'snowfall',
     source: 'snow',
     unit,
     capacity: 12000,
     geometryId: 'procedural:grid:2x2',
     geometryData: createGltfGrid(2, 2),
-    material: hgrpSnowLook('hgrp-drift:snow'),
+    material: hgrpSnowLook('hgrp-precipitation:snow'),
     box: 10,
     size: [0.015, 0.03],
     fall: 0.9,

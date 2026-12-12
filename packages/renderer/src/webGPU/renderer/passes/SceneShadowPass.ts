@@ -41,7 +41,7 @@ type CasterKind = 'solid' | 'cutout' | ProceduralMaterial;
  * Scene shadow pass
  *
  * Renders the key light's shadow over the near range of the camera, depth-only: the static
- * glTF instance batches (scenery), the procedural ones that do not drift, and the characters
+ * glTF instance batches (scenery), the procedural ones that are not precipitation, and the characters
  * cast, and the Default Lit model
  * (lighting/default_lit.wgsl, lighting/scene_shadow.wgsl) receives it on its direct term.
  * Characters do not receive it: their shading keeps its own self-shadow (CharacterShadowPass),
@@ -201,7 +201,7 @@ export class SceneShadowPass {
   }
 
   // The glTF and procedural batches whose records the CPU writes or a cull set holds. A stream's
-  // records, a vertex animation's pose and a drift's places exist only once the forward pass
+  // records, a vertex animation's pose and a precipitation's places exist only once the forward pass
   // draws them, and see-through and unlit batches cast nothing.
   private casters(frameData: FrameData): CasterBatch[] {
     return frameData.instances.filter(
@@ -210,7 +210,7 @@ export class SceneShadowPass {
         batch.records.kind !== 'stream' &&
         (batch.records.kind === 'culled' || batch.records.count > 0) &&
         batch.vat === undefined &&
-        batch.drift === undefined &&
+        batch.precipitation === undefined &&
         batch.ghost === undefined,
     );
   }

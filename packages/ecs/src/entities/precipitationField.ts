@@ -5,16 +5,16 @@ import type { GeometryData } from '@renderer/geometry/GeometryFactory';
 import { MESH_INSTANCE, MESH_INSTANCE_FLOATS, type InstanceBatch } from '@renderer/frame/types';
 import type { ProceduralMaterial } from '@renderer/material/procedural';
 import {
-  DriftFieldComponent,
-  type DriftFieldSource,
-} from '../components/environment/DriftFieldComponent';
+  PrecipitationFieldComponent,
+  type PrecipitationFieldSource,
+} from '../components/environment/PrecipitationFieldComponent';
 import { InstanceRenderComponent } from '../components/rendering/InstanceRenderComponent';
 import type { Entity } from '../core/ecs/Entity';
 import type { World } from '../core/ecs/World';
 
-export interface DriftFieldSpec {
+export interface PrecipitationFieldSpec {
   label: string;
-  source: DriftFieldSource;
+  source: PrecipitationFieldSource;
   // World units per metre
   unit: number;
   // How many instances the field holds: what it shows at the weather's full intensity
@@ -25,7 +25,7 @@ export interface DriftFieldSpec {
   // Metres: the box's edge, and the range of an instance's size
   box: number;
   size: [number, number];
-  // Metres per second, metres, radians per second (InstanceDrift)
+  // Metres per second, metres, radians per second (InstancePrecipitation)
   fall: number;
   sway: number;
   spin: number;
@@ -36,17 +36,17 @@ export interface DriftFieldSpec {
 }
 
 /**
- * A drift field (DriftFieldComponent): `capacity` instances of a procedural material, each at a
+ * A precipitation field (PrecipitationFieldComponent): `capacity` instances of a procedural material, each at a
  * random place in the box, sized at random and given its own seed, uploaded once and moved by
  * the shader.
  */
-export function createDriftField(world: World, spec: DriftFieldSpec): Entity {
+export function createPrecipitationField(world: World, spec: PrecipitationFieldSpec): Entity {
   const generator = mersenne(spec.seed);
   const next = () => uniformFloat64(generator);
   const box = spec.box * spec.unit;
   const data = new Float32Array(spec.capacity * MESH_INSTANCE_FLOATS);
   for (let i = 0; i < spec.capacity; i++) {
-    // A drifting instance's record holds its size and place; the shader turns it
+    // A precipitation instance's record holds its size and place; the shader turns it
     const scale = spec.unit * (spec.size[0] + (spec.size[1] - spec.size[0]) * next());
     const offset = i * MESH_INSTANCE_FLOATS;
     data.set([scale, 0, 0, box * next()], offset + MESH_INSTANCE.row0);
@@ -58,13 +58,13 @@ export function createDriftField(world: World, spec: DriftFieldSpec): Entity {
   const entity = world.createEntity('object');
   entity.setLabel(spec.label);
   const batch: InstanceBatch = {
-    batchKey: `driftField:${entity.numericId}`,
+    batchKey: `precipitationField:${entity.numericId}`,
     entityId: entity.numericId,
     geometryId: spec.geometryId,
     geometryData: spec.geometryData,
     materialKey: spec.material.materialKey,
     material: spec.material,
-    drift: {
+    precipitation: {
       box,
       fall: spec.fall * spec.unit,
       sway: spec.sway * spec.unit,
@@ -75,7 +75,7 @@ export function createDriftField(world: World, spec: DriftFieldSpec): Entity {
     records: { kind: 'static', count: 0, data },
   };
   entity.addComponent(
-    world.createComponent(DriftFieldComponent, { source: spec.source, unit: spec.unit }),
+    world.createComponent(PrecipitationFieldComponent, { source: spec.source, unit: spec.unit }),
   );
   entity.addComponent(world.createComponent(InstanceRenderComponent, { batches: [batch] }));
   world.addEntity(entity);

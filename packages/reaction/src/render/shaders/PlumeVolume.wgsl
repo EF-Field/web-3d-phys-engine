@@ -57,7 +57,7 @@ fn plume_density(at: vec3<f32>, aspect: f32, clock: f32) -> vec2<f32> {
     let p = vec3<f32>((at.x - shader_params.lean * at.y) * shader_params.slim, at.y, at.z);
     let h = p.y + 0.5;
     let grain = vec3<f32>(p.x, p.y * aspect, p.z) * shader_params.detail;
-    let drift = vec3<f32>(0.0, -clock, 0.0);
+    let scroll = vec3<f32>(0.0, -clock, 0.0);
     let radius = 0.5 * mix(shader_params.base, 1.0, h);
     // No hard start above the source and no hard end at the top of the box
     let ends = smoothstep(0.0, 0.04, h) * (1.0 - smoothstep(0.85, 1.0, h));
@@ -68,8 +68,8 @@ fn plume_density(at: vec3<f32>, aspect: f32, clock: f32) -> vec2<f32> {
     }
     // The column wanders more the higher it is
     let sway = vec2<f32>(
-        plume_noise(grain * 0.35 + drift * 0.5 + vec3<f32>(shader_params.seed, 0.0, 0.0)),
-        plume_noise(grain * 0.35 + drift * 0.5 + vec3<f32>(0.0, 0.0, shader_params.seed + 7.0)),
+        plume_noise(grain * 0.35 + scroll * 0.5 + vec3<f32>(shader_params.seed, 0.0, 0.0)),
+        plume_noise(grain * 0.35 + scroll * 0.5 + vec3<f32>(0.0, 0.0, shader_params.seed + 7.0)),
     ) - 0.5;
     let wider = radius / (0.5 * shader_params.base);
     let share = 1.0 / (wider * wider);
@@ -80,7 +80,7 @@ fn plume_density(at: vec3<f32>, aspect: f32, clock: f32) -> vec2<f32> {
         return vec2<f32>(0.0);
     }
     // Billows: the air folded in leaves holes
-    let billow = plume_fbm(grain + drift + vec3<f32>(shader_params.seed));
+    let billow = plume_fbm(grain + scroll + vec3<f32>(shader_params.seed));
     let holes = smoothstep(0.25, 0.75, billow + 0.35 * (1.0 - h));
     return vec2<f32>(share * column * holes * ends * 2.2, share * column);
 }

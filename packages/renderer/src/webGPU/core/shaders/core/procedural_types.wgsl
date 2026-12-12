@@ -10,12 +10,12 @@ struct ProceduralBatchUniforms {
     emission_green: vec4<f32>,
     emission_blue: vec4<f32>,
     camera_clearance: vec4<f32>,
-    // InstanceDrift: x the box's edge (0: no drift), y fall speed, z sway, w spin
-    drift: vec4<f32>,
+    // InstancePrecipitation: x the box's edge (0: no precipitation), y fall speed, z sway, w spin
+    precipitation: vec4<f32>,
     // xyz: the wind's velocity; w: how long an instance lies on the ground (0: no ground)
-    drift_wind: vec4<f32>,
+    precipitation_wind: vec4<f32>,
     // x: the ground's world height
-    drift_ground: vec4<f32>,
+    precipitation_ground: vec4<f32>,
 }
 
 // What a shape computes for a point of its surface

@@ -6,8 +6,8 @@ import { WeatherComponent } from '../../../components/environment/WeatherCompone
 import { WindComponent } from '../../../components/environment/WindComponent';
 import { InstanceRenderComponent } from '../../../components/rendering/InstanceRenderComponent';
 import { World } from '../../../core/ecs/World';
-import { createDriftField } from '../../../entities/driftField';
-import { DriftFieldSystem } from '../DriftFieldSystem';
+import { createPrecipitationField } from '../../../entities/precipitationField';
+import { PrecipitationFieldSystem } from '../PrecipitationFieldSystem';
 
 const MATERIAL: ProceduralMaterial = {
   materialType: 'procedural',
@@ -17,7 +17,7 @@ const MATERIAL: ProceduralMaterial = {
   doubleSided: true,
 };
 
-describe('DriftFieldSystem', () => {
+describe('PrecipitationFieldSystem', () => {
   let world: World;
   let weather: WeatherComponent;
   let wind: WindComponent;
@@ -26,14 +26,14 @@ describe('DriftFieldSystem', () => {
   beforeEach(() => {
     (World as unknown as { instance: World | null }).instance = null;
     world = new World();
-    world.addSystem(new DriftFieldSystem());
+    world.addSystem(new PrecipitationFieldSystem());
     const environment = world.createEntity('object');
     weather = world.createComponent(WeatherComponent, {}) as WeatherComponent;
     wind = world.createComponent(WindComponent, {}) as WindComponent;
     environment.addComponent(weather);
     environment.addComponent(wind);
     world.addEntity(environment);
-    const field = createDriftField(world, {
+    const field = createPrecipitationField(world, {
       label: 'snow',
       source: 'snow',
       unit: 4,
@@ -64,7 +64,7 @@ describe('DriftFieldSystem', () => {
       const seed = records.data[offset + MESH_INSTANCE.params];
       expect(Number.isInteger(seed)).toBe(true);
     }
-    expect(render.batches[0].drift?.box).toBe(40);
+    expect(render.batches[0].precipitation?.box).toBe(40);
   });
 
   it("shows the weather's share of the field, carried by its wind", async () => {
@@ -79,7 +79,7 @@ describe('DriftFieldSystem', () => {
     wind.speed = 2;
     await world.updateRender(1 / 60);
     expect(records.count).toBe(100);
-    expect(render.batches[0].drift?.wind).toEqual([8, 0, 0]);
+    expect(render.batches[0].precipitation?.wind).toEqual([8, 0, 0]);
 
     weather.snowing = false;
     await world.updateRender(1 / 60);
