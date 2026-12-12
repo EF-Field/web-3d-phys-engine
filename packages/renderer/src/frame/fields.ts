@@ -39,6 +39,30 @@ export interface FieldProgram {
 
 export const FIELD_WORKGROUP = 64;
 
+/**
+ * Boxes of `size` cells of a grid of `grid` cells (x fastest), each named by its corner cell
+ * (x, y, z) in `corners`, three numbers a box: any cell of the grid, the box may reach past
+ * it. Their values for `fields` are packed field after field, box after box, cell after cell
+ * (x fastest); a box's cells beyond the grid read as 0 and are not written.
+ */
+export interface FieldTiles {
+  grid: readonly [number, number, number];
+  size: readonly [number, number, number];
+  corners: Int32Array;
+  fields: readonly string[];
+}
+
+/** What a read-back brings: see `FieldJob.readback`. */
+export interface FieldReadback {
+  // The span of the program's fields asked for, from field `first` (`fieldOf`)
+  state: Float32Array;
+  first: number;
+  // Each field of `sums`, summed over the cells
+  sums: Float64Array;
+  // The tiles' values, packed as `FieldTiles` says
+  tiles: Float32Array;
+}
+
 export interface FieldJob {
   // The simulation's entity: its removal releases the GPU copy
   entityId: number;
@@ -52,23 +76,51 @@ export interface FieldJob {
   // Fields the GPU takes before this frame's work, each `cells` long: every field the kernels
   // read before they write it the first frame, then whatever the owner feeds it
   write?: ReadonlyMap<string, Float32Array>;
+  // Values the GPU takes for the cells of some tiles, after `write`
+  scatter?: FieldTiles & { values: Float32Array };
   // Steps to run this frame, after the `begin` kernels
   steps: number;
-  // Asks for every field as it stands before this frame's writes and work (`fieldOf` finds one
-  // in the copy), handed to `done` a frame or more later; the fields of `clear` are zeroed
-  // behind the copy, so what a kernel sums into them is read exactly once. One copy is on the
-  // way at a time: a request made meanwhile is dropped, with its clearing
-  readback?: { clear: readonly string[]; done(state: Float32Array): void };
+  // Asks for the state as it stands before this frame's writes and work, handed to `done` a
+  // frame or more later: the span of the program's fields that holds `fields` (every field when
+  // it is left out, none when it is empty), the sums of `sums` over every cell and the cells of
+  // `tiles`. The fields of `clear` are zeroed behind the copy, so what a kernel sums into them
+  // is read exactly once. One copy is on the way at a time: a request made meanwhile is
+  // dropped, with its clearing
+  readback?: {
+    fields?: readonly string[];
+    sums?: readonly string[];
+    tiles?: FieldTiles;
+    clear: readonly string[];
+    done(copy: FieldReadback): void;
+  };
 }
 
-/** A field's values in a read-back state. */
+/** A field's values in a read-back copy whose span begins at field `first`. */
 export function fieldOf(
   program: FieldProgram,
   cells: number,
   state: Float32Array,
   name: string,
+  first = 0,
 ): Float32Array {
   const index = program.fields.indexOf(name);
   if (index < 0) throw new Error(`field program ${program.id} has no field ${name}`);
-  return state.subarray(index * cells, (index + 1) * cells);
+  const at = index - first;
+  if (at < 0 || (at + 1) * cells > state.length) {
+    throw new Error(`field ${name} of ${program.id} is not in the copy`);
+  }
+  return state.subarray(at * cells, (at + 1) * cells);
+}
+
+/** The span of the program's fields that holds `names`: its first and how many. */
+export function fieldSpan(program: FieldProgram, names: readonly string[]): [number, number] {
+  let first = program.fields.length;
+  let last = -1;
+  for (const name of names) {
+    const index = program.fields.indexOf(name);
+    if (index < 0) throw new Error(`field program ${program.id} has no field ${name}`);
+    first = Math.min(first, index);
+    last = Math.max(last, index);
+  }
+  return last < 0 ? [0, 0] : [first, last - first + 1];
 }

@@ -23,14 +23,6 @@ import { airFlowOf, forcesOf, pushesOf, type SceneForceField } from './worldFlow
 export class AirMomentumSystem extends System {
   static readonly systemName = 'AirMomentumSystem';
 
-  // The world's structure and the grid's place each air's forces were last gathered at
-  private readonly gathered = new WeakMap<
-    Air,
-    { structure: number; moves: number; acting: number }
-  >();
-  // The serial of the last action each scene's actions dealt the air
-  private readonly taken = new WeakMap<WorldActionsComponent, number>();
-
   constructor() {
     super(AirMomentumSystem.systemName, SystemPriorities.REACTION_MOMENTUM, 'logic');
   }
@@ -49,29 +41,22 @@ export class AirMomentumSystem extends System {
       .getEntitiesWithComponents([WorldActionsComponent])[0]
       ?.tryGetComponent(WorldActionsComponent);
     // What was dealt while there was no grid is not the air's: a grid laid later starts from now
-    const dealt = actions ? this.takeDealt(actions) : [];
+    const dealt = actions ? takeDealt(scene, actions) : [];
     if (!air) return;
     const structure = this.world.structure;
     const fields = this.forceFields();
-    const at = this.gathered.get(air);
+    const at = scene.forcesGathered;
     if (
       !at ||
+      at.air !== air ||
       at.structure !== structure ||
       at.moves !== air.moves ||
       at.acting !== fields.length
     ) {
       scene.forces = gatherForces(air, forcesOf(fields, placement));
-      this.gathered.set(air, { structure, moves: air.moves, acting: fields.length });
+      scene.forcesGathered = { air, structure, moves: air.moves, acting: fields.length };
     }
     if (dealt.length > 0) scene.pushes.push(...pushesOf(dealt, placement));
-  }
-
-  // What was dealt since this system last read the scene's actions; a record it has not read
-  // before it reads from now on
-  private takeDealt(actions: WorldActionsComponent) {
-    const taken = this.taken.get(actions) ?? actions.serial;
-    this.taken.set(actions, actions.serial);
-    return dealtSince(actions, taken);
   }
 
   private forceFields(): SceneForceField[] {
@@ -83,4 +68,13 @@ export class AirMomentumSystem extends System {
         return { shape: forceFieldShape(entity), damping: field.damping };
       });
   }
+}
+
+// What was dealt since the scene's air last read the scene's actions; a record it has not read
+// before it reads from now on
+function takeDealt(scene: ReactionMediumComponent, actions: WorldActionsComponent) {
+  const taken =
+    scene.actionsTaken?.actions === actions ? scene.actionsTaken.serial : actions.serial;
+  scene.actionsTaken = { actions, serial: actions.serial };
+  return dealtSince(actions, taken);
 }

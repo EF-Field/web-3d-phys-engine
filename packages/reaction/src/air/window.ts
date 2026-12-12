@@ -47,7 +47,7 @@ export function slideAir(
   dx: number,
   dz: number,
 ): { masses: Float64Array; enthalpy: number } {
-  const { nx, ny, nz, cells, reservoir, wind } = air;
+  const { nx, ny, nz, cells, reservoir } = air;
   const count = air.masses.length / cells;
   const volume = air.cellSize ** 3 / reservoir.volume;
   const net = { masses: new Float64Array(count), enthalpy: 0 };
@@ -79,15 +79,24 @@ export function slideAir(
   }
   perCell(air.enthalpy, reservoir.enthalpy * volume);
   perCell(air.condensedEnthalpy, 0);
-  perCell(air.pressure, 0);
   perCell(air.temperature, reservoir.temperature);
   perCell(air.cellPressure, reservoir.pressure);
-  perCell(air.density, reservoir.mass / reservoir.volume);
   perCell(air.heatCapacity, reservoir.heatCapacity * volume);
+  slideFlow(air, dx, dz);
+  return net;
+}
+
+/**
+ * The air's flow moved by (dx, dz) cells as `slideAir` moves it: the faces' velocities, the
+ * pressure correction and the density, the cells the window came to cover at the atmosphere's.
+ */
+export function slideFlow(air: Air, dx: number, dz: number): void {
+  const { nx, ny, nz, reservoir, wind } = air;
+  moveCells(air.pressure, nx, ny, nz, dx, dz, 0);
+  moveCells(air.density, nx, ny, nz, dx, dz, reservoir.mass / reservoir.volume);
   moveCells(air.u, nx + 1, ny, nz, dx, dz, wind[0]);
   moveCells(air.v, nx, ny + 1, nz, dx, dz, wind[1]);
   moveCells(air.w, nx, ny, nz + 1, dx, dz, wind[2]);
-  return net;
 }
 
 /** What fell under each column moved with the window: under one it left, it lies out there. */

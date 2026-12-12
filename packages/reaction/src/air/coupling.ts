@@ -5,7 +5,7 @@ import type { Medium } from '../core/medium';
 import type { Rules } from '../core/rules';
 import type { SurfaceOrigin } from '../surface/coupling';
 import type { Surface } from '../surface/surface';
-import type { Air } from './air';
+import { addGas, addHeat, type Air } from './air';
 
 /** The cells a box overlaps and the m³ of each it covers; `outside` is the m³ beyond the grid. */
 export interface AirOverlap {
@@ -118,7 +118,7 @@ export function depositIntoAir(air: Air, box: Box, body: Body): void {
     ledger.heat += exchange.heat * inside;
     ledger.depositedEnthalpy += effluent.gasEnthalpy * inside;
     overlap.cells.forEach((c, k) => {
-      air.enthalpy[c] += heat * weights[k];
+      addHeat(air, c, heat * weights[k]);
     });
     // kg taken out of each overlapped cell: the intake's enthalpy leaves from where its mass did
     const takenFrom = new Float64Array(overlap.cells.length);
@@ -127,7 +127,7 @@ export function depositIntoAir(air: Air, box: Box, body: Body): void {
       if (given > 0) {
         ledger.deposited[s] += given;
         overlap.cells.forEach((c, k) => {
-          air.masses[s * cells + c] += given * weights[k];
+          addGas(air, c, s, given * weights[k]);
         });
       }
       const wanted = exchange.intake[s] * inside;
@@ -140,7 +140,7 @@ export function depositIntoAir(air: Air, box: Box, body: Body): void {
       if (held > 0) {
         overlap.cells.forEach((c, k) => {
           const part = (taken * air.masses[s * cells + c]) / held;
-          air.masses[s * cells + c] -= part;
+          addGas(air, c, s, -part);
           takenFrom[k] += part;
         });
       }
@@ -151,7 +151,7 @@ export function depositIntoAir(air: Air, box: Box, body: Body): void {
       const enthalpy = exchange.intakeEnthalpy * inside;
       ledger.depositedEnthalpy -= enthalpy;
       overlap.cells.forEach((c, k) => {
-        air.enthalpy[c] -= (enthalpy * takenFrom[k]) / taken;
+        addHeat(air, c, -(enthalpy * takenFrom[k]) / taken);
       });
     }
   }
@@ -185,7 +185,7 @@ export function giveToAir(
   if (carried && mass > 0) {
     gained = mass * inside;
     overlap.cells.forEach((c, k) => {
-      air.masses[substance * cells + c] += (gained * overlap.volumes[k]) / overlap.inside;
+      addGas(air, c, substance, (gained * overlap.volumes[k]) / overlap.inside);
     });
   } else if (carried && mass < 0) {
     let held = 0;
@@ -194,7 +194,7 @@ export function giveToAir(
     ledger.unmet[substance] += -mass * inside - taken;
     if (held > 0) {
       for (const c of overlap.cells) {
-        air.masses[substance * cells + c] -= (taken * air.masses[substance * cells + c]) / held;
+        addGas(air, c, substance, -(taken * air.masses[substance * cells + c]) / held);
       }
     }
     gained = -taken;
@@ -202,7 +202,7 @@ export function giveToAir(
   ledger.deposited[substance] += gained;
   ledger.depositedEnthalpy += enthalpy * inside;
   overlap.cells.forEach((c, k) => {
-    air.enthalpy[c] += (enthalpy * inside * overlap.volumes[k]) / overlap.inside;
+    addHeat(air, c, (enthalpy * inside * overlap.volumes[k]) / overlap.inside);
   });
   return gained;
 }

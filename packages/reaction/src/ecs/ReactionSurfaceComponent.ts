@@ -61,9 +61,11 @@ export function surfaceSimulation(
   ground: ReactionSurfaceComponent,
   scene: ReactionMediumComponent,
 ): FieldSimulationComponent {
-  return new FieldSimulationComponent((entityId) => {
-    const { field } = ground;
-    if (!field || field.surface !== ground.surface || scene.gas) return undefined;
-    return field.frame(entityId, ground.medium ?? scene.medium);
+  return new FieldSimulationComponent({
+    frame: (entityId) => {
+      const { field } = ground;
+      if (!field || field.surface !== ground.surface || scene.gas) return undefined;
+      return field.frame(entityId, ground.medium ?? scene.medium);
+    },
   });
 }

@@ -8,6 +8,8 @@ import {
   type AirProps,
   airTotals,
   cellOf,
+  addGas,
+  addHeat,
   createAirGrid,
   settleAir,
 } from '../../air/air';
@@ -18,7 +20,7 @@ import { shiftAir } from '../../air/window';
 import { type AirDraw, drawFromAir } from '../../air/draws';
 import { STANDARD_CONTENT } from '../../content/standard';
 import { createBody } from '../../core/body';
-import { bodyBox, flameBox } from '../../core/geometry';
+import { type Box, bodyBox, flameBox } from '../../core/geometry';
 import { createAir as createMedium } from '../../core/medium';
 import { compileRules } from '../../core/rules';
 import { stepBody } from '../../core/step';
@@ -56,7 +58,7 @@ function room(overrides: Partial<AirProps> = {}): Air {
 }
 
 function heat(air: Air, cell: number, joules: number): void {
-  air.enthalpy[cell] += joules;
+  addHeat(air, cell, joules);
   air.ledger.heat += joules;
 }
 
@@ -145,6 +147,7 @@ describe('the air on the GPU', () => {
     settleAir(rules, reference);
     settleAir(rules, mirror);
     const field = new AirField(rules, mirror);
+    field.watchAll = true;
 
     let steps = 0;
     for (let i = 0; i < 12; i++) {
@@ -169,6 +172,7 @@ describe('the air on the GPU', () => {
     const reference = room(open);
     const mirror = room(open);
     const field = new AirField(rules, mirror);
+    field.watchAll = true;
     const forces = gatherForces(mirror, [
       { kind: 'attract', center: [0.75, 0, 0.75], radius: 0.8, height: 0.5, speed: 1.5 },
       {
@@ -199,6 +203,7 @@ describe('the air on the GPU', () => {
     const reference = room();
     const mirror = room();
     const field = new AirField(rules, mirror);
+    field.watchAll = true;
     field.owed = 0.05;
     await frame(field, id, reference);
 
@@ -238,6 +243,7 @@ describe('the air on the GPU', () => {
     const reference = room(windy);
     const mirror = room(windy);
     const field = new AirField(rules, mirror);
+    field.watchAll = true;
     field.owed = 0.05;
     await frame(field, id, reference);
 
@@ -268,6 +274,7 @@ describe('the air on the GPU', () => {
     const mirror = room();
     const start = books(mirror);
     const field = new AirField(rules, mirror);
+    field.watchAll = true;
     const push: Push = {
       shape: { kind: 'box', center: [0.45, 0.4, 0.7], size: [0.5, 0.5, 0.5] },
       impulse: [0.05, 0.01, 0.03],
@@ -304,8 +311,7 @@ describe('the air on the GPU', () => {
       const job = field.frame(id)!;
       if (job.readback) {
         const { done } = job.readback;
-        job.readback.done = (state) => {
-          const copy = state.slice();
+        job.readback.done = (copy) => {
           late.push(() => done(copy));
         };
       }
@@ -345,6 +351,7 @@ describe('the air on the GPU', () => {
     const reference = room(small);
     const mirror = room(small);
     const field = new AirField(rules, mirror);
+    field.watchAll = true;
     const push: Push = {
       shape: { kind: 'box', center: [0.21, 0.03, 0.07], size: [0.06, 0.04, 0.12] },
       impulse: [0.05, 0, 0],
@@ -371,8 +378,7 @@ describe('the air on the GPU', () => {
       if (i === 5) expect(low(mirror)).toBeLessThan(1e-3);
       if (job?.readback) {
         const { done } = job.readback;
-        job.readback.done = (state) => {
-          const copy = state.slice();
+        job.readback.done = (copy) => {
           late.push(() => done(copy));
         };
       }
@@ -400,6 +406,7 @@ describe('the air on the GPU', () => {
     const mirror = room(closed);
     const start = books(mirror);
     const field = new AirField(rules, mirror);
+    field.watchAll = true;
     await frame(field, id, reference);
 
     const cell = cellOf(mirror, 1, 0, 4);
@@ -434,6 +441,7 @@ describe('the air on the GPU', () => {
     }
     const start = books(mirror);
     const field = new AirField(rules, mirror);
+    field.watchAll = true;
     for (let i = 0; i < 10; i++) {
       field.owed = 0.2;
       await frame(field, id, reference);
@@ -456,6 +464,7 @@ describe('the air on the GPU', () => {
     const mirror = room();
     const start = books(mirror);
     const field = new AirField(rules, mirror);
+    field.watchAll = true;
     await compute.run({ fields: [field.frame(id)!] });
 
     // A fire off whatever the mirror shows: burning oxygen into smoke and heat each frame
@@ -465,8 +474,8 @@ describe('the air on the GPU', () => {
     let burnt = 0;
     for (let i = 0; i < 15; i++) {
       const taken = Math.min(2e-5, mirror.masses[oxygen * mirror.cells + cell]);
-      mirror.masses[oxygen * mirror.cells + cell] -= taken;
-      mirror.masses[smoke * mirror.cells + cell] += 2 * taken;
+      addGas(mirror, cell, oxygen, -taken);
+      addGas(mirror, cell, smoke, 2 * taken);
       mirror.ledger.deposited[oxygen] -= taken;
       mirror.ledger.deposited[smoke] += 2 * taken;
       heat(mirror, cell, 200);
@@ -491,6 +500,7 @@ describe('the air on the GPU', () => {
     // and heats them by hundreds of K, and the mirror the leaves act on is frames behind
     const mirror = room({ size: [12, 8, 4], cellSize: 0.035 });
     const field = new AirField(rules, mirror);
+    field.watchAll = true;
     const leaves = Array.from({ length: 7 }, () =>
       createBody(rules, {
         parts: [{ substance: 'wood', mass: 1e-3 }],
@@ -530,6 +540,7 @@ describe('the air on the GPU', () => {
     const mirror = room(gale);
     const start = books(mirror);
     const field = new AirField(rules, mirror);
+    field.watchAll = true;
     await compute.run({ fields: [field.frame(id)!] });
 
     // Four times the step the gale allows: each sub-step's faces sweep twice a cell's volume
@@ -557,6 +568,7 @@ describe('the air on the GPU', () => {
     const reference = room(small);
     const mirror = room(small);
     const field = new AirField<string>(rules, mirror);
+    field.watchAll = true;
     await compute.run({ fields: [field.frame(id)!] });
     // Two bodies in the middle cells, ≈ 0.1 W/K into cells of ≈ 0.05 J/K: τ ≈ 0.5 s
     const a = cellOf(mirror, 1, 1, 1);
@@ -589,6 +601,7 @@ describe('the air on the GPU', () => {
     const mirror = room({ size: [4, 4, 4], cellSize: 0.035 });
     const start = books(mirror);
     const field = new AirField<string>(rules, mirror);
+    field.watchAll = true;
     const cell = cellOf(mirror, 1, 1, 1);
     // A body heavier than its cell, booked from what comes back, frames behind the GPU
     const capacity = 2;
@@ -627,6 +640,7 @@ describe('the air on the GPU', () => {
     const oxygen = rules.substance('oxygen');
     const start = books(mirror);
     const field = new AirField<string>(rules, mirror);
+    field.watchAll = true;
     await compute.run({ fields: [field.frame(id)!] });
     const a = cellOf(mirror, 1, 1, 1);
     const b = cellOf(mirror, 2, 1, 1);
@@ -682,6 +696,7 @@ describe('the air on the GPU', () => {
     const smoke = rules.substance('smoke');
     const start = books(mirror);
     const field = new AirField<string>(rules, mirror);
+    field.watchAll = true;
     await compute.run({ fields: [field.frame(id)!] });
     const a = cellOf(mirror, 1, 1, 1);
     const b = cellOf(mirror, 2, 1, 1);
@@ -740,5 +755,75 @@ describe('the air on the GPU', () => {
     const { mass, energy } = books(mirror);
     expect(Math.abs(mass - start.mass)).toBeLessThan(1e-9);
     expect(Math.abs(energy - start.energy)).toBeLessThan(0.5);
+  });
+
+  it('keeps the books and the flow of the whole grid with the gases and heat of the watched tiles alone', async () => {
+    // Three by three tiles: the heat goes in and is read in the first, the flow carries it on
+    const props: Partial<AirProps> = { size: [20, 8, 18], open: { sides: true, top: true } };
+    const cell = cellOf(room(props), 3, 1, 4);
+    const watched: Box = { center: [1, 0.5, 1], size: [1.5, 1, 1.5] };
+    const push: Push = {
+      shape: { kind: 'box', center: [1, 0.5, 1.1], size: [0.75, 0.5, 0.75] },
+      impulse: [0.4, 0.05, 0.2],
+    };
+    const moves: Record<number, [number, number]> = { 4: [1, 0], 7: [-1, 1] };
+    // The same frames, through copies that come back late, read whole and read in part
+    const run = async (whole: boolean) => {
+      const id = ++entity;
+      const air = room(props);
+      const start = books(air);
+      const field = new AirField(rules, air);
+      field.watchAll = whole;
+      const late: (() => void)[] = [];
+      let held = true;
+      const send = async () => {
+        const job = field.frame(id);
+        if (!job) return false;
+        if (job.readback) {
+          const { done } = job.readback;
+          job.readback.done = (copy) => {
+            if (held) late.push(() => done(copy));
+            else done(copy);
+          };
+        }
+        await compute.run({ fields: [job] });
+        await new Promise((resolve) => setTimeout(resolve));
+        return true;
+      };
+      for (let i = 0; i < 12; i++) {
+        if (i === 0) field.addPushes([push]);
+        if (moves[i]) field.shift(...moves[i]);
+        if (i < 8) heat(air, cell, 300);
+        field.watch(watched);
+        field.owed = 0.03;
+        await send();
+        if (i % 3 === 2) for (const receive of late.splice(0)) receive();
+      }
+      held = false;
+      for (const receive of late.splice(0)) receive();
+      field.watch(watched);
+      while (await send()) field.watch(watched);
+      return { air, start };
+    };
+    const whole = await run(true);
+    const part = await run(false);
+
+    for (const { air, start } of [whole, part]) {
+      const { mass, energy } = books(air);
+      expect(Math.abs(mass - start.mass)).toBeLessThan(1e-6);
+      expect(Math.abs(energy - start.energy)).toBeLessThan(0.5);
+    }
+    for (const axis of ['u', 'v', 'w', 'density'] as const) {
+      for (let i = 0; i < whole.air[axis].length; i++) {
+        expect(part.air[axis][i]).toBe(whole.air[axis][i]);
+      }
+    }
+    const { tiling } = part.air.changes;
+    const tile = tiling.tileOf(cell);
+    for (let c = 0; c < part.air.cells; c++) {
+      if (tiling.tileOf(c) !== tile) continue;
+      expect(Math.abs(part.air.temperature[c] - whole.air.temperature[c])).toBeLessThan(1e-3);
+    }
+    expect(part.air.temperature[cell] - 293.15).toBeGreaterThan(0.5);
   });
 });

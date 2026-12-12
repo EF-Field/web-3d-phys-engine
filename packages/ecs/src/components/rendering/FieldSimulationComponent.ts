@@ -9,7 +9,26 @@ import { Component } from '../../core/ecs/Component';
 export class FieldSimulationComponent extends Component {
   static componentName = 'FieldSimulation';
 
-  constructor(readonly frame: (entityId: number) => FieldJob | undefined) {
+  frame: (entityId: number) => FieldJob | undefined;
+
+  constructor(props: FieldSimulationProps) {
     super(FieldSimulationComponent.componentName);
+    this.frame = props.frame;
+  }
+
+  recreate(props: FieldSimulationProps): void {
+    this.reset();
+    this.frame = props.frame;
+  }
+
+  reset(): void {
+    super.reset();
+    this.frame = idle;
   }
 }
+
+export interface FieldSimulationProps {
+  frame: (entityId: number) => FieldJob | undefined;
+}
+
+const idle = (): undefined => undefined;

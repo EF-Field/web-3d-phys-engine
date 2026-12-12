@@ -79,19 +79,20 @@ const FIELDS = [
   'pressure',
   'density',
   'capacity',
-  // The faces a cell holds, and their kept copy
+  // The faces a cell holds and the pressure solve: with the density above, the flow as one span
   'east',
   'top',
   'north',
   'west',
   'south',
+  'phi',
+  // The faces' kept copy
   'oldEast',
   'oldTop',
   'oldNorth',
   'oldWest',
   'oldSouth',
-  // The pressure solve, and a closed grid's means
-  'phi',
+  // A closed grid's means
   'rhs',
   'reduce',
   // The share of its faces' sweep a cell may give

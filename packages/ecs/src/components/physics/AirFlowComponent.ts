@@ -38,4 +38,13 @@ export class AirFlowComponent extends Component {
   constructor() {
     super(AirFlowComponent.componentName);
   }
+
+  recreate(): void {
+    this.reset();
+  }
+
+  reset(): void {
+    super.reset();
+    this.field = undefined;
+  }
 }

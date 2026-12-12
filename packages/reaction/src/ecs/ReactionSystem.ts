@@ -299,6 +299,8 @@ export class ReactionSystem extends System {
     const draws = new Map<ReactiveBodyComponent, AirDraw>();
     bodies.forEach((reactive, index) => {
       const { box } = placed[index];
+      // The mirror holds the gases and heat the GPU's air has where something reads them
+      frame.airField?.watch(thickened(box));
       const around = air ? sampleAir(rules, air, box, this.around!) : medium;
       // The cells the body lies in settle its convection in the air's own step
       const lies = air ? airOverlap(air, thickened(box)) : undefined;
@@ -457,6 +459,7 @@ export class ReactionSystem extends System {
         span;
       ground.soaked += crossed.liquid / span;
     });
+    if (over) frame.airField?.watch(over);
     const above = air && over ? sampleAir(rules, air, over, ground.medium!) : medium;
     if (field) {
       // The GPU takes the step; the mirror is settled for what was written into it

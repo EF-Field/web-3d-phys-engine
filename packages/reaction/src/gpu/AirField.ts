@@ -1,50 +1,66 @@
-import { fieldOf, type FieldJob, type FieldProgram } from '@renderer/frame/fields';
+import {
+  fieldOf,
+  type FieldJob,
+  type FieldProgram,
+  type FieldReadback,
+  type FieldTiles,
+} from '@renderer/frame/fields';
+import type { Box } from '../core/geometry';
 import type { Rules } from '../core/rules';
-import { settleAir, type Air } from '../air/air';
+import { settleAirCells, type Air } from '../air/air';
 import { airStableStep } from '../air/step';
 import { type AirDraw, type AirDrawn, gatherDraws, gatherUses, shareDrawn } from '../air/draws';
 import { gatherPushes, type Push } from '../air/momentum';
 import { type CellForces, forcedSpeed } from '../air/forces';
+import { AIR_TILE, AIR_TILE_CELLS, type AirChanges, movedCell, TileSet } from '../air/tiles';
 import type { AirTie } from '../air/ties';
-import { entered, moveCells, moveOrigin, slideAir, slideFallen } from '../air/window';
+import { moveOrigin, slideAir, slideFallen, slideFlow } from '../air/window';
 import { evenStep } from '../solver/pipes';
 import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
 
 // Steps a frame asks of the GPU at most; time owed past them waits for the next frame
 const MAX_STEPS = 64;
 
-/** What the air conserves, per cell: kg of each gas (its droplets too) and J. */
-interface Conserved {
-  masses: Float64Array;
-  energy: Float64Array;
-}
+// The flow every copy brings, the whole grid of it: what the props and the step's size read
+const AIR_FLOW = ['density', 'east', 'top', 'north', 'west', 'south', 'phi'];
 
 /**
  * An air grid whose step the GPU takes. The GPU's state is the air; the `Air` here is its
- * mirror, some frames old, which the bodies and the ground sample and deposit into as they
- * would the air itself (`sampleAir`, `depositIntoAir`, `giveToAir`, `drainFallen`).
+ * mirror, some frames old. Every copy brings the flow of the whole grid; the gases and the heat
+ * come back only for the tiles (air/tiles.ts) something reads them in — the tiles `watch`ed,
+ * those of the bodies tied to the air or drawing from it, those changed — and only there is
+ * the mirror's gas and heat the GPU's. The bodies and the ground sample and deposit into it as
+ * they would the air itself (`sampleAir`, `depositIntoAir`, `giveToAir`, `drainFallen`).
  *
- * What they do to it goes to the GPU as what it is, a change of each gas's mass and of the
- * energy, found by comparing the mirror with what the GPU was last told. A copy read back was
- * taken before the changes of the frames since, so those are put on top of it again before it
- * replaces the mirror (the scheme of `SurfaceField`).
+ * What they do to it is recorded where it is done (`addGas`, `addHeat`: `air.changes`) and goes
+ * to the GPU as what it is, a change of each gas's mass and of the energy, tile by tile. A copy
+ * read back was taken before the changes of the frames since, so those are put on top of it
+ * again where it replaces the mirror (the scheme of `SurfaceField`). What the kernels sum for
+ * the books comes back summed over the grid.
  */
 export class AirField<K = unknown> {
   // s of the air's time the GPU has not been asked for
   owed = 0;
+  // Every cell is read: each copy brings the gases and the heat of the whole grid
+  watchAll = false;
 
   readonly program: FieldProgram;
   // K the kernels count enthalpy from, and each gas's J/kg there
   private readonly reference: number;
   private readonly references: number[];
-  private sent?: Conserved;
-  private pending: { frame: number; change: Conserved }[] = [];
+  // The GPU holds the air: it was sent whole since the last release
+  private uploaded = false;
+  // The changes sent, by the frame they went with, until a copy holds them
+  private pending: { frame: number; changes: AirChanges }[] = [];
   // s each frame had the GPU step, of the frames the mirror's copy does not cover yet: the
   // GPU's velocities run that far ahead of the mirror's
   private stepped: { frame: number; time: number }[] = [];
   // The ties as set for the frames to come, and those of each frame stepped since the frame
   // the last copy came back for: what the copy's sums cover
   private ties: ReadonlyMap<K, AirTie> = new Map();
+  // The ties the GPU holds, and the tiles they lie in
+  private tiesSent?: ReadonlyMap<K, AirTie>;
+  private tieTiles: TileSet;
   // and the draws each frame sent
   private log: {
     frame: number;
@@ -69,6 +85,14 @@ export class AirField<K = unknown> {
   private covered = 0;
   // J into each tied body, read back and not yet taken
   private exchanged = new Map<K, number>();
+  // Tiles read since the last copy was asked for
+  private readonly watching: TileSet;
+  // Per cell, where a copy being taken in holds it (-1: it holds none)
+  private readonly slots: Int32Array;
+  private readonly flowFields: readonly string[];
+  private readonly sumFields: readonly string[];
+  private readonly heatFields: readonly string[];
+  private readonly cleared: readonly string[];
   private frames = 0;
   private worked = 0;
   private seen = 0;
@@ -82,12 +106,52 @@ export class AirField<K = unknown> {
     this.program = airProgram(rules, air);
     this.reference = air.reservoir.temperature;
     this.references = gasReference(rules, air, this.reference);
+    const { tiles } = air.changes.tiling;
+    this.tieTiles = new TileSet(tiles);
+    this.watching = new TileSet(tiles);
+    this.slots = new Int32Array(air.cells).fill(-1);
+    const perGas = (kind: Parameters<typeof gasField>[0]) =>
+      air.gases.map((_, k) => gasField(kind, k));
+    this.flowFields = AIR_FLOW;
+    this.sumFields = [
+      ...perGas('edge'),
+      ...perGas('short'),
+      ...perGas('drawn'),
+      ...perGas('drawnHeat'),
+      'edgeHeat',
+      'tieHeat',
+      'fallen',
+      'fallenHeat',
+    ];
+    this.heatFields = [
+      ...perGas('mass'),
+      'heat',
+      'drops',
+      'dropHeat',
+      ...perGas('drawn'),
+      ...perGas('drawnHeat'),
+      'tieHeat',
+      'tieTime',
+      'fallen',
+      'fallenHeat',
+    ];
+    this.cleared = [
+      ...perGas('edge'),
+      ...perGas('short'),
+      ...perGas('drawn'),
+      ...perGas('drawnHeat'),
+      ...AIR_TOTALS,
+    ];
+    // The mirror goes up whole: it holds what was changed in it
+    air.changes.release();
   }
 
   /** The mirror was stepped on its own: the GPU's state is void and is sent anew. */
   release(): void {
-    this.sent = undefined;
+    this.uploaded = false;
+    for (const { changes } of this.pending) changes.release();
     this.pending = [];
+    this.air.changes.release();
     this.stepped = [];
     this.log = [];
     this.draws = [];
@@ -96,8 +160,25 @@ export class AirField<K = unknown> {
     this.moved = [0, 0];
     this.shifts = [];
     this.forcesSent = !this.forces;
+    this.tiesSent = undefined;
+    this.tieTiles.clear();
     this.owed = 0;
     this.epoch++;
+  }
+
+  /**
+   * The cells of `box` (m, the air's frame) are read for their gases and heat: the next copy
+   * brings them. A reader says so every update it reads.
+   */
+  watch(box: Box): void {
+    const { air } = this;
+    const lo = [0, 1, 2].map((k) =>
+      Math.floor((box.center[k] - box.size[k] / 2 - air.origin[k]) / air.cellSize),
+    );
+    const hi = [0, 1, 2].map((k) =>
+      Math.floor((box.center[k] + box.size[k] / 2 - air.origin[k]) / air.cellSize),
+    );
+    air.changes.tiling.addBox(this.watching, lo, hi);
   }
 
   /**
@@ -109,39 +190,16 @@ export class AirField<K = unknown> {
   shift(dx: number, dz: number): void {
     if (dx === 0 && dz === 0) return;
     const { air } = this;
-    const { nx, ny, nz, cells, gases, reservoir, ledger } = air;
+    const { gases, ledger } = air;
     if (!air.open.sides) throw new Error('air field: a grid closed at its sides cannot move');
-    const volume = air.cellSize ** 3 / reservoir.volume;
-    const move = (values: Float64Array, fill: number) =>
-      moveCells(values, nx, ny, nz, dx, dz, fill);
-    const conserved = (part: Conserved, fresh: boolean) => {
-      gases.forEach((s, k) =>
-        move(
-          part.masses.subarray(k * cells, (k + 1) * cells),
-          fresh ? reservoir.masses[s] * volume : 0,
-        ),
-      );
-      move(part.energy, fresh ? reservoir.enthalpy * volume : 0);
-    };
-    if (this.sent) {
-      // What the mirror took in the cells left behind never reaches the GPU: it went out with
-      // them
-      const unsent = this.changeSince(this.sent);
-      if (unsent) {
-        for (let z = 0; z < nz; z++) {
-          for (let x = 0; x < nx; x++) {
-            if (!entered(nx, nz, x, z, -dx, -dz)) continue;
-            for (let y = 0; y < ny; y++) {
-              const c = x + nx * (y + ny * z);
-              gases.forEach((s, k) => (ledger.boundary[s] -= unsent.masses[k * cells + c]));
-              ledger.boundaryEnthalpy -= unsent.energy[c];
-            }
-          }
-        }
-      }
-      conserved(this.sent, true);
-    }
-    for (const { change } of this.pending) conserved(change, false);
+    // What the mirror took in the cells left behind never reaches the GPU: it went out with them
+    const uploaded = this.uploaded;
+    air.changes.move(dx, dz, (_, slot, value) => {
+      if (!uploaded) return;
+      if (slot < gases.length) ledger.boundary[gases[slot]] -= value;
+      else ledger.boundaryEnthalpy -= value;
+    });
+    for (const { changes } of this.pending) changes.move(dx, dz);
     slideAir(air, dx, dz);
     slideFallen(air, dx, dz);
     moveOrigin(air, dx, dz);
@@ -155,14 +213,13 @@ export class AirField<K = unknown> {
 
   // A tie as it reads once the window moved: its cells by their new indices, less those left
   private movedTie(tie: AirTie, dx: number, dz: number): AirTie {
-    const { nx, ny, nz } = this.air;
+    const { tiling } = this.air.changes;
     const cells: number[] = [];
     const conductances: number[] = [];
     tie.cells.forEach((c, k) => {
-      const x = (c % nx) - dx;
-      const z = Math.floor(c / (nx * ny)) - dz;
-      if (x < 0 || x >= nx || z < 0 || z >= nz) return;
-      cells.push(c - dx - nx * ny * dz);
+      const to = movedCell(tiling, c, dx, dz);
+      if (to < 0) return;
+      cells.push(to);
       conductances.push(tie.conductances[k]);
     });
     return { cells, conductances, temperature: tie.temperature };
@@ -222,34 +279,20 @@ export class AirField<K = unknown> {
     const write = new Map<string, Float32Array>();
     const count = air.gases.length;
 
-    const upload = !this.sent;
-    if (!this.sent) {
+    const upload = !this.uploaded;
+    let changes: AirChanges | undefined;
+    if (upload) {
       for (const name of program.fields) write.set(name, new Float32Array(cells));
       this.upload(write);
-      this.sent = this.conserved();
+      air.changes.release();
+      this.uploaded = true;
       this.covered = frame;
       this.moved = [0, 0];
-    } else {
-      const change = this.changeSince(this.sent);
-      if (change) {
-        for (let k = 0; k < count; k++) {
-          write.set(
-            gasField('add', k),
-            Float32Array.from(change.masses.subarray(k * cells, (k + 1) * cells)),
-          );
-        }
-        const heat = new Float32Array(cells);
-        for (let c = 0; c < cells; c++) {
-          let relative = change.energy[c];
-          for (let k = 0; k < count; k++) {
-            relative -= change.masses[k * cells + c] * this.references[k];
-          }
-          heat[c] = relative;
-        }
-        write.set('addHeat', heat);
-        this.pending.push({ frame, change });
-        this.sent = this.conserved();
-      }
+      this.tiesSent = undefined;
+      this.tieTiles.clear();
+    } else if (!air.changes.dirty.empty()) {
+      changes = air.changes.split();
+      this.pending.push({ frame, changes });
     }
 
     // The mirror shows the flow as the GPU's step balanced it, never a push as it was given:
@@ -299,7 +342,7 @@ export class AirField<K = unknown> {
       this.owed = Math.max(0, this.owed - steps * dt);
       if (steps > 0) this.stepped.push({ frame, time: steps * dt });
     }
-    if (steps > 0) this.writeTies(write);
+    const scatter = this.scatterOf(changes);
     const draws = this.draws;
     if (draws.length > 0) {
       const demand = gatherDraws(
@@ -350,17 +393,11 @@ export class AirField<K = unknown> {
       this.shifts.push({ frame, dx: shift[0], dz: shift[1] });
       this.moved = [0, 0];
     }
-    if (steps > 0 || write.size > 0 || shifted) this.worked = frame;
+    if (steps > 0 || write.size > 0 || scatter || shifted) this.worked = frame;
     else if (this.seen > this.worked) return undefined;
 
     const { epoch } = this;
-    const clear = [
-      ...Array.from({ length: count }, (_, k) => gasField('edge', k)),
-      ...Array.from({ length: count }, (_, k) => gasField('short', k)),
-      ...Array.from({ length: count }, (_, k) => gasField('drawn', k)),
-      ...Array.from({ length: count }, (_, k) => gasField('drawnHeat', k)),
-      ...AIR_TOTALS,
-    ];
+    const tiles = upload ? undefined : this.readTiles(shift);
     return {
       entityId,
       key: 'air',
@@ -369,43 +406,130 @@ export class AirField<K = unknown> {
       params: airParams(air, steps, dt, this.reference, this.references, shift),
       rearrange: shifted,
       write,
+      scatter,
       steps,
       readback: upload
         ? undefined
         : {
-            clear,
-            done: (state) => {
-              if (epoch === this.epoch) this.receive(state, frame);
+            fields: this.flowFields,
+            sums: this.sumFields,
+            tiles: tiles?.request,
+            clear: this.cleared,
+            done: (copy) => {
+              if (epoch === this.epoch) this.receive(copy, frame, tiles?.list ?? [], shift);
             },
           },
     };
   }
 
-  // The mirror's conserved quantities
-  private conserved(): Conserved {
+  // The tiles the next copy brings the gases and heat of: those watched since the last copy was
+  // asked for, those the ties and draws the copy covers lie in and those changed since, asked
+  // for where their cells lay before this frame's move
+  private readTiles(
+    shift: readonly [number, number],
+  ): { list: number[]; request: FieldTiles } | undefined {
     const { air } = this;
-    const { cells } = air;
-    const masses = new Float64Array(air.gases.length * cells);
-    const energy = new Float64Array(cells);
-    air.gases.forEach((s, k) => {
-      for (let c = 0; c < cells; c++) {
-        masses[k * cells + c] = air.masses[s * cells + c] + air.condensed[s * cells + c];
-      }
+    const { tiling } = air.changes;
+    const read = new TileSet(tiling.tiles);
+    if (this.watchAll) read.fill();
+    read.addAll(this.watching);
+    this.watching.clear();
+    for (const { frame, ties, draws } of this.log) {
+      if (frame < this.covered) continue;
+      for (const tie of ties.values()) for (const c of tie.cells) read.add(tiling.tileOf(c));
+      for (const [, draw] of draws) for (const c of draw.cells) read.add(tiling.tileOf(c));
+    }
+    for (const { changes } of this.pending) read.addAll(changes.dirty);
+    read.addAll(air.changes.dirty);
+    const list = read.list();
+    if (list.length === 0) return undefined;
+    const corners = new Int32Array(list.length * 3);
+    list.forEach((tile, t) => {
+      const [x, y, z] = tiling.corner(tile);
+      corners[3 * t] = x + shift[0];
+      corners[3 * t + 1] = y;
+      corners[3 * t + 2] = z + shift[1];
     });
-    for (let c = 0; c < cells; c++) energy[c] = air.enthalpy[c] + air.condensedEnthalpy[c];
-    return { masses, energy };
+    return {
+      list,
+      request: {
+        grid: [air.nx, air.ny, air.nz],
+        size: [AIR_TILE, AIR_TILE, AIR_TILE],
+        corners,
+        fields: this.heatFields,
+      },
+    };
   }
 
-  private changeSince(base: Conserved): Conserved | undefined {
-    const now = this.conserved();
-    let any = false;
-    for (const part of ['masses', 'energy'] as const) {
-      for (let i = 0; i < now[part].length; i++) {
-        now[part][i] -= base[part][i];
-        any ||= now[part][i] !== 0;
-      }
+  // The tiles the frame sets: the changes sent with it, as each gas's kg and the J from the
+  // reference, and where the ties changed, their ΣG and ΣG·(T − T_ref) per cell (zero where a
+  // tie was and is no more)
+  private scatterOf(changes: AirChanges | undefined): FieldJob['scatter'] {
+    const { air, references, reference } = this;
+    const { tiling } = air.changes;
+    const count = air.gases.length;
+    const tiesChanged = this.ties !== this.tiesSent;
+    const tieTiles = new TileSet(tiling.tiles);
+    if (tiesChanged) {
+      for (const tie of this.ties.values())
+        for (const c of tie.cells) tieTiles.add(tiling.tileOf(c));
     }
-    return any ? now : undefined;
+    const set = new TileSet(tiling.tiles);
+    if (changes) set.addAll(changes.dirty);
+    if (tiesChanged) {
+      set.addAll(tieTiles);
+      set.addAll(this.tieTiles);
+    }
+    const tiles = set.list();
+    if (tiles.length === 0) {
+      if (tiesChanged) this.tiesSent = this.ties;
+      return undefined;
+    }
+    const fields: string[] = [];
+    if (changes) fields.push(...air.gases.map((_, k) => gasField('add', k)), 'addHeat');
+    if (tiesChanged) fields.push('tieConductance', 'tieWeighted');
+    const block = tiles.length * AIR_TILE_CELLS;
+    const values = new Float32Array(fields.length * block);
+    const slotOf = new Int32Array(tiling.tiles).fill(-1);
+    tiles.forEach((tile, t) => (slotOf[tile] = t));
+    const corners = new Int32Array(tiles.length * 3);
+    tiles.forEach((tile, t) => corners.set(tiling.corner(tile), 3 * t));
+    if (changes) {
+      tiles.forEach((tile, t) => {
+        const changed = changes.blockOf(tile);
+        if (!changed) return;
+        for (let local = 0; local < AIR_TILE_CELLS; local++) {
+          const at = t * AIR_TILE_CELLS + local;
+          let relative = changed[count * AIR_TILE_CELLS + local];
+          for (let k = 0; k < count; k++) {
+            const mass = changed[k * AIR_TILE_CELLS + local];
+            values[k * block + at] = mass;
+            relative -= mass * references[k];
+          }
+          values[count * block + at] = relative;
+        }
+      });
+    }
+    if (tiesChanged) {
+      const conductance = (fields.length - 2) * block;
+      const weighted = (fields.length - 1) * block;
+      for (const tie of this.ties.values()) {
+        tie.cells.forEach((c, k) => {
+          const at = slotOf[tiling.tileOf(c)] * AIR_TILE_CELLS + tiling.localOf(c);
+          values[conductance + at] += tie.conductances[k];
+          values[weighted + at] += tie.conductances[k] * (tie.temperature - reference);
+        });
+      }
+      this.tiesSent = this.ties;
+      this.tieTiles = tieTiles;
+    }
+    return {
+      grid: [air.nx, air.ny, air.nz],
+      size: [AIR_TILE, AIR_TILE, AIR_TILE],
+      corners,
+      fields,
+      values,
+    };
   }
 
   // The whole state into the kernels' fields
@@ -450,39 +574,36 @@ export class AirField<K = unknown> {
     write.get('phi')!.set(air.pressure);
   }
 
-  // The ties summed per cell into the kernels' fields, temperatures from the reference
-  private writeTies(write: Map<string, Float32Array>): void {
-    const { cells } = this.air;
-    const conductance = new Float32Array(cells);
-    const weighted = new Float32Array(cells);
-    for (const tie of this.ties.values()) {
-      tie.cells.forEach((c, k) => {
-        conductance[c] += tie.conductances[k];
-        weighted[c] += tie.conductances[k] * (tie.temperature - this.reference);
-      });
-    }
-    write.set('tieConductance', conductance);
-    write.set('tieWeighted', weighted);
-  }
-
   // What the ties and draws of the frames a copy covers gave each body
-  private receiveLog(read: (name: string) => Float32Array, frame: number): void {
+  private receiveLog(
+    value: (name: string, c: number) => number,
+    frame: number,
+  ): {
+    drawn: number[];
+    drawnHeat: number[];
+  } {
     const frames = this.log.filter((f) => f.frame >= this.covered && f.frame < frame);
     this.log = this.log.filter((f) => f.frame >= frame);
     this.covered = frame;
-    this.receiveDraws(
-      read,
+    const booked = this.receiveDraws(
+      value,
       frames.flatMap((f) => f.draws),
     );
-    this.receiveTies(read, frames);
+    this.receiveTies(value, frames);
+    return booked;
   }
 
   // As `shareDrawn`, the kernels' sums of what they took made absolute; the mirror's books
-  // take it as the CPU's `drawFromAir` does
-  private receiveDraws(read: (name: string) => Float32Array, draws: [K, AirDraw][]): void {
-    if (draws.length === 0) return;
+  // take it as the CPU's `drawFromAir` does. Returns per gas the kg and J (from the reference)
+  // of the drawn sums it booked
+  private receiveDraws(
+    value: (name: string, c: number) => number,
+    draws: [K, AirDraw][],
+  ): { drawn: number[]; drawnHeat: number[] } {
     const { air, references } = this;
     const { cells, gases, ledger } = air;
+    const booked = { drawn: gases.map(() => 0), drawnHeat: gases.map(() => 0) };
+    if (draws.length === 0) return booked;
     const demand = gatherDraws(
       air,
       draws.map(([, draw]) => draw),
@@ -491,25 +612,29 @@ export class AirField<K = unknown> {
       air,
       draws.map(([, draw]) => draw),
     );
+    const drawCells = [...new Set(draws.flatMap(([, draw]) => draw.cells))];
     const taken = new Float64Array(demand.length);
     const heat = new Float64Array(demand.length);
     gases.forEach((s, k) => {
-      const mass = read(gasField('drawn', k));
-      const relative = read(gasField('drawnHeat', k));
-      for (let c = 0; c < cells; c++) {
+      const mass = gasField('drawn', k);
+      const relative = gasField('drawnHeat', k);
+      for (const c of drawCells) {
         const i = k * cells + c;
-        taken[i] = mass[c];
+        taken[i] = value(mass, c);
+        const relativeHeat = value(relative, c);
+        booked.drawn[k] += taken[i];
+        booked.drawnHeat[k] += relativeHeat;
         // What is used up in the cell left nothing but its mass, and what a use is not served
         // does not happen
         const carried = k === uses.gas && demand[i] > 0 ? 1 - uses.used[c] / demand[i] : 1;
-        heat[i] = relative[c] + mass[c] * carried * references[k];
+        heat[i] = relativeHeat + taken[i] * carried * references[k];
         ledger.deposited[s] -= taken[i];
         ledger.depositedEnthalpy -= heat[i];
         if (demand[i] > taken[i]) ledger.unmet[s] += (demand[i] - taken[i]) * carried;
       }
     });
     if (uses.gas >= 0) {
-      for (let c = 0; c < cells; c++) {
+      for (const c of drawCells) {
         const asked = demand[uses.gas * cells + c];
         if (!(asked > 0)) continue;
         const served = taken[uses.gas * cells + c] / asked;
@@ -535,21 +660,18 @@ export class AirField<K = unknown> {
         into.masses.set(substance, (into.masses.get(substance) ?? 0) + mass);
       }
     }
+    return booked;
   }
 
   // What the ties of the frames a copy covers gave each body: as `tieExchange`, with each
   // body's conductance into a cell averaged over the frames by their time
   private receiveTies(
-    read: (name: string) => Float32Array,
+    value: (name: string, c: number) => number,
     frames: { span: number; ties: ReadonlyMap<K, AirTie> }[],
   ): void {
-    const { cells } = this.air;
-    const heat = read('tieHeat');
-    for (let c = 0; c < cells; c++) this.air.ledger.heat += heat[c];
     let span = 0;
     for (const f of frames) span += f.span;
     if (!(span > 0)) return;
-    const integral = read('tieTime');
     // Per body and cell: ∫G·(T_body − T_ref) dt, and ∫G dt
     const tied = new Map<K, Map<number, { drive: number; weight: number }>>();
     for (const f of frames) {
@@ -564,23 +686,23 @@ export class AirField<K = unknown> {
         });
       }
     }
-    const given = new Float64Array(cells);
-    const conductance = new Float64Array(cells);
+    const given = new Map<number, number>();
+    const conductance = new Map<number, number>();
     const got = new Map<K, number>();
     for (const [key, perCell] of tied) {
       let into = 0;
       for (const [c, { drive, weight }] of perCell) {
-        const part = drive - (weight / span) * integral[c];
+        const part = drive - (weight / span) * value('tieTime', c);
         into -= part;
-        given[c] += part;
-        conductance[c] += weight;
+        given.set(c, (given.get(c) ?? 0) + part);
+        conductance.set(c, (conductance.get(c) ?? 0) + weight);
       }
       got.set(key, into);
     }
     for (const [key, perCell] of tied) {
       let into = got.get(key)!;
       for (const [c, { weight }] of perCell) {
-        into -= ((heat[c] - given[c]) * weight) / conductance[c];
+        into -= ((value('tieHeat', c) - given.get(c)!) * weight) / conductance.get(c)!;
       }
       this.exchanged.set(key, (this.exchanged.get(key) ?? 0) + into);
     }
@@ -608,130 +730,156 @@ export class AirField<K = unknown> {
       }
     }
     air.pressure.set(read('phi'));
+    air.density.set(read('density'));
   }
 
-  // A copy of the GPU's state, taken ahead of frame `frame`'s deposits and steps
-  private receive(state: Float32Array, frame: number): void {
-    const { air, program, references, sent } = this;
-    if (!sent || frame <= this.seen) return;
+  /**
+   * A copy of the GPU's state, taken ahead of frame `frame`'s deposits and steps: the whole
+   * grid's flow, the sums for the books and the gases and heat of `tiles`, asked for where their
+   * cells lay before the frame's move (`shift`).
+   */
+  private receive(
+    copy: FieldReadback,
+    frame: number,
+    tiles: readonly number[],
+    shift: readonly [number, number],
+  ): void {
+    const { air, program, references, slots } = this;
+    if (!this.uploaded || frame <= this.seen) return;
     this.seen = frame;
     const { nx, ny, nz, cells, gases, ledger } = air;
-    const read = (name: string) => fieldOf(program, cells, state, name);
-    // The copy was taken before the window's moves of the frames since: the sums it holds per
-    // cell are read where those cells lie now, and what the cells left behind were owed is
-    // closed through the boundary, as the kernel closes its own
-    this.shifts = this.shifts.filter((shift) => shift.frame >= frame);
-    const shifts = this.shifts;
-    const local = (name: string): Float32Array => {
-      if (shifts.length === 0) return read(name);
-      const values = read(name).slice();
-      for (const { dx, dz } of shifts) moveCells(values, nx, ny, nz, dx, dz, 0);
-      return values;
-    };
-    const left = (name: string): number => {
-      if (shifts.length === 0) return 0;
-      const before = read(name);
-      const after = local(name);
-      let sum = 0;
-      for (let c = 0; c < cells; c++) sum += before[c] - after[c];
-      return sum;
-    };
-    const unsent = this.changeSince(sent);
+    const { tiling } = air.changes;
+    const count = gases.length;
     const water = gases.indexOf(air.vapour);
 
-    // The mirror becomes the copy, its gases all vapour until it is settled again
-    const heat = read('heat');
-    const dropHeat = read('dropHeat');
-    const drops = read('drops');
-    for (let c = 0; c < cells; c++) {
-      air.enthalpy[c] = heat[c] + dropHeat[c];
+    this.shifts = this.shifts.filter((moved) => moved.frame >= frame);
+
+    // The tiles: where each of their cells lies now, -1 for one the window left since and -2
+    // for one that lay beyond the grid when the copy was taken
+    const later = this.shifts.filter((moved) => moved.frame > frame);
+    const block = tiles.length * AIR_TILE_CELLS;
+    const placed = new Int32Array(block);
+    const here: number[] = [];
+    tiles.forEach((tile, t) => {
+      const [x, y, z] = tiling.corner(tile);
+      for (let local = 0; local < AIR_TILE_CELLS; local++) {
+        const j = t * AIR_TILE_CELLS + local;
+        let c = tiling.cellAt(x, y, z, local);
+        if (c >= 0) {
+          const before = tiling.cellAt(x + shift[0], y, z + shift[1], local);
+          if (before < 0) c = -2;
+        } else {
+          c = -2;
+        }
+        for (const { dx, dz } of later) if (c >= 0) c = movedCell(tiling, c, dx, dz);
+        placed[j] = c;
+        if (c >= 0) {
+          slots[c] = j;
+          here.push(c);
+        }
+      }
+    });
+    const index = new Map(this.heatFields.map((name, f) => [name, f * block]));
+    const value = (name: string, c: number): number => {
+      const j = slots[c];
+      return j < 0 ? 0 : copy.tiles[index.get(name)! + j];
+    };
+    // What the copy holds of a field in the cells the window left since
+    const left = (name: string): number => {
+      const at = index.get(name)!;
+      let sum = 0;
+      for (let j = 0; j < block; j++) if (placed[j] === -1) sum += copy.tiles[at + j];
+      return sum;
+    };
+
+    // The mirror becomes the copy there, its gases all vapour until it is settled again
+    for (const c of here) {
+      const j = slots[c];
+      air.enthalpy[c] = copy.tiles[index.get('heat')! + j] + copy.tiles[index.get('dropHeat')! + j];
       air.condensedEnthalpy[c] = 0;
-    }
-    gases.forEach((s, k) => {
-      const mass = read(gasField('mass', k));
-      for (let c = 0; c < cells; c++) {
-        const total = mass[c] + (k === water ? drops[c] : 0);
+      gases.forEach((s, k) => {
+        const total =
+          copy.tiles[index.get(gasField('mass', k))! + j] +
+          (k === water ? copy.tiles[index.get('drops')! + j] : 0);
         air.masses[s * cells + c] = total;
         air.condensed[s * cells + c] = 0;
         air.enthalpy[c] += total * references[k];
-      }
-    });
-    // Then the changes the copy does not hold yet: those sent since, and those not yet sent
-    this.pending = this.pending.filter((deposit) => deposit.frame >= frame);
+      });
+    }
+    // Then the changes the copy does not hold yet: those sent since, and those not yet sent. As
+    // the deposit kernel takes them: a cell gives up no more than it holds, and the copy may
+    // hold less than the mirror the change was made on
+    for (const entry of this.pending.filter((sent) => sent.frame < frame)) entry.changes.release();
+    this.pending = this.pending.filter((sent) => sent.frame >= frame);
     this.stepped = this.stepped.filter((stepped) => stepped.frame >= frame);
-    this.receiveLog(local, frame);
-    gases.forEach((s, k) => {
-      const mass = left(gasField('drawn', k));
-      ledger.boundary[s] -= mass;
-      ledger.boundaryEnthalpy -= left(gasField('drawnHeat', k)) + mass * references[k];
-    });
-    ledger.boundaryEnthalpy += left('tieHeat');
-    this.loadFlow(read);
-    for (const { dx, dz } of shifts) slideAir(air, dx, dz);
-    const later = [...this.pending.map((deposit) => deposit.change), ...(unsent ? [unsent] : [])];
-    for (const change of later) {
-      // As the deposit kernel takes them: a cell gives up no more than it holds, and the copy
-      // may hold less than the mirror the change was made on
-      gases.forEach((s, k) => {
-        for (let c = 0; c < cells; c++) {
-          const i = s * cells + c;
-          air.masses[i] = Math.max(0, air.masses[i] + change.masses[k * cells + c]);
+    for (const changes of [...this.pending.map((sent) => sent.changes), air.changes]) {
+      changes.forEach((c, slot, change) => {
+        if (slots[c] < 0) return;
+        if (slot < count) {
+          const i = gases[slot] * cells + c;
+          air.masses[i] = Math.max(0, air.masses[i] + change);
+        } else {
+          air.enthalpy[c] += change;
         }
       });
-      for (let c = 0; c < cells; c++) air.enthalpy[c] += change.energy[c];
     }
+
+    const sum = (name: string) => copy.sums[this.sumFields.indexOf(name)];
+    const booked = this.receiveLog(value, frame);
+    // What the bodies drew in the cells the window left, or where no draw of the frames was,
+    // crossed the boundary with them, as the kernel closes its own
+    gases.forEach((s, k) => {
+      const mass = sum(gasField('drawn', k)) - booked.drawn[k];
+      ledger.boundary[s] -= mass;
+      ledger.boundaryEnthalpy -=
+        sum(gasField('drawnHeat', k)) - booked.drawnHeat[k] + mass * references[k];
+    });
+    let tieHeat = 0;
+    for (const c of here) tieHeat += value('tieHeat', c);
+    ledger.heat += tieHeat;
+    ledger.boundaryEnthalpy += sum('tieHeat') - tieHeat;
 
     this.pushed = this.pushed.filter((push) => push.frame >= frame);
 
-    const total = (name: string): number => {
-      const values = read(name);
-      let sum = 0;
-      for (let c = 0; c < cells; c++) sum += values[c];
-      return sum;
-    };
-    let edgeEnthalpy = total('edgeHeat');
+    let edgeEnthalpy = sum('edgeHeat');
     gases.forEach((s, k) => {
-      const edge = total(gasField('edge', k));
+      const edge = sum(gasField('edge', k));
       ledger.boundary[s] += edge;
       edgeEnthalpy += edge * references[k];
       // A deposit took more than the cell held: the kernel left the cell at none, so the air
       // holds that much more than the books, at the reference
-      const short = total(gasField('short', k));
+      const short = sum(gasField('short', k));
       ledger.deposited[s] += short;
       ledger.depositedEnthalpy += short * references[k];
     });
     ledger.boundaryEnthalpy += edgeEnthalpy;
     if (water >= 0) {
+      // Droplets that fell under the cells the copy holds wait there for the ground or a body;
+      // those under cells the window left went out with them, and those elsewhere are the
+      // ground's at large
       const s = gases[water];
-      const fallen = local('fallen');
-      const fallenHeat = local('fallenHeat');
-      const gone = left('fallen');
-      ledger.boundary[s] -= gone;
-      ledger.boundaryEnthalpy -= left('fallenHeat') + gone * references[water];
       const columns = nx * nz;
-      let mass = 0;
-      let enthalpy = 0;
-      for (let z = 0; z < nz; z++) {
-        for (let x = 0; x < nx; x++) {
-          const c = x + nx * ny * z;
-          const column = x + nx * z;
-          const heatOf = fallenHeat[c] + fallen[c] * references[water];
-          air.fallen[s * columns + column] += fallen[c];
-          air.fallenEnthalpy[column] += heatOf;
-          mass += fallen[c];
-          enthalpy += heatOf;
-        }
+      const gone = left('fallen');
+      const goneHeat = left('fallenHeat') + gone * references[water];
+      ledger.boundary[s] -= gone;
+      ledger.boundaryEnthalpy -= goneHeat;
+      for (const c of here) {
+        if (Math.floor(c / nx) % ny !== 0) continue;
+        const fallen = value('fallen', c);
+        if (fallen === 0) continue;
+        const column = (c % nx) + nx * Math.floor(c / (nx * ny));
+        air.fallen[s * columns + column] += fallen;
+        air.fallenEnthalpy[column] += value('fallenHeat', c) + fallen * references[water];
       }
-      ledger.fallen[s] += mass;
-      ledger.fallenEnthalpy += enthalpy;
+      ledger.fallen[s] += sum('fallen') - gone;
+      ledger.fallenEnthalpy += sum('fallenHeat') + sum('fallen') * references[water] - goneHeat;
     }
 
-    settleAir(this.rules, air);
-    // What the mirror now holds is what the GPU holds plus the later changes
-    this.sent = this.conserved();
-    if (unsent) {
-      for (let i = 0; i < unsent.masses.length; i++) this.sent.masses[i] -= unsent.masses[i];
-      for (let i = 0; i < unsent.energy.length; i++) this.sent.energy[i] -= unsent.energy[i];
-    }
+    settleAirCells(this.rules, air, here);
+    for (const c of here) slots[c] = -1;
+    // The flow, the density with it, is the copy's over the whole grid, never the settled
+    // cells': the copy was taken before the window's moves of the frames since, its own on
+    this.loadFlow((name) => fieldOf(program, cells, copy.state, name, copy.first));
+    for (const { dx, dz } of this.shifts) slideFlow(air, dx, dz);
   }
 }

@@ -4,6 +4,7 @@ import type { Vec3 } from '../core/geometry';
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
 import { vaporPressure } from '../core/vapor';
+import { AirChanges } from './tiles';
 
 // Halvings of the bracket around a cell's droplet mass: past 2^-48 of it nothing changes
 const SETTLE_BISECTIONS = 48;
@@ -94,6 +95,10 @@ export interface Air {
   fallenEnthalpy: Float64Array;
 
   ledger: AirLedger;
+  // What was changed in the cells from outside the air's own step (what the bodies and the ground
+  // gave and took: `addGas`, `addHeat`), by tile: what the GPU, where it steps the air, is yet
+  // to be told
+  changes: AirChanges;
   // A gas volume of one cell, the laws of `core/gas` run on
   readonly scratch: GasVolume;
 }
@@ -192,6 +197,7 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
       fallen: new Float64Array(count),
       fallenEnthalpy: 0,
     },
+    changes: AirChanges.create(nx, ny, nz, gases, count),
     scratch,
   };
   // The wind blows through the open grid from the start
@@ -220,6 +226,11 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
  * grows, so the root is bracketed and halved to.
  */
 export function settleAir(rules: Rules, air: Air): void {
+  settleAirCells(rules, air);
+}
+
+/** `settleAir` for the cells of `only`, every cell when it is left out. */
+export function settleAirCells(rules: Rules, air: Air, only?: ArrayLike<number>): void {
   const { cells, gases, vapour } = air;
   const volume = air.cellSize ** 3;
   const water = vapour >= 0 ? rules.substances[vapour] : undefined;
@@ -230,7 +241,9 @@ export function settleAir(rules: Rules, air: Air): void {
       ? (vaporPressure(water, temperature, Infinity) * water.def.thermo.molarMass! * volume) /
         (Physics.const.GAS_CONSTANT * temperature)
       : 0;
-  for (let c = 0; c < cells; c++) {
+  const count = only ? only.length : cells;
+  for (let j = 0; j < count; j++) {
+    const c = only ? only[j] : j;
     let offset = 0;
     let capacity = 0;
     let total = 0;
@@ -275,6 +288,18 @@ export function settleAir(rules: Rules, air: Air): void {
     air.density[c] = gasMass / volume;
     air.heatCapacity[c] = water ? capacity - drops * water.cp[water.gas] : capacity;
   }
+}
+
+/** kg of gas `s` into cell `c` (out when negative), from outside the air's own step. */
+export function addGas(air: Air, c: number, s: number, mass: number): void {
+  air.masses[s * air.cells + c] += mass;
+  air.changes.add(c, air.changes.gasOf[s], mass);
+}
+
+/** J into cell `c` (out when negative), from outside the air's own step. */
+export function addHeat(air: Air, c: number, joules: number): void {
+  air.enthalpy[c] += joules;
+  air.changes.add(c, air.changes.width - 1, joules);
 }
 
 export function cellOf(air: Air, x: number, y: number, z: number): number {

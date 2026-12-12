@@ -1,6 +1,7 @@
 import type { CellForces } from '../air/forces';
 import type { Push } from '../air/momentum';
 import { FieldSimulationComponent } from '@ecs/components/rendering/FieldSimulationComponent';
+import type { WorldActionsComponent } from '@ecs/components/physics/WorldActionsComponent';
 import { Component } from '@ecs/core/ecs/Component';
 import type { Air } from '../air/air';
 import type { Contact } from '../core/contact';
@@ -84,6 +85,11 @@ export class ReactionMediumComponent extends Component {
   pushes: Push[] = [];
   // The magic forces acting on the air's cells now (air/forces.ts), until set again
   forces: CellForces | undefined = undefined;
+  // The world's structure, the grid's place and the fields acting the forces were gathered at
+  forcesGathered: { air: Air; structure: number; moves: number; acting: number } | undefined =
+    undefined;
+  // The scene's record of world actions the air takes from, and the serial of the last it took
+  actionsTaken: { actions: WorldActionsComponent; serial: number } | undefined = undefined;
   // The GPU takes the air's step (see `airSimulation`)
   airOnGpu = false;
   // The air as the GPU steps it, `air` its mirror; the system's, see `simulatedAir`
@@ -96,6 +102,12 @@ export class ReactionMediumComponent extends Component {
     super(ReactionMediumComponent.componentName);
     this.rules = props.rules;
     this.medium = props.medium;
+  }
+
+  reset(): void {
+    super.reset();
+    this.forcesGathered = undefined;
+    this.actionsTaken = undefined;
   }
 
   /** The GPU's hold of the air as it is now (a replaced air is taken up anew), if asked for. */
@@ -111,9 +123,11 @@ export class ReactionMediumComponent extends Component {
  * the air, as the reaction system left them owed.
  */
 export function airSimulation(scene: ReactionMediumComponent): FieldSimulationComponent {
-  return new FieldSimulationComponent((entityId) => {
-    const field = scene.airField;
-    if (!field || field.air !== scene.air || scene.gas) return undefined;
-    return field.frame(entityId);
+  return new FieldSimulationComponent({
+    frame: (entityId) => {
+      const field = scene.airField;
+      if (!field || field.air !== scene.air || scene.gas) return undefined;
+      return field.frame(entityId);
+    },
   });
 }

@@ -78,8 +78,7 @@ async function burnHeap(gpu: boolean, id: number, every = 1) {
     const job = scene.airField?.frame(id);
     if (job?.readback) {
       const { done } = job.readback;
-      job.readback.done = (state) => {
-        const copy = state.slice();
+      job.readback.done = (copy) => {
         late.push(() => done(copy));
       };
     }

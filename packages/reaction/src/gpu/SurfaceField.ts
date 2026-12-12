@@ -128,7 +128,7 @@ export class SurfaceField {
         ? undefined
         : {
             clear: SURFACE_TOTALS,
-            done: (state) => {
+            done: ({ state }) => {
               if (epoch === this.epoch) this.receive(state, frame);
             },
           },
