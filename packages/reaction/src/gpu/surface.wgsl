@@ -3,8 +3,6 @@
 // heat from the ground at that temperature: against totals counted from 0 K an f32 would lose
 // a sub-step's flows.
 
-const STEFAN_BOLTZMANN: f32 = 5.670374419e-8;
-const STANDARD_PRESSURE: f32 = 101325.0;
 // A cell gives up this share of what it holds at most, so that the rounded volumes of its four
 // faces cannot sum past what is there
 const DRAIN: f32 = 0.999999;

@@ -2,7 +2,7 @@
 // as kernels over its cells. Every enthalpy is counted from each gas at the reference
 // temperature `p.reference` (the condensing gas's droplets too, from its gas): against totals
 // counted from 0 K an f32 would lose a step's flows. The constants of the content's gases come
-// from the generated `gases.wgsl`.
+// from the generated `gases.wgsl`, the physical constants from `physics.wgsl`.
 //
 // A cell owns the faces on its east, top and north side; the cells on the west and south
 // boundary also hold the boundary face there (`west`, `south`). The floor carries nothing and
@@ -10,9 +10,6 @@
 // kernel writes only its own cell and reads at other cells only what no kernel of its
 // dispatch writes.
 
-const GRAVITY: f32 = 9.81;
-const GAS_CONSTANT: f32 = 8.314462618;
-const STANDARD_PRESSURE: f32 = 101325.0;
 // Halvings of the bracket around a cell's droplet mass: an f32 holds no more
 const SETTLE_BISECTIONS: u32 = 32u;
 const NONE: i32 = -1;

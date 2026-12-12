@@ -2,9 +2,8 @@ import { quat, vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
 import { Physics } from '../../index';
 
-const { GRAVITY } = Physics;
+const { GRAVITY, AIR_DENSITY } = Physics.const;
 const {
-  AIR_DENSITY,
   dragForce,
   dragImpulse,
   dragKept,

@@ -1,5 +1,5 @@
+import { Physics } from '@physics';
 import type { Body } from './body';
-import { GAS_CONSTANT } from './constants';
 import type { Medium } from './medium';
 import type { Rules } from './rules';
 import { vaporPressure } from './vapor';
@@ -60,7 +60,8 @@ export function createGasVolume(rules: Rules, props: GasVolumeProps): GasVolume 
     if (substance.gas < 0 || molarMass === undefined) {
       throw new Error(`gas volume: ${id} needs a gas phase and a molar mass`);
     }
-    const mass = (partial * props.volume * molarMass) / (GAS_CONSTANT * props.temperature);
+    const mass =
+      (partial * props.volume * molarMass) / (Physics.const.GAS_CONSTANT * props.temperature);
     gas.masses[substance.index] += mass;
     gas.enthalpy += mass * phaseEnthalpy(substance, substance.gas, props.temperature);
   };
@@ -80,7 +81,10 @@ export function createGasVolume(rules: Rules, props: GasVolumeProps): GasVolume 
 /** Pa of one gas in the mixture. */
 export function partialPressure(rules: Rules, gas: GasVolume, substance: number): number {
   const molarMass = rules.substances[substance].def.thermo.molarMass!;
-  return ((gas.masses[substance] / molarMass) * GAS_CONSTANT * gas.temperature) / gas.volume;
+  return (
+    ((gas.masses[substance] / molarMass) * Physics.const.GAS_CONSTANT * gas.temperature) /
+    gas.volume
+  );
 }
 
 /**
@@ -131,7 +135,7 @@ function measureGas(rules: Rules, gas: GasVolume): void {
     return;
   }
   gas.temperature = (gas.enthalpy - offset) / capacity;
-  gas.pressure = (moles * GAS_CONSTANT * gas.temperature) / gas.volume;
+  gas.pressure = (moles * Physics.const.GAS_CONSTANT * gas.temperature) / gas.volume;
 }
 
 /** What a body in this gas sees of it. */

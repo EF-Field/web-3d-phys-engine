@@ -102,7 +102,7 @@ export function aeroForce(
   outOffset: vec3,
   scratch: { flow: vec3; normal: vec3; along: vec3; axis: vec3 },
   ground?: ReadonlyVec3,
-  density = Physics.Fluid.AIR_DENSITY,
+  density = Physics.const.AIR_DENSITY,
 ): void {
   // Relative flow, metres a second
   const flow = vec3.subtract(scratch.flow, air, velocity);
@@ -162,7 +162,7 @@ export function flightDrag(
   kind: AirShape,
   scale: number,
   unit: number,
-  density = Physics.Fluid.AIR_DENSITY,
+  density = Physics.const.AIR_DENSITY,
 ): number {
   return Physics.Fluid.dragRate(density, dragArea(kind, scale), kind.mass * scale ** 3) / unit;
 }
@@ -174,8 +174,8 @@ export function flightDrag(
 export function liftSpeed(
   kind: AirShape,
   scale: number,
-  density = Physics.Fluid.AIR_DENSITY,
-  gravity = Physics.GRAVITY,
+  density = Physics.const.AIR_DENSITY,
+  gravity = Physics.const.GRAVITY,
 ): number {
   const area = Physics.Fluid.Plate.area(kind.halfExtents[0], kind.halfExtents[2]) * scale * scale;
   return Physics.Fluid.Plate.liftSpeed(kind.mass * scale ** 3, area, density, gravity);
@@ -194,9 +194,9 @@ export function peel(
   scale: number,
   air: ReadonlyVec3,
   layer: number,
-  density = Physics.Fluid.AIR_DENSITY,
+  density = Physics.const.AIR_DENSITY,
   exposure = 1,
-  gravity = Physics.GRAVITY,
+  gravity = Physics.const.GRAVITY,
 ): { time: number; speed: number } {
   const area =
     Physics.Fluid.Plate.area(kind.halfExtents[0], kind.halfExtents[2]) * scale * scale * exposure;
@@ -220,7 +220,7 @@ export function ballDrag(
   air: ReadonlyVec3,
   unit: number,
   dt: number,
-  density = Physics.Fluid.AIR_DENSITY,
+  density = Physics.const.AIR_DENSITY,
 ): vec3 {
   const rate =
     Physics.Fluid.dragRate(

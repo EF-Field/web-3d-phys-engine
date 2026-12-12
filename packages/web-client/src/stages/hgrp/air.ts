@@ -1,10 +1,10 @@
+import { Physics } from '@physics';
 import { AirFlowComponent } from '@ecs/components/physics/AirFlowComponent';
 import { WorldActionsComponent } from '@ecs/components/physics/WorldActionsComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createAirGrid } from '@reaction/air/air';
 import { STANDARD_CONTENT } from '@reaction/content/standard';
-import { STANDARD_PRESSURE } from '@reaction/core/constants';
 import { createAir } from '@reaction/core/medium';
 import { compileRules } from '@reaction/core/rules';
 import { reactionSystems } from '@reaction/ecs/bundle';
@@ -76,7 +76,7 @@ export function setHGRPAir<K extends keyof AirSettings>(
     open: { sides: true, top: true },
     atmosphere: {
       temperature: 293.15,
-      pressure: STANDARD_PRESSURE,
+      pressure: Physics.const.STANDARD_PRESSURE,
       composition: { nitrogen: 0.79, oxygen: 0.21 },
     },
   });

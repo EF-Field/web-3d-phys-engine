@@ -161,7 +161,8 @@ Eight source packages plus an asset submodule:
   `GLTFModel` extends it. The glTF importer of clips (`convertGLTFAnimations`,
   `attachGLTFClips`) stays in the renderer's `assets/`.
 - `packages/physics` — the physics formulas every other package shares, pure functions in SI
-  units that import no package: constants (`constants.ts`), frame-rate independent smoothing
+  units that import no package: the physical constants (`constants.ts`, reached as `Physics.const`;
+  the GPU kernels get the same values generated, reaction `gpu/wgslConstants.ts`), frame-rate independent smoothing
   (`relax.ts`), fluid drag (`fluid/`: the law and its exact step in `drag.ts`, one file per
   shape for its C_d·A and forces — `plate`, `box`, `sphere`, `upright` — the momentum a body
   sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`), the shapes things act on

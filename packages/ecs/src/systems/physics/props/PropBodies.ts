@@ -110,7 +110,7 @@ export class PropBodies {
         this.point,
         this.target,
         flight,
-        Physics.GRAVITY * body.gravityScale(),
+        Physics.const.GRAVITY * body.gravityScale(),
       );
       body.setLinvel({ x: this.velocity[0], y: this.velocity[1], z: this.velocity[2] }, true);
     }

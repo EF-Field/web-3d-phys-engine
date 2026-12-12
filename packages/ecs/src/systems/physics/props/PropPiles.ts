@@ -101,13 +101,18 @@ export class PropPiles {
             acceleration,
             rate,
             deltaTime,
-            Physics.GRAVITY * field.unit,
+            Physics.const.GRAVITY * field.unit,
           );
         }
         this.stir(actions, pile, field, deltaTime);
         this.shove(actions, pile, field.unit);
         this.release(pile, field, bodies);
-        pile.advance(deltaTime, Physics.GRAVITY * field.unit, this.flight(actions, field), posed);
+        pile.advance(
+          deltaTime,
+          Physics.const.GRAVITY * field.unit,
+          this.flight(actions, field),
+          posed,
+        );
         this.clump(field, posed);
       }
     }
@@ -124,7 +129,7 @@ export class PropPiles {
   // a body of its own
   private flight(actions: PropActions, field: PropField): Flight {
     const unit = field.unit;
-    const gravity = Physics.GRAVITY * unit;
+    const gravity = Physics.const.GRAVITY * unit;
     const eddies = actions.eddies(unit);
     return (index, position, velocity, dt) => {
       const prop = field.props[index];
@@ -266,7 +271,7 @@ export class PropPiles {
       }
       pile.take(cluster);
       if (pile.now >= cluster.gathering) {
-        pile.collapse(cluster, SLUMP * unit, Physics.GRAVITY * unit);
+        pile.collapse(cluster, SLUMP * unit, Physics.const.GRAVITY * unit);
         continue;
       }
     }
@@ -349,7 +354,7 @@ export class PropPiles {
       { individual: LIFTED_BODIES },
       field.unit,
     );
-    pile.kickFlying(base, radius, low, high, velocity, Physics.GRAVITY * field.unit);
+    pile.kickFlying(base, radius, low, high, velocity, Physics.const.GRAVITY * field.unit);
   }
 
   // A pull in a field that heaps its plates gathers them into a cluster at its center: the
@@ -371,7 +376,7 @@ export class PropPiles {
         this.point,
         this.target,
         flight,
-        Physics.GRAVITY * body.gravityScale(),
+        Physics.const.GRAVITY * body.gravityScale(),
       );
       body.setLinvel({ x: this.velocity[0], y: this.velocity[1], z: this.velocity[2] }, true);
     }
@@ -400,7 +405,7 @@ export class PropPiles {
             this.point,
             this.target,
             arrive(position),
-            Physics.GRAVITY * field.unit,
+            Physics.const.GRAVITY * field.unit,
           );
           out.set(this.velocity, offset);
         },
@@ -415,7 +420,13 @@ export class PropPiles {
       (out, offset, position) => {
         vec3.copy(this.point, position);
         gathering.aim(this.target, this.point);
-        throwVelocity(this.velocity, this.point, this.target, flight, Physics.GRAVITY * field.unit);
+        throwVelocity(
+          this.velocity,
+          this.point,
+          this.target,
+          flight,
+          Physics.const.GRAVITY * field.unit,
+        );
         out.set(this.velocity, offset);
       },
       { individual: 0, into: gathering.cluster, arrive: flight },

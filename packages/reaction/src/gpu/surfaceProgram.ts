@@ -1,6 +1,6 @@
+import { Physics } from '@physics';
 import type { FieldProgram } from '@renderer/frame/fields';
 import type { ParamSchema } from '@renderer/params/schema';
-import { GAS_CONSTANT } from '../core/constants';
 import {
   gasDensity,
   heatTransferCoefficient,
@@ -10,6 +10,7 @@ import {
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
 import { leastLayer, type Surface } from '../surface/surface';
+import { PHYSICS_WGSL } from './wgslConstants';
 
 // The ground surface's step as GPU kernels: the twin of `surface/step.ts`, which is its
 // reference. The renderer runs it as a field simulation (its FieldProgram contract) over the
@@ -103,7 +104,10 @@ const PARAMS = {
 
 export const SURFACE_PROGRAM: FieldProgram = {
   id: 'reaction_surface',
-  fragments: new Map([['surface.wgsl', source]]),
+  fragments: new Map([
+    ['physics.wgsl', PHYSICS_WGSL],
+    ['surface.wgsl', source],
+  ]),
   fields: SURFACE_FIELDS,
   params: PARAMS,
   begin: ['deposit', 'settle'],
@@ -168,7 +172,7 @@ export function surfaceParams(
     vapor_density: gasDensity(medium.vapor[substance.index], molarMass, medium.temperature),
     convection: heatTransferCoefficient(medium),
     transfer: massTransferCoefficient(medium),
-    vapor_slope: (boil.latentHeat * molarMass) / GAS_CONSTANT,
-    molar_over_r: molarMass / GAS_CONSTANT,
+    vapor_slope: (boil.latentHeat * molarMass) / Physics.const.GAS_CONSTANT,
+    molar_over_r: molarMass / Physics.const.GAS_CONSTANT,
   };
 }

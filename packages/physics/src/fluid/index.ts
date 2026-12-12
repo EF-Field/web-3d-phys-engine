@@ -1,4 +1,3 @@
-export { AIR_DENSITY } from './air';
 export * from './drag';
 export { sweptMomentum } from './sweep';
 export { wallDragRate } from './wall';

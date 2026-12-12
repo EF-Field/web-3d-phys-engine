@@ -1,10 +1,11 @@
+import { Physics } from '@physics';
 import type { FieldProgram } from '@renderer/frame/fields';
 import type { ParamSchema } from '@renderer/params/schema';
-import { GAS_CONSTANT } from '../core/constants';
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
 import type { Air } from '../air/air';
 import { AIR_DRAIN, AIR_PRESSURE_SWEEPS, AIR_SOR, AIR_TRANSPORT_STEPS } from '../air/step';
+import { float, PHYSICS_WGSL } from './wgslConstants';
 
 // The air grid's step as GPU kernels: the twin of `air/step.ts`, which is its reference. The
 // kernels are the same for every grid; what they know of the content's gases (how many, their
@@ -132,11 +133,6 @@ const PARAMS = {
   reservoir_heat: f32,
 } satisfies ParamSchema;
 
-function float(value: number): string {
-  const text = String(value);
-  return /[.e]/.test(text) ? text : `${text}.0`;
-}
-
 // A short stable name for a text: the program's id must change with what is generated into it
 function digest(text: string): string {
   let hash = 0x811c9dc5;
@@ -171,7 +167,9 @@ function gasesWGSL(rules: Rules, air: Air): string {
     `const CP_STEP: f32 = ${float(water ? water.cp[water.gas] - water.cp[water.liquid] : 0)};`,
     `const CP_LIQUID: f32 = ${float(water ? water.cp[water.liquid] : 0)};`,
     `const SAT_SLOPE: f32 = ${float(
-      water && boil ? (boil.latentHeat * water.def.thermo.molarMass!) / GAS_CONSTANT : 0,
+      water && boil
+        ? (boil.latentHeat * water.def.thermo.molarMass!) / Physics.const.GAS_CONSTANT
+        : 0,
     )};`,
     `const BOIL: f32 = ${float(boil?.temperature ?? 1)};`,
     `const VAPOUR_MOLAR: f32 = ${float(water?.def.thermo.molarMass ?? 1)};`,
@@ -202,6 +200,7 @@ export function airProgram(rules: Rules, air: Air): FieldProgram {
   return {
     id: `reaction_air_${digest(constants)}`,
     fragments: new Map([
+      ['physics.wgsl', PHYSICS_WGSL],
       ['gases.wgsl', constants],
       ['air.wgsl', source],
     ]),

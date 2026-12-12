@@ -1,5 +1,4 @@
 import { Physics } from '@physics';
-import { GAS_CONSTANT, STANDARD_PRESSURE } from './constants';
 
 /**
  * The medium a carrier sits in, sampled where the carrier is: the state of the matter that
@@ -43,9 +42,9 @@ export function createAir(substanceCount: number): Medium {
     open: 1,
     access: 1,
     tied: false,
-    pressure: STANDARD_PRESSURE,
+    pressure: Physics.const.STANDARD_PRESSURE,
     speed: 0,
-    density: Physics.Fluid.AIR_DENSITY,
+    density: Physics.const.AIR_DENSITY,
     heatCapacity: 1005,
     oxygen: 0.21,
     vapor: new Float64Array(substanceCount),
@@ -71,7 +70,7 @@ export function massTransferCoefficient(medium: Medium): number {
 
 /** kg/m³ of a gas of `molarMass` at partial pressure `pressure` (ideal gas). */
 export function gasDensity(pressure: number, molarMass: number, temperature: number): number {
-  return (pressure * molarMass) / (GAS_CONSTANT * temperature);
+  return (pressure * molarMass) / (Physics.const.GAS_CONSTANT * temperature);
 }
 
 /**

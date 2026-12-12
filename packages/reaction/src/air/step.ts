@@ -181,7 +181,7 @@ function buoy(air: Air, dt: number): void {
         const density = y < ny ? 0.5 * (below + air.density[x + nx * (y + ny * z)]) : below;
         if (density > 0) {
           air.v[x + nx * (y + (ny + 1) * z)] +=
-            (dt * Physics.GRAVITY * (around - density)) / density;
+            (dt * Physics.const.GRAVITY * (around - density)) / density;
         }
       }
     }
@@ -445,7 +445,7 @@ function buoyancyBound(air: Air): number {
     const density = air.density[c];
     if (density > 0) most = Math.max(most, Math.abs(around - density) / density);
   }
-  return Physics.GRAVITY * most;
+  return Physics.const.GRAVITY * most;
 }
 
 /**

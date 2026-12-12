@@ -51,7 +51,7 @@ export function sweepPush(
   const volume = length * front * distance;
   const speed = distance / dt;
   const given = Math.min(
-    Physics.Fluid.sweptMomentum(Physics.Fluid.AIR_DENSITY, volume, speed, share),
+    Physics.Fluid.sweptMomentum(Physics.const.AIR_DENSITY, volume, speed, share),
     Math.max(0, left),
   );
   if (!(given > 0)) return undefined;
@@ -81,7 +81,7 @@ export function impactBlast(
     radius,
     height: radius / 2,
   };
-  const air = Physics.Fluid.AIR_DENSITY * Physics.Volume.measure(shape);
+  const air = Physics.const.AIR_DENSITY * Physics.Volume.measure(shape);
   if (!(energy > 0) || !(air > 0)) return undefined;
   const speed = Math.sqrt((2 * energy) / air);
   return { shape, impulse: air * speed, speed };
@@ -89,7 +89,7 @@ export function impactBlast(
 
 /** The energy of the air within the disc an impact at `radius` sets moving at `speed`. */
 export function blastEnergy(radius: number, speed: number): number {
-  const air = Physics.Fluid.AIR_DENSITY * Math.PI * radius * radius * (radius / 2);
+  const air = Physics.const.AIR_DENSITY * Math.PI * radius * radius * (radius / 2);
   return 0.5 * air * speed * speed;
 }
 
@@ -127,7 +127,7 @@ export function wakePush(
   const width = Math.sqrt(volume / height);
   const drag = Physics.Fluid.dragForce(
     [0, 0, 0],
-    Physics.Fluid.AIR_DENSITY,
+    Physics.const.AIR_DENSITY,
     Physics.Fluid.Upright.dragArea(width, height),
     relative,
   );

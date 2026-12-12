@@ -1,5 +1,4 @@
 export * from './core/body';
-export * from './core/constants';
 export * from './core/medium';
 export * from './core/process';
 export * from './core/rules';

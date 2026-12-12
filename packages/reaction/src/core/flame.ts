@@ -1,5 +1,5 @@
+import { Physics } from '@physics';
 import type { Body } from './body';
-import { GAS_CONSTANT, STEFAN_BOLTZMANN } from './constants';
 import type { Medium } from './medium';
 import type { Rules } from './rules';
 
@@ -102,13 +102,14 @@ export function measureFlame(rules: Rules, body: Body, medium: Medium): void {
   }
 
   // kg of oxygen per kg of the medium, from its mole fraction
-  const mixMolarMass = (medium.density * GAS_CONSTANT * medium.temperature) / medium.pressure;
+  const mixMolarMass =
+    (medium.density * Physics.const.GAS_CONSTANT * medium.temperature) / medium.pressure;
   const oxygenShare = (medium.oxygen * rules.oxygen.def.thermo.molarMass!) / mixMolarMass;
   const flow = fuel + (oxygen / oxygenShare) * settings.excessAir;
   const carry = flow * medium.heatCapacity;
   const surface = Math.PI * diameter * height + (Math.PI * diameter * diameter) / 4;
   const emissivity = -Math.expm1(-settings.absorption * diameter);
-  const emission = emissivity * STEFAN_BOLTZMANN * surface;
+  const emission = emissivity * Physics.const.STEFAN_BOLTZMANN * surface;
   const ambient = medium.temperature;
   const cold = medium.surroundings ** 4;
   // The balance rises monotonically with temperature: bisect between the air and the

@@ -443,7 +443,7 @@ export class ParticleSystemSimulation {
     const local = this.local;
 
     // Gravity is a world-space acceleration
-    vec3.set(gravitySim, 0, -Physics.GRAVITY, 0);
+    vec3.set(gravitySim, 0, -Physics.const.GRAVITY, 0);
     if (local) vec3.transformQuat(gravitySim, gravitySim, rotationInverse);
     const gravityOn = !isZeroCurve(def.gravityModifier);
 

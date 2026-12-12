@@ -1,4 +1,4 @@
-import { GAS_CONSTANT, STANDARD_PRESSURE } from './constants';
+import { Physics } from '@physics';
 import type { Substance } from './substance';
 
 /**
@@ -8,7 +8,8 @@ import type { Substance } from './substance';
  */
 export function vaporPressure(substance: Substance, temperature: number, ambient: number): number {
   const boil = substance.def.thermo.boil!;
-  const slope = (boil.latentHeat * substance.def.thermo.molarMass!) / GAS_CONSTANT;
-  const pressure = STANDARD_PRESSURE * Math.exp(-slope * (1 / temperature - 1 / boil.temperature));
+  const slope = (boil.latentHeat * substance.def.thermo.molarMass!) / Physics.const.GAS_CONSTANT;
+  const pressure =
+    Physics.const.STANDARD_PRESSURE * Math.exp(-slope * (1 / temperature - 1 / boil.temperature));
   return Math.min(pressure, ambient);
 }

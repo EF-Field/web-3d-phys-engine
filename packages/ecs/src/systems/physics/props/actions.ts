@@ -149,7 +149,7 @@ export class PropActions {
 
   /** kg/m³ of the air at `point`. */
   density(point: Vec3 | vec3): number {
-    return this.flow ? airFlowDensity(this.flow, point) : Physics.Fluid.AIR_DENSITY;
+    return this.flow ? airFlowDensity(this.flow, point) : Physics.const.AIR_DENSITY;
   }
 
   /** The turbulent field of eddies EDDY_SIZE metres across, turning over at EDDY_RATE. */

@@ -123,7 +123,7 @@ export class PropWorld {
     const rapier = (await import('@dimforge/rapier3d-simd-compat')).default;
     await rapier.init();
     // Gravity in metres; each body scales it by its field's units per metre
-    return new PropWorld(rapier, new rapier.World({ x: 0, y: -Physics.GRAVITY, z: 0 }));
+    return new PropWorld(rapier, new rapier.World({ x: 0, y: -Physics.const.GRAVITY, z: 0 }));
   }
 
   applyStatics(changes: readonly StaticChange[]): void {

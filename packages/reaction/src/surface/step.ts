@@ -1,4 +1,4 @@
-import { STEFAN_BOLTZMANN } from '../core/constants';
+import { Physics } from '@physics';
 import {
   gasDensity,
   heatTransferCoefficient,
@@ -181,7 +181,11 @@ function exchangePass(rules: Rules, surface: Surface, medium: Medium, dt: number
       const fromGround = groundLink(surface, i) * (groundTemperature[i] - T) * dt;
       const convected = convection * covered * (medium.temperature - T) * dt;
       const radiated =
-        emissivity * STEFAN_BOLTZMANN * covered * (medium.surroundings ** 4 - T ** 4) * dt;
+        emissivity *
+        Physics.const.STEFAN_BOLTZMANN *
+        covered *
+        (medium.surroundings ** 4 - T ** 4) *
+        dt;
       dH += lateral[i] * dt + fromGround + convected + radiated;
       dG -= fromGround;
       ledger.ground += fromGround;
@@ -262,7 +266,10 @@ export function surfaceStableStep(rules: Rules, surface: Surface, medium: Medium
       liquidArea(rules, surface, i) *
       latentHeat;
     coupling[i] =
-      toGround + convection * covered + 4 * emissivity * STEFAN_BOLTZMANN * covered * T ** 3 + pull;
+      toGround +
+      convection * covered +
+      4 * emissivity * Physics.const.STEFAN_BOLTZMANN * covered * T ** 3 +
+      pull;
   }
   step = Math.min(step, exchangeStableStep(grid, heatCapacity, conductance));
   for (let i = 0; i < count; i++) {

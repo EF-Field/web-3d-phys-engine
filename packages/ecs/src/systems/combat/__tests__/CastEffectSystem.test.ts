@@ -101,7 +101,7 @@ describe('CastEffectSystem', () => {
     expect(of('sweep')).toHaveLength(1);
     expect(of('sweep')[0]).toMatchObject({ transfer: 0.7, lift: 2.5, dt });
     expect(of('push')).toHaveLength(1);
-    expect(total()).toBeCloseTo(Physics.Fluid.AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
+    expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
     expect(out.live).toEqual([of('sweep')[0].move]);
     // A share far above a real blade's: the weapon's 6 kg at 15 m/s bounds what it gives
     out.dealt.length = 0;
@@ -120,7 +120,7 @@ describe('CastEffectSystem', () => {
     // Along y: across the blade in its flat side, so its 1 cm edge goes first
     weapon.setPosition([0, 1.25, 0]);
     world.updateRender(dt);
-    expect(total()).toBeCloseTo(Physics.Fluid.AIR_DENSITY * 1.2 * 0.01 * 0.25 * 15 * 0.6, 6);
+    expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * 1.2 * 0.01 * 0.25 * 15 * 0.6, 6);
   });
 
   it('gives the air a walking body’s drag, none to air keeping pace, none where it was put', () => {
@@ -128,7 +128,7 @@ describe('CastEffectSystem', () => {
     body.setPosition([0.05, 0, 0]);
     world.updateRender(dt);
     const width = Math.sqrt(0.065 / 1.65);
-    expect(total()).toBeCloseTo(Physics.Fluid.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
+    expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
     out.dealt.length = 0;
     body.setPosition([20, 0, 0]);
     world.updateRender(dt);
@@ -146,9 +146,9 @@ describe('CastEffectSystem', () => {
       u: [3, 3],
       v: [0, 0],
       w: [0, 0],
-      density: [Physics.Fluid.AIR_DENSITY],
+      density: [Physics.const.AIR_DENSITY],
       wind: [3, 0, 0],
-      ambientDensity: Physics.Fluid.AIR_DENSITY,
+      ambientDensity: Physics.const.AIR_DENSITY,
     };
     scene.addComponent(flow);
     world.addEntity(scene);
@@ -163,13 +163,13 @@ describe('CastEffectSystem', () => {
     cast(sweep('skill', 0.6));
     weapon.setPosition([0.25, 1, 0]);
     world.updateRender(dt);
-    expect(total()).toBeCloseTo(6 * Physics.Fluid.AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
+    expect(total()).toBeCloseTo(6 * Physics.const.AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
     out.dealt.length = 0;
     casts.active.length = 0;
     body.setPosition([0.05, 0, 0]);
     world.updateRender(dt);
     const width = Math.sqrt(0.065 / 1.65);
-    expect(total()).toBeCloseTo(Physics.Fluid.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
+    expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
   });
 
   it('sets off a blast around the caster once, its energy times the impact force', () => {
@@ -182,7 +182,7 @@ describe('CastEffectSystem', () => {
     expect(blasts).toHaveLength(1);
     expect(blasts[0].shape).toEqual({ kind: 'cylinder', base: [0, 0, 0], radius: 2, height: 1 });
     expect(blasts[0].speed).toBeCloseTo(5 * Math.sqrt(8), 9);
-    const air = Physics.Fluid.AIR_DENSITY * Math.PI * 4;
+    const air = Physics.const.AIR_DENSITY * Math.PI * 4;
     expect(blasts[0].impulse).toBeCloseTo(air * blasts[0].speed, 6);
   });
 
@@ -196,7 +196,7 @@ describe('CastEffectSystem', () => {
     world.updateRender(dt);
     const blasts = of('blast');
     expect(blasts).toHaveLength(1);
-    const air = Physics.Fluid.AIR_DENSITY * Math.PI * 4;
+    const air = Physics.const.AIR_DENSITY * Math.PI * 4;
     expect(0.5 * air * blasts[0].speed ** 2).toBeCloseTo(0.1 * 0.5 * 66 * 64, 3);
   });
 

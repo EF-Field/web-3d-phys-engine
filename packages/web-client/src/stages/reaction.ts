@@ -1,3 +1,4 @@
+import { Physics } from '@physics';
 import { InstanceRenderComponent } from '@ecs/components/rendering/InstanceRenderComponent';
 import { Mesh3DComponent } from '@ecs/components/physics/mesh/Mesh3DComponent';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
@@ -10,7 +11,6 @@ import { World } from '@ecs/core/ecs/World';
 import { rgba } from '@ecs/utils/color';
 import { STANDARD_CONTENT } from '@reaction/content/standard';
 import { createBody, phaseMassOf, type Body, type BodyProps } from '@reaction/core/body';
-import { STANDARD_PRESSURE } from '@reaction/core/constants';
 import { type AirProps, createAirGrid, setAtmosphere } from '@reaction/air/air';
 import { createGasVolume } from '@reaction/core/gas';
 import { bodyBox, type Vec3 } from '@reaction/core/geometry';
@@ -90,7 +90,7 @@ const FLOOR_SLAB = 0.05;
 const AIR_CELL = 0.035;
 const AIR_CELLS: [number, number, number] = [12, 8, 4];
 // Water at 20 °C; the bed's roughness is an order of magnitude
-const FLOOR_FLOW = { gravity: 9.81, viscosity: 1e-6, roughness: 0.01 };
+const FLOOR_FLOW = { gravity: Physics.const.GRAVITY, viscosity: 1e-6, roughness: 0.01 };
 // m of layer below which a cell is drawn dry
 const FLOOR_DRAWN = 2e-5;
 // m between the specimen and a neighbour that does not touch it
@@ -446,7 +446,7 @@ function resetSpecimen(bench: Bench): void {
     ? createGasVolume(rules, {
         volume: settings.boxVolume,
         temperature: settings.airCelsius + 273.15,
-        pressure: STANDARD_PRESSURE,
+        pressure: Physics.const.STANDARD_PRESSURE,
         composition: { oxygen: settings.oxygen / 100, nitrogen: 1 - settings.oxygen / 100 },
         humidity: { water: settings.humidity / 100 },
       })
@@ -485,7 +485,7 @@ function resetSpecimen(bench: Bench): void {
 function atmosphereOf(settings: ReactionSettings): AirProps['atmosphere'] {
   return {
     temperature: settings.airCelsius + 273.15,
-    pressure: STANDARD_PRESSURE,
+    pressure: Physics.const.STANDARD_PRESSURE,
     composition: { oxygen: settings.oxygen / 100, nitrogen: 1 - settings.oxygen / 100 },
     humidity: { water: settings.humidity / 100 },
   };
@@ -638,7 +638,7 @@ function showFlame(
   }
   const unitsPerMeter = width / flame.diameter;
   // The wind leans it: the gas rises at about sqrt(g L) and is carried along at the wind's speed
-  const rising = Math.sqrt(9.81 * flame.height);
+  const rising = Math.sqrt(Physics.const.GRAVITY * flame.height);
   const length = flame.height * unitsPerMeter;
   const height = (length * rising) / Math.hypot(rising, wind);
   const carried = (length * wind) / Math.hypot(rising, wind);
@@ -649,7 +649,7 @@ function showFlame(
   const material = entity.getComponent<MaterialComponent>(MaterialComponent.componentName);
   const detail = 3;
   // The noise climbs at about half the speed a buoyant plume reaches over the flame's height
-  const speed = 0.5 * Math.sqrt(9.81 * flame.height);
+  const speed = 0.5 * Math.sqrt(Physics.const.GRAVITY * flame.height);
   material.material.shaderParams = {
     core_color: incandescence(flame.temperature),
     tip_color: incandescence(0.72 * flame.temperature),

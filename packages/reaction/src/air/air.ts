@@ -1,4 +1,4 @@
-import { GAS_CONSTANT } from '../core/constants';
+import { Physics } from '@physics';
 import { createGasVolume, type GasVolume, type GasVolumeProps } from '../core/gas';
 import type { Vec3 } from '../core/geometry';
 import type { Rules } from '../core/rules';
@@ -205,7 +205,7 @@ export function settleAir(rules: Rules, air: Air): void {
   const saturated = (temperature: number): number =>
     water
       ? (vaporPressure(water, temperature, Infinity) * water.def.thermo.molarMass! * volume) /
-        (GAS_CONSTANT * temperature)
+        (Physics.const.GAS_CONSTANT * temperature)
       : 0;
   for (let c = 0; c < cells; c++) {
     let offset = 0;
@@ -247,7 +247,8 @@ export function settleAir(rules: Rules, air: Air): void {
     air.temperature[c] = temperature;
     const gasMoles = water ? moles - drops / water.def.thermo.molarMass! : moles;
     const gasMass = total - drops;
-    air.cellPressure[c] = capacity > 0 ? (gasMoles * GAS_CONSTANT * temperature) / volume : 0;
+    air.cellPressure[c] =
+      capacity > 0 ? (gasMoles * Physics.const.GAS_CONSTANT * temperature) / volume : 0;
     air.density[c] = gasMass / volume;
     air.heatCapacity[c] = water ? capacity - drops * water.cp[water.gas] : capacity;
   }

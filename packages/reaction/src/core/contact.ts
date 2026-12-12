@@ -1,6 +1,6 @@
+import { Physics } from '@physics';
 import { heldEnthalpy, phaseMassOf, type Body } from './body';
 import { settleDraws, settleLinks, type Carrier, type Draw } from './channel';
-import { STEFAN_BOLTZMANN } from './constants';
 import type { FlameExposure } from './flame';
 import type { Rules } from './rules';
 import { settle, type Burning } from './step';
@@ -87,7 +87,8 @@ export function radiantLink(a: Body, b: Body, area: number): HeatLink | undefine
   const emissivity = 1 / (1 / a.emissivity + 1 / b.emissivity - 1);
   const Ta = a.temperature;
   const Tb = b.temperature;
-  const conductance = emissivity * STEFAN_BOLTZMANN * area * (Ta * Ta + Tb * Tb) * (Ta + Tb);
+  const conductance =
+    emissivity * Physics.const.STEFAN_BOLTZMANN * area * (Ta * Ta + Tb * Tb) * (Ta + Tb);
   return { a, b, conductance, share: 0, via: 'radiation' };
 }
 

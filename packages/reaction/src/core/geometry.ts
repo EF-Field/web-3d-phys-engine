@@ -75,7 +75,7 @@ export function touchingArea(a: Box, b: Box, reach: number): number {
  * leans it: the gas rises at about sqrt(g L) and is carried sideways at the wind's speed.
  */
 export function flameAxis(flame: Flame, box: Box, wind: Vec3): { base: Vec3; tip: Vec3 } {
-  const rise = Math.sqrt(Physics.GRAVITY * flame.height);
+  const rise = Math.sqrt(Physics.const.GRAVITY * flame.height);
   const along = Math.hypot(wind[0], wind[2]);
   const length = Math.hypot(rise, along);
   const reach = length > 0 ? flame.height / length : 0;

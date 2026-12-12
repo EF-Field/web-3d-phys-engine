@@ -1,3 +1,4 @@
+import { Physics } from '@physics';
 import {
   disperse,
   equilibrate,
@@ -8,7 +9,6 @@ import {
   shedLiquid,
   type Body,
 } from './body';
-import { GAS_CONSTANT, STANDARD_PRESSURE, STEFAN_BOLTZMANN } from './constants';
 import { measureFlame } from './flame';
 import { measurePlume } from './plume';
 import { vaporPressure } from './vapor';
@@ -76,7 +76,7 @@ function settledMass(body: Body, substance: number): number {
 }
 
 function rateConstant(kinetics: { A: number; Ea: number }, temperature: number): number {
-  return kinetics.A * Math.exp(-kinetics.Ea / (GAS_CONSTANT * temperature));
+  return kinetics.A * Math.exp(-kinetics.Ea / (Physics.const.GAS_CONSTANT * temperature));
 }
 
 /** W/K between a body's surface and the medium flowing past it, outside its own flame. */
@@ -118,7 +118,12 @@ export function surfaceCoupling(
   const inFlame = body.flame.power > 0 ? rules.content.flame.feedback : 0;
   let coupling =
     heatTransferCoefficient(medium) * body.area * (1 - inFlame) +
-    4 * body.emissivity * STEFAN_BOLTZMANN * body.area * medium.open * body.temperature ** 3 +
+    4 *
+      body.emissivity *
+      Physics.const.STEFAN_BOLTZMANN *
+      body.area *
+      medium.open *
+      body.temperature ** 3 +
     inFlame * body.area * rules.content.flame.convection;
   for (const source of sources) {
     coupling +=
@@ -215,7 +220,7 @@ export function stepBody(
     const convection = medium.tied ? 0 : exchange * (medium.temperature - T);
     const radiation =
       body.emissivity *
-      STEFAN_BOLTZMANN *
+      Physics.const.STEFAN_BOLTZMANN *
       body.area *
       medium.open *
       (medium.surroundings ** 4 - T ** 4);
@@ -238,7 +243,7 @@ export function stepBody(
         (settings.convection * (flame.temperature - T) +
           flame.emissivity *
             body.emissivity *
-            STEFAN_BOLTZMANN *
+            Physics.const.STEFAN_BOLTZMANN *
             (flame.temperature ** 4 - T ** 4));
       feedback = Math.min(Math.max(feedback, 0), flame.power);
       // No more than this step's burning has given off and nothing else has taken
