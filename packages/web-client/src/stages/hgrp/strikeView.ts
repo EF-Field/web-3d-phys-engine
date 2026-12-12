@@ -1,6 +1,6 @@
 import type { StrikeCategory } from '@ecs/components/physics/StrikeTraceComponent';
 import type { World } from '@ecs/core/ecs/World';
-import { STRIKE_VIEW, strikeViewSystems } from '@ecs/systems/physics/StrikeViewSystem';
+import { debugViewShown, hideDebugView, showDebugView } from '@ecs/systems/debug/bundle';
 import type { ParamSchema, ParamValues } from '@renderer/params/schema';
 import { hgrpStage } from './characters';
 
@@ -34,7 +34,7 @@ export function hgrpStrikeView(world: World): StrikeViewSettings {
   const { hidden, fade } = hgrpStage.strikeView;
   const shown = (category: StrikeCategory) => !hidden.has(category);
   return {
-    showStrikes: world.hasSystems(STRIKE_VIEW),
+    showStrikes: debugViewShown(world, 'strikeView'),
     showSweeps: shown('sweep'),
     showHitAreas: shown('hitArea'),
     showUnknownHitAreas: shown('hitAreaUnknown'),
@@ -44,7 +44,7 @@ export function hgrpStrikeView(world: World): StrikeViewSettings {
   };
 }
 
-// The view is a debug bundle: added while shown, removed with all it drew once not
+// The view is a debug view (DEBUG_VIEWS): registered while shown, removed with all it drew once not
 export function setHGRPStrikeView<K extends keyof StrikeViewSettings>(
   world: World,
   name: K,
@@ -52,8 +52,8 @@ export function setHGRPStrikeView<K extends keyof StrikeViewSettings>(
 ): void {
   const options = hgrpStage.strikeView;
   if (name === 'showStrikes') {
-    if (value) world.addSystems(strikeViewSystems(options));
-    else world.removeSystems(STRIKE_VIEW);
+    if (value) showDebugView(world, 'strikeView', options);
+    else hideDebugView(world, 'strikeView');
   } else if (name === 'strikeFade') {
     options.fade = value as number;
   } else {

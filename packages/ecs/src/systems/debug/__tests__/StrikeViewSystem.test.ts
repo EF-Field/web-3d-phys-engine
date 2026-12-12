@@ -3,8 +3,9 @@ import { CastEffectsComponent } from '../../../components/combat/CastEffectsComp
 import { StrikeTraceComponent } from '../../../components/physics/StrikeTraceComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { World } from '../../../core/ecs/World';
-import { PropActionSystem } from '../PropActionSystem';
-import { STRIKE_VIEW, type StrikeViewOptions, strikeViewSystems } from '../StrikeViewSystem';
+import { PropActionSystem } from '../../physics/PropActionSystem';
+import { hideDebugView, showDebugView } from '../bundle';
+import type { StrikeViewOptions } from '../StrikeViewSystem';
 
 describe('StrikeViewSystem', () => {
   let world: World;
@@ -26,7 +27,7 @@ describe('StrikeViewSystem', () => {
     world.addEntity(host);
   });
 
-  const show = () => world.addSystems(strikeViewSystems(options));
+  const show = () => showDebugView(world, 'strikeView', options);
   const update = (seconds: number) =>
     world.systems.get('StrikeViewSystem')?.update(seconds, 'render');
   const traces = () =>
@@ -66,7 +67,7 @@ describe('StrikeViewSystem', () => {
     show();
     update(dt);
     expect(traces()).toHaveLength(1);
-    world.removeSystems(STRIKE_VIEW);
+    hideDebugView(world, 'strikeView');
     expect(world.systems.has('StrikeViewSystem')).toBe(false);
     expect(traces()).toHaveLength(0);
   });

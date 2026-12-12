@@ -1,4 +1,4 @@
-import type { StrikeViewOptions } from '@ecs/systems/physics/StrikeViewSystem';
+import type { StrikeViewOptions } from '@ecs/systems/debug/StrikeViewSystem';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import { ModelBoundsComponent } from '@ecs/components/rendering/ModelBoundsComponent';
 import { RootFrameComponent } from '@ecs/components/rendering/RootFrameComponent';

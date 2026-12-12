@@ -4,19 +4,12 @@ import { MeshRenderComponent } from '../../components/rendering/render/MeshRende
 import { SelectionMarkerComponent } from '../../components/rendering/SelectionMarkerComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
-import { systemBundle, type SystemBundle } from '../../core/ecs/SystemBundle';
 import { entityWorldBox } from '../../utils/worldBounds';
+import type { DebugView } from './bundle';
 
-export const SELECTION_MARKERS = 'selectionMarkers';
-
-/**
- * The bounds outlines as a debug bundle (World.addSystems / removeSystems under
- * SELECTION_MARKERS): added with the first outline (entities/selection.ts showBounds), it removes
- * itself once none is left, so nothing of it runs while nothing is outlined.
- */
-export function selectionMarkerSystems(): SystemBundle {
-  return systemBundle(SELECTION_MARKERS, [new SelectionMarkerSystem()]);
-}
+// Its own debug view (DEBUG_VIEWS), which it hides once no marker is left, through the World
+// itself: the registry imports this module
+const VIEW: DebugView = 'selectionMarkers';
 
 /**
  * Lays each selection marker (SelectionMarkerComponent), a unit wire box, over its target's
@@ -37,7 +30,7 @@ export class SelectionMarkerSystem extends System {
     const { min, max } = this;
     const markers = this.world.getEntitiesWithComponents([SelectionMarkerComponent]);
     if (markers.length === 0) {
-      this.world.removeSystems(SELECTION_MARKERS);
+      this.world.removeSystems(VIEW);
       return;
     }
     for (const marker of markers) {

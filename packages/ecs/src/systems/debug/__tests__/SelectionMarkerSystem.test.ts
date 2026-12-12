@@ -4,7 +4,7 @@ import { SelectionMarkerComponent } from '../../../components/rendering/Selectio
 import type { Entity } from '../../../core/ecs/Entity';
 import { World } from '../../../core/ecs/World';
 import { boundsShown, showBounds } from '../../../entities/selection';
-import { SELECTION_MARKERS } from '../SelectionMarkerSystem';
+import { debugViewShown } from '../bundle';
 
 describe('bounds outlines', () => {
   let world: World;
@@ -25,20 +25,20 @@ describe('bounds outlines', () => {
   const markers = () => world.getEntitiesWithComponents([SelectionMarkerComponent]);
 
   it('runs its system only while anything is outlined', () => {
-    expect(world.hasSystems(SELECTION_MARKERS)).toBe(false);
+    expect(debugViewShown(world, 'selectionMarkers')).toBe(false);
     showBounds(world, a, true);
     showBounds(world, b, true);
-    expect(world.hasSystems(SELECTION_MARKERS)).toBe(true);
+    expect(debugViewShown(world, 'selectionMarkers')).toBe(true);
     expect(boundsShown(world, a)).toBe(true);
     showBounds(world, a, false);
     world.updateRender(1 / 60);
-    expect(world.hasSystems(SELECTION_MARKERS)).toBe(true);
+    expect(debugViewShown(world, 'selectionMarkers')).toBe(true);
     world.removeEntity(b);
     world.updateRender(1 / 60);
     expect(markers()).toHaveLength(0);
-    expect(world.hasSystems(SELECTION_MARKERS)).toBe(false);
+    expect(debugViewShown(world, 'selectionMarkers')).toBe(false);
     showBounds(world, a, true);
-    expect(world.hasSystems(SELECTION_MARKERS)).toBe(true);
+    expect(debugViewShown(world, 'selectionMarkers')).toBe(true);
     expect(markers()).toHaveLength(1);
   });
 });

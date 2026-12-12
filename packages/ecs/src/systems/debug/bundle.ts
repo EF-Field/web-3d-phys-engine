@@ -1,0 +1,41 @@
+import type { System } from '../../core/ecs/System';
+import { systemBundle } from '../../core/ecs/SystemBundle';
+import type { IWorld } from '../../core/ecs/types';
+import { SelectionMarkerSystem } from './SelectionMarkerSystem';
+import { StrikeViewSystem, type StrikeViewOptions } from './StrikeViewSystem';
+
+/**
+ * The debug views, each a bundle of its own under its name, registered only while it is shown
+ * (showDebugView) and removed whole, with all it drew, once it is not (hideDebugView), so no
+ * system of a view that is off runs. What a view shows is kept by whoever switches it and handed
+ * to its factory, so it outlives the view.
+ */
+export const DEBUG_VIEWS = {
+  // The outlines of entities' bounds (entities/selection.ts): shown with the first outline, the
+  // view hides itself once none is left
+  selectionMarkers: () => [new SelectionMarkerSystem()],
+  // The volumes the strikes act with, left drawn and fading
+  strikeView: (options: StrikeViewOptions) => [new StrikeViewSystem(options)],
+} satisfies Record<string, (...args: never[]) => System[]>;
+
+export type DebugView = keyof typeof DEBUG_VIEWS;
+
+type DebugViewArgs<V extends DebugView> = Parameters<(typeof DEBUG_VIEWS)[V]>;
+
+export function showDebugView<V extends DebugView>(
+  world: IWorld,
+  view: V,
+  ...args: DebugViewArgs<V>
+): void {
+  if (world.hasSystems(view)) return;
+  const systems = (DEBUG_VIEWS[view] as (...args: DebugViewArgs<V>) => System[])(...args);
+  world.addSystems(systemBundle(view, systems));
+}
+
+export function hideDebugView(world: IWorld, view: DebugView): void {
+  world.removeSystems(view);
+}
+
+export function debugViewShown(world: IWorld, view: DebugView): boolean {
+  return world.hasSystems(view);
+}

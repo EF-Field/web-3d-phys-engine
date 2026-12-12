@@ -17,11 +17,10 @@ import { MaterialComponent } from '../../components/rendering/render/MaterialCom
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
-import { systemBundle, type SystemBundle } from '../../core/ecs/SystemBundle';
 import type { Vec3 } from '../../types/types';
 import { rgba } from '../../utils/color';
-import { PropActionSystem } from './PropActionSystem';
-import { arcOf } from './props/actions';
+import { PropActionSystem } from '../physics/PropActionSystem';
+import { arcOf } from '../physics/props/actions';
 
 // Linear colours and opacities when new: a blade's swept slab, a kick's column, a blast as it
 // sets off and as far as it runs, a move's hit area by its data, and one placed on what the data
@@ -47,16 +46,6 @@ const DOWN = 12;
 export interface StrikeViewOptions {
   hidden: Set<StrikeCategory>;
   fade: number;
-}
-
-export const STRIKE_VIEW = 'strikeView';
-
-/**
- * The strike view as a debug bundle (World.addSystems / removeSystems under STRIKE_VIEW): added
- * while it is shown, removed with everything it drew once it is not, so nothing of it runs off.
- */
-export function strikeViewSystems(options: StrikeViewOptions): SystemBundle {
-  return systemBundle(STRIKE_VIEW, [new StrikeViewSystem(options)]);
 }
 
 /**

@@ -6,7 +6,7 @@ import { MeshRenderComponent } from '../components/rendering/render/MeshRenderCo
 import { SelectionMarkerComponent } from '../components/rendering/SelectionMarkerComponent';
 import type { Entity } from '../core/ecs/Entity';
 import type { World } from '../core/ecs/World';
-import { selectionMarkerSystems } from '../systems/rendering/SelectionMarkerSystem';
+import { showDebugView } from '../systems/debug/bundle';
 import { rgba } from '../utils/color';
 
 const COLOR: [number, number, number, number] = [1, 0.8, 0.1, 1];
@@ -30,14 +30,14 @@ export function boundsShown(world: World, target: Entity): boolean {
 }
 
 /**
- * Outlines `target`'s world bounds with a wire box (SelectionMarkerSystem, added with the first
- * outline and gone with the last), or takes the outline away. Any number of entities may be outlined; removing one removes its outline.
+ * Outlines `target`'s world bounds with a wire box (SelectionMarkerSystem, the debug view
+ * `selectionMarkers`, shown with the first outline and gone with the last), or takes the outline away. Any number of entities may be outlined; removing one removes its outline.
  */
 export function showBounds(world: World, target: Entity, shown: boolean): void {
   const marker = markerOf(world, target);
   if (marker && !shown) world.removeEntity(marker);
   if (marker || !shown) return;
-  world.addSystems(selectionMarkerSystems());
+  showDebugView(world, 'selectionMarkers');
 
   const entity = world.createEntity('ui');
   entity.setLabel('selection');
