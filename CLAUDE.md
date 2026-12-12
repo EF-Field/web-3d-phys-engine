@@ -164,8 +164,10 @@ Eight source packages plus an asset submodule:
   units that import no package: constants (`constants.ts`), frame-rate independent smoothing
   (`relax.ts`), fluid drag (`fluid/`: the law and its exact step in `drag.ts`, one file per
   shape for its C_d·A and forces — `plate`, `box`, `sphere`, `upright` — the momentum a body
-  sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`) and staggered-grid sampling
-  (`grid/staggered.ts`). A formula a second package needs lives here, never as a copy; world
+  sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`), the shapes things act on
+  (`volume/`: sphere, cylinder, capsule, box — containment, bounds, volume) and the grids
+  (`grid/staggered.ts`: staggered-grid sampling; `grid/uniform.ts`: the volume of a shape in each
+  cell). A formula a second package needs lives here, never as a copy; world
   units are converted at the caller. Callers import only the namespace, `import { Physics } from
   '@physics'`, so every call names the subset it comes from (`Physics.Fluid.Plate.force`,
   `Physics.Grid.Staggered.velocityAt`). Design: the kb's `design/physics/physics-package.md`.
