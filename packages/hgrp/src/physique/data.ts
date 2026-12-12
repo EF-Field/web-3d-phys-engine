@@ -21,7 +21,7 @@ export const HGRP_BODY_TYPES: Readonly<Record<string, Partial<HGRPPhysique>>> = 
   lady: build(58, 1.68),
   gentleman: build(75, 1.82),
   tallmale: build(95, 1.98),
-  panda: build(110, 2),
+  panda: build(110, 1.5),
 };
 
 /** kg of a weapon by its type. A type with no entry is not swung through the air. */
@@ -32,4 +32,7 @@ export const HGRP_WEAPON_MASS: Readonly<Record<string, number>> = {
 };
 
 /** A character's own build, by its folder (HGRPCharacter.label), over its body type's. */
-export const HGRP_CHARACTER_PHYSIQUE: Readonly<Record<string, Partial<HGRPPhysique>>> = {};
+export const HGRP_CHARACTER_PHYSIQUE: Readonly<Record<string, Partial<HGRPPhysique>>> = {
+  // A panda that stands near 2 m, with the body type's mass
+  dapan: { height: 2 },
+};
