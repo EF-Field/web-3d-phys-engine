@@ -40,7 +40,9 @@ export interface CastArea {
  * - `pull`: once, everything within the area is sent in toward its axis at `speed` m/s for the
  *   effect's seconds;
  * - `field`: from `delay` seconds on, for the effect's seconds, everything within the area gains
- *   `acceleration` m/s², and its motion dies away at `rate` per second.
+ *   `acceleration` m/s², and its motion dies away at `rate` per second; with an `attraction`,
+ *   every prop within is drawn at its `acceleration` m/s² toward a core `above` metres over the
+ *   center as well (ForceFieldComponent.attraction).
  * A sweep is as heavy as its `tier`, an impact as its caster (MotionSourceComponent's gains).
  */
 export type CastEffect =
@@ -59,6 +61,7 @@ export type CastEffect =
       acceleration: Physics.Vec3;
       rate: number;
       delay?: number;
+      attraction?: { above: number; acceleration: number };
     }
   | { kind: 'pull'; area: CastArea; speed: number };
 

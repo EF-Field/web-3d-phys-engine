@@ -65,6 +65,8 @@ export class ForceFieldSystem extends System {
           radius: shape.radius,
           height: shape.height,
           acceleration: [...effect.acceleration],
+          attraction: effect.attraction?.acceleration,
+          core: effect.attraction && (effect.attraction.above - effect.area.above) * out.unit,
           damping: effect.rate,
           delay: effect.delay ?? 0,
           seconds: (effect.delay ?? 0) + move.seconds,

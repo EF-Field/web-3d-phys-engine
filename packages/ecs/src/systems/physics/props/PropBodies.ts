@@ -5,6 +5,7 @@ import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { aeroForce, quatOf, throwVelocity, type Turbulence } from '../propAir';
 import { type PropActions, type PropPull, type PropSweep, WAKE_TURBULENCE } from './actions';
+import { holdAcceleration } from './hold';
 import { kickVelocity } from './kick';
 import type { FieldKind, HoldInput } from './protocol';
 import type { PropWorld } from './PropWorld';
@@ -26,6 +27,7 @@ export class PropBodies {
   private readonly reached: RAPIER.RigidBody[] = [];
   private readonly random = new ParticleRandom(0x4b1c);
   private readonly kicked = new Float32Array(3);
+  private readonly held = new Float32Array(3);
 
   private readonly orientation = quat.create();
   private readonly point = vec3.create();
@@ -81,18 +83,21 @@ export class PropBodies {
 
   // A hold accelerates every prop body in its column over `deltaTime` and damps its motion
   private hold(hold: HoldInput, deltaTime: number): void {
-    const { base, radius, height, acceleration, rate } = hold;
+    const { base, radius, height, rate } = hold;
     const column = new this.world.rapier.Cylinder(height / 2, radius);
     const center: Vec3 = [base[0], base[1] + height / 2, base[2]];
     const kept = Math.exp(-rate * deltaTime);
+    const a = this.held;
     for (const body of this.world.propsIn(center, IDENTITY, column, this.reached)) {
       if (!this.world.propOf(body) || !body.isEnabled()) continue;
+      const t = body.translation();
+      holdAcceleration(a, 0, hold, [t.x, t.y, t.z]);
       const v = body.linvel();
       body.setLinvel(
         {
-          x: (v.x + acceleration[0] * deltaTime) * kept,
-          y: (v.y + acceleration[1] * deltaTime) * kept,
-          z: (v.z + acceleration[2] * deltaTime) * kept,
+          x: (v.x + a[0] * deltaTime) * kept,
+          y: (v.y + a[1] * deltaTime) * kept,
+          z: (v.z + a[2] * deltaTime) * kept,
         },
         true,
       );

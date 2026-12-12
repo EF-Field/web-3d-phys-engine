@@ -1,6 +1,7 @@
 import { HUMAN_BONES } from '@animation/humanoid/humanoid';
 import { mat4, vec3 } from 'gl-matrix';
 import { CastEffectsComponent } from '../../components/combat/CastEffectsComponent';
+import { LifecycleComponent } from '../../components/core/LifecycleComponent';
 import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../components/physics/WakeEmitterComponent';
@@ -10,7 +11,11 @@ import { MeshRenderComponent } from '../../components/rendering/render/MeshRende
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
-import { forceFieldActs, forceFieldShape } from '../../entities/areaEffects/forceField';
+import {
+  forceFieldActs,
+  forceFieldCore,
+  forceFieldShape,
+} from '../../entities/areaEffects/forceField';
 import { resolveGLTFModel } from '../animation/skeletonModel';
 import type { AirSource } from './propAir';
 import type { BlastInput, HoldInput, KickInput, PullInput, SweepInput } from './props/protocol';
@@ -162,7 +167,10 @@ export class PropActionSystem extends System {
         radius,
         height,
         acceleration: [a[0] * unit, a[1] * unit, a[2] * unit],
+        attraction: field.attraction * unit,
+        core: forceFieldCore(entity),
         rate: field.damping,
+        seconds: entity.tryGetComponent(LifecycleComponent)?.remaining ?? Infinity,
       });
     }
   }

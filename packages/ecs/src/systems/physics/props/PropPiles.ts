@@ -7,6 +7,7 @@ import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { ballDrag, flightDrag, liftSpeed, peel, quatOf, throwVelocity } from '../propAir';
 import { type PropActions, type PropPull, type PropSweep, WAKE_TURBULENCE } from './actions';
+import { holdAcceleration } from './hold';
 import { kickVelocity } from './kick';
 import { type FieldKind, type HoldInput, type KickInput, PropState, ROW_FLOATS } from './protocol';
 import type { PropField, PropWorld } from './PropWorld';
@@ -68,6 +69,7 @@ export class PropPiles {
   private readonly wind = vec3.create();
   private readonly offset = vec3.create();
   private readonly lean = quat.create();
+  private readonly gained = new Float32Array(3);
 
   constructor(private readonly world: PropWorld) {}
 
@@ -206,7 +208,6 @@ export class PropPiles {
   // posed (`posed`) when the ball moved or they did.
   private clump(field: PropField, posed: (index: number) => void): void {
     const pile = field.pile!;
-    const rapier = this.world.rapier;
     const unit = field.unit;
     for (const cluster of [...pile.clusters]) {
       if (!cluster.alive) continue;
@@ -239,25 +240,7 @@ export class PropPiles {
       vec3.set(cluster.velocity, v.x, v.y, v.z);
       const ground = this.world.castGround([at.x, at.y, at.z], DOWN, radius + 4 * unit);
       if (ground) cluster.floor = ground.point[1];
-      // The field's plates it meets join it
-      const reach = new rapier.Ball(cluster.radius + this.reachOf(field));
-      for (const body of this.world.propsIn([at.x, at.y, at.z], IDENTITY, reach, this.reached)) {
-        const owner = this.world.propOf(body);
-        if (owner?.field !== field || !body.isEnabled()) continue;
-        const index = owner.index;
-        const kind = field.kinds[field.props[index].kind];
-        if (kind.air !== 'plate') continue;
-        const bt = body.translation();
-        const br = body.rotation();
-        pile.join(
-          cluster,
-          index,
-          [bt.x, bt.y, bt.z],
-          [br.x, br.y, br.z, br.w],
-          this.layerOf(kind, field, index),
-        );
-        body.setEnabled(false);
-      }
+      this.meet(field, cluster);
       pile.take(cluster);
       if (pile.now >= cluster.gathering) {
         pile.collapse(cluster, SLUMP * unit, Physics.const.GRAVITY * unit);
@@ -280,6 +263,30 @@ export class PropPiles {
     for (const cluster of pile.clusters) {
       const ball = this.balls.get(cluster);
       if (cluster.dirty || (ball && !ball.isSleeping())) pile.carry(cluster, posed);
+    }
+  }
+
+  // The field's plate bodies a cluster's ball meets join it
+  private meet(field: PropField, cluster: PropCluster): void {
+    const pile = field.pile!;
+    const at = cluster.position;
+    const reach = new this.world.rapier.Ball(cluster.radius + this.reachOf(field));
+    for (const body of this.world.propsIn([at[0], at[1], at[2]], IDENTITY, reach, this.reached)) {
+      const owner = this.world.propOf(body);
+      if (owner?.field !== field || !body.isEnabled()) continue;
+      const index = owner.index;
+      const kind = field.kinds[field.props[index].kind];
+      if (kind.air !== 'plate') continue;
+      const bt = body.translation();
+      const br = body.rotation();
+      pile.join(
+        cluster,
+        index,
+        [bt.x, bt.y, bt.z],
+        [br.x, br.y, br.z, br.w],
+        this.layerOf(kind, field, index),
+      );
+      body.setEnabled(false);
     }
   }
 
@@ -331,61 +338,111 @@ export class PropPiles {
       ballistic,
       Physics.const.GRAVITY * field.unit,
     );
-    this.liftColumn(field, pile, kick, given, {
+    this.liftColumn(field, pile, kick, given, () => true, true, {
       individual: ballistic ? 0 : LIFTED_BODIES,
       ballistic,
     });
   }
 
-  // A force field on a field that heaps its plates: what flies in its column it holds, and once
-  // it pushes what rests there up harder than gravity holds it down the heaps and clusters there
-  // lift whole (a body force reaches the bottom of a heap as much as its top), to be held from
-  // then on
+  // A force field on a field that heaps its plates: what flies in its column it holds, and where
+  // it pushes what rests there up harder than gravity holds it down the heaps there lift whole (a
+  // body force reaches the bottom of a heap as much as its top), to be held from then on. The
+  // clusters' balls it holds as it does any body. One without a core lifting a cluster breaks it
+  // up; one with a core keeps gathering the clusters in its column for as long as it lasts —
+  // one at its core if there is none — each taking in what its pull brings within its reach.
   private hold(field: PropField, pile: PropPile, hold: HoldInput, deltaTime: number): void {
-    const { base, radius, height, acceleration, rate } = hold;
+    const { base, radius, height, rate } = hold;
     const gravity = Physics.const.GRAVITY * field.unit;
-    if (acceleration[1] > gravity) {
-      this.liftColumn(field, pile, hold, (out, offset) => out.fill(0, offset, offset + 3), {
-        individual: LIFTED_BODIES,
-      });
-    }
+    const gained = this.gained;
+    const lifts = (position: Vec3 | vec3) => {
+      holdAcceleration(gained, 0, hold, position);
+      return gained[1] > gravity;
+    };
+    const kept = this.heldClusters(field, pile, hold);
+    this.liftColumn(
+      field,
+      pile,
+      hold,
+      (out, offset) => out.fill(0, offset, offset + 3),
+      lifts,
+      kept.length === 0,
+      { individual: LIFTED_BODIES },
+    );
     pile.holdFlying(
       base,
       radius,
       base[1],
       base[1] + height,
-      acceleration,
+      (out, offset, position) => holdAcceleration(out, offset, hold, position),
       rate,
       deltaTime,
       gravity,
     );
+    const reach = this.reachOf(field);
+    for (const cluster of kept) {
+      cluster.gathering = Math.max(cluster.gathering, pile.now + hold.seconds);
+      this.meet(field, cluster);
+      pile.catchFlying(cluster, reach);
+    }
+    const damped = Math.exp(-rate * deltaTime);
+    for (const cluster of pile.clusters) {
+      const ball = this.balls.get(cluster);
+      if (!ball || !inColumn(hold, cluster.position, cluster.radius)) continue;
+      const at = ball.translation();
+      holdAcceleration(gained, 0, hold, [at.x, at.y, at.z]);
+      const v = ball.linvel();
+      ball.setLinvel(
+        {
+          x: (v.x + gained[0] * deltaTime) * damped,
+          y: (v.y + gained[1] * deltaTime) * damped,
+          z: (v.z + gained[2] * deltaTime) * damped,
+        },
+        true,
+      );
+    }
   }
 
-  // Every heap within an upright column lifts whole and every cluster there breaks up, each prop
-  // set flying as `flight` says at the velocity `given` gives it
+  // The clusters a hold with a core keeps gathering: those in its column, or one started at its
+  // core when there are none
+  private heldClusters(field: PropField, pile: PropPile, hold: HoldInput): PropCluster[] {
+    if (!(hold.attraction > 0)) return [];
+    const kept = pile.clusters.filter(
+      (cluster) => cluster.alive && inColumn(hold, cluster.position, cluster.radius),
+    );
+    if (kept.length > 0) return kept;
+    const core = hold.core;
+    const floor =
+      this.world.castGround(core, DOWN, core[1] - hold.base[1] + 4 * field.unit)?.point[1] ??
+      hold.base[1];
+    return [pile.gather(core, floor, 0)];
+  }
+
+  // Every heap within an upright column whose top `lifts` lifts whole, and, `strip`, every
+  // cluster there breaks up, each prop set flying as `flight` says at the velocity `given` gives it
   private liftColumn(
     field: PropField,
     pile: PropPile,
     column: KickInput | HoldInput,
     given: (out: Float32Array, offset: number) => void,
+    lifts: (top: Vec3) => boolean,
+    strip: boolean,
     flight: LiftFlight,
   ): void {
     const { base, radius, height } = column;
     const low = base[1];
     const high = base[1] + height;
     const horizontal = (p: Vec3 | vec3) => Math.hypot(p[0] - base[0], p[2] - base[2]);
-    for (const cluster of [...pile.clusters]) {
+    for (const cluster of strip ? [...pile.clusters] : []) {
       const p = cluster.position;
       const r = cluster.radius;
-      if (!cluster.alive || horizontal(p) > radius + r || p[1] + r < low || p[1] - r > high)
-        continue;
+      if (!cluster.alive || !inColumn(column, p, r) || !lifts([p[0], p[1], p[2]])) continue;
       pile.strip(cluster, () => true, given, flight, field.unit);
     }
     pile.lift(
       base,
       radius,
       (top, below) => {
-        if (horizontal(top) > radius) return 0;
+        if (horizontal(top) > radius || !lifts(top)) return 0;
         // A heap reaching into the column lifts from its top down to the column's floor
         let k = 0;
         for (let p = below(0); p && p[1] >= low; p = below(++k));
@@ -766,6 +823,16 @@ export class PropPiles {
     body.setTranslation({ x: t.x, y: top + half, z: t.z }, false);
     return true;
   }
+}
+
+// Whether a ball `r` across at `p` reaches into an upright column
+function inColumn(column: KickInput | HoldInput, p: Vec3 | vec3, r: number): boolean {
+  const { base, radius, height } = column;
+  return (
+    Math.hypot(p[0] - base[0], p[2] - base[2]) <= radius + r &&
+    p[1] + r >= base[1] &&
+    p[1] - r <= base[1] + height
+  );
 }
 
 // A pull's cluster in one field, and where a prop thrown at it is aimed

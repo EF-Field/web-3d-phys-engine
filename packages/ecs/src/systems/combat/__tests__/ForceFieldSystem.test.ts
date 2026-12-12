@@ -10,6 +10,7 @@ import { World } from '../../../core/ecs/World';
 import {
   createForceFieldEntity,
   forceFieldActs,
+  forceFieldCore,
   forceFieldShape,
 } from '../../../entities/areaEffects/forceField';
 import { LifecycleSystem } from '../../core/LifecycleSystem';
@@ -107,6 +108,31 @@ describe('ForceFieldSystem', () => {
     world.updateLogic(0.2);
     world.updateLogic(dt);
     expect(fields()).toHaveLength(0);
+  });
+
+  it('lays a field’s core over its cast center, and stops acting when its time is up', () => {
+    out.unit = 2;
+    body.setPosition([4, 0, -2]);
+    const area = { center: 'caster' as const, radius: 3, height: 3, above: 0.5 };
+    cast(
+      {
+        kind: 'field',
+        area,
+        acceleration: [0, 0, 0],
+        rate: 2,
+        attraction: { above: 1.5, acceleration: 40 },
+      },
+      0.5,
+    );
+    world.updateRender(dt);
+    const [entity] = fields();
+    const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
+    expect(field.attraction).toBe(40);
+    expect(forceFieldShape(entity).base).toEqual([4, 1, -2]);
+    expect(forceFieldCore(entity)).toEqual([4, 3, -2]);
+    expect(forceFieldActs(entity)).toBe(true);
+    world.updateLogic(0.5);
+    expect(forceFieldActs(entity)).toBe(false);
   });
 
   it('refuses a field with no lifetime of its own', () => {

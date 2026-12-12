@@ -40,11 +40,11 @@ export function hgrpImpact(center: CastCenter, scale: number): CastEffect {
 /**
  * An effect at some hits of a skill: `hits` picks them by their place among the skill's damage
  * actions (all of them when absent), `effect` makes it from the skill's blackboard (metres), and
- * it lasts `seconds` from the hit.
+ * it lasts `seconds` from the hit: a number, a blackboard value, or until a later hit.
  */
 export interface HGRPEffectRule {
   hits?: readonly number[];
-  seconds: number | { blackboard: string };
+  seconds: number | { blackboard: string } | { untilHit: number };
   effect: (blackboard: (key: string) => number) => CastEffect;
 }
 
@@ -57,20 +57,44 @@ const COMBO_LAUNCH_SPEED = Math.sqrt(2 * Physics.const.GRAVITY * COMBO_LAUNCH_HE
 // s the launch takes to spend its speed on gravity: when the field takes over
 const COMBO_LAUNCH_RISE = COMBO_LAUNCH_SPEED / Physics.const.GRAVITY;
 
+// m over where the skill was released its ball hangs: node qiu001_xishou of
+// P_aglina_normal_skill_start_02 (1.5 under its Internal, scaled 0.95), where the burst
+// P_aglina_normal_skill_start_04 goes off too
+const SKILL_CORE_HEIGHT = 1.5;
+// How much harder than gravity the core pulls at the rim of the skill's reach, where its pull is
+// most nearly level, and 1/s the motion of what it holds dies away at
+const SKILL_CORE_LIFT_MARGIN = 1.2;
+const SKILL_CORE_DAMPING = 2;
+
 export const HGRP_SKILL_EFFECTS: Readonly<
   Record<string, Partial<Record<SkillKey, readonly HGRPEffectRule[]>>>
 > = {
   chr_0013_aglina: {
-    // Each pulse of the skill pulls what lies along the ground of its reach in toward where it
-    // was released; the last hit (its burst) pulls nothing
+    // From its first pulse to its burst (the last hit) the skill's ball is a core drawing
+    // everything in its reach toward it, harder than gravity holds it down everywhere in the
+    // reach: what it lifts gathers into a ball about the core, and falls when the burst ends it
     skill: [
       {
-        hits: [0, 1, 2, 3],
-        seconds: 0.4,
+        hits: [0],
+        seconds: { untilHit: 4 },
         effect: (bb) => ({
-          kind: 'pull',
-          area: { center: 'spawned', radius: bb('radius'), height: 1, above: 0 },
-          speed: 6,
+          kind: 'field',
+          area: {
+            center: 'spawned',
+            radius: bb('radius'),
+            height: 2 * SKILL_CORE_HEIGHT,
+            above: 0,
+          },
+          acceleration: [0, 0, 0],
+          rate: SKILL_CORE_DAMPING,
+          attraction: {
+            above: SKILL_CORE_HEIGHT,
+            acceleration:
+              (SKILL_CORE_LIFT_MARGIN *
+                Physics.const.GRAVITY *
+                Math.hypot(bb('radius'), SKILL_CORE_HEIGHT)) /
+              SKILL_CORE_HEIGHT,
+          },
         }),
       },
     ],
@@ -135,16 +159,29 @@ export function skillEffectHooks(
       return value;
     };
     const hits = skill.actions.filter((action) => action.kind === 'damage');
+    const timeOf = (index: number) => {
+      const hit = hits[index];
+      if (!hit) throw new Error(`[hgrp] ${battle.templateId} ${id}: no hit ${index}`);
+      return hit.start / skill.frameRate;
+    };
     return list.flatMap((rule) => {
-      const seconds =
-        typeof rule.seconds === 'number' ? rule.seconds : blackboard(rule.seconds.blackboard);
       const effect = rule.effect(blackboard);
-      return hits
-        .filter((_, index) => !rule.hits || rule.hits.includes(index))
-        .map((hit): CombatHook => ({
-          on: { kind: 'marker', skill: id, at: hit.start / skill.frameRate },
-          action: { kind: 'effect', effect, lifetime: { kind: 'seconds', seconds } },
-        }));
+      return hits.flatMap((hit, index): CombatHook[] => {
+        if (rule.hits && !rule.hits.includes(index)) return [];
+        const at = timeOf(index);
+        const seconds =
+          typeof rule.seconds === 'number'
+            ? rule.seconds
+            : 'blackboard' in rule.seconds
+              ? blackboard(rule.seconds.blackboard)
+              : timeOf(rule.seconds.untilHit) - at;
+        return [
+          {
+            on: { kind: 'marker', skill: id, at },
+            action: { kind: 'effect', effect, lifetime: { kind: 'seconds', seconds } },
+          },
+        ];
+      });
     });
   });
 }

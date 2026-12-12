@@ -430,23 +430,31 @@ export class PropPile {
   }
 
   /**
-   * The flying props in the same place as kickFlying's are held for `dt` seconds: they gain
-   * `acceleration` (world units a second²) and their motion dies away at `rate` per second.
+   * The flying props in the same place as kickFlying's are held for `dt` seconds: they gain the
+   * acceleration `acceleration` gives where each is (world units a second², into `out` at
+   * `offset`) and their motion dies away at `rate` per second.
    */
   holdFlying(
     center: Vec3,
     radius: number,
     low: number,
     high: number,
-    acceleration: Vec3,
+    acceleration: (out: Float32Array, offset: number, position: Vec3) => void,
     rate: number,
     dt: number,
     gravity: number,
   ): void {
     const kept = Math.exp(-rate * dt);
-    this.steerFlying(center, radius, low, high, gravity, (v) => {
+    const position: Vec3 = [0, 0, 0];
+    const gained = new Float32Array(3);
+    this.steerFlying(center, radius, low, high, gravity, (v, index) => {
+      const s = index * 7;
+      position[0] = this.pose[s];
+      position[1] = this.pose[s + 1];
+      position[2] = this.pose[s + 2];
+      acceleration(gained, 0, position);
       for (let k = 0; k < 3; k++) {
-        this.velocity[v + k] = (this.velocity[v + k] + acceleration[k] * dt) * kept;
+        this.velocity[v + k] = (this.velocity[v + k] + gained[k] * dt) * kept;
       }
     });
   }
@@ -505,6 +513,25 @@ export class PropPile {
     cluster.gathering = this.time + until;
     this.clusters.push(cluster);
     return cluster;
+  }
+
+  /**
+   * Takes into a cluster the flying props within `reach` of its ball, where each is, but for
+   * those thrown at a cluster. How many it took.
+   */
+  catchFlying(cluster: PropCluster, reach: number): number {
+    const c = cluster.position;
+    const within = cluster.radius + reach;
+    let caught = 0;
+    this.flyingIn(c as unknown as Vec3, within, (index) => {
+      if (this.bound[index]) return;
+      const s = index * 7;
+      const p = this.pose;
+      if (Math.hypot(p[s] - c[0], p[s + 1] - c[1], p[s + 2] - c[2]) > within) return;
+      this.join(cluster, index, p.subarray(s, s + 3), p.subarray(s + 3, s + 7), this.layer[index]);
+      caught++;
+    });
+    return caught;
   }
 
   /**

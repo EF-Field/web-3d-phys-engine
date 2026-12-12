@@ -129,6 +129,57 @@ describe('prop piles', () => {
     ).toBeGreaterThan(0);
   });
 
+  it('gathers the leaves a core in the air lifts into a ball about it, which falls into heaps when the field ends', async () => {
+    t = await propTestWorld([new LifecycleSystem()], UNIT);
+    world = t.world;
+    const live = async (seconds: number) => {
+      for (let s = 0; s < seconds; s += 1 / 60) {
+        await world.updateLogic(1 / 60);
+        await world.updateRender(1 / 60);
+      }
+    };
+    // More than a lift brings back as bodies: the rest fly without
+    const count = 48;
+    const { field } = leaves(count, 0.5);
+    await run(4);
+    for (let i = 0; i < count; i++) expect(pileOf(field).holds(i)).toBe(true);
+    // A core 2 m over the leaves, pulling 4 g, gravity on as ever
+    const core: [number, number, number] = [0.75, 2 * UNIT, 2.75];
+    createForceFieldEntity(world, {
+      base: [0.75, 0, 2.75],
+      radius: UNIT,
+      height: 4 * UNIT,
+      acceleration: [0, 0, 0],
+      attraction: 4 * 9.81,
+      core: 2 * UNIT,
+      damping: 2,
+      seconds: 3,
+    });
+    // Where each leaf is, world units: in the pile's pose, or its body's
+    const at = (i: number) => {
+      if (pileOf(field).holds(i)) return pileOf(field).pose.subarray(i * 7, i * 7 + 3);
+      const p = t.bodies(field)[i].translation();
+      return [p.x, p.y, p.z];
+    };
+    const fromCore = (i: number) => {
+      const p = at(i);
+      return Math.hypot(p[0] - core[0], p[1] - core[1], p[2] - core[2]);
+    };
+    await live(2);
+    // Up at the core, gathered into its ball
+    expect(pileOf(field).clusters).toHaveLength(1);
+    expect(pileOf(field).clustered).toBeGreaterThan(0.9 * count);
+    for (let i = 0; i < count; i++) expect(fromCore(i)).toBeLessThan(0.25 * UNIT);
+    // The field gone, they fall and lie in heaps again
+    await live(4);
+    expect(pileOf(field).clusters).toHaveLength(0);
+    for (let i = 0; i < count; i++) {
+      expect(pileOf(field).holds(i)).toBe(true);
+      expect(pileOf(field).inCluster(i) || pileOf(field).flies(i)).toBe(false);
+      expect(at(i)[1]).toBeLessThan(0.1 * UNIT);
+    }
+  });
+
   it('lifts a whole heap in a field pulling up harder than gravity, its bottom as its top', async () => {
     for (const up of [5, 15]) {
       // A metre the field's unit, as in a scene

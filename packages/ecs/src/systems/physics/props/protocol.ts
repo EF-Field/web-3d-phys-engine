@@ -109,15 +109,19 @@ export interface KickInput {
 
 /**
  * A force field on the props within an upright column (KickInput's, world units) for as long as
- * it is sent: every prop in it, a heap's bottom as much as its top, gains `acceleration`, and its
- * motion dies away at `rate` per second.
+ * it is sent: every prop in it, a heap's bottom as much as its top, gains `acceleration` and
+ * `attraction` toward `core` (holdAcceleration), and its motion dies away at `rate` per second.
+ * It lasts `seconds` more.
  */
 export interface HoldInput {
   base: Vec3;
   radius: number;
   height: number;
   acceleration: Vec3;
+  attraction: number;
+  core: Vec3;
   rate: number;
+  seconds: number;
 }
 
 /**

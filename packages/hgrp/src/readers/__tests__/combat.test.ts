@@ -729,8 +729,8 @@ describe('the plunge', () => {
 });
 
 describe('cast effects', () => {
-  // The aglina entry of HGRP_SKILL_EFFECTS: a draw at each hit of the skill key's skill, as far as
-  // its blackboard `radius` reaches
+  // The aglina entry of HGRP_SKILL_EFFECTS: a core over the skill key's skill's center from its
+  // first hit to its burst, as far as its blackboard `radius` reaches
   const battle = {
     ...ULT_BATTLE,
     templateId: 'chr_0013_aglina',
@@ -740,7 +740,10 @@ describe('cast effects', () => {
         ...skill(120, 30, [
           animation(0, 120, 'Skill01'),
           { kind: 'damage', start: 30, end: 33 },
+          { kind: 'damage', start: 45, end: 45 },
           { kind: 'damage', start: 60, end: 60 },
+          { kind: 'damage', start: 75, end: 75 },
+          { kind: 'damage', start: 105, end: 106 },
         ]),
         // A reach the run time widens: its authored value
         blackboard: blackboard('radius', 5, true),
@@ -766,23 +769,31 @@ describe('cast effects', () => {
     expect(() => hgrpCombatPlan(lacking, {})).toThrow(/cs: no blackboard value radius/);
   });
 
-  it('opens a pull at each hit of the skill, for its pulse', () => {
-    const draws = hgrpCombatPlan(battle, {}).hooks.filter(
-      ({ action }) => action.kind === 'effect' && action.effect.kind === 'pull',
+  it('lays a core over the skill’s center from its first hit to its burst, lifting all its reach', () => {
+    const cores = hgrpCombatPlan(battle, {}).hooks.filter(
+      ({ on, action }) =>
+        on.kind === 'marker' &&
+        on.skill === 'sk' &&
+        action.kind === 'effect' &&
+        action.effect.kind === 'field',
     );
-    const action = {
-      kind: 'effect',
+    expect(cores).toHaveLength(1);
+    const [{ on, action }] = cores;
+    expect(on).toEqual({ kind: 'marker', skill: 'sk', at: 1 });
+    expect(action).toMatchObject({
       effect: {
-        kind: 'pull',
-        area: { center: 'spawned', radius: 5, height: 1, above: 0 },
-        speed: 6,
+        area: { center: 'spawned', radius: 5, above: 0 },
+        acceleration: [0, 0, 0],
+        attraction: { above: 1.5 },
       },
-      lifetime: { kind: 'seconds', seconds: 0.4 },
-    };
-    expect(draws).toEqual([
-      { on: { kind: 'marker', skill: 'sk', at: 1 }, action },
-      { on: { kind: 'marker', skill: 'sk', at: 2 }, action },
-    ]);
+      lifetime: { kind: 'seconds', seconds: 2.5 },
+    });
+    if (action.kind !== 'effect' || action.effect.kind !== 'field') throw new Error('no field');
+    const { area, attraction } = action.effect;
+    // Its column holds the core, and at the rim of its reach the core's pull up beats gravity
+    expect(area.height).toBeGreaterThan(attraction!.above);
+    const rim = Math.hypot(5, attraction!.above);
+    expect((attraction!.acceleration * attraction!.above) / rim).toBeGreaterThan(9.81);
   });
 
   it('sets off an impact at each declared hit on the ground, as heavy as its move, where it lands', () => {
@@ -896,8 +907,8 @@ describe('cast effects', () => {
       launch.kind === 'effect' && launch.effect.kind === 'kick' && launch.effect.velocity[1],
     ).toBeCloseTo(up);
     const fields = effects('field');
-    expect(fields.map(({ on }) => on.kind === 'marker' && on.skill)).toEqual(['cs', 'ult']);
-    const [lift, hold] = fields.map(({ action }) => action);
+    expect(fields.map(({ on }) => on.kind === 'marker' && on.skill)).toEqual(['sk', 'cs', 'ult']);
+    const [, lift, hold] = fields.map(({ action }) => action);
     // Weightless for 3 s from where the launch would stop
     expect(lift).toMatchObject({
       effect: { acceleration: [0, 9.81, 0], rate: 0 },
@@ -918,10 +929,13 @@ describe('cast effects', () => {
     ).toBe(false);
   });
 
-  it('pulls nothing for a character the table does not list', () => {
+  it('lays no skill effect for a character the table does not list', () => {
     const hooks = hgrpCombatPlan({ ...battle, templateId: 'chr_test' }, {}).hooks;
     expect(
-      hooks.some(({ action }) => action.kind === 'effect' && action.effect.kind === 'pull'),
+      hooks.some(
+        ({ action }) =>
+          action.kind === 'effect' && ['field', 'kick', 'pull'].includes(action.effect.kind),
+      ),
     ).toBe(false);
   });
 

@@ -22,6 +22,11 @@ export class LifecycleComponent extends Component {
     return (this.lifetime - this.remainingTime) / 1000;
   }
 
+  /** Seconds it has left (Infinity for an infinite lifetime). */
+  get remaining(): number {
+    return this.lifetime === -1 ? Infinity : Math.max(0, this.remainingTime / 1000);
+  }
+
   isExpired(): boolean {
     // -1 means infinite lifetime
     if (this.lifetime === -1) return false;

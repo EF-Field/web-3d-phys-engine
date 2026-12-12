@@ -38,10 +38,11 @@ export function createForceFieldEntity(world: World, props: ForceFieldEntityProp
   return entity;
 }
 
-/** Whether a force field entity acts yet: its delay is over. */
+/** Whether a force field entity acts: its delay is over and its time not up. */
 export function forceFieldActs(entity: Entity): boolean {
   const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
-  return (entity.tryGetComponent(LifecycleComponent)?.elapsed ?? 0) >= field.delay;
+  const life = entity.tryGetComponent(LifecycleComponent);
+  return !life || (life.elapsed >= field.delay && !life.isExpired());
 }
 
 /** The cylinder a force field entity fills, world units. */
@@ -56,4 +57,13 @@ export function forceFieldShape(entity: Entity): Physics.Volume.Cylinder {
     radius: field.radius,
     height: field.height,
   };
+}
+
+/** The core a force field entity draws toward (ForceFieldComponent.attraction), world units. */
+export function forceFieldCore(entity: Entity): Physics.Vec3 {
+  const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
+  const { position } = entity.getComponent<Transform3DComponent>(
+    Transform3DComponent.componentName,
+  );
+  return [position[0], position[1] + field.core, position[2]];
 }
