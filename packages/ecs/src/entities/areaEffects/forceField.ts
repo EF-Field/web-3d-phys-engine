@@ -1,4 +1,4 @@
-import type { Physics } from '@physics';
+import { Physics } from '@physics';
 import { LifecycleComponent } from '../../components/core/LifecycleComponent';
 import {
   ForceFieldComponent,
@@ -9,14 +9,14 @@ import type { Entity } from '../../core/ecs/Entity';
 import type { World } from '../../core/ecs/World';
 
 export interface ForceFieldEntityProps extends ForceFieldProps {
-  // World units: where the field's cylinder stands
-  base: Physics.Vec3;
+  // World units: where the field is laid, its region about it and a radial law's source
+  at: Physics.Vec3;
   // Seconds it lasts
   seconds: number;
 }
 
 /**
- * A force field (ForceFieldComponent) laid at `base` for `seconds`, an area effect of its own:
+ * A force field (ForceFieldComponent) laid at `at` for `seconds`, an area effect of its own:
  * LifecycleSystem removes it when its time is up, whatever laid it.
  */
 export function createForceFieldEntity(world: World, props: ForceFieldEntityProps): Entity {
@@ -27,7 +27,7 @@ export function createForceFieldEntity(world: World, props: ForceFieldEntityProp
   entity.setLabel('forceField');
   entity.addComponent(
     world.createComponent(Transform3DComponent, {
-      position: [...props.base],
+      position: [...props.at],
       rotation: [0, 0, 0],
       scale: [1, 1, 1],
     }),
@@ -45,25 +45,16 @@ export function forceFieldActs(entity: Entity): boolean {
   return !life || (life.elapsed >= field.delay && !life.isExpired());
 }
 
-/** The cylinder a force field entity fills, world units. */
-export function forceFieldShape(entity: Entity): Physics.Volume.Cylinder {
-  const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
+/** Where a force field entity is: its radial law's source, world units. */
+export function forceFieldSource(entity: Entity): Physics.Vec3 {
   const { position } = entity.getComponent<Transform3DComponent>(
     Transform3DComponent.componentName,
   );
-  return {
-    kind: 'cylinder',
-    base: [position[0], position[1], position[2]],
-    radius: field.radius,
-    height: field.height,
-  };
+  return [position[0], position[1], position[2]];
 }
 
-/** The core a force field entity draws toward (ForceFieldComponent.attraction), world units. */
-export function forceFieldCore(entity: Entity): Physics.Vec3 {
+/** The region a force field entity fills where it is, world units. */
+export function forceFieldRegion(entity: Entity): Physics.Volume.Shape {
   const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
-  const { position } = entity.getComponent<Transform3DComponent>(
-    Transform3DComponent.componentName,
-  );
-  return [position[0], position[1] + field.core, position[2]];
+  return Physics.Volume.translate(field.region, forceFieldSource(entity));
 }

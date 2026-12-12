@@ -115,12 +115,9 @@ describe('prop piles', () => {
     // A core 2 m over the leaves, pulling 4 g, gravity on as ever
     const core: [number, number, number] = [0.75, 2 * UNIT, 2.75];
     createForceFieldEntity(world, {
-      base: [0.75, 0, 2.75],
-      radius: UNIT,
-      height: 4 * UNIT,
-      acceleration: [0, 0, 0],
-      attraction: 4 * 9.81,
-      core: 2 * UNIT,
+      at: core,
+      region: { kind: 'cylinder', base: [0, -2 * UNIT, 0], radius: UNIT, height: 4 * UNIT },
+      law: { kind: 'radial', strength: -4 * 9.81, core: 0.25 },
       damping: 2,
       seconds: 3,
     });
@@ -170,10 +167,9 @@ describe('prop piles', () => {
       await run(4);
       for (let i = 0; i < 8; i++) expect(pileOf(field).holds(i)).toBe(true);
       createForceFieldEntity(world, {
-        base: [0, 0, 0],
-        radius: UNIT,
-        height: 2 * UNIT,
-        acceleration: [0, up, 0],
+        at: [0, 0, 0],
+        region: { kind: 'cylinder', base: [0, 0, 0], radius: UNIT, height: 2 * UNIT },
+        law: { kind: 'uniform', acceleration: [0, up, 0] },
         damping: 0,
         seconds: 1,
       });
@@ -228,10 +224,9 @@ describe('prop piles', () => {
       serial: ++t.actions.serial,
     });
     createForceFieldEntity(world, {
-      base: [0, 0, 0],
-      radius: 4 * UNIT,
-      height: 5 * UNIT,
-      acceleration: [0, 9.81, 0],
+      at: [0, 0, 0],
+      region: { kind: 'cylinder', base: [0, 0, 0], radius: 4 * UNIT, height: 5 * UNIT },
+      law: { kind: 'uniform', acceleration: [0, 9.81, 0] },
       damping: 0,
       delay: rise,
       seconds: rise + 3,

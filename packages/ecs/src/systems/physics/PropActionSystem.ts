@@ -1,4 +1,5 @@
 import { HUMAN_BONES } from '@animation/humanoid/humanoid';
+import { Physics } from '@physics';
 import { mat4, vec3 } from 'gl-matrix';
 import { CastEffectsComponent } from '../../components/combat/CastEffectsComponent';
 import { LifecycleComponent } from '../../components/core/LifecycleComponent';
@@ -13,8 +14,8 @@ import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import {
   forceFieldActs,
-  forceFieldCore,
-  forceFieldShape,
+  forceFieldRegion,
+  forceFieldSource,
 } from '../../entities/areaEffects/forceField';
 import { resolveGLTFModel } from '../animation/skeletonModel';
 import type { AirSource } from './propAir';
@@ -142,17 +143,12 @@ export class PropActionSystem extends System {
       ForceFieldComponent,
       Transform3DComponent,
     ])) {
-      const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
-      const { base, radius, height } = forceFieldShape(entity);
       if (!forceFieldActs(entity)) continue;
-      const a = field.acceleration;
+      const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
       holds.push({
-        base,
-        radius,
-        height,
-        acceleration: [a[0] * unit, a[1] * unit, a[2] * unit],
-        attraction: field.attraction * unit,
-        core: forceFieldCore(entity),
+        region: forceFieldRegion(entity),
+        law: Physics.Field.scaled(field.law, unit),
+        source: forceFieldSource(entity),
         rate: field.damping,
         seconds: entity.tryGetComponent(LifecycleComponent)?.remaining ?? Infinity,
       });

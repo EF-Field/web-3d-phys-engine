@@ -1,3 +1,4 @@
+import { Physics } from '@physics';
 import { quat, vec3 } from 'gl-matrix';
 import { uniformFloat64 } from 'pure-rand/distribution/uniformFloat64';
 import { mersenne } from 'pure-rand/generator/mersenne';
@@ -360,24 +361,20 @@ export class PropPile {
   }
 
   /**
-   * The flying props within `radius` (horizontal) of `center` and between heights `low` and
-   * `high` gain the velocity `kick` adds (world units a second, into `out` at `offset`, for the
+   * The flying props within `region` (world units) gain the velocity `kick` adds (world units a second, into `out` at `offset`, for the
    * prop `index` at `position`): each flies on from where it is, through the air or,
    * `ballistic`, clear of it. `gravity` (world units a second², down) gives
    * a ballistic prop's velocity now.
    */
   kickFlying(
-    center: Vec3,
-    radius: number,
-    low: number,
-    high: number,
+    region: Physics.Volume.Shape,
     kick: (out: Float32Array, offset: number, position: Vec3, index: number) => void,
     ballistic: boolean,
     gravity: number,
   ): void {
     const position: Vec3 = [0, 0, 0];
     const added = new Float32Array(3);
-    this.steerFlying(center, radius, low, high, gravity, (v, index) => {
+    this.steerFlying(region, gravity, (v, index) => {
       const s = index * 7;
       position[0] = this.pose[s];
       position[1] = this.pose[s + 1];
@@ -392,15 +389,12 @@ export class PropPile {
   }
 
   /**
-   * The flying props in the same place as kickFlying's are held for `dt` seconds: they gain the
+   * The flying props within `region` (world units) are held for `dt` seconds: they gain the
    * acceleration `acceleration` gives where each is (world units a second², into `out` at
    * `offset`) and their motion dies away at `rate` per second.
    */
   holdFlying(
-    center: Vec3,
-    radius: number,
-    low: number,
-    high: number,
+    region: Physics.Volume.Shape,
     acceleration: (out: Float32Array, offset: number, position: Vec3) => void,
     rate: number,
     dt: number,
@@ -409,7 +403,7 @@ export class PropPile {
     const kept = Math.exp(-rate * dt);
     const position: Vec3 = [0, 0, 0];
     const gained = new Float32Array(3);
-    this.steerFlying(center, radius, low, high, gravity, (v, index) => {
+    this.steerFlying(region, gravity, (v, index) => {
       const s = index * 7;
       position[0] = this.pose[s];
       position[1] = this.pose[s + 1];
@@ -423,24 +417,21 @@ export class PropPile {
 
   // The flying props in a place, each turned from a ballistic flight into a free one before `steer` changes its velocity (at `v` in `velocity`)
   private steerFlying(
-    center: Vec3,
-    radius: number,
-    low: number,
-    high: number,
+    region: Physics.Volume.Shape,
     gravity: number,
     steer: (v: number, index: number) => void,
   ): void {
-    this.flyingIn(center, radius, (index) => {
+    for (const index of this.flying) {
+      if (this.state[index] !== FLYING) continue;
       const s = index * 7;
-      const y = this.pose[s + 1];
-      if (y < low || y > high) return;
+      if (!Physics.Volume.contains(region, this.pose.subarray(s, s + 3))) continue;
       const v = index * 3;
       if (this.ballistic[index]) {
         this.velocity[v + 1] -= gravity * (this.time - this.born[index]);
         this.ballistic[index] = 0;
       }
       steer(v, index);
-    });
+    }
   }
 
   // The cells whose centers lie within `reach` (horizontal) of `center`: a small reach looks at

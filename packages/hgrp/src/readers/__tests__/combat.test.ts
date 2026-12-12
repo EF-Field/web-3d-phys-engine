@@ -783,17 +783,20 @@ describe('cast effects', () => {
     expect(action).toMatchObject({
       effect: {
         area: { center: 'spawned', radius: 5, above: 0 },
-        acceleration: [0, 0, 0],
-        attraction: { above: 1.5 },
+        at: 1.5,
+        law: { kind: 'radial' },
       },
       lifetime: { kind: 'seconds', seconds: 2.5 },
     });
     if (action.kind !== 'effect' || action.effect.kind !== 'field') throw new Error('no field');
-    const { area, attraction } = action.effect;
-    // Its column holds the core, and at the rim of its reach the core's pull up beats gravity
-    expect(area.height).toBeGreaterThan(attraction!.above);
-    const rim = Math.hypot(5, attraction!.above);
-    expect((attraction!.acceleration * attraction!.above) / rim).toBeGreaterThan(9.81);
+    const { area, at, law } = action.effect;
+    if (law.kind !== 'radial') throw new Error('not radial');
+    // Its column holds the core, which draws inward, and at the rim of its reach (beyond the
+    // core) its pull up beats gravity
+    expect(area.height).toBeGreaterThan(at!);
+    const rim = Math.hypot(5, at!);
+    expect(law.core).toBeLessThan(rim);
+    expect((-law.strength * at!) / rim).toBeGreaterThan(9.81);
   });
 
   it('sets off an impact at each declared hit on the ground, as heavy as its move, where it lands', () => {
@@ -911,14 +914,14 @@ describe('cast effects', () => {
     const [, lift, hold] = fields.map(({ action }) => action);
     // Weightless for 3 s from where the launch would stop
     expect(lift).toMatchObject({
-      effect: { acceleration: [0, 9.81, 0], rate: 0 },
+      effect: { law: { kind: 'uniform', acceleration: [0, 9.81, 0] }, rate: 0 },
       lifetime: { kind: 'seconds', seconds: 3 },
     });
     expect(lift.kind === 'effect' && lift.effect.kind === 'field' && lift.effect.delay).toBeCloseTo(
       up / 9.81,
     );
     expect(hold).toMatchObject({
-      effect: { acceleration: [0, 0, 0], rate: 20 },
+      effect: { law: { kind: 'uniform', acceleration: [0, 0, 0] }, rate: 20 },
       lifetime: { kind: 'seconds', seconds: 6 },
     });
     // The ultimate does not hit the ground
@@ -933,8 +936,7 @@ describe('cast effects', () => {
     const hooks = hgrpCombatPlan({ ...battle, templateId: 'chr_test' }, {}).hooks;
     expect(
       hooks.some(
-        ({ action }) =>
-          action.kind === 'effect' && ['field', 'kick', 'pull'].includes(action.effect.kind),
+        ({ action }) => action.kind === 'effect' && ['field', 'kick'].includes(action.effect.kind),
       ),
     ).toBe(false);
   });

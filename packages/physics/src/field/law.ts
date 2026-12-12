@@ -1,0 +1,61 @@
+import type { Point, Vec3 } from '../vec';
+
+/**
+ * How a field accelerates what it reaches, per unit mass like gravity:
+ * - `uniform`: `acceleration` everywhere, a plane field (gravity, a lift);
+ * - `radial`: along the line from its source, outward for a positive `strength`, inward (an
+ *   attractor) for a negative one. Within `core` of the source it grows from nothing in
+ *   proportion to the distance, as inside a ball of even density, so what it draws in comes to
+ *   rest about the source instead of crossing it; beyond, it keeps its full strength
+ *   (`constant`) or falls off as the inverse square of the distance (`inverseSquare`, which needs
+ *   a core).
+ * Accelerations in length units a second², lengths in the units of the points it is evaluated at.
+ */
+export type Law =
+  | { kind: 'uniform'; acceleration: Vec3 }
+  | { kind: 'radial'; strength: number; core: number; falloff?: 'constant' | 'inverseSquare' };
+
+/** The acceleration `law`, sourced at `source`, gives at `p`, into `out` at `offset`. */
+export function accelerationAt(
+  out: { [index: number]: number },
+  offset: number,
+  law: Law,
+  source: Point,
+  p: Point,
+): void {
+  if (law.kind === 'uniform') {
+    out[offset] = law.acceleration[0];
+    out[offset + 1] = law.acceleration[1];
+    out[offset + 2] = law.acceleration[2];
+    return;
+  }
+  const dx = p[0] - source[0];
+  const dy = p[1] - source[1];
+  const dz = p[2] - source[2];
+  const distance = Math.hypot(dx, dy, dz);
+  const scale = distance > 0 ? magnitude(law, distance) / distance : 0;
+  out[offset] = dx * scale;
+  out[offset + 1] = dy * scale;
+  out[offset + 2] = dz * scale;
+}
+
+// The signed strength of a radial law `distance` from its source
+function magnitude(law: Extract<Law, { kind: 'radial' }>, distance: number): number {
+  const { strength, core } = law;
+  if (distance < core) return (strength * distance) / core;
+  return law.falloff === 'inverseSquare' ? strength * (core / distance) ** 2 : strength;
+}
+
+/** Whether `law` draws what it reaches together, toward one point. */
+export function converges(law: Law): boolean {
+  return law.kind === 'radial' && law.strength < 0;
+}
+
+/** The law in units `unit` times smaller: its accelerations and lengths times `unit`. */
+export function scaled(law: Law, unit: number): Law {
+  if (law.kind === 'uniform') {
+    const [x, y, z] = law.acceleration;
+    return { kind: 'uniform', acceleration: [x * unit, y * unit, z * unit] };
+  }
+  return { ...law, strength: law.strength * unit, core: law.core * unit };
+}

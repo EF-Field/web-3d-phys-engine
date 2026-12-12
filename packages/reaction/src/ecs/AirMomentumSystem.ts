@@ -4,7 +4,7 @@ import { Transform3DComponent } from '@ecs/components/physics/Transform3DCompone
 import { dealtSince, WorldActionsComponent } from '@ecs/components/physics/WorldActionsComponent';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { System } from '@ecs/core/ecs/System';
-import { forceFieldActs, forceFieldShape } from '@ecs/entities/areaEffects/forceField';
+import { forceFieldActs, forceFieldRegion } from '@ecs/entities/areaEffects/forceField';
 import { ReactionMediumComponent } from './ReactionMediumComponent';
 import type { Air } from '../air/air';
 import { gatherForces } from '../air/forces';
@@ -65,7 +65,7 @@ export class AirMomentumSystem extends System {
       .filter(forceFieldActs)
       .map((entity) => {
         const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
-        return { shape: forceFieldShape(entity), damping: field.damping };
+        return { shape: forceFieldRegion(entity), damping: field.damping };
       });
   }
 }

@@ -56,19 +56,18 @@ export class ForceFieldSystem extends System {
           ballistic: effect.ballistic ?? false,
         });
         break;
-      case 'field':
+      case 'field': {
+        const rise = ((effect.at ?? effect.area.above) - effect.area.above) * out.unit;
         createForceFieldEntity(this.world, {
-          base: shape.base,
-          radius: shape.radius,
-          height: shape.height,
-          acceleration: [...effect.acceleration],
-          attraction: effect.attraction?.acceleration,
-          core: effect.attraction && (effect.attraction.above - effect.area.above) * out.unit,
+          at: [shape.base[0], shape.base[1] + rise, shape.base[2]],
+          region: { ...shape, base: [0, -rise, 0] },
+          law: effect.law,
           damping: effect.rate,
           delay: effect.delay ?? 0,
           seconds: (effect.delay ?? 0) + move.seconds,
         });
         break;
+      }
     }
   }
 

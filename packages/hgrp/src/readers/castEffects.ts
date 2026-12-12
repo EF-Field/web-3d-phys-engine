@@ -65,6 +65,9 @@ const SKILL_CORE_HEIGHT = 1.5;
 // most nearly level, and 1/s the motion of what it holds dies away at
 const SKILL_CORE_LIFT_MARGIN = 1.2;
 const SKILL_CORE_DAMPING = 2;
+// m: the ball the core draws its leaves into, within which its pull fades to nothing at its
+// center (ours: the data gives the effect's ball no size)
+const SKILL_CORE_RADIUS = 0.5;
 
 export const HGRP_SKILL_EFFECTS: Readonly<
   Record<string, Partial<Record<SkillKey, readonly HGRPEffectRule[]>>>
@@ -85,16 +88,17 @@ export const HGRP_SKILL_EFFECTS: Readonly<
             height: 2 * SKILL_CORE_HEIGHT,
             above: 0,
           },
-          acceleration: [0, 0, 0],
-          rate: SKILL_CORE_DAMPING,
-          attraction: {
-            above: SKILL_CORE_HEIGHT,
-            acceleration:
-              (SKILL_CORE_LIFT_MARGIN *
+          at: SKILL_CORE_HEIGHT,
+          law: {
+            kind: 'radial',
+            strength:
+              (-SKILL_CORE_LIFT_MARGIN *
                 Physics.const.GRAVITY *
                 Math.hypot(bb('radius'), SKILL_CORE_HEIGHT)) /
               SKILL_CORE_HEIGHT,
+            core: SKILL_CORE_RADIUS,
           },
+          rate: SKILL_CORE_DAMPING,
         }),
       },
     ],
@@ -118,7 +122,7 @@ export const HGRP_SKILL_EFFECTS: Readonly<
         effect: (bb) => ({
           kind: 'field',
           area: { center: { context: 'triggerpos' }, radius: bb('radius'), height: 5, above: 0 },
-          acceleration: [0, Physics.const.GRAVITY, 0],
+          law: { kind: 'uniform', acceleration: [0, Physics.const.GRAVITY, 0] },
           rate: 0,
           delay: COMBO_LAUNCH_RISE,
         }),
@@ -132,7 +136,7 @@ export const HGRP_SKILL_EFFECTS: Readonly<
         effect: (bb) => ({
           kind: 'field',
           area: { center: { context: 'triggerpos' }, radius: bb('radius'), height: 3, above: 0 },
-          acceleration: [0, 0, 0],
+          law: { kind: 'uniform', acceleration: [0, 0, 0] },
           rate: 20,
         }),
       },

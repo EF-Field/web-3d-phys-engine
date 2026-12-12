@@ -37,10 +37,10 @@ export interface CastArea {
  * - `kick`: once, everything within the area gains `velocity`, scattered about it by up to
  *   `spread` of its speed, each its own way; a `ballistic` kick carries what it lifts clear of
  *   the air, on its velocity and gravity alone, until it lands or a field takes it;
- * - `field`: from `delay` seconds on, for the effect's seconds, everything within the area gains
- *   `acceleration` m/s², and its motion dies away at `rate` per second; with an `attraction`,
- *   every prop within is drawn at its `acceleration` m/s² toward a core `above` metres over the
- *   center as well (ForceFieldComponent.attraction).
+ * - `field`: from `delay` seconds on, for the effect's seconds, everything within the area is
+ *   accelerated by `law`, and its motion dies away at `rate` per second; the field is laid `at`
+ *   metres over the center (the area's foot unless given), where a radial law has its source.
+ *   Fields add up: a cast that both draws and lifts lays two.
  * A sweep is as heavy as its `tier`, an impact as its caster (MotionSourceComponent's gains).
  */
 export type CastEffect =
@@ -56,10 +56,10 @@ export type CastEffect =
   | {
       kind: 'field';
       area: CastArea;
-      acceleration: Physics.Vec3;
+      at?: number;
+      law: Physics.Field.Law;
       rate: number;
       delay?: number;
-      attraction?: { above: number; acceleration: number };
     };
 
 /**

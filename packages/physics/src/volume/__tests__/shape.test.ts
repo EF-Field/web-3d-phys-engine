@@ -37,4 +37,20 @@ describe('a shape', () => {
     const [lowMetres] = Volume.bounds(metres);
     expect(lowMetres).toEqual([(low[0] - 1) / 2, low[1] / 2, low[2] / 2]);
   });
+
+  it.each(shapes)('moves by an offset, whole ($kind)', (shape) => {
+    const [low, high] = Volume.bounds(shape);
+    const [movedLow, movedHigh] = Volume.bounds(Volume.translate(shape, [2, -1, 0.5]));
+    expect(movedLow).toEqual([low[0] + 2, low[1] - 1, low[2] + 0.5]);
+    expect(movedHigh).toEqual([high[0] + 2, high[1] - 1, high[2] + 0.5]);
+  });
+
+  it.each(shapes)('grows by a margin on every side ($kind)', (shape) => {
+    const [low, high] = Volume.bounds(shape);
+    const [grownLow, grownHigh] = Volume.bounds(Volume.inflate(shape, 0.25));
+    for (let k = 0; k < 3; k++) {
+      expect(grownLow[k]).toBeCloseTo(low[k] - 0.25, 12);
+      expect(grownHigh[k]).toBeCloseTo(high[k] + 0.25, 12);
+    }
+  });
 });

@@ -127,9 +127,9 @@ describe('prop bodies', () => {
       effect: {
         kind: 'field',
         area: { center: 'caster', radius: 3, height: 2, above: 0 },
-        acceleration: [0, 0, 0],
+        at: 1,
+        law: { kind: 'radial', strength: -3 * 9.81, core: 0.1 },
         rate: 2,
-        attraction: { above: 1, acceleration: 3 * 9.81 },
       },
       seconds: 3,
       dealt: false,

@@ -69,9 +69,9 @@ export function pushesOf(dealt: readonly DealtAction[], placement: WorldPlacemen
   return pushes;
 }
 
-/** A force field laid in the scene (ForceFieldComponent), its cylinder in world units. */
+/** A force field laid in the scene (ForceFieldComponent), its region in world units. */
 export interface SceneForceField {
-  shape: Physics.Volume.Cylinder;
+  shape: Physics.Volume.Shape;
   damping: number;
 }
 

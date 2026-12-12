@@ -10,8 +10,8 @@ import { World } from '../../../core/ecs/World';
 import {
   createForceFieldEntity,
   forceFieldActs,
-  forceFieldCore,
-  forceFieldShape,
+  forceFieldRegion,
+  forceFieldSource,
 } from '../../../entities/areaEffects/forceField';
 import { LifecycleSystem } from '../../core/LifecycleSystem';
 import { ForceFieldSystem } from '../ForceFieldSystem';
@@ -69,7 +69,7 @@ describe('ForceFieldSystem', () => {
       {
         kind: 'field',
         area,
-        acceleration: [0, 9.81, 0],
+        law: { kind: 'uniform', acceleration: [0, 9.81, 0] },
         rate: 4,
         delay: 0.2,
       },
@@ -80,7 +80,7 @@ describe('ForceFieldSystem', () => {
     expect(fields()).toHaveLength(1);
     const [entity] = fields();
     expect(entity.isType('areaEffect')).toBe(true);
-    expect(forceFieldShape(entity)).toEqual({
+    expect(forceFieldRegion(entity)).toEqual({
       kind: 'cylinder',
       base: [4, 0, -2],
       radius: 3,
@@ -88,7 +88,7 @@ describe('ForceFieldSystem', () => {
     });
     const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
     expect(field.damping).toBe(4);
-    expect(field.acceleration).toEqual([0, 9.81, 0]);
+    expect(field.law).toEqual({ kind: 'uniform', acceleration: [0, 9.81, 0] });
     // It waits out its delay, then acts
     expect(field.delay).toBe(0.2);
     expect(forceFieldActs(entity)).toBe(false);
@@ -98,7 +98,7 @@ describe('ForceFieldSystem', () => {
     world.updateLogic(0.3);
     world.updateRender(dt);
     expect(fields()).toHaveLength(1);
-    expect(forceFieldShape(fields()[0]).base).toEqual([4, 0, -2]);
+    expect(forceFieldSource(fields()[0])).toEqual([4, 0, -2]);
     expect(forceFieldActs(entity)).toBe(true);
     // Its time up (its delay and its seconds), LifecycleSystem takes it away
     world.updateLogic(0.3);
@@ -108,7 +108,7 @@ describe('ForceFieldSystem', () => {
     expect(fields()).toHaveLength(0);
   });
 
-  it('lays a field’s core over its cast center, and stops acting when its time is up', () => {
+  it('lays a field at its height over its cast center, its area where the cast put it, and stops acting when its time is up', () => {
     out.unit = 2;
     body.setPosition([4, 0, -2]);
     const area = { center: 'caster' as const, radius: 3, height: 3, above: 0.5 };
@@ -116,18 +116,23 @@ describe('ForceFieldSystem', () => {
       {
         kind: 'field',
         area,
-        acceleration: [0, 0, 0],
+        at: 1.5,
+        law: { kind: 'radial', strength: -40, core: 0.5 },
         rate: 2,
-        attraction: { above: 1.5, acceleration: 40 },
       },
       0.5,
     );
     world.updateRender(dt);
     const [entity] = fields();
     const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
-    expect(field.attraction).toBe(40);
-    expect(forceFieldShape(entity).base).toEqual([4, 1, -2]);
-    expect(forceFieldCore(entity)).toEqual([4, 3, -2]);
+    expect(field.law).toEqual({ kind: 'radial', strength: -40, core: 0.5 });
+    expect(forceFieldSource(entity)).toEqual([4, 3, -2]);
+    expect(forceFieldRegion(entity)).toEqual({
+      kind: 'cylinder',
+      base: [4, 1, -2],
+      radius: 6,
+      height: 6,
+    });
     expect(forceFieldActs(entity)).toBe(true);
     world.updateLogic(0.5);
     expect(forceFieldActs(entity)).toBe(false);
@@ -135,10 +140,9 @@ describe('ForceFieldSystem', () => {
 
   it('refuses a field with no lifetime of its own', () => {
     const field = {
-      base: [0, 0, 0] as [number, number, number],
-      radius: 3,
-      height: 2,
-      acceleration: [0, 15, 0] as [number, number, number],
+      at: [0, 0, 0] as [number, number, number],
+      region: { kind: 'sphere' as const, center: [0, 0, 0] as [number, number, number], radius: 3 },
+      law: { kind: 'uniform' as const, acceleration: [0, 15, 0] as [number, number, number] },
       damping: 0,
     };
     expect(() => createForceFieldEntity(world, { ...field, seconds: Infinity })).toThrow(

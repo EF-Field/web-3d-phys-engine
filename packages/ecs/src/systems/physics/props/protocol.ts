@@ -1,3 +1,4 @@
+import type { Physics } from '@physics';
 import type { RigidPropAir } from '../../../components/physics/RigidPropsComponent';
 import type { Vec3 } from '../../../types/types';
 import type { AirFlowGrid } from '../airFlow';
@@ -100,18 +101,14 @@ export interface KickInput {
 }
 
 /**
- * A force field on the props within an upright column (KickInput's, world units) for as long as
- * it is sent: every prop in it, a heap's bottom as much as its top, gains `acceleration` and
- * `attraction` toward `core` (holdAcceleration), and its motion dies away at `rate` per second.
- * It lasts `seconds` more.
+ * A force field on the props within `region` (world units) for as long as it is sent: every prop
+ * in it, a heap's bottom as much as its top, is accelerated by `law` (world units, a radial one
+ * sourced at `source`), and its motion dies away at `rate` per second. It lasts `seconds` more.
  */
 export interface HoldInput {
-  base: Vec3;
-  radius: number;
-  height: number;
-  acceleration: Vec3;
-  attraction: number;
-  core: Vec3;
+  region: Physics.Volume.Shape;
+  law: Physics.Field.Law;
+  source: Vec3;
   rate: number;
   seconds: number;
 }

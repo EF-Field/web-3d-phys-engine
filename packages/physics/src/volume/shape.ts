@@ -101,3 +101,35 @@ export function rescale(shape: Shape, origin: Point, unit: number): Shape {
       };
   }
 }
+
+/** The shape moved by `offset`. */
+export function translate(shape: Shape, offset: Point): Shape {
+  return rescale(shape, [-offset[0], -offset[1], -offset[2]], 1);
+}
+
+/**
+ * The shape grown by `by` on every side, the same kind of shape: a ball `by` across reaches into
+ * the shape where its center lies in this one (but for a box's corners and a cylinder's rims,
+ * which it rounds off less than they reach).
+ */
+export function inflate(shape: Shape, by: number): Shape {
+  switch (shape.kind) {
+    case 'sphere':
+      return { ...shape, radius: shape.radius + by };
+    case 'cylinder':
+      return {
+        kind: 'cylinder',
+        base: [shape.base[0], shape.base[1] - by, shape.base[2]],
+        radius: shape.radius + by,
+        height: shape.height + 2 * by,
+      };
+    case 'capsule':
+      return { ...shape, radius: shape.radius + by };
+    case 'box':
+      return {
+        kind: 'box',
+        center: shape.center,
+        size: [shape.size[0] + 2 * by, shape.size[1] + 2 * by, shape.size[2] + 2 * by],
+      };
+  }
+}

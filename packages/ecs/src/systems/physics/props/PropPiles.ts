@@ -7,7 +7,6 @@ import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { ballDrag, flightDrag, liftSpeed, peel, quatOf } from '../propAir';
 import { type PropActions, type PropSweep, WAKE_TURBULENCE } from './actions';
-import { holdAcceleration } from './hold';
 import { kickVelocity } from './kick';
 import { type FieldKind, type HoldInput, type KickInput, PropState, ROW_FLOATS } from './protocol';
 import type { PropField, PropWorld } from './PropWorld';
@@ -323,53 +322,48 @@ export class PropPiles {
   // what they lift would be kicked twice
   private kick(field: PropField, pile: PropPile, kick: KickInput): void {
     const { base, radius, height, ballistic } = kick;
+    const region: Physics.Volume.Shape = {
+      kind: 'cylinder',
+      base: [base[0], base[1], base[2]],
+      radius,
+      height,
+    };
     const given = (out: Float32Array, offset: number) =>
       kickVelocity(out, offset, kick, this.random);
-    pile.kickFlying(
-      base,
-      radius,
-      base[1],
-      base[1] + height,
-      given,
-      ballistic,
-      Physics.const.GRAVITY * field.unit,
-    );
-    this.liftColumn(field, pile, kick, given, () => true, true, {
+    pile.kickFlying(region, given, ballistic, Physics.const.GRAVITY * field.unit);
+    this.liftColumn(field, pile, region, given, () => true, true, {
       individual: ballistic ? 0 : LIFTED_BODIES,
       ballistic,
     });
   }
 
-  // A force field on a field that heaps its plates: what flies in its column it holds, and where
+  // A force field on a field that heaps its plates: what flies in its region it holds, and where
   // it pushes what rests there up harder than gravity holds it down the heaps there lift whole (a
   // body force reaches the bottom of a heap as much as its top), to be held from then on. The
-  // clusters' balls it holds as it does any body. One without a core lifting a cluster breaks it
-  // up; one with a core keeps gathering the clusters in its column for as long as it lasts —
-  // one at its core if there is none — each taking in what its pull brings within its reach.
+  // clusters' balls it holds as it does any body. One whose law does not converge breaks up a
+  // cluster it lifts; one that converges keeps gathering the clusters in its region for as long
+  // as it lasts — one at its source if there is none — each taking in what it draws within reach.
   private hold(field: PropField, pile: PropPile, hold: HoldInput, deltaTime: number): void {
-    const { base, radius, height, rate } = hold;
+    const { region, law, source, rate } = hold;
     const gravity = Physics.const.GRAVITY * field.unit;
     const gained = this.gained;
     const lifts = (position: Vec3 | vec3) => {
-      holdAcceleration(gained, 0, hold, position);
+      Physics.Field.accelerationAt(gained, 0, law, source, position);
       return gained[1] > gravity;
     };
     const kept = this.heldClusters(field, pile, hold);
     this.liftColumn(
       field,
       pile,
-      hold,
+      region,
       (out, offset) => out.fill(0, offset, offset + 3),
       lifts,
       kept.length === 0,
       { individual: LIFTED_BODIES },
     );
     pile.holdFlying(
-      base,
-      radius,
-      base[1],
-      base[1] + height,
-      (out, offset, position) => holdAcceleration(out, offset, hold, position),
+      region,
+      (out, offset, position) => Physics.Field.accelerationAt(out, offset, law, source, position),
       rate,
       deltaTime,
       gravity,
@@ -383,9 +377,9 @@ export class PropPiles {
     const damped = Math.exp(-rate * deltaTime);
     for (const cluster of pile.clusters) {
       const ball = this.balls.get(cluster);
-      if (!ball || !inColumn(hold, cluster.position, cluster.radius)) continue;
+      if (!ball || !reaches(region, cluster.position, cluster.radius)) continue;
       const at = ball.translation();
-      holdAcceleration(gained, 0, hold, [at.x, at.y, at.z]);
+      Physics.Field.accelerationAt(gained, 0, law, source, [at.x, at.y, at.z]);
       const v = ball.linvel();
       ball.setLinvel(
         {
@@ -398,51 +392,49 @@ export class PropPiles {
     }
   }
 
-  // The clusters a hold with a core keeps gathering: those in its column, or one started at its
-  // core when there are none
+  // The clusters a converging hold keeps gathering: those in its region, or one started at its
+  // source when there are none
   private heldClusters(field: PropField, pile: PropPile, hold: HoldInput): PropCluster[] {
-    if (!(hold.attraction > 0)) return [];
+    const { region, law, source } = hold;
+    if (!Physics.Field.converges(law)) return [];
     const kept = pile.clusters.filter(
-      (cluster) => cluster.alive && inColumn(hold, cluster.position, cluster.radius),
+      (cluster) => cluster.alive && reaches(region, cluster.position, cluster.radius),
     );
     if (kept.length > 0) return kept;
-    const core = hold.core;
+    const low = Physics.Volume.bounds(region)[0][1];
     const floor =
-      this.world.castGround(core, DOWN, core[1] - hold.base[1] + 4 * field.unit)?.point[1] ??
-      hold.base[1];
-    return [pile.gather(core, floor, 0)];
+      this.world.castGround(source, DOWN, source[1] - low + 4 * field.unit)?.point[1] ?? low;
+    return [pile.gather(source, floor, 0)];
   }
 
-  // Every heap within an upright column whose top `lifts` lifts whole, and, `strip`, every
-  // cluster there breaks up, each prop set flying as `flight` says at the velocity `given` gives it
+  // Every heap in a region whose top `lifts` lifts whole, from its top down to as deep as the
+  // region reaches, and, `strip`, every cluster there breaks up, each prop set flying as `flight`
+  // says at the velocity `given` gives it
   private liftColumn(
     field: PropField,
     pile: PropPile,
-    column: KickInput | HoldInput,
+    region: Physics.Volume.Shape,
     given: (out: Float32Array, offset: number) => void,
     lifts: (top: Vec3) => boolean,
     strip: boolean,
     flight: LiftFlight,
   ): void {
-    const { base, radius, height } = column;
-    const low = base[1];
-    const high = base[1] + height;
-    const horizontal = (p: Vec3 | vec3) => Math.hypot(p[0] - base[0], p[2] - base[2]);
     for (const cluster of strip ? [...pile.clusters] : []) {
       const p = cluster.position;
       const r = cluster.radius;
-      if (!cluster.alive || !inColumn(column, p, r) || !lifts([p[0], p[1], p[2]])) continue;
+      if (!cluster.alive || !reaches(region, p, r) || !lifts([p[0], p[1], p[2]])) continue;
       pile.strip(cluster, () => true, given, flight, field.unit);
     }
+    const [low, high] = Physics.Volume.bounds(region);
+    const center: Vec3 = [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2];
     pile.lift(
-      base,
-      radius,
+      center,
+      Math.hypot(high[0] - low[0], high[2] - low[2]) / 2,
       (top, below) => {
-        if (horizontal(top) > radius || !lifts(top)) return 0;
-        // A heap reaching into the column lifts from its top down to the column's floor
+        if (!lifts(top)) return 0;
         let k = 0;
-        for (let p = below(0); p && p[1] >= low; p = below(++k));
-        return top[1] < low || below(0)![1] > high ? 0 : Math.max(k, 1);
+        for (let p = below(0); p && Physics.Volume.contains(region, p); p = below(++k));
+        return k;
       },
       given,
       flight,
@@ -679,14 +671,9 @@ export class PropPiles {
   }
 }
 
-// Whether a ball `r` across at `p` reaches into an upright column
-function inColumn(column: KickInput | HoldInput, p: Vec3 | vec3, r: number): boolean {
-  const { base, radius, height } = column;
-  return (
-    Math.hypot(p[0] - base[0], p[2] - base[2]) <= radius + r &&
-    p[1] + r >= base[1] &&
-    p[1] - r <= base[1] + height
-  );
+// Whether a ball `r` across at `p` reaches into a region
+function reaches(region: Physics.Volume.Shape, p: Vec3 | vec3, r: number): boolean {
+  return Physics.Volume.contains(Physics.Volume.inflate(region, r), p);
 }
 
 // A leaf's exposure (EXPOSURE_LEAST..EXPOSURE_MOST), fixed by its index: an integer hash to [0, 1)

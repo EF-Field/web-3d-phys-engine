@@ -1,15 +1,15 @@
 import type { Physics } from '@physics';
 import { Component } from '../../core/ecs/Component';
 
+const EMPTY: Physics.Volume.Shape = { kind: 'sphere', center: [0, 0, 0], radius: 0 };
+const STILL: Physics.Field.Law = { kind: 'uniform', acceleration: [0, 0, 0] };
+
 export interface ForceFieldProps {
-  // World units: the upright cylinder the field fills, standing on its entity's position
-  radius: number;
-  height: number;
-  // m/s² on every mass within
-  acceleration: Physics.Vec3;
-  // m/s² on every mass within toward its core, a point `core` world units up its axis
-  attraction?: number;
-  core?: number;
+  // World units, about its entity's position: the place the field fills
+  region: Physics.Volume.Shape;
+  // SI (m/s², metres): how it accelerates what it reaches; a radial law's source is its
+  // entity's position
+  law: Physics.Field.Law;
   // 1/s the motion of every mass within dies away at
   damping: number;
   // Seconds after it is laid before it acts
@@ -18,23 +18,22 @@ export interface ForceFieldProps {
 
 /**
  * A force field laid in the world, an entity of its own (createForceFieldEntity): within its
- * cylinder every mass it reaches — the air and every loose prop, however they lie, the bottom of a
- * heap as much as its top — gains `acceleration`, a force per unit mass like gravity's, and its
+ * region every mass it reaches — the air and every loose prop, however they lie, the bottom of a
+ * heap as much as its top — is accelerated by its law, a force per unit mass like gravity's (a
+ * plane field's the same everywhere, a radial one's along the line from its source), and its
  * motion dies away at `damping`, from `delay` seconds after it is laid (its age is its
- * LifecycleComponent's) to the end of its lifetime. One with an `attraction` draws every loose
- * prop within (the air not) toward its core too, that many m/s² however far: a point's pull
- * stronger than gravity lifts what it reaches and gathers it about the core until the field ends.
- * A body force, not a wind: nothing in the field shields what lies behind it. Characters are not
- * reached. It stays where it was laid until its lifetime ends.
+ * LifecycleComponent's) to the end of its lifetime. The air takes only the damping: a
+ * conservative field over a body of still air is held by the pressure it raises. A law that
+ * converges gathers what it lifts about its source until the field ends. A body force, not a
+ * wind: nothing in the field shields what lies behind it. Characters are not reached. Fields add
+ * up: two laid in one place are their two laws at once. It stays where it was laid until its
+ * lifetime ends.
  */
 export class ForceFieldComponent extends Component {
   static componentName = 'ForceField';
 
-  radius = 0;
-  height = 0;
-  acceleration: Physics.Vec3 = [0, 0, 0];
-  attraction = 0;
-  core = 0;
+  region: Physics.Volume.Shape = EMPTY;
+  law: Physics.Field.Law = STILL;
   damping = 0;
   delay = 0;
 
@@ -50,21 +49,15 @@ export class ForceFieldComponent extends Component {
 
   reset(): void {
     super.reset();
-    this.radius = 0;
-    this.height = 0;
-    this.acceleration = [0, 0, 0];
-    this.attraction = 0;
-    this.core = 0;
+    this.region = EMPTY;
+    this.law = STILL;
     this.damping = 0;
     this.delay = 0;
   }
 
   private assign(props: ForceFieldProps): void {
-    this.radius = props.radius;
-    this.height = props.height;
-    this.acceleration = [...props.acceleration];
-    this.attraction = props.attraction ?? 0;
-    this.core = props.core ?? 0;
+    this.region = structuredClone(props.region);
+    this.law = structuredClone(props.law);
     this.damping = props.damping;
     this.delay = props.delay ?? 0;
   }

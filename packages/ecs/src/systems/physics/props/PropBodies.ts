@@ -5,7 +5,6 @@ import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { aeroForce, quatOf, type Turbulence } from '../propAir';
 import { type PropActions, type PropSweep, WAKE_TURBULENCE } from './actions';
-import { holdAcceleration } from './hold';
 import { kickVelocity } from './kick';
 import type { FieldKind, HoldInput } from './protocol';
 import type { PropWorld } from './PropWorld';
@@ -79,17 +78,27 @@ export class PropBodies {
     }
   }
 
-  // A hold accelerates every prop body in its column over `deltaTime` and damps its motion
+  // A hold accelerates every prop body in its region over `deltaTime` and damps its motion
   private hold(hold: HoldInput, deltaTime: number): void {
-    const { base, radius, height, rate } = hold;
-    const column = new this.world.rapier.Cylinder(height / 2, radius);
-    const center: Vec3 = [base[0], base[1] + height / 2, base[2]];
+    const { region, law, source, rate } = hold;
+    const [low, high] = Physics.Volume.bounds(region);
+    const box = new this.world.rapier.Cuboid(
+      (high[0] - low[0]) / 2,
+      (high[1] - low[1]) / 2,
+      (high[2] - low[2]) / 2,
+    );
+    const center: Vec3 = [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2];
     const kept = Math.exp(-rate * deltaTime);
     const a = this.held;
-    for (const body of this.world.propsIn(center, IDENTITY, column, this.reached)) {
+    const at: Vec3 = [0, 0, 0];
+    for (const body of this.world.propsIn(center, IDENTITY, box, this.reached)) {
       if (!this.world.propOf(body) || !body.isEnabled()) continue;
       const t = body.translation();
-      holdAcceleration(a, 0, hold, [t.x, t.y, t.z]);
+      at[0] = t.x;
+      at[1] = t.y;
+      at[2] = t.z;
+      if (!Physics.Volume.contains(region, at)) continue;
+      Physics.Field.accelerationAt(a, 0, law, source, at);
       const v = body.linvel();
       body.setLinvel(
         {
