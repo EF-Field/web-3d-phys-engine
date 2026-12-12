@@ -592,15 +592,17 @@ export class PropPiles {
       actions.air(this.air, position, WAKE_TURBULENCE, eddies, this.swirl);
       return vec3.scale(this.wind, this.air, 1 / unit);
     };
-    // How many props leave from the top, each peeled in `timeOf(k)` seconds (k from the top)
-    const peeled = (timeOf: (k: number) => number, most: number) => {
+    // How many props leave from the top, each peeled in `timeOf(k)` seconds (k from the top,
+    // undefined past the last prop). A prop leaves only on a peel time that fits in what is
+    // left: one that does not, or that is no number at all, ends the peel there
+    const peeled = (timeOf: (k: number) => number | undefined) => {
       let left = deltaTime;
-      for (let k = 0; k < most; k++) {
+      for (let k = 0; ; k++) {
         const time = timeOf(k);
-        if (time > left) return k + (this.random.next() < left / time ? 1 : 0);
+        if (time === undefined) return k;
+        if (!(time <= left)) return k + (this.random.next() < left / time ? 1 : 0);
         left -= time;
       }
-      return most;
     };
     const kindOf = (index: number) => field.kinds[field.props[index].kind];
     const peelOf = (index: number, position: Vec3 | vec3, exposure = exposureOf(index)) => {
@@ -643,7 +645,8 @@ export class PropPiles {
       if (!typical) continue;
       // A shell of the typical prop lying as a typical leaf does, the air at the ball's center
       const shell = peelOf(0, cluster.position, 1);
-      const depth = peeled(() => shell.time, Math.ceil(cluster.radius / layer)) * layer;
+      const shells = Math.ceil(cluster.radius / layer);
+      const depth = peeled((k) => (k < shells ? shell.time : undefined)) * layer;
       if (depth <= 0) continue;
       pile.strip(
         cluster,
@@ -663,8 +666,8 @@ export class PropPiles {
       (top, below, propAt) =>
         peeled((k) => {
           const position = k === 0 ? top : below(k);
-          return position ? peelOf(propAt(k), position).time : Infinity;
-        }, Infinity),
+          return position && peelOf(propAt(k), position).time;
+        }),
       leaves,
       { individual: LIFTED_BODIES },
       unit,

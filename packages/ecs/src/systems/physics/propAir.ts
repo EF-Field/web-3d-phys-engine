@@ -200,11 +200,13 @@ export function peel(
 ): { time: number; speed: number } {
   const area =
     Physics.Fluid.Plate.area(kind.halfExtents[0], kind.halfExtents[2]) * scale * scale * exposure;
-  const rise =
-    Physics.Fluid.Plate.restingLift(area, air, density) / (kind.mass * scale ** 3) - gravity;
-  if (rise <= 0) return { time: Infinity, speed: 0 };
-  const time = Math.sqrt((2 * layer) / rise);
-  return { time, speed: rise * time };
+  const mass = kind.mass * scale ** 3;
+  const lift = Physics.Fluid.Plate.restingLift(area, air, density);
+  // Only a lift that exceeds the weight peels the plate; one that does not, or reads as no
+  // number at all, never does
+  if (!(lift > mass * gravity)) return { time: Infinity, speed: 0 };
+  const rise = lift / mass - gravity;
+  return { time: Math.sqrt((2 * layer) / rise), speed: Math.sqrt(2 * layer * rise) };
 }
 
 /**
