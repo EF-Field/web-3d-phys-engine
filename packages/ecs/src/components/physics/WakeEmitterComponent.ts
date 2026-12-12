@@ -33,6 +33,9 @@ export class WakeEmitterComponent extends Component {
   // World positions of the points last frame (3 a point), and whether they hold one
   previous = new Float32Array(0);
   primed = false;
+  // The skeleton node of each bone point (-1 for none), resolved from the entity's humanoid
+  // binding once it has one
+  nodes: Int32Array | undefined = undefined;
 
   constructor(props: WakeEmitterProps) {
     super(WakeEmitterComponent.componentName);
@@ -50,6 +53,7 @@ export class WakeEmitterComponent extends Component {
     this.striker = undefined;
     this.previous = new Float32Array(0);
     this.primed = false;
+    this.nodes = undefined;
   }
 
   private assign({ points, striker }: WakeEmitterProps): void {

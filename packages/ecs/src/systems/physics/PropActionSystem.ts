@@ -57,7 +57,6 @@ export class PropActionSystem extends System {
   };
   // The serial of the last action of each scene's actions dealt to the props
   private readonly taken = new WeakMap<WorldActionsComponent, number>();
-  private readonly bones = new WeakMap<WakeEmitterComponent, Int32Array>();
   private readonly placement = mat4.create();
   private readonly point = vec3.create();
 
@@ -227,16 +226,11 @@ export class PropActionSystem extends System {
     const model = resolveGLTFModel(entity);
     const binding = model?.humanoid;
     if (!model || !binding) return undefined;
-    let nodes = this.bones.get(wake);
-    if (!nodes) {
-      nodes = Int32Array.from(wake.points, (point) => {
-        if (!point.bone) return -1;
-        const rig = binding.rig.bones[HUMAN_BONES.indexOf(point.bone)];
-        return rig >= 0 ? binding.nodes[rig] : -1;
-      });
-      this.bones.set(wake, nodes);
-    }
-    return nodes;
+    return (wake.nodes ??= Int32Array.from(wake.points, (point) => {
+      if (!point.bone) return -1;
+      const rig = binding.rig.bones[HUMAN_BONES.indexOf(point.bone)];
+      return rig >= 0 ? binding.nodes[rig] : -1;
+    }));
   }
 }
 

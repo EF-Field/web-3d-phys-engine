@@ -780,7 +780,7 @@ Non-obvious specifics that are easy to get wrong:
   (`FacialSystem`, FACIAL), then
   `SkeletonPoseSystem` (SKELETON_POSE) composes world matrices and palettes; later slots
   read the result (and what the playing state plays, `AnimGraphComponent.current`, never the
-  skeleton — `SkeletonComponent` holds pose buffers only): `ANIMATION_DRIVEN` decides state from the clip's parameters, then `SocketSystem`
+  skeleton — `SkeletonComponent` holds the pose buffers and what blends them across frames, never what plays): `ANIMATION_DRIVEN` decides state from the clip's parameters, then `SocketSystem`
   (SOCKETS) carries an entity on a node of another
   entity's pose (`SocketComponent`: an HGRP weapon in a hand) by writing
   `Transform3DComponent.parentMatrix` — the frame that entity's own TRS is expressed in. A layer adds to the sampled pose, so the sampling stage must define

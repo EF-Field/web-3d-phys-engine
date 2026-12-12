@@ -2,6 +2,7 @@ import type { GLTFMaterial } from '@renderer/assets/GltfModel';
 import type { ProceduralMaterial } from '@renderer/material/procedural';
 import { Component } from '../../core/ecs/Component';
 import type { Vec3 } from '../../types/types';
+import type { RegisteredField } from '../../systems/physics/props/registeredField';
 
 /**
  * How moving air acts on a prop: on a flat `plate` (a leaf) the air presses on its face, so a
@@ -82,6 +83,8 @@ export class RigidPropsComponent extends Component {
   // Whether and how the field's plates come to rest in heaps, out of the world
   pile?: PropPileSettings;
   stats: RigidPropsStats | undefined;
+  // The field in the prop simulation, while it is registered there
+  field: RegisteredField | undefined = undefined;
 
   constructor(props: RigidPropsProps) {
     super(RigidPropsComponent.componentName);
@@ -113,6 +116,12 @@ export class RigidPropsComponent extends Component {
     return counts;
   }
 
+  onDetach(): void {
+    this.field?.release();
+    this.field = undefined;
+    super.onDetach();
+  }
+
   recreate(props: RigidPropsProps): void {
     this.reset();
     this.assign(props);
@@ -126,6 +135,7 @@ export class RigidPropsComponent extends Component {
     this.slots = new Int32Array(0);
     this.pile = undefined;
     this.stats = undefined;
+    this.field = undefined;
   }
 
   private assign({ unit, kinds, props }: RigidPropsProps): void {

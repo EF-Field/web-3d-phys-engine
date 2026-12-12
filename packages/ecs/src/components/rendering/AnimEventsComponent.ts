@@ -1,4 +1,5 @@
 import type { ClipEvent } from '@animation/clip/events';
+import type { AnimPlayback } from '@animation/graph/program';
 import { Component } from '../../core/ecs/Component';
 
 /**
@@ -12,6 +13,9 @@ export class AnimEventsComponent extends Component {
   static componentName = 'AnimEvents';
 
   readonly fired: ClipEvent[] = [];
+  // What the playing state played as of the previous frame: the start of the window this
+  // frame's events are taken from
+  lastPlayed: AnimPlayback | undefined = undefined;
 
   constructor() {
     super(AnimEventsComponent.componentName);
@@ -24,5 +28,6 @@ export class AnimEventsComponent extends Component {
   reset(): void {
     super.reset();
     this.fired.length = 0;
+    this.lastPlayed = undefined;
   }
 }

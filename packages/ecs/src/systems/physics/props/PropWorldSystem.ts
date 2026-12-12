@@ -8,9 +8,9 @@ import type { Vec3 } from '../../../types/types';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
 import { PropActionSystem } from '../PropActionSystem';
 import type { PropBackend } from './backend';
+import type { RegisteredField } from './registeredField';
 import {
   emptyInput,
-  type FieldOutput,
   fieldOutput,
   type FlowInput,
   flowBytes,
@@ -34,14 +34,6 @@ const TINTS: Record<number, [number, number]> = {
 };
 const UNTINTED = encodeInstanceEmission(0, 0, 0);
 
-interface Registered {
-  id: number;
-  // The props the field was registered with: a pooled component handed out again holds others
-  source: readonly unknown[];
-  output: FieldOutput;
-  bulk: number | undefined;
-}
-
 /**
  * The main thread's side of the loose props' simulation, which runs elsewhere (PropBackend: a
  * worker). Each frame it gathers what changed — the static colliders and character bodies
@@ -57,8 +49,6 @@ export class PropWorldSystem extends System {
   static readonly systemName = 'PropWorldSystem';
 
   private backend: PropBackend | undefined;
-  private readonly fields = new Map<RigidPropsComponent, Registered>();
-  private readonly seen = new Set<RigidPropsComponent>();
   private nextField = 0;
   private pending: PropInput = emptyInput();
   private running: Promise<void> | undefined;
@@ -123,7 +113,7 @@ export class PropWorldSystem extends System {
 
   /** A field's id in the simulation; undefined until it is registered. */
   fieldId(component: RigidPropsComponent): number | undefined {
-    return this.fields.get(component)?.id;
+    return component.field?.id;
   }
 
   /**
@@ -156,18 +146,20 @@ export class PropWorldSystem extends System {
     this.pending.commands.push({ kind: 'retire', field: this.register(component).id, index });
   }
 
+  // The simulation's fields go with it: the components forget them
   destroy(): void {
+    for (const entity of this.world.getEntitiesWithComponents([RigidPropsComponent])) {
+      entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).field = undefined;
+    }
     this.backend?.dispose();
     this.backend = undefined;
-    this.fields.clear();
   }
 
-  // Registers new fields with the simulation, unregisters the gone, passes on a heap's looseness
+  // Registers new fields with the simulation and passes on a heap's looseness; a field leaves it
+  // when its component is detached (RegisteredField.release)
   private syncFields(): void {
-    this.seen.clear();
     for (const entity of this.world.getEntitiesWithComponents([RigidPropsComponent])) {
       const component = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-      this.seen.add(component);
       const field = this.register(component);
       const bulk = component.pile?.bulk;
       if (bulk !== undefined && bulk !== field.bulk) {
@@ -175,26 +167,21 @@ export class PropWorldSystem extends System {
         this.pending.fields.push({ kind: 'bulk', id: field.id, bulk });
       }
     }
-    for (const [component, field] of this.fields) {
-      if (this.seen.has(component)) continue;
-      this.pending.fields.push({ kind: 'remove', id: field.id });
-      this.fields.delete(component);
-    }
   }
 
   // A field as registered with the simulation, registered now when it is new
-  private register(component: RigidPropsComponent): Registered {
-    const known = this.fields.get(component);
-    if (known?.source === component.props) return known;
-    if (known) this.pending.fields.push({ kind: 'remove', id: known.id });
+  private register(component: RigidPropsComponent): RegisteredField {
+    if (component.field) return component.field;
     const count = component.props.length;
     const output = new SharedArrayBuffer(outputBytes(count));
     const unit = component.unit;
-    const field: Registered = {
+    const field: RegisteredField = {
       id: this.nextField++,
-      source: component.props,
       output: fieldOutput(output, count),
       bulk: component.pile?.bulk,
+      release: () => {
+        this.pending.fields.push({ kind: 'remove', id: field.id });
+      },
     };
     this.pending.fields.push({
       kind: 'add',
@@ -216,7 +203,7 @@ export class PropWorldSystem extends System {
       pile: component.pile && { cellSize: component.pile.cellSize, bulk: component.pile.bulk },
       output,
     });
-    this.fields.set(component, field);
+    component.field = field;
     return field;
   }
 
@@ -283,7 +270,7 @@ export class PropWorldSystem extends System {
       InstanceRenderComponent,
     ])) {
       const component = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-      const field = this.fields.get(component);
+      const field = component.field;
       const fieldStats = field && stats.get(field.id);
       if (!field || !fieldStats) continue;
       component.stats = fieldStats;

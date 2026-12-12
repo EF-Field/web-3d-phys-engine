@@ -132,6 +132,25 @@ describe('CollisionWorldSystem', () => {
     expect(collision.castGround([-20, 5, 0], [0, -1, 0], 10)).toBeUndefined();
   });
 
+  it('takes a removed entity out of the queries before the next update', () => {
+    world.removeEntity(floor);
+    expect(collision.colliderCount).toBe(3);
+    expect(collision.castGround([-20, 5, 0], [0, -1, 0], 10)).toBeUndefined();
+  });
+
+  it('gives a collider taken from the pool by another entity a body of its own', async () => {
+    const old = body.getComponent<ColliderComponent>(ColliderComponent.componentName);
+    world.removeEntity(body);
+    const next = add({ kind: 'capsule', radius: 0.35, height: 1.7 });
+    const reused = next.getComponent<ColliderComponent>(ColliderComponent.componentName);
+    expect(reused).toBe(old);
+    expect(reused.body).toBeUndefined();
+    await world.updateRender(1 / 60);
+    expect(collision.colliderCount).toBe(4);
+    expect(reused.body?.entity).toBe(next);
+    expect(collision.moveCharacter(next, [-20, 0, 0], [0.1, 0, 0], true)?.grounded).toBe(true);
+  });
+
   it('lists its static colliders for a mirror, then what changes', async () => {
     const first = collision.staticChanges();
     expect(first.map((change) => change.kind)).toEqual(['add', 'add', 'add']);

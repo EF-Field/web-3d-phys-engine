@@ -53,13 +53,6 @@ export class SkeletalAnimationSystem extends System {
   private readonly unreferencedClips = new WeakSet<AnimationClip>();
   // The curves of an entity without AnimCurvesComponent: blended like any, read by no one
   private readonly unreadCurves = new Map<number, number>();
-  private readonly accumulators = new WeakMap<SkeletonComponent, PoseAccumulator>();
-  // The pose a proxied entity's graph plays into, on its proxy's source model
-  private readonly sourceTargets = new WeakMap<PoseAccumulator, AnimPoseTarget>();
-  private readonly inertializers = new WeakMap<PoseAccumulator, PoseInertializer>();
-  // What each event listener's state played as of the previous frame: the start of the window
-  // this frame's events are taken from
-  private readonly lastPlayed = new WeakMap<AnimEventsComponent, AnimPlayback>();
 
   constructor() {
     super('SkeletalAnimationSystem', SystemPriorities.ANIMATION, 'render');
@@ -125,12 +118,16 @@ export class SkeletalAnimationSystem extends System {
       };
       const curves = entity.tryGetComponent(AnimCurvesComponent)?.values ?? this.unreadCurves;
       const target = proxy
-        ? { ...this.sourceTargetOf(accumulator), curves }
+        ? { ...this.sourceTargetOf(skeleton, accumulator), curves }
         : { pose, active: skeleton.nodeActive!, weights: skeleton.morphWeights, curves };
       accumulator.finalize(target);
       if (clock && graph) {
         const played = clock.playing ? deltaTime * clock.speed : 0;
-        this.inertializerOf(accumulator).apply(target.pose, played, graph.takeInertialization());
+        this.inertializerOf(skeleton, accumulator).apply(
+          target.pose,
+          played,
+          graph.takeInertialization(),
+        );
       }
       if (proxy) proxy.transfer.apply(target.pose, pose);
     }
@@ -149,9 +146,8 @@ export class SkeletalAnimationSystem extends System {
     playing: boolean,
   ): void {
     events.fired.length = 0;
-    const last = this.lastPlayed.get(events);
-    if (current) this.lastPlayed.set(events, { ...current });
-    else this.lastPlayed.delete(events);
+    const last = events.lastPlayed;
+    events.lastPlayed = current && { ...current };
     if (!current || !playing || current.clip.events.length === 0) return;
     const { clip } = current;
     const continued =
@@ -171,19 +167,20 @@ export class SkeletalAnimationSystem extends System {
     clipEventsPassed(clip.events, clip.duration, last.time, current.time, wraps, events.fired);
   }
 
-  private inertializerOf(accumulator: PoseAccumulator): PoseInertializer {
-    let inertializer = this.inertializers.get(accumulator);
-    if (!inertializer) {
-      inertializer = new PoseInertializer(accumulator.model.nodes!.length);
-      this.inertializers.set(accumulator, inertializer);
-    }
-    return inertializer;
+  private inertializerOf(
+    skeleton: SkeletonComponent,
+    accumulator: PoseAccumulator,
+  ): PoseInertializer {
+    return (skeleton.inertializer ??= new PoseInertializer(accumulator.model.nodes!.length));
   }
 
   // A proxied entity's graph poses its proxy's source model, which has nodes of its own: the
   // accumulator gets pose buffers of that model's shape
-  private sourceTargetOf(accumulator: PoseAccumulator): AnimPoseTarget {
-    let target = this.sourceTargets.get(accumulator);
+  private sourceTargetOf(
+    skeleton: SkeletonComponent,
+    accumulator: PoseAccumulator,
+  ): AnimPoseTarget {
+    let target = skeleton.sourceTarget;
     if (!target) {
       const { model } = accumulator;
       const count = model.nodes!.length;
@@ -200,18 +197,18 @@ export class SkeletalAnimationSystem extends System {
         }),
         curves: this.unreadCurves,
       };
-      this.sourceTargets.set(accumulator, target);
+      skeleton.sourceTarget = target;
     }
     return target;
   }
 
   private accumulatorOf(skeleton: SkeletonComponent, model: AnimatedModel): PoseAccumulator {
-    let accumulator = this.accumulators.get(skeleton);
-    if (accumulator?.model !== model) {
-      accumulator = new PoseAccumulator(model);
-      this.accumulators.set(skeleton, accumulator);
+    if (skeleton.accumulator?.model !== model) {
+      skeleton.accumulator = new PoseAccumulator(model);
+      skeleton.inertializer = undefined;
+      skeleton.sourceTarget = undefined;
     }
-    return accumulator;
+    return skeleton.accumulator;
   }
 
   private warnUnbound(solved: boolean, model: AnimatedModel, clip: AnimationClip): void {

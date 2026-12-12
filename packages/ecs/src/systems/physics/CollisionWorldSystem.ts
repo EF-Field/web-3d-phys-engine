@@ -10,6 +10,7 @@ import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import type { Vec3 } from '../../types/types';
+import type { CollisionBody } from './collisionBody';
 import { collisionMesh } from './collisionMesh';
 import type { Pose, PusherState, StaticChange, StaticShape } from './props/protocol';
 
@@ -42,22 +43,6 @@ const DOWN = { x: 0, y: -1, z: 0 };
 // The shortest move rapier's character controller sweeps; a shorter one only depenetrates
 const CONTROLLER_MIN_MOVE = 1e-5;
 
-interface Body {
-  // Unique among the world's bodies, for the props' mirror of the static ones
-  id: number;
-  entity: Entity;
-  shape: Collider3DShape;
-  collider: RAPIER.Collider;
-  // What a static body is to the props' mirror, and whether the mirror has it
-  mirror?: StaticShape;
-  mirrored: boolean;
-  controller?: RAPIER.KinematicCharacterController;
-  // Where a capsule's center was last moved to: where its pusher in the props' world goes
-  center: Vec3 | undefined;
-  // The transform the collider was last placed at (static shapes)
-  placed: Float32Array;
-}
-
 export interface CharacterMove {
   // The bottom of the body after the move, world units
   feet: Vec3;
@@ -78,10 +63,10 @@ export interface GroundHit {
  * geometry (castGround).
  *
  * Each frame, ahead of the character movement, it brings the world up to the components: a new
- * component gets its collider, one whose entity or component is gone has it removed, `enabled`
- * switches the collider on and off, and a static shape follows its entity's transform. The world
- * holds no dynamic body: it steps once after a change, which is what refreshes rapier's query
- * structures. The loose props live in another world (PropWorldSystem), which mirrors the static
+ * component gets its collider (ColliderComponent.body), `enabled` switches the collider on and
+ * off, and a static shape follows its entity's transform. A collider leaves the world when its
+ * component is detached (CollisionBody.release). The world holds no dynamic body: it steps once
+ * after a change, which is what refreshes rapier's query structures. The loose props live in another world (PropWorldSystem), which mirrors the static
  * colliders (`staticChanges`) and the character bodies (`pushers`).
  *
  * The world is the system's own: created in init (rapier's wasm loads then), freed in destroy.
@@ -91,9 +76,9 @@ export class CollisionWorldSystem extends System {
 
   private rapier: Rapier | undefined;
   private physics: RAPIER.World | undefined;
-  private readonly bodies = new Map<ColliderComponent, Body>();
-  private readonly seen = new Set<ColliderComponent>();
   private nextId = 0;
+  // A collider was added, removed or changed since the world last stepped
+  private changed = false;
   // The static colliders' changes since the props' mirror last took them; none kept until it
   // first asks
   private staticLog: StaticChange[] | undefined;
@@ -119,39 +104,26 @@ export class CollisionWorldSystem extends System {
   update(): void {
     const physics = this.physics;
     if (!physics) return;
-    let changed = false;
-    this.seen.clear();
     for (const entity of this.world.getEntitiesWithComponents([ColliderComponent])) {
       const component = entity.getComponent<ColliderComponent>(ColliderComponent.componentName);
       const shape = component.shape3D;
+      if (component.body && component.body.shape !== shape) {
+        component.body.release();
+        component.body = undefined;
+      }
       if (!shape) continue;
-      this.seen.add(component);
-      let body = this.bodies.get(component);
-      if (body && (body.shape !== shape || body.entity !== entity)) {
-        this.release(component, body);
-        body = undefined;
-      }
-      if (!body) {
-        body = this.create(entity, shape);
-        this.bodies.set(component, body);
-        changed = true;
-      }
+      const body = (component.body ??= this.create(entity, shape));
       if (body.collider.isEnabled() !== component.enabled) {
         body.collider.setEnabled(component.enabled);
         if (body.mirrored) {
           this.staticLog?.push({ kind: 'enable', id: body.id, enabled: component.enabled });
         }
-        changed = true;
+        this.changed = true;
       }
-      if (shape.kind !== 'capsule' && this.place(body)) changed = true;
+      if (shape.kind !== 'capsule' && this.place(body)) this.changed = true;
     }
-    for (const [component, body] of this.bodies) {
-      if (!this.seen.has(component)) {
-        this.release(component, body);
-        changed = true;
-      }
-    }
-    if (changed) physics.step();
+    if (this.changed) physics.step();
+    this.changed = false;
   }
 
   /**
@@ -161,7 +133,7 @@ export class CollisionWorldSystem extends System {
   staticChanges(): StaticChange[] {
     if (!this.staticLog) {
       this.staticLog = [];
-      for (const body of this.bodies.values()) {
+      for (const body of this.bodies()) {
         if (body.mirror) this.staticLog.push(this.added(body));
       }
     }
@@ -173,7 +145,7 @@ export class CollisionWorldSystem extends System {
   /** Every character body there is, where it was last moved to. */
   pushers(): PusherState[] {
     const out: PusherState[] = [];
-    for (const body of this.bodies.values()) {
+    for (const body of this.bodies()) {
       if (body.shape.kind !== 'capsule' || !body.center) continue;
       const radius = Math.min(body.shape.radius, body.shape.height / 2);
       out.push({
@@ -190,7 +162,7 @@ export class CollisionWorldSystem extends System {
   // Whether `entity` has a body that takes part in collision (an enabled capsule in the world)
   hasBody(entity: Entity): boolean {
     const component = entity.tryGetComponent(ColliderComponent);
-    const body = component && this.bodies.get(component);
+    const body = component?.body;
     return !!body?.controller && component!.enabled && body.collider.isEnabled();
   }
 
@@ -216,7 +188,7 @@ export class CollisionWorldSystem extends System {
     stands: boolean,
   ): CharacterMove | undefined {
     const component = entity.tryGetComponent(ColliderComponent);
-    const body = component && this.bodies.get(component);
+    const body = component?.body;
     if (!body?.controller || body.shape.kind !== 'capsule' || !component!.enabled) return undefined;
     const half = body.shape.height / 2 + body.controller.offset();
     body.collider.setTranslation({ x: feet[0], y: feet[1] + half, z: feet[2] });
@@ -296,13 +268,25 @@ export class CollisionWorldSystem extends System {
     return this.physics?.colliders.len() ?? 0;
   }
 
+  // The world's colliders go with it: the components forget them
   destroy(): void {
+    for (const entity of this.world.getEntitiesWithComponents([ColliderComponent])) {
+      entity.getComponent<ColliderComponent>(ColliderComponent.componentName).body = undefined;
+    }
     this.physics?.free();
     this.physics = undefined;
-    this.bodies.clear();
   }
 
-  private create(entity: Entity, shape: Collider3DShape): Body {
+  private bodies(): CollisionBody[] {
+    const bodies: CollisionBody[] = [];
+    for (const entity of this.world.getEntitiesWithComponents([ColliderComponent])) {
+      const body = entity.getComponent<ColliderComponent>(ColliderComponent.componentName).body;
+      if (body) bodies.push(body);
+    }
+    return bodies;
+  }
+
+  private create(entity: Entity, shape: Collider3DShape): CollisionBody {
     const rapier = this.rapier!;
     const physics = this.physics!;
     let desc: RAPIER.ColliderDesc;
@@ -337,7 +321,8 @@ export class CollisionWorldSystem extends System {
     }
     desc.setCollisionGroups(shape.kind === 'capsule' ? CHARACTER_GROUPS : STATIC_GROUPS);
     const collider = physics.createCollider(desc);
-    const body: Body = {
+    this.changed = true;
+    const body: CollisionBody = {
       id: this.nextId++,
       entity,
       shape,
@@ -346,6 +331,7 @@ export class CollisionWorldSystem extends System {
       mirrored: false,
       center: undefined,
       placed: new Float32Array(7).fill(NaN),
+      release: () => this.release(body),
     };
     if (shape.kind === 'capsule') {
       const controller = physics.createCharacterController(SKIN * shape.height);
@@ -361,7 +347,7 @@ export class CollisionWorldSystem extends System {
   }
 
   // Places a static collider at its entity's transform (and its box's center); whether it moved
-  private place(body: Body): boolean {
+  private place(body: CollisionBody): boolean {
     const transform = body.entity.tryGetComponent(Transform3DComponent);
     if (transform) {
       transform.getWorldMatrix(this.matrix);
@@ -402,7 +388,7 @@ export class CollisionWorldSystem extends System {
   }
 
   // A static body as added to the props' mirror, where it stands now
-  private added(body: Body): StaticChange {
+  private added(body: CollisionBody): StaticChange {
     body.mirrored = true;
     return {
       kind: 'add',
@@ -413,12 +399,12 @@ export class CollisionWorldSystem extends System {
     };
   }
 
-  private release(component: ColliderComponent, body: Body): void {
+  private release(body: CollisionBody): void {
     const physics = this.physics!;
     if (body.controller) physics.removeCharacterController(body.controller);
     if (body.mirrored) this.staticLog?.push({ kind: 'remove', id: body.id });
     physics.removeCollider(body.collider, false);
-    this.bodies.delete(component);
+    this.changed = true;
   }
 }
 
