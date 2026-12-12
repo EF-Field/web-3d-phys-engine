@@ -1,17 +1,5 @@
+import { Physics } from '@physics';
 import { quat, vec3, type ReadonlyQuat, type ReadonlyVec3 } from 'gl-matrix';
-import { GRAVITY } from '@physics/constants';
-import { AIR_DENSITY } from '@physics/fluid/air';
-import { BOX_DRAG, boxDragArea } from '@physics/fluid/box';
-import { dragForce, dragImpulse, dragRate } from '@physics/fluid/drag';
-import {
-  addGroundSuction,
-  liftSpeed as plateLiftSpeed,
-  plateArea,
-  plateDragArea,
-  plateForce,
-  restingLift,
-} from '@physics/fluid/plate';
-import { sphereDragArea } from '@physics/fluid/sphere';
 import type { RigidPropKind } from '../../components/physics/RigidPropsComponent';
 import { type AirFlowSample, airFlowVelocity } from './airFlow';
 
@@ -19,7 +7,7 @@ import { type AirFlowSample, airFlowVelocity } from './airFlow';
 export type AirShape = Pick<RigidPropKind, 'halfExtents' | 'mass' | 'air'>;
 
 // A clump of loose props is rough and porous: it takes a cube's drag, not a smooth ball's
-const CLUMP_DRAG = BOX_DRAG;
+const CLUMP_DRAG = Physics.Fluid.Box.DRAG;
 // Von Kármán's constant: a mixing length is this share of the distance to the wall
 const KARMAN = 0.41;
 
@@ -114,7 +102,7 @@ export function aeroForce(
   outOffset: vec3,
   scratch: { flow: vec3; normal: vec3; along: vec3; axis: vec3 },
   ground?: ReadonlyVec3,
-  density = AIR_DENSITY,
+  density = Physics.Fluid.AIR_DENSITY,
 ): void {
   // Relative flow, metres a second
   const flow = vec3.subtract(scratch.flow, air, velocity);
@@ -126,15 +114,21 @@ export function aeroForce(
   if (kind.air === 'plate') {
     const hx = kind.halfExtents[0] * scale;
     const hz = kind.halfExtents[2] * scale;
-    plateForce(outForce, outOffset, rotation, hx, hz, flow, density, scratch);
+    Physics.Fluid.Plate.force(outForce, outOffset, rotation, hx, hz, flow, density, scratch);
     if (ground) {
       // The flow over the plate along the surface: the air's own across the ground, not the
       // plate's sliding (a leaf skating over still air is not drawn off the ground)
       const wind = vec3.scale(scratch.axis, air, 1 / unit);
-      addGroundSuction(outForce, ground, wind, plateArea(hx, hz), density);
+      Physics.Fluid.Plate.addGroundSuction(
+        outForce,
+        ground,
+        wind,
+        Physics.Fluid.Plate.area(hx, hz),
+        density,
+      );
     }
   } else {
-    dragForce(outForce, density, dragArea(kind, scale), flow);
+    Physics.Fluid.dragForce(outForce, density, dragArea(kind, scale), flow);
   }
   // Newtons and metres, then world units
   vec3.scale(outForce, outForce, unit);
@@ -150,7 +144,10 @@ export function aeroForce(
  */
 function dragArea(kind: AirShape, scale: number): number {
   const [hx, hy, hz] = kind.halfExtents;
-  const area = kind.air === 'plate' ? plateDragArea(hx, hz) : boxDragArea(hx, hy, hz);
+  const area =
+    kind.air === 'plate'
+      ? Physics.Fluid.Plate.dragArea(hx, hz)
+      : Physics.Fluid.Box.dragArea(hx, hy, hz);
   return area * scale * scale;
 }
 
@@ -165,44 +162,46 @@ export function flightDrag(
   kind: AirShape,
   scale: number,
   unit: number,
-  density = AIR_DENSITY,
+  density = Physics.Fluid.AIR_DENSITY,
 ): number {
-  return dragRate(density, dragArea(kind, scale), kind.mass * scale ** 3) / unit;
+  return Physics.Fluid.dragRate(density, dragArea(kind, scale), kind.mass * scale ** 3) / unit;
 }
 
 /**
- * The least air speed, m/s, that can lift a prop's plate lying flat (fluid/plate's liftSpeed),
- * drawn `scale` times its kind's size.
+ * The least air speed, m/s, that can lift a prop's plate lying flat, drawn `scale` times its
+ * kind's size (Physics.Fluid.Plate.liftSpeed).
  */
 export function liftSpeed(
   kind: AirShape,
   scale: number,
-  density = AIR_DENSITY,
-  gravity = GRAVITY,
+  density = Physics.Fluid.AIR_DENSITY,
+  gravity = Physics.GRAVITY,
 ): number {
-  const area = plateArea(kind.halfExtents[0], kind.halfExtents[2]) * scale * scale;
-  return plateLiftSpeed(kind.mass * scale ** 3, area, density, gravity);
+  const area = Physics.Fluid.Plate.area(kind.halfExtents[0], kind.halfExtents[2]) * scale * scale;
+  return Physics.Fluid.Plate.liftSpeed(kind.mass * scale ** 3, area, density, gravity);
 }
 
 /**
  * How a plate lying on top of a heap leaves it in the air at `air` (m/s): the seconds it takes
- * to rise clear of its own layer (`layer`, m) under fluid/plate's restingLift less its weight, and the speed
- * up it has then (m/s). Never, while the air does not hold its weight: the one threshold a
- * heap's top has, in any air, whatever moves it. `exposure` is how much of its face the air
- * takes hold of as it lies (curled, an edge up, half under its neighbours: about 1 for a flat
- * leaf lying free).
+ * to rise clear of its own layer (`layer`, m) under Physics.Fluid.Plate.restingLift less its
+ * weight, and the speed up it has then (m/s). Never, while the air does not hold its weight: the
+ * one threshold a heap's top has, in any air, whatever moves it. `exposure` is how much of its
+ * face the air takes hold of as it lies (curled, an edge up, half under its neighbours: about 1
+ * for a flat leaf lying free).
  */
 export function peel(
   kind: AirShape,
   scale: number,
   air: ReadonlyVec3,
   layer: number,
-  density = AIR_DENSITY,
+  density = Physics.Fluid.AIR_DENSITY,
   exposure = 1,
-  gravity = GRAVITY,
+  gravity = Physics.GRAVITY,
 ): { time: number; speed: number } {
-  const area = plateArea(kind.halfExtents[0], kind.halfExtents[2]) * scale * scale * exposure;
-  const rise = restingLift(area, air, density) / (kind.mass * scale ** 3) - gravity;
+  const area =
+    Physics.Fluid.Plate.area(kind.halfExtents[0], kind.halfExtents[2]) * scale * scale * exposure;
+  const rise =
+    Physics.Fluid.Plate.restingLift(area, air, density) / (kind.mass * scale ** 3) - gravity;
   if (rise <= 0) return { time: Infinity, speed: 0 };
   const time = Math.sqrt((2 * layer) / rise);
   return { time, speed: rise * time };
@@ -211,7 +210,7 @@ export function peel(
 /**
  * The impulse (kg world-units a second) the air at `air` gives a clump of props, a ball of
  * `radius` world units and `mass` kg moving at `velocity` over `dt`: its drag solved over the
- * step (dragImpulse), so it never takes the ball past the air.
+ * step (Physics.Fluid.dragImpulse), so it never takes the ball past the air.
  */
 export function ballDrag(
   out: vec3,
@@ -221,10 +220,15 @@ export function ballDrag(
   air: ReadonlyVec3,
   unit: number,
   dt: number,
-  density = AIR_DENSITY,
+  density = Physics.Fluid.AIR_DENSITY,
 ): vec3 {
-  const rate = dragRate(density, sphereDragArea(radius / unit, CLUMP_DRAG), mass) / unit;
-  return dragImpulse(out, mass, velocity, air, rate, dt);
+  const rate =
+    Physics.Fluid.dragRate(
+      density,
+      Physics.Fluid.Sphere.dragArea(radius / unit, CLUMP_DRAG),
+      mass,
+    ) / unit;
+  return Physics.Fluid.dragImpulse(out, mass, velocity, air, rate, dt);
 }
 
 /**

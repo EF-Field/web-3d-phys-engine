@@ -1,4 +1,4 @@
-import { flyThroughAir } from '@physics/fluid/drag';
+import { Physics } from '@physics';
 import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
 import { quat, vec3 } from 'gl-matrix';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -78,7 +78,8 @@ describe('a leaf flying through the air', () => {
   it("loses a strike's speed to the air within a few of its drag lengths, not a parabola", () => {
     const position = vec3.create();
     const velocity = vec3.fromValues(15, 3, 0);
-    for (let i = 0; i < 60; i++) flyThroughAir(position, velocity, [0, 0, 0], rate, 9.81, 1 / 60);
+    for (let i = 0; i < 60; i++)
+      Physics.Fluid.flyThroughAir(position, velocity, [0, 0, 0], rate, 9.81, 1 / 60);
     // A second on: a throw through no air would be 15 m out; drag holds it to about a metre and
     // a half, and its speed across is gone
     expect(position[0]).toBeGreaterThan(0.5);

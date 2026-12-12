@@ -1,4 +1,4 @@
-import { approach } from '@physics/relax';
+import { Physics } from '@physics';
 import { Input3DComponent } from '../../components/interaction/Input3DComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
@@ -303,7 +303,7 @@ export class OrbitCameraControlSystem extends System {
     state: NonNullable<CameraControlState['orbit']>,
     deltaTime: number,
   ): void {
-    const k = approach(deltaTime, config.damping);
+    const k = Physics.approach(deltaTime, config.damping);
     state.azimuth += shortestTurn(state.goalAzimuth - state.azimuth) * k;
     state.elevation += (state.goalElevation - state.elevation) * k;
     state.distance += (state.goalDistance - state.distance) * k;

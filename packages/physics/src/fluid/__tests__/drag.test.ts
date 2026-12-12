@@ -1,16 +1,25 @@
 import { quat, vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
-import { GRAVITY } from '../../constants';
-import { AIR_DENSITY } from '../air';
-import { dragForce, dragImpulse, dragKept, dragRate, flyThroughAir, terminalSpeed } from '../drag';
-import { liftSpeed, plateArea, plateDragArea, plateForce, restingLift } from '../plate';
-import { wallDragRate } from '../wall';
+import { Physics } from '../../index';
+
+const { GRAVITY } = Physics;
+const {
+  AIR_DENSITY,
+  dragForce,
+  dragImpulse,
+  dragKept,
+  dragRate,
+  flyThroughAir,
+  terminalSpeed,
+  wallDragRate,
+  Plate,
+} = Physics.Fluid;
 
 // A leaf: 6 by 4 cm, a third of a gram
 const HALF_WIDTH = 0.03;
 const HALF_LENGTH = 0.02;
 const MASS = 3e-4;
-const RATE = dragRate(AIR_DENSITY, plateDragArea(HALF_WIDTH, HALF_LENGTH), MASS);
+const RATE = dragRate(AIR_DENSITY, Plate.dragArea(HALF_WIDTH, HALF_LENGTH), MASS);
 
 describe('the drag law', () => {
   it('is ½·ρ·C_d·A·|u|·u along the flow', () => {
@@ -56,23 +65,23 @@ describe('a plate', () => {
   it('takes its broadside drag from a flow straight at its face', () => {
     const force = vec3.create();
     const offset = vec3.create();
-    plateForce(force, offset, quat.create(), HALF_WIDTH, HALF_LENGTH, [0, 1, 0], 1.2, scratch);
-    expect(force[1]).toBeCloseTo(0.5 * 1.2 * plateDragArea(HALF_WIDTH, HALF_LENGTH), 9);
+    Plate.force(force, offset, quat.create(), HALF_WIDTH, HALF_LENGTH, [0, 1, 0], 1.2, scratch);
+    expect(force[1]).toBeCloseTo(0.5 * 1.2 * Plate.dragArea(HALF_WIDTH, HALF_LENGTH), 9);
     expect(vec3.length(offset)).toBe(0);
   });
 
   it('takes the force of a flow along it a quarter chord upstream of its center', () => {
     const force = vec3.create();
     const offset = vec3.create();
-    plateForce(force, offset, quat.create(), HALF_WIDTH, HALF_LENGTH, [2, 0, 0], 1.2, scratch);
+    Plate.force(force, offset, quat.create(), HALF_WIDTH, HALF_LENGTH, [2, 0, 0], 1.2, scratch);
     expect(force[0]).toBeGreaterThan(0);
     expect(offset[0]).toBeCloseTo(-0.25 * 2 * HALF_WIDTH, 7);
   });
 
   it('is lifted off the ground by the least speed at which the air holds its weight', () => {
-    const area = plateArea(HALF_WIDTH, HALF_LENGTH);
-    const speed = liftSpeed(MASS, area, AIR_DENSITY, GRAVITY);
-    expect(restingLift(area, [0, speed, 0], AIR_DENSITY)).toBeCloseTo(MASS * GRAVITY, 12);
+    const area = Plate.area(HALF_WIDTH, HALF_LENGTH);
+    const speed = Plate.liftSpeed(MASS, area, AIR_DENSITY, GRAVITY);
+    expect(Plate.restingLift(area, [0, speed, 0], AIR_DENSITY)).toBeCloseTo(MASS * GRAVITY, 12);
   });
 });
 

@@ -1,6 +1,5 @@
+import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
-import { GRAVITY } from '@physics/constants';
-import { flyThroughAir } from '@physics/fluid/drag';
 import { mat3, quat, vec3 } from 'gl-matrix';
 import { type PropCluster, radiusOf } from '../../../components/physics/PropCluster';
 import type { Flight, PropPile } from '../../../components/physics/PropPile';
@@ -94,7 +93,7 @@ export class PropPiles {
         this.stir(actions, pile, field, deltaTime);
         this.shove(actions, pile, field.unit);
         this.release(pile, field, bodies);
-        pile.advance(deltaTime, GRAVITY * field.unit, this.flight(actions, field), posed);
+        pile.advance(deltaTime, Physics.GRAVITY * field.unit, this.flight(actions, field), posed);
         this.clump(field, posed);
       }
     }
@@ -111,13 +110,13 @@ export class PropPiles {
   // a body of its own
   private flight(actions: PropActions, field: PropField): Flight {
     const unit = field.unit;
-    const gravity = GRAVITY * unit;
+    const gravity = Physics.GRAVITY * unit;
     const eddies = actions.eddies(unit);
     return (index, position, velocity, dt) => {
       const prop = field.props[index];
       actions.air(this.air, position, WAKE_TURBULENCE, eddies, this.swirl);
       const rate = flightDrag(field.kinds[prop.kind], prop.scale, unit, actions.density(position));
-      flyThroughAir(position, velocity, this.air, rate, gravity, dt);
+      Physics.Fluid.flyThroughAir(position, velocity, this.air, rate, gravity, dt);
     };
   }
 
@@ -253,7 +252,7 @@ export class PropPiles {
       }
       pile.take(cluster);
       if (pile.now >= cluster.gathering) {
-        pile.collapse(cluster, SLUMP * unit, GRAVITY * unit);
+        pile.collapse(cluster, SLUMP * unit, Physics.GRAVITY * unit);
         continue;
       }
     }
@@ -320,7 +319,13 @@ export class PropPiles {
       const t = body.translation();
       vec3.set(this.point, t.x, t.y, t.z);
       gathering.aim(this.target, this.point);
-      throwVelocity(this.velocity, this.point, this.target, flight, GRAVITY * body.gravityScale());
+      throwVelocity(
+        this.velocity,
+        this.point,
+        this.target,
+        flight,
+        Physics.GRAVITY * body.gravityScale(),
+      );
       body.setLinvel({ x: this.velocity[0], y: this.velocity[1], z: this.velocity[2] }, true);
     }
     // Another cluster within reach flows in from its surface: every member leaves this frame,
@@ -348,7 +353,7 @@ export class PropPiles {
             this.point,
             this.target,
             arrive(position),
-            GRAVITY * field.unit,
+            Physics.GRAVITY * field.unit,
           );
           out.set(this.velocity, offset);
         },
@@ -363,7 +368,7 @@ export class PropPiles {
       (out, offset, position) => {
         vec3.copy(this.point, position);
         gathering.aim(this.target, this.point);
-        throwVelocity(this.velocity, this.point, this.target, flight, GRAVITY * field.unit);
+        throwVelocity(this.velocity, this.point, this.target, flight, Physics.GRAVITY * field.unit);
         out.set(this.velocity, offset);
       },
       { individual: 0, into: gathering.cluster, arrive: flight },

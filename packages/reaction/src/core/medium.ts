@@ -1,4 +1,4 @@
-import { AIR_DENSITY } from '@physics/fluid/air';
+import { Physics } from '@physics';
 import { GAS_CONSTANT, STANDARD_PRESSURE } from './constants';
 
 /**
@@ -45,7 +45,7 @@ export function createAir(substanceCount: number): Medium {
     tied: false,
     pressure: STANDARD_PRESSURE,
     speed: 0,
-    density: AIR_DENSITY,
+    density: Physics.Fluid.AIR_DENSITY,
     heatCapacity: 1005,
     oxygen: 0.21,
     vapor: new Float64Array(substanceCount),

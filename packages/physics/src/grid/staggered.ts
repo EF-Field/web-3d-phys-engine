@@ -4,7 +4,7 @@ import type { vec3 } from 'gl-matrix';
 // v on the nx·(ny + 1)·nz across y, w on the nx·ny·(nz + 1) across z, each array x fastest.
 
 /** The face velocities of a staggered grid. */
-export interface StaggeredVelocity {
+export interface Velocities {
   nx: number;
   ny: number;
   nz: number;
@@ -14,7 +14,7 @@ export interface StaggeredVelocity {
 }
 
 /** Trilinear sample of a `sx`·`sy`·`sz` field at (px, py, pz) in its own index space, clamped to it. */
-export function sampleField(
+export function sample(
   field: ArrayLike<number>,
   sx: number,
   sy: number,
@@ -48,16 +48,16 @@ export function sampleField(
  * The velocity at a point given in cell units (cell (x, y, z) spans [x, x + 1) …): each
  * component interpolated from its own faces.
  */
-export function staggeredVelocityAt(
+export function velocityAt(
   out: vec3 | [number, number, number],
-  grid: StaggeredVelocity,
+  grid: Velocities,
   x: number,
   y: number,
   z: number,
 ): vec3 | [number, number, number] {
   const { nx, ny, nz } = grid;
-  out[0] = sampleField(grid.u, nx + 1, ny, nz, x, y - 0.5, z - 0.5);
-  out[1] = sampleField(grid.v, nx, ny + 1, nz, x - 0.5, y, z - 0.5);
-  out[2] = sampleField(grid.w, nx, ny, nz + 1, x - 0.5, y - 0.5, z);
+  out[0] = sample(grid.u, nx + 1, ny, nz, x, y - 0.5, z - 0.5);
+  out[1] = sample(grid.v, nx, ny + 1, nz, x - 0.5, y, z - 0.5);
+  out[2] = sample(grid.w, nx, ny, nz + 1, x - 0.5, y - 0.5, z);
   return out;
 }

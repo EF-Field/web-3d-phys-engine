@@ -1,5 +1,5 @@
+import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
-import { GRAVITY } from '@physics/constants';
 import { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../../types/types';
 import { aeroForce, quatOf, throwVelocity, type Turbulence } from '../propAir';
@@ -66,7 +66,13 @@ export class PropBodies {
       vec3.set(this.point, t.x, t.y, t.z);
       vec3.lerp(this.target, this.point, center, share);
       this.target[1] = this.point[1];
-      throwVelocity(this.velocity, this.point, this.target, flight, GRAVITY * body.gravityScale());
+      throwVelocity(
+        this.velocity,
+        this.point,
+        this.target,
+        flight,
+        Physics.GRAVITY * body.gravityScale(),
+      );
       body.setLinvel({ x: this.velocity[0], y: this.velocity[1], z: this.velocity[2] }, true);
     }
   }

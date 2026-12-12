@@ -1,4 +1,4 @@
-import { GRAVITY } from '@physics/constants';
+import { Physics } from '@physics';
 import type { VfxParticleSystem, VfxTrails } from '@renderer/assets/vfx/types';
 import { PARTICLE_INSTANCE, PARTICLE_INSTANCE_FLOATS } from '@renderer/frame/types';
 import { mat3, mat4, quat, vec3 } from 'gl-matrix';
@@ -443,7 +443,7 @@ export class ParticleSystemSimulation {
     const local = this.local;
 
     // Gravity is a world-space acceleration
-    vec3.set(gravitySim, 0, -GRAVITY, 0);
+    vec3.set(gravitySim, 0, -Physics.GRAVITY, 0);
     if (local) vec3.transformQuat(gravitySim, gravitySim, rotationInverse);
     const gravityOn = !isZeroCurve(def.gravityModifier);
 

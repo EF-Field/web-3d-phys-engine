@@ -1,7 +1,4 @@
-import { AIR_DENSITY } from '@physics/fluid/air';
-import { dragForce } from '@physics/fluid/drag';
-import { sweptMomentum } from '@physics/fluid/sweep';
-import { uprightDragArea } from '@physics/fluid/upright';
+import { Physics } from '@physics';
 import type { MotionImpulse } from '../../components/combat/MotionImpulsesComponent';
 import type { Vec3 } from '../../types/types';
 
@@ -39,7 +36,10 @@ export function sweepImpulse(
   // The slab the blade's front went through
   const volume = length * front * distance;
   const speed = distance / dt;
-  const given = Math.min(sweptMomentum(AIR_DENSITY, volume, speed, share), Math.max(0, left));
+  const given = Math.min(
+    Physics.Fluid.sweptMomentum(Physics.Fluid.AIR_DENSITY, volume, speed, share),
+    Math.max(0, left),
+  );
   if (!(given > 0)) return undefined;
   return {
     shape: 'box',
@@ -63,7 +63,7 @@ export function slamImpulse(
   radius: number,
   energy: number,
 ): Extract<MotionImpulse, { shape: 'ring' }> | undefined {
-  const air = AIR_DENSITY * (2 / 3) * Math.PI * radius ** 3;
+  const air = Physics.Fluid.AIR_DENSITY * (2 / 3) * Math.PI * radius ** 3;
   if (!(energy > 0) || !(air > 0)) return undefined;
   return {
     shape: 'ring',
@@ -100,7 +100,12 @@ export function wakeImpulse(
   if (!(speed > 0)) return undefined;
   // As wide as it is deep
   const width = Math.sqrt(volume / height);
-  const drag = dragForce([0, 0, 0], AIR_DENSITY, uprightDragArea(width, height), relative);
+  const drag = Physics.Fluid.dragForce(
+    [0, 0, 0],
+    Physics.Fluid.AIR_DENSITY,
+    Physics.Fluid.Upright.dragArea(width, height),
+    relative,
+  );
   return {
     shape: 'box',
     center: [

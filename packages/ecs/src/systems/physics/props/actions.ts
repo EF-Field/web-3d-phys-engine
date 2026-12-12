@@ -1,5 +1,5 @@
+import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
-import { AIR_DENSITY } from '@physics/fluid/air';
 import { quat, vec3 } from 'gl-matrix';
 import { createNoise4D } from 'simplex-noise';
 import type { Vec3 } from '../../../types/types';
@@ -137,7 +137,7 @@ export class PropActions {
 
   /** kg/m³ of the air at `point`. */
   density(point: Vec3 | vec3): number {
-    return this.flow ? airFlowDensity(this.flow, point) : AIR_DENSITY;
+    return this.flow ? airFlowDensity(this.flow, point) : Physics.Fluid.AIR_DENSITY;
   }
 
   /** The turbulent field of eddies EDDY_SIZE metres across, turning over at EDDY_RATE. */

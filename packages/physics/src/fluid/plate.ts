@@ -4,8 +4,8 @@ import { vec3, type ReadonlyQuat, type ReadonlyVec3 } from 'gl-matrix';
 // length along z.
 
 // Force coefficients: the flow's pressure across the face, and skin friction along it
-export const PLATE_NORMAL = 1.2;
-export const PLATE_SKIN = 0.05;
+export const NORMAL = 1.2;
+export const SKIN = 0.05;
 // Suction on a plate lying on a surface while the flow runs over it and not under it
 // (Bernoulli: the pressure drop of the flow above), as a coefficient of its dynamic pressure
 export const GROUND_SUCTION = 0.5;
@@ -17,13 +17,13 @@ const X: ReadonlyVec3 = [1, 0, 0];
 const Z: ReadonlyVec3 = [0, 0, 1];
 
 /** m² of one face of a plate of half width and half length (m). */
-export function plateArea(halfWidth: number, halfLength: number): number {
+export function area(halfWidth: number, halfLength: number): number {
   return 4 * halfWidth * halfLength;
 }
 
 /** C_d·A, m², of a plate broadside to the flow: the most drag it has, where a flow turns it. */
-export function plateDragArea(halfWidth: number, halfLength: number): number {
-  return PLATE_NORMAL * plateArea(halfWidth, halfLength);
+export function dragArea(halfWidth: number, halfLength: number): number {
+  return NORMAL * area(halfWidth, halfLength);
 }
 
 /**
@@ -33,7 +33,7 @@ export function plateDragArea(halfWidth: number, halfLength: number): number {
  * as it pushes, plus skin friction along it, acting a quarter chord from its leading edge, so
  * the flow turns it broadside.
  */
-export function plateForce(
+export function force(
   outForce: vec3,
   outOffset: vec3,
   rotation: ReadonlyQuat,
@@ -48,10 +48,10 @@ export function plateForce(
   const normal = vec3.transformQuat(scratch.normal, UP, rotation);
   const across = vec3.dot(flow, normal);
   const along = vec3.scaleAndAdd(scratch.along, flow, normal, -across);
-  const area = plateArea(halfWidth, halfLength);
+  const face = area(halfWidth, halfLength);
   const alongSpeed = vec3.length(along);
-  vec3.scale(outForce, normal, 0.5 * density * PLATE_NORMAL * area * across * Math.abs(across));
-  vec3.scaleAndAdd(outForce, outForce, along, 0.5 * density * PLATE_SKIN * area * alongSpeed);
+  vec3.scale(outForce, normal, 0.5 * density * NORMAL * face * across * Math.abs(across));
+  vec3.scaleAndAdd(outForce, outForce, along, 0.5 * density * SKIN * face * alongSpeed);
   if (alongSpeed > 0) {
     // The chord along the flow: the plate's extent in that direction
     const u = vec3.transformQuat(scratch.axis, X, rotation);
@@ -83,13 +83,13 @@ export function addGroundSuction(
 /**
  * N up a fluid moving at `wind` (m/s) puts on a plate of `area` m² lying flat on a surface:
  * the suction of its flow along the surface over the plate and the pressure of its flow up
- * into the face, the ground and normal terms of plateForce and addGroundSuction for a plate at
+ * into the face, the ground and normal terms of force and addGroundSuction for a plate at
  * rest, face up.
  */
 export function restingLift(area: number, wind: ReadonlyVec3, density: number): number {
   const along = wind[0] * wind[0] + wind[2] * wind[2];
   const up = wind[1] * Math.abs(wind[1]);
-  return 0.5 * density * area * (GROUND_SUCTION * along + PLATE_NORMAL * up);
+  return 0.5 * density * area * (GROUND_SUCTION * along + NORMAL * up);
 }
 
 /**
@@ -98,6 +98,6 @@ export function restingLift(area: number, wind: ReadonlyVec3, density: number): 
  * weight under `gravity`.
  */
 export function liftSpeed(mass: number, area: number, density: number, gravity: number): number {
-  const coefficient = Math.max(GROUND_SUCTION, PLATE_NORMAL);
+  const coefficient = Math.max(GROUND_SUCTION, NORMAL);
   return Math.sqrt((mass * gravity) / (0.5 * density * coefficient * area));
 }

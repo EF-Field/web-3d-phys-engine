@@ -1,4 +1,4 @@
-import { AIR_DENSITY } from '@physics/fluid/air';
+import { Physics } from '@physics';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   MotionImpulsesComponent,
@@ -80,7 +80,7 @@ describe('MotionImpulseSystem', () => {
     weapon.setPosition([0.25, 1, 0]);
     world.updateRender(dt);
     expect(out.records).toHaveLength(1);
-    expect(total()).toBeCloseTo(AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
+    expect(total()).toBeCloseTo(Physics.Fluid.AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
     // A share far above a real blade's: the weapon's 6 kg at 15 m/s bounds what it gives
     out.records.length = 0;
     source.active[0] = { effect: { kind: 'sweep', tier: 'attack', share: 1e4 }, dealt: false };
@@ -96,7 +96,7 @@ describe('MotionImpulseSystem', () => {
     body.setPosition([0.05, 0, 0]);
     world.updateRender(dt);
     const width = Math.sqrt(0.065 / 1.65);
-    expect(total()).toBeCloseTo(AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
+    expect(total()).toBeCloseTo(Physics.Fluid.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
     out.records.length = 0;
     body.setPosition([20, 0, 0]);
     world.updateRender(dt);
@@ -117,9 +117,9 @@ describe('MotionImpulseSystem', () => {
       u: [3, 3],
       v: [0, 0],
       w: [0, 0],
-      density: [AIR_DENSITY],
+      density: [Physics.Fluid.AIR_DENSITY],
       wind: [3, 0, 0],
-      ambientDensity: AIR_DENSITY,
+      ambientDensity: Physics.Fluid.AIR_DENSITY,
     };
     scene.addComponent(flow);
     world.addEntity(scene);
@@ -132,7 +132,7 @@ describe('MotionImpulseSystem', () => {
     body.setPosition([0, 0, 0]);
     world.updateRender(dt);
     const width = Math.sqrt(0.065 / 1.65);
-    expect(total()).toBeCloseTo(0.5 * AIR_DENSITY * width * 1.65 * 36 * dt, 6);
+    expect(total()).toBeCloseTo(0.5 * Physics.Fluid.AIR_DENSITY * width * 1.65 * 36 * dt, 6);
   });
 
   it('meets the air with its thickness when it cuts edge first', () => {
@@ -141,7 +141,7 @@ describe('MotionImpulseSystem', () => {
     // Along y: across the blade in its flat side, so its 1 cm edge goes first
     weapon.setPosition([0, 1.25, 0]);
     world.updateRender(dt);
-    expect(total()).toBeCloseTo(AIR_DENSITY * 1.2 * 0.01 * 0.25 * 15 * 0.6, 6);
+    expect(total()).toBeCloseTo(Physics.Fluid.AIR_DENSITY * 1.2 * 0.01 * 0.25 * 15 * 0.6, 6);
   });
 
   it("scales the strikes by the character's force, never the walk", () => {
@@ -150,13 +150,13 @@ describe('MotionImpulseSystem', () => {
     source.active.push({ effect: { kind: 'sweep', tier: 'attack', share: 0.6 }, dealt: false });
     weapon.setPosition([0.25, 1, 0]);
     world.updateRender(dt);
-    expect(total()).toBeCloseTo(2 * AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
+    expect(total()).toBeCloseTo(2 * Physics.Fluid.AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
     out.records.length = 0;
     source.active.length = 0;
     body.setPosition([0.05, 0, 0]);
     world.updateRender(dt);
     const width = Math.sqrt(0.065 / 1.65);
-    expect(total()).toBeCloseTo(AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
+    expect(total()).toBeCloseTo(Physics.Fluid.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
   });
 
   it('gives a skill’s strike its tier’s power on top', () => {
@@ -165,7 +165,7 @@ describe('MotionImpulseSystem', () => {
     source.active.push({ effect: { kind: 'sweep', tier: 'skill', share: 0.6 }, dealt: false });
     weapon.setPosition([0.25, 1, 0]);
     world.updateRender(dt);
-    expect(total()).toBeCloseTo(6 * AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
+    expect(total()).toBeCloseTo(6 * Physics.Fluid.AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
   });
 
   it('sends an impact’s energy out around the caster, once, times its force', () => {
@@ -179,7 +179,7 @@ describe('MotionImpulseSystem', () => {
     world.updateRender(dt);
     const rings = out.records.filter((record) => record.shape === 'ring');
     expect(rings).toHaveLength(1);
-    const air = AIR_DENSITY * (2 / 3) * Math.PI * 8;
+    const air = Physics.Fluid.AIR_DENSITY * (2 / 3) * Math.PI * 8;
     expect(rings[0].shape === 'ring' && rings[0].impulse).toBeCloseTo(Math.sqrt(2 * 800 * air), 3);
   });
 
@@ -196,7 +196,7 @@ describe('MotionImpulseSystem', () => {
     world.updateRender(dt);
     const rings = out.records.filter((record) => record.shape === 'ring');
     expect(rings).toHaveLength(1);
-    const air = AIR_DENSITY * (2 / 3) * Math.PI * 8;
+    const air = Physics.Fluid.AIR_DENSITY * (2 / 3) * Math.PI * 8;
     expect(rings[0].shape === 'ring' && rings[0].impulse).toBeCloseTo(
       Math.sqrt(2 * 0.1 * 0.5 * 66 * 64 * air),
       3,

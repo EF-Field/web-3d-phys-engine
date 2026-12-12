@@ -1,11 +1,10 @@
+import { Physics } from '@physics';
 import type {
   MotionEffect,
   MotionSourceProps,
   MotionTier,
 } from '@ecs/components/combat/MotionImpulsesComponent';
 import type { StrikeCenter } from '@ecs/components/combat/PropStrikesComponent';
-import { AIR_DENSITY } from '@physics/fluid/air';
-import { PLATE_NORMAL } from '@physics/fluid/plate';
 import { type ParamSchema, type ParamValues, withParamDefaults } from '@renderer/params/schema';
 import { HGRP_IMPACT_PEAK } from './propStrikes';
 
@@ -105,7 +104,7 @@ export function hgrpMotionSource(physics: HGRPPhysics): MotionSourceProps {
 
 // The share of its own speed a blade leaves the air it sweeps with: C_d / 2 of a flat plate's. A
 // character's block makes its strikes stronger than real ones (strikeForce)
-export const HGRP_SWEEP_SHARE = PLATE_NORMAL / 2;
+export const HGRP_SWEEP_SHARE = Physics.Fluid.Plate.NORMAL / 2;
 
 // The share of an impact's energy that goes into the air along the ground
 const IMPACT_SHARE = 0.1;
@@ -143,7 +142,7 @@ export function hgrpImpactMotion(
   center: StrikeCenter,
   tier: MotionTier,
 ): MotionEffect {
-  const air = AIR_DENSITY * (2 / 3) * Math.PI * radius ** 3;
+  const air = Physics.Fluid.AIR_DENSITY * (2 / 3) * Math.PI * radius ** 3;
   const speed = HGRP_IMPACT_PEAK * Math.abs(amplitude);
   return { kind: 'blast', tier, energy: 0.5 * air * speed * speed * IMPACT_SHARE, radius, center };
 }

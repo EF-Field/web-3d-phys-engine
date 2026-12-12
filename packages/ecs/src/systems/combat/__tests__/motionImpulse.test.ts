@@ -1,4 +1,4 @@
-import { AIR_DENSITY } from '@physics/fluid/air';
+import { Physics } from '@physics';
 import { describe, expect, it } from 'vitest';
 import { slamImpulse, sweepImpulse } from '../motionImpulse';
 
@@ -10,7 +10,7 @@ describe('what a move gives the air', () => {
 
   it('gives the swept air the blade’s speed times its share, along its way', () => {
     const record = sweepImpulse(before, from, to, 0.075, 0.15, 1 / 60, 0.6, Infinity)!;
-    const air = AIR_DENSITY * 1.2 * 0.15 * 0.25;
+    const air = Physics.Fluid.AIR_DENSITY * 1.2 * 0.15 * 0.25;
     expect(record.impulse[0]).toBeCloseTo(air * 15 * 0.6, 6);
     expect(record.impulse[1]).toBe(0);
     expect(record.impulse[2]).toBe(0);
@@ -30,7 +30,7 @@ describe('what a move gives the air', () => {
   it('turns an impact’s energy into the air’s outward momentum', () => {
     // A tenth of 65 kg coming down at 8 m/s, to the air within 2 m
     const record = slamImpulse([1, 0, 2], 2, 208)!;
-    const air = AIR_DENSITY * (2 / 3) * Math.PI * 8;
+    const air = Physics.Fluid.AIR_DENSITY * (2 / 3) * Math.PI * 8;
     const speed = record.impulse / air;
     expect(0.5 * air * speed * speed).toBeCloseTo(208, 6);
     expect(speed).toBeGreaterThan(3);

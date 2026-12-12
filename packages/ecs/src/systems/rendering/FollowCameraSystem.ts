@@ -1,4 +1,4 @@
-import { approach } from '@physics/relax';
+import { Physics } from '@physics';
 import { Input3DComponent } from '../../components/interaction/Input3DComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
@@ -74,7 +74,7 @@ export class FollowCameraSystem extends System {
       if (!state.point) {
         state.point = [this.point[0], this.point[1], this.point[2]];
       } else {
-        const k = approach(deltaTime, config.damping);
+        const k = Physics.approach(deltaTime, config.damping);
         for (let i = 0; i < 3; i++) state.point[i] += (this.point[i] - state.point[i]) * k;
       }
 

@@ -1,4 +1,4 @@
-import { GRAVITY } from '@physics/constants';
+import { Physics } from '@physics';
 import type { Body } from './body';
 import type { Medium } from './medium';
 import type { Rules } from './rules';
@@ -120,7 +120,7 @@ export function measurePlume(rules: Rules, body: Body, medium: Medium): void {
   }
   const temperature = flame.power > 0 ? flame.temperature : body.temperature;
   const lift = Math.max(0, (temperature - medium.temperature) / medium.temperature);
-  const velocity = Math.max(settings.stillRise, Math.sqrt(GRAVITY * diameter * lift));
+  const velocity = Math.max(settings.stillRise, Math.sqrt(Physics.GRAVITY * diameter * lift));
   // m³/s of plume at the source
   const flux = ((Math.PI * diameter * diameter) / 4) * velocity;
   plume.diameter = diameter;

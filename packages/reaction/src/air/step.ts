@@ -1,7 +1,4 @@
-import { GRAVITY } from '@physics/constants';
-import { dragKept } from '@physics/fluid/drag';
-import { wallDragRate } from '@physics/fluid/wall';
-import { sampleField, staggeredVelocityAt } from '@physics/grid/staggered';
+import { Physics } from '@physics';
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
 import { settleAir, type Air } from './air';
@@ -83,7 +80,7 @@ function forEachFace(air: Air, visit: FaceVisitor): void {
 /** m/s at a point given in cell units (cell (x, y, z) spans [x, x + 1) …). */
 export function velocityAt(air: Air, x: number, y: number, z: number): [number, number, number] {
   const out: [number, number, number] = [0, 0, 0];
-  staggeredVelocityAt(out, air, x, y, z);
+  Physics.Grid.Staggered.velocityAt(out, air, x, y, z);
   return out;
 }
 
@@ -110,7 +107,7 @@ function advectVelocity(air: Air, dt: number): void {
         for (let i = 0; i < sx; i++) {
           const [x, y, z] = position(i, j, k);
           const [vx, vy, vz] = velocityAt(air, x, y, z);
-          const carried = sampleField(
+          const carried = Physics.Grid.Staggered.sample(
             field,
             sx,
             sy,
@@ -122,7 +119,11 @@ function advectVelocity(air: Air, dt: number): void {
           next[i + sx * (j + sy * k)] =
             rubbed && j === 0
               ? carried *
-                dragKept(wallDragRate(air.groundDrag, air.cellSize), Math.hypot(vx, vz), dt)
+                Physics.Fluid.dragKept(
+                  Physics.Fluid.wallDragRate(air.groundDrag, air.cellSize),
+                  Math.hypot(vx, vz),
+                  dt,
+                )
               : carried;
         }
       }
@@ -185,7 +186,8 @@ function buoy(air: Air, dt: number): void {
         const below = air.density[x + nx * (y - 1 + ny * z)];
         const density = y < ny ? 0.5 * (below + air.density[x + nx * (y + ny * z)]) : below;
         if (density > 0) {
-          air.v[x + nx * (y + (ny + 1) * z)] += (dt * GRAVITY * (around - density)) / density;
+          air.v[x + nx * (y + (ny + 1) * z)] +=
+            (dt * Physics.GRAVITY * (around - density)) / density;
         }
       }
     }
@@ -449,7 +451,7 @@ function buoyancyBound(air: Air): number {
     const density = air.density[c];
     if (density > 0) most = Math.max(most, Math.abs(around - density) / density);
   }
-  return GRAVITY * most;
+  return Physics.GRAVITY * most;
 }
 
 /**
