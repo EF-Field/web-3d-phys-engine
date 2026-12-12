@@ -1,6 +1,7 @@
 import { HUMAN_BONES } from '@animation/humanoid/humanoid';
 import { mat4, vec3 } from 'gl-matrix';
 import { CastEffectsComponent } from '../../components/combat/CastEffectsComponent';
+import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../components/physics/WakeEmitterComponent';
 import { dealtSince, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
@@ -9,6 +10,7 @@ import { MeshRenderComponent } from '../../components/rendering/render/MeshRende
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
+import { forceFieldActs, forceFieldShape } from '../../entities/areaEffects/forceField';
 import { resolveGLTFModel } from '../animation/skeletonModel';
 import type { AirSource } from './propAir';
 import type { BlastInput, HoldInput, KickInput, PullInput, SweepInput } from './props/protocol';
@@ -16,13 +18,14 @@ import type { BlastInput, HoldInput, KickInput, PullInput, SweepInput } from './
 // m/s: how fast a blast's front runs out along the ground, and the air speed its wave ends at
 const BLAST_FRONT = 12;
 const BLAST_STILL = 1;
-// The most of the way to its axis a draw throws what it reaches
-const DRAW_SHARE = 0.85;
+// The most of the way to its axis a pull throws what it reaches
+const PULL_SHARE = 0.85;
 
 /**
  * What acts on the loose props this frame, for the prop simulation (PropWorldSystem): the moving
  * air — every wake point at its velocity since the last frame — the blasts set off, the pulls
- * and the kicks dealt, the blades sweeping, what the casts hold on them, and the moves going on.
+ * and the kicks dealt, the blades sweeping, the force fields they lie in, and the sweep strikes
+ * going on.
  */
 export interface PropFrameActions {
   sources: AirSource[];
@@ -36,9 +39,9 @@ export interface PropFrameActions {
 
 /**
  * Gathers what acts on the loose props this frame (PropFrameActions) from the frame's final
- * poses and what the casts and moves did to the world (WorldActionsComponent): the wakes' air,
- * each blast, kick and blade sweep dealt since the last frame, a draw as a pull when it begins,
- * and the held accelerations and dampings.
+ * poses, what the casts and moves did to the world (WorldActionsComponent: the wakes' air, each
+ * blast, kick, pull and blade sweep dealt since the last frame) and the force fields laid in it
+ * (ForceFieldComponent).
  */
 export class PropActionSystem extends System {
   static readonly systemName = 'PropActionSystem';
@@ -54,8 +57,6 @@ export class PropActionSystem extends System {
   };
   // The serial of the last action of each scene's actions dealt to the props
   private readonly taken = new WeakMap<WorldActionsComponent, number>();
-  // The draws already thrown as pulls, while their moves go on
-  private pulled = new Set<number>();
   private readonly bones = new WeakMap<WakeEmitterComponent, Int32Array>();
   private readonly placement = mat4.create();
   private readonly point = vec3.create();
@@ -67,24 +68,25 @@ export class PropActionSystem extends System {
   update(deltaTime: number): void {
     this.gatherWakes(deltaTime);
     this.gatherCasts();
+    this.gatherFields();
   }
 
-  // What the casts and moves did to the world since the last frame and hold on it now
+  // What the casts and moves did to the world since the last frame
   private gatherCasts(): void {
-    const { blasts, pulls, kicks, sweeps, holds, strikes } = this.actions;
+    const { blasts, pulls, kicks, sweeps, strikes } = this.actions;
     blasts.length = 0;
     pulls.length = 0;
     kicks.length = 0;
     sweeps.length = 0;
-    holds.length = 0;
     strikes.length = 0;
     const world = this.world
       .getEntitiesWithComponents([WorldActionsComponent])[0]
       ?.tryGetComponent(WorldActionsComponent);
     if (!world) return;
     const { unit } = world;
-    strikes.push(...world.live);
-    for (const action of dealtSince(world, this.taken.get(world) ?? 0)) {
+    strikes.push(...world.sweeping);
+    // A record not read before is read from now on: what was dealt before is not the props'
+    for (const action of dealtSince(world, this.taken.get(world) ?? world.serial)) {
       switch (action.kind) {
         case 'blast': {
           const { base, radius } = action.shape;
@@ -105,12 +107,25 @@ export class PropActionSystem extends System {
             radius,
             height,
             velocity: [v[0] * unit, v[1] * unit, v[2] * unit],
+            spread: action.spread,
+            ballistic: action.ballistic,
+          });
+          break;
+        }
+        case 'pull': {
+          const { base, radius } = action.shape;
+          // What the pull would carry in over its time, thrown at once
+          pulls.push({
+            center: [...base],
+            radius,
+            share: Math.min(PULL_SHARE, (action.speed * unit * action.seconds) / radius),
+            flight: action.seconds,
           });
           break;
         }
         case 'sweep':
           sweeps.push({
-            strike: action.move,
+            strike: action.strike,
             transfer: action.transfer,
             lift: action.lift,
             before: action.before,
@@ -125,46 +140,32 @@ export class PropActionSystem extends System {
       }
     }
     this.taken.set(world, world.serial);
-    const pulling = new Set<number>();
-    for (const action of world.held) {
-      const { base, radius, height } = action.shape;
-      switch (action.kind) {
-        case 'draw': {
-          pulling.add(action.move);
-          if (this.pulled.has(action.move)) break;
-          // What the draw would carry in over its time, thrown at once
-          const seconds = Number.isFinite(action.seconds) ? action.seconds : 1;
-          pulls.push({
-            center: [...base],
-            radius,
-            share: Math.min(DRAW_SHARE, (action.speed * unit * seconds) / radius),
-            flight: seconds,
-          });
-          break;
-        }
-        case 'accelerate': {
-          const a = action.acceleration;
-          holds.push({
-            base: [...base],
-            radius,
-            height,
-            acceleration: [a[0] * unit, a[1] * unit, a[2] * unit],
-            rate: 0,
-          });
-          break;
-        }
-        case 'damp':
-          holds.push({
-            base: [...base],
-            radius,
-            height,
-            acceleration: [0, 0, 0],
-            rate: action.rate,
-          });
-          break;
-      }
+  }
+
+  // The force fields laid in the world: what they hold on the props in them this frame
+  private gatherFields(): void {
+    const { holds } = this.actions;
+    holds.length = 0;
+    const unit =
+      this.world
+        .getEntitiesWithComponents([WorldActionsComponent])[0]
+        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    for (const entity of this.world.getEntitiesWithComponents([
+      ForceFieldComponent,
+      Transform3DComponent,
+    ])) {
+      const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
+      const { base, radius, height } = forceFieldShape(entity);
+      if (!forceFieldActs(entity)) continue;
+      const a = field.acceleration;
+      holds.push({
+        base,
+        radius,
+        height,
+        acceleration: [a[0] * unit, a[1] * unit, a[2] * unit],
+        rate: field.damping,
+      });
     }
-    this.pulled = pulling;
   }
 
   // The air sources of this frame: every wake point, moving at its velocity since the last one

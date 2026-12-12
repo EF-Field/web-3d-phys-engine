@@ -1,6 +1,9 @@
 import type { Physics } from '@physics';
 import { Component } from '../../core/ecs/Component';
 
+// The latest dealt actions kept for their readers
+const KEPT = 256;
+
 /**
  * What the casts do to the world at once, shapes in world units, the rest in SI; each read once
  * by whatever it moves, by its `serial`:
@@ -8,18 +11,32 @@ import { Component } from '../../core/ecs/Component';
  *   walking through it);
  * - `blast`: the air within the cylinder takes `impulse` N·s outward from its axis, along the
  *   ground: the air there set moving at `speed` m/s;
- * - `kick`: everything within the cylinder, the air and what is in it alike, gains `velocity`;
- * - `sweep`: a blade's sweep of the move `move`, from its two ends a frame ago (`before`: from,
- *   then to) to `from`–`to`, `radius` thick, over `dt` seconds: what it hits it carries on at
- *   `transfer` of its speed there and lifts at `lift` m/s.
+ * - `kick`: every mass within the cylinder, the air and the props alike, gains `velocity`,
+ *   scattered about it by up to `spread` of its speed; a `ballistic` one carries what it lifts
+ *   clear of the air, on its velocity and gravity alone;
+ * - `pull`: every mass within the cylinder, the air and the props alike, is sent in toward its
+ *   axis at `speed` m/s for `seconds`;
+ * - `sweep`: a blade's sweep of the strike `strike`, from its two ends a frame ago (`before`:
+ *   from, then to) to `from`–`to`, `radius` thick, over `dt` seconds: what it hits it carries on
+ *   at `transfer` of its speed there and lifts at `lift` m/s.
+ * A kick and a pull are body forces given at once: like gravity's, they reach every mass within,
+ * whatever lies around it. What a cast holds on a place for a while is a force field entity
+ * (ForceFieldComponent), not an action.
  */
 export type DealtAction = { serial: number } & (
   | { kind: 'push'; shape: Physics.Volume.Shape; impulse: Physics.Vec3 }
   | { kind: 'blast'; shape: Physics.Volume.Cylinder; impulse: number; speed: number }
-  | { kind: 'kick'; shape: Physics.Volume.Cylinder; velocity: Physics.Vec3 }
+  | {
+      kind: 'kick';
+      shape: Physics.Volume.Cylinder;
+      velocity: Physics.Vec3;
+      spread: number;
+      ballistic: boolean;
+    }
+  | { kind: 'pull'; shape: Physics.Volume.Cylinder; speed: number; seconds: number }
   | {
       kind: 'sweep';
-      move: number;
+      strike: number;
       transfer: number;
       lift: number;
       before: [number, number, number, number, number, number];
@@ -31,22 +48,9 @@ export type DealtAction = { serial: number } & (
 );
 
 /**
- * What the casts hold on the world for as long as it is listed, shapes in world units, the rest
- * in SI; `move` names the effect holding it:
- * - `accelerate`: everything within the cylinder gains `acceleration` m/s²;
- * - `damp`: the motion of everything within it dies away at `rate` per second;
- * - `draw`: everything within it is drawn in toward its axis at `speed` m/s, for `seconds` in all.
- */
-export type HeldAction = { move: number } & (
-  | { kind: 'accelerate'; shape: Physics.Volume.Cylinder; acceleration: Physics.Vec3 }
-  | { kind: 'damp'; shape: Physics.Volume.Cylinder; rate: number }
-  | { kind: 'draw'; shape: Physics.Volume.Cylinder; speed: number; seconds: number }
-);
-
-/**
- * What the characters' casts and moves do to the world, on the scene's entity (one per world):
- * CastEffectSystem writes `held` anew every frame and adds to `dealt`, numbering each by
- * `serial` (the last one given), and keeps only the latest; `live` lists the moves going on.
+ * What the characters' casts and moves do to the world at once, on the scene's entity (one per
+ * world): ForceFieldSystem and MotionEffectSystem add to `dealt`, numbering each by `serial` (the
+ * last one given), and keep only the latest; `sweeping` lists the sweep strikes going on.
  * Whatever they move — the air, the loose props — reads them. `unit` is the world units a metre
  * takes.
  */
@@ -54,10 +58,9 @@ export class WorldActionsComponent extends Component {
   static componentName = 'WorldActions';
 
   unit = 1;
-  held: HeldAction[] = [];
   dealt: DealtAction[] = [];
   serial = 0;
-  live: number[] = [];
+  sweeping: number[] = [];
 
   constructor() {
     super(WorldActionsComponent.componentName);
@@ -70,10 +73,10 @@ export class WorldActionsComponent extends Component {
   reset(): void {
     super.reset();
     this.unit = 1;
-    this.held = [];
+    // The serial only ever grows: a reader keeps the last serial it took of this component,
+    // which a pool may hand out again
     this.dealt = [];
-    this.serial = 0;
-    this.live = [];
+    this.sweeping = [];
   }
 }
 
@@ -84,3 +87,16 @@ export function dealtSince(actions: WorldActionsComponent, taken: number): Dealt
   while (first > 0 && dealt[first - 1].serial > taken) first--;
   return dealt.slice(first);
 }
+
+/** Deals `action` to the world: numbers it, keeps it with the latest. */
+export function dealAction(actions: WorldActionsComponent, action: Dealt): void {
+  actions.dealt.push({ ...action, serial: ++actions.serial } as DealtAction);
+  if (actions.dealt.length > KEPT) actions.dealt.splice(0, actions.dealt.length - KEPT);
+}
+
+/** A dealt action before it is numbered. */
+export type Dealt = DealtAction extends infer A
+  ? A extends DealtAction
+    ? Omit<A, 'serial'>
+    : never
+  : never;

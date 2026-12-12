@@ -323,7 +323,7 @@ describe('CombatModeSystem', () => {
     const strikes = new CastEffectsComponent();
     character.addComponent(strikes);
     const effect: CastEffect = {
-      kind: 'draw',
+      kind: 'pull',
       area: { center: 'caster', radius: 5, height: 1, above: 0 },
       speed: 6,
     };

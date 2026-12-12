@@ -211,10 +211,13 @@ Eight source packages plus an asset submodule:
   between them; set as the scene's `air`, every body and the ground sample the cells they lie in
   and settle with those: `sampleAir` / `depositIntoAir` / `giveToAir`, then `advanceAir`; its flow is the scene's medium
   field: `air/momentum.ts` gives it impulses, `Push`, and reads its velocity at a point, and
-  `core/drag.ts` is the force it puts on what it flows past; `air/window.ts` moves the grid by whole cells as a window on an atmosphere without end, what it leaves and what it comes to cover crossing the boundary, and `AirWindowSystem` keeps it on the player's character; `ecs/worldFlow.ts` lays the air in the scene and `AirMomentumSystem` runs it: its flow goes out as ecs's
-  `AirFlowComponent`, and what the characters' casts and moves do to the world, ecs's
-  `WorldActionsComponent` written by the combat `CastEffectSystem`, comes in as pushes and held
-  forces — the loose props read the same record, through `PropActionSystem`).
+  `core/drag.ts` is the force it puts on what it flows past; `air/window.ts` moves the grid by whole cells as a window on an atmosphere without end, what it leaves and what it comes to cover crossing the boundary, and `AirWindowSystem` keeps it on the player's character (`air.absorb`: a layer along the open boundary where the flow is brought to the atmosphere's); `ecs/worldFlow.ts` lays the air in the scene and `AirMomentumSystem` runs it: its flow goes out as ecs's
+  `AirFlowComponent`, and what the characters' moves do to the world by their momentum (sweeps, impacts: ecs's
+  `WorldActionsComponent`, written by the combat `MotionEffectSystem`) comes in as pushes; the body forces of the
+  casts — magic: pulls, kicks, and the force fields laid in the world as entities of their own
+  (`ForceFieldComponent`, type `areaEffect`, laid by `ForceFieldSystem`, removed by `LifecycleSystem` when their
+  time is up) — reach the loose props, through `PropActionSystem`, and of them only a field's damping the air,
+  a force over a body of still air being held by the pressure it raises).
   `ecs/` holds the components and the system (`ReactionSystem`, logic, `SystemPriorities.REACTION`;
   who touches whom and whose flame reaches whom it finds each update from where the bodies
   rest, `core/geometry.ts`)

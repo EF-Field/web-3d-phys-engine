@@ -70,8 +70,9 @@ export class PropActions {
   // World units a second no point of the flow's grid exceeds
   flowPeak = 0;
   waves: RunningWave[] = [];
+  // A pull, a kick and a hold are body forces: they act on the props themselves, simulated air
+  // or not, wherever its grid lies
   readonly pulls: PropPull[] = [];
-  // A kick and a hold act on the props themselves, simulated air or not
   kicks: KickInput[] = [];
   holds: HoldInput[] = [];
   readonly sweeps: PropSweep[] = [];
@@ -111,10 +112,7 @@ export class PropActions {
     this.kicks = input.kicks;
     this.holds = input.holds;
     this.pulls.length = 0;
-    // A pull is a gathering of the air too: in a simulated air the force that gathers moves the
-    // air, which peels and carries the props (PropPiles.stir, flyThroughAir); thrown here, they would be
-    // gathered twice
-    for (const pull of this.flow ? [] : input.pulls) this.pulls.push(pullOf(pull));
+    for (const pull of input.pulls) this.pulls.push(pullOf(pull));
     const live = new Set(input.strikes);
     for (const id of this.hits.keys()) if (!live.has(id)) this.hits.delete(id);
     this.sweeps.length = 0;

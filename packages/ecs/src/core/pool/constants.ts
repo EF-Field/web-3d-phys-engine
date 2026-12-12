@@ -17,6 +17,7 @@ import { SkillSlotsComponent } from '../../components/combat/SkillSlotsComponent
 import { SkillSpawnsComponent } from '../../components/combat/SkillSpawnsComponent';
 import { SkillWeaponComponent } from '../../components/combat/SkillWeaponComponent';
 import { SpawnedHostComponent } from '../../components/combat/SpawnedHostComponent';
+import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
 import { StateSkillsComponent } from '../../components/combat/StateSkillsComponent';
 import { WeaponBladeComponent } from '../../components/combat/WeaponBladeComponent';
 import { MoveIntentComponent } from '../../components/movement/MoveIntentComponent';
@@ -188,6 +189,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   SkillSpawnsComponent,
   SkillWeaponComponent,
   SpawnedHostComponent,
+  ForceFieldComponent,
   StateSkillsComponent,
   WeaponBladeComponent,
   SquadComponent,

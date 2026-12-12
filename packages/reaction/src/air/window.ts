@@ -112,8 +112,14 @@ export function shiftAir(air: Air, dx: number, dz: number): void {
   slideFallen(air, dx, dz);
   for (let s = 0; s < net.masses.length; s++) air.ledger.boundary[s] += net.masses[s];
   air.ledger.boundaryEnthalpy += net.enthalpy;
+  moveOrigin(air, dx, dz);
+}
+
+/** Moves the grid's corner by whole cells along the ground, counting the move. */
+export function moveOrigin(air: Air, dx: number, dz: number): void {
   air.origin[0] += dx * air.cellSize;
   air.origin[2] += dz * air.cellSize;
+  air.moves++;
 }
 
 /**

@@ -16,7 +16,7 @@ export interface WeaponBladeProps {
 
 /**
  * The striking part of a held weapon: a segment of its model, thickened. While its wielder has
- * a sweep on, CastEffectSystem deals what the blade passes through between two frames: the
+ * a sweep on, MotionEffectSystem deals what the blade passes through between two frames: the
  * loose props it hits and the air it pushes. It keeps the blade's ends in world space from the
  * last frame for that.
  */

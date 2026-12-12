@@ -92,6 +92,14 @@ export class World implements IWorld {
     });
   }
 
+  /**
+   * A number that changes whenever an entity or a component is added or removed, and only then:
+   * what is built from the entities that have some components holds while it stays.
+   */
+  get structure(): number {
+    return this.structureVersion;
+  }
+
   // Event emitter getters
   get onEntityAdded() {
     return {

@@ -6,7 +6,7 @@ import { type AirDraw, type AirDrawn, gatherDraws, gatherUses, shareDrawn } from
 import { gatherPushes, type Push } from '../air/momentum';
 import { type CellForces, forcedSpeed } from '../air/forces';
 import type { AirTie } from '../air/ties';
-import { entered, moveCells, slideAir, slideFallen } from '../air/window';
+import { entered, moveCells, moveOrigin, slideAir, slideFallen } from '../air/window';
 import { evenStep } from '../solver/pipes';
 import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
 
@@ -144,8 +144,7 @@ export class AirField<K = unknown> {
     for (const { change } of this.pending) conserved(change, false);
     slideAir(air, dx, dz);
     slideFallen(air, dx, dz);
-    air.origin[0] += dx * air.cellSize;
-    air.origin[2] += dz * air.cellSize;
+    moveOrigin(air, dx, dz);
     const tied = (ties: ReadonlyMap<K, AirTie>) =>
       new Map([...ties].map(([key, tie]) => [key, this.movedTie(tie, dx, dz)]));
     this.ties = tied(this.ties);

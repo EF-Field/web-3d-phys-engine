@@ -2,8 +2,10 @@ import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../../types/types';
+import { ParticleRandom } from '../../rendering/particles/random';
 import { aeroForce, quatOf, throwVelocity, type Turbulence } from '../propAir';
 import { type PropActions, type PropPull, type PropSweep, WAKE_TURBULENCE } from './actions';
+import { kickVelocity } from './kick';
 import type { FieldKind, HoldInput } from './protocol';
 import type { PropWorld } from './PropWorld';
 
@@ -22,6 +24,8 @@ const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
  */
 export class PropBodies {
   private readonly reached: RAPIER.RigidBody[] = [];
+  private readonly random = new ParticleRandom(0x4b1c);
+  private readonly kicked = new Float32Array(3);
 
   private readonly orientation = quat.create();
   private readonly point = vec3.create();
@@ -57,23 +61,25 @@ export class PropBodies {
   }
 
   /**
-   * Every prop body within a kick's column, of every field, gains its velocity. A cluster's ball
-   * is not a prop's body: PropPiles breaks it up.
+   * Every prop body within a kick's column, of every field, gains its velocity, scattered its
+   * own way. A cluster's ball is not a prop's body: PropPiles breaks it up.
    */
   kick(actions: PropActions): void {
+    const added = this.kicked;
     for (const kick of actions.kicks) {
-      const { base, radius, height, velocity } = kick;
+      const { base, radius, height } = kick;
       const column = new this.world.rapier.Cylinder(height / 2, radius);
       const center: Vec3 = [base[0], base[1] + height / 2, base[2]];
       for (const body of this.world.propsIn(center, IDENTITY, column, this.reached)) {
         if (!this.world.propOf(body) || !body.isEnabled()) continue;
         const v = body.linvel();
-        body.setLinvel({ x: v.x + velocity[0], y: v.y + velocity[1], z: v.z + velocity[2] }, true);
+        kickVelocity(added, 0, kick, this.random);
+        body.setLinvel({ x: v.x + added[0], y: v.y + added[1], z: v.z + added[2] }, true);
       }
     }
   }
 
-  // A hold accelerates and damps every prop body in its column over `deltaTime`
+  // A hold accelerates every prop body in its column over `deltaTime` and damps its motion
   private hold(hold: HoldInput, deltaTime: number): void {
     const { base, radius, height, acceleration, rate } = hold;
     const column = new this.world.rapier.Cylinder(height / 2, radius);

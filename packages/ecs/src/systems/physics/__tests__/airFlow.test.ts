@@ -212,6 +212,8 @@ describe('the air flow as the props read it', () => {
       kind: 'kick',
       shape: { kind: 'cylinder', base: [0, 0, 0], radius: 1, height: 2 },
       velocity: [0, 8, 0],
+      spread: 0,
+      ballistic: false,
       serial: ++t.actions.serial,
     });
     await t.run(0.05);
@@ -226,7 +228,7 @@ describe('the air flow as the props read it', () => {
     expect(t.bodies(field).every((body) => body.linvel().y < 6)).toBe(true);
   });
 
-  it('leaves a pull to a simulated air: still air gathers nothing', async () => {
+  it('gathers by a pull whether the air is simulated or not: a body force needs no air', async () => {
     const gathered: number[] = [];
     for (const simulated of [false, true]) {
       const t = await propTestWorld();
@@ -270,7 +272,7 @@ describe('the air flow as the props read it', () => {
       t.world.addEntity(caster);
       strikes.active.push({
         effect: {
-          kind: 'draw',
+          kind: 'pull',
           area: { center: 'caster', radius: 1, height: 1, above: 0 },
           speed: 2.5,
         },
@@ -280,7 +282,6 @@ describe('the air flow as the props read it', () => {
       await t.run(0.2);
       gathered.push(field.stats!.clusters);
     }
-    expect(gathered[0]).toBe(1);
-    expect(gathered[1]).toBe(0);
+    expect(gathered).toEqual([1, 1]);
   });
 });

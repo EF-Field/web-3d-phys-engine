@@ -17,12 +17,12 @@ export type HGRPPhysique = ParamValues<typeof HGRP_PHYSIQUE_PARAMS>;
 
 /**
  * How many times harder than real ones a character's moves push, dimensionless: its blade's
- * strikes, its impacts (landings, slams), and on top of either the factor of its move's tier.
- * Its own walk is its drag and takes none.
+ * strikes, with the factor of its move's tier on top, and its impacts (landings, slams), whose
+ * move's own energy coefficient sets how hard each is. Its own walk is its drag and takes none.
  */
 export const HGRP_GAIN_PARAMS = {
   strike: { type: 'f32', default: 5, min: 0, max: 20, step: 0.5 },
-  impact: { type: 'f32', default: 4, min: 0, max: 20, step: 0.5 },
+  impact: { type: 'f32', default: 2, min: 0, max: 20, step: 0.5 },
   attack: { type: 'f32', default: 1, min: 0, max: 10, step: 0.25 },
   skill: { type: 'f32', default: 2, min: 0, max: 10, step: 0.25 },
   ultimate: { type: 'f32', default: 4, min: 0, max: 20, step: 0.25 },

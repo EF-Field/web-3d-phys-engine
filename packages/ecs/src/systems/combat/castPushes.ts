@@ -65,16 +65,19 @@ export function sweepPush(
   };
 }
 
+// s: how old a blast wave is when the air takes it on. A stronger impact's wave has run further
+// by then, and runs faster (Sedov–Taylor: R = (E·t²/ρ)^(1/5), both growing as E^(1/5))
+const BLAST_AGE = 0.19;
+
 /**
  * What an impact on the ground at `center` gives the air around it: `energy` J sets the air of
- * the disc `radius` around it, half as high, moving outward at u, ½·M·u² that energy. A
- * landing's is a share of the ½·m·v² it comes down with.
+ * the disc around it, half as high, moving outward at u, ½·M·u² that energy. The disc is as wide
+ * as the wave of that energy has run at BLAST_AGE, so a stronger impact reaches further and its
+ * air runs faster.
  */
-export function impactBlast(
-  center: ArrayLike<number>,
-  radius: number,
-  energy: number,
-): Blast | undefined {
+export function impactBlast(center: ArrayLike<number>, energy: number): Blast | undefined {
+  if (!(energy > 0)) return undefined;
+  const radius = ((energy * BLAST_AGE * BLAST_AGE) / Physics.const.AIR_DENSITY) ** 0.2;
   const shape: Physics.Volume.Cylinder = {
     kind: 'cylinder',
     base: [center[0], center[1], center[2]],
@@ -82,15 +85,8 @@ export function impactBlast(
     height: radius / 2,
   };
   const air = Physics.const.AIR_DENSITY * Physics.Volume.measure(shape);
-  if (!(energy > 0) || !(air > 0)) return undefined;
   const speed = Math.sqrt((2 * energy) / air);
   return { shape, impulse: air * speed, speed };
-}
-
-/** The energy of the air within the disc an impact at `radius` sets moving at `speed`. */
-export function blastEnergy(radius: number, speed: number): number {
-  const air = Physics.const.AIR_DENSITY * Math.PI * radius * radius * (radius / 2);
-  return 0.5 * air * speed * speed;
 }
 
 // m/s: faster than this an entity was placed, not moved

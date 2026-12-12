@@ -43,6 +43,9 @@ export interface Air {
   readonly cellSize: number;
   // m, the corner of cell (0, 0, 0)
   readonly origin: Vec3;
+  // How many times the grid has moved (window.ts moveOrigin): what was laid on its cells for
+  // one place is to be laid again
+  moves: number;
   readonly cells: number;
   // Indices of the substances the air carries: those with a gas phase and a molar mass
   readonly gases: readonly number[];
@@ -60,6 +63,9 @@ export interface Air {
   // m/s the droplets that condense out fall at: a fog's 10 µm droplets settle at about 1 cm/s
   // (Stokes), drizzle at a few dm/s
   settlingSpeed: number;
+  // The layer along the open boundary where the flow is brought to the atmosphere's (m deep;
+  // none at 0) and the rate (1/s) it is at the boundary itself
+  absorb: AirAbsorb;
 
   // Conserved
   masses: Float64Array;
@@ -92,6 +98,20 @@ export interface Air {
   readonly scratch: GasVolume;
 }
 
+export interface AirAbsorb {
+  depth: number;
+  rate: number;
+}
+
+/**
+ * The absorbing layer of a grid that stands for a window on an open atmosphere: what its flow
+ * carries out meets the wind beyond with little jump. A gust of 6 m/s running out leaves a
+ * quarter m/s between the last face and the wind (0.6 m/s without); what remains is the outflow
+ * the projection keeps for the air carried out. The rise as the square of the depth keeps the
+ * layer from reflecting what comes into it.
+ */
+export const WINDOW_ABSORB: AirAbsorb = { depth: 1, rate: 40 };
+
 export interface AirProps {
   size: [number, number, number];
   cellSize: number;
@@ -103,6 +123,7 @@ export interface AirProps {
   diffusivity?: number;
   groundDrag?: number;
   settlingSpeed?: number;
+  absorb?: AirAbsorb;
 }
 
 /**
@@ -136,6 +157,7 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
     nz,
     cellSize: props.cellSize,
     origin: props.origin ?? [0, 0, 0],
+    moves: 0,
     cells,
     gases,
     vapour: condensing.length > 0 ? condensing[0] : -1,
@@ -145,6 +167,7 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
     diffusivity: props.diffusivity ?? 1e-3,
     groundDrag: props.groundDrag ?? 0.01,
     settlingSpeed: props.settlingSpeed ?? 0.01,
+    absorb: props.absorb ?? { depth: 0, rate: 0 },
     masses: new Float64Array(count * cells),
     enthalpy: new Float64Array(cells),
     u: new Float64Array((nx + 1) * ny * nz),

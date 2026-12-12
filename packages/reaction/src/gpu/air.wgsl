@@ -608,6 +608,47 @@ fn advect(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
+// 1/s the flow at a point (cell units) is brought to the atmosphere's (air/step.ts absorbRate)
+fn absorb_rate(at: vec3<f32>) -> f32 {
+    let n = vec3<f32>(size());
+    var depth = 3.0e38;
+    if (sides_open()) {
+        depth = min(min(at.x, n.x - at.x), min(at.z, n.z - at.z));
+    }
+    if (top_open()) {
+        depth = min(depth, n.y - at.y);
+    }
+    if (depth >= p.absorb_depth) {
+        return 0.0;
+    }
+    let near = 1.0 - depth / p.absorb_depth;
+    return p.absorb_rate * near * near;
+}
+
+fn absorbed(value: f32, toward: f32, at: vec3<f32>) -> f32 {
+    return toward + (value - toward) * exp(-absorb_rate(at) * p.dt);
+}
+
+// The flow near the open boundary brought toward the atmosphere's (the wind along the ground,
+// at rest upward), ahead of the projection
+@compute @workgroup_size(64)
+fn absorb(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells) || closed() || p.absorb_depth <= 0.0) {
+        return;
+    }
+    let c = vec3<f32>(coords(i));
+    set_field(F_EAST, i, absorbed(field(F_EAST, i), p.wind_x, c + vec3<f32>(1.0, 0.5, 0.5)));
+    set_field(F_TOP, i, absorbed(field(F_TOP, i), 0.0, c + vec3<f32>(0.5, 1.0, 0.5)));
+    set_field(F_NORTH, i, absorbed(field(F_NORTH, i), p.wind_z, c + vec3<f32>(0.5, 0.5, 1.0)));
+    if (c.x == 0.0) {
+        set_field(F_WEST, i, absorbed(field(F_WEST, i), p.wind_x, c + vec3<f32>(0.0, 0.5, 0.5)));
+    }
+    if (c.z == 0.0) {
+        set_field(F_SOUTH, i, absorbed(field(F_SOUTH, i), p.wind_z, c + vec3<f32>(0.5, 0.5, 0.0)));
+    }
+}
+
 // The right side of the pressure equation: ∇·u* less the expansion the cell asks for
 @compute @workgroup_size(64)
 fn divergence(@builtin(global_invocation_id) id: vec3<u32>) {

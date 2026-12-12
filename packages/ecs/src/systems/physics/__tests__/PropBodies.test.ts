@@ -126,7 +126,7 @@ describe('prop bodies', () => {
     // 0.8 of the way over 0.4 s: 6 m/s across 3 m
     strikes.active.push({
       effect: {
-        kind: 'draw',
+        kind: 'pull',
         area: { center: 'caster', radius: 3, height: 1, above: 0 },
         speed: 6,
       },

@@ -55,6 +55,8 @@ describe('the air window', () => {
     shiftAir(air, 2, -1);
 
     expect(air.origin).toEqual([-0.5, 0, -1.25]);
+    // Whatever was laid on the cells for the old place knows to lay itself again
+    expect(air.moves).toBe(1);
     points.forEach((point, k) => {
       const after = airVelocityAt(air, point);
       for (let axis = 0; axis < 3; axis++) expect(after[axis]).toBeCloseTo(before[k][axis], 12);

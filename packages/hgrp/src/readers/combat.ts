@@ -4,7 +4,7 @@ import type {
   CombatHook,
   CombatModeDef,
 } from '@ecs/components/combat/CombatStatesComponent';
-import type { CastCenter, CastEffect, MoveTier } from '@ecs/components/combat/CastEffectsComponent';
+import type { CastCenter, CastEffect } from '@ecs/components/combat/CastEffectsComponent';
 import type { SkillDive, SkillMoveWindow } from '@ecs/components/combat/SkillMovesComponent';
 import type {
   SkillSignalJump,
@@ -30,14 +30,7 @@ import type {
   HGRPSkillAction,
 } from '../formats/battle';
 import { curveOf, keyOf, type Skip, SkillValues } from './context';
-import {
-  HGRP_GROUND_IMPACTS,
-  HGRP_IMPACT_RADIUS,
-  HGRP_LANDING,
-  HGRP_SWEEP,
-  hgrpImpactBlast,
-  skillEffectHooks,
-} from './castEffects';
+import { HGRP_GROUND_IMPACTS, HGRP_SWEEP, hgrpImpact, skillEffectHooks } from './castEffects';
 import { HGRP_ULTIMATE_STATES, type HGRPUltimateState } from './ultimateStates';
 
 // A character's attacks and skills as its skill data gives them (battle.json): every skill its
@@ -536,11 +529,10 @@ function marker(skill: string, at: number): CombatEvent {
   return { kind: 'marker', skill, at };
 }
 
-// What the moves do to the world around, each as heavy as its tier (an attack's, a skill's or an
-// ultimate's): every attack's hit is a sweep of the blade for as long as the hit lasts, the
-// plunging attack's landing throws the air out along the ground, and every hit on the ground the
-// content declares (groundImpacts) is a blast as strong as it shakes the camera, out to the
-// skill's reach
+// What the moves do to the world around by their momentum: every attack's hit is a sweep of the
+// blade for as long as the hit lasts, and the plunging attack's landing and every hit on the
+// ground the content declares (groundImpacts) an impact as heavy as the move's own energy
+// coefficient (its skill's ENERGY_KEY), which sets how far and how fast its air runs
 function castHooks(
   battle: HGRPBattle,
   base: Partial<Record<SkillKey, string>>,
@@ -549,11 +541,6 @@ function castHooks(
   declared: Readonly<Record<string, readonly number[]>>,
   notes: string[],
 ): CombatHook[] {
-  const tiers = new Map<string, MoveTier>(attacks.flat().map((id) => [id, 'attack']));
-  for (const key of SKILL_KEYS) {
-    const id = base[key];
-    if (id) tiers.set(id, key === 'ultimate' ? 'ultimate' : 'skill');
-  }
   const hook = (id: string, effect: CastEffect, from: number, to: number): CombatHook => {
     const { frameRate } = skillOf(battle, id);
     return {
@@ -566,32 +553,40 @@ function castHooks(
     if (!skill || id === landing) return [];
     return actionsOf(skill, 'damage').map((hit) => hook(id, HGRP_SWEEP, hit.start, hit.end));
   });
-  const landings =
-    landing && battle.skills[landing]
-      ? actionsOf(battle.skills[landing], 'damage').map((hit) =>
-          hook(landing, HGRP_LANDING, hit.start, hit.end),
-        )
-      : [];
-  const impacts = groundImpacts(battle, [...tiers.keys()], landing, declared, notes).map(
-    ({ id, impact, reach, center }) =>
-      hook(
-        id,
-        hgrpImpactBlast(impact.amplitude, reach ?? HGRP_IMPACT_RADIUS, center, tiers.get(id)!),
-        impact.start,
-        impact.end,
-      ),
+  // A move's impact as heavy as its energy coefficient: a move whose data has none is noted
+  const impact = (id: string, center: CastCenter) => {
+    const scale = battle.skills[id]?.blackboard[ENERGY_KEY]?.value;
+    if (scale === undefined) {
+      notes.push(`${id} has no ${ENERGY_KEY}: its impact on the ground is not dealt`);
+      return undefined;
+    }
+    return hgrpImpact(center, scale);
+  };
+  const landings = landing && battle.skills[landing] ? [landing] : [];
+  const landed = landings.flatMap((id) => {
+    const effect = impact(id, 'caster');
+    if (!effect) return [];
+    return actionsOf(battle.skills[id], 'damage').map((hit) =>
+      hook(id, effect, hit.start, hit.end),
+    );
+  });
+  const moves = [...attacks.flat(), ...Object.values(base)];
+  const impacts = groundImpacts(battle, moves, landing, declared, notes).flatMap(
+    ({ id, impact: shake, center }) => {
+      const effect = impact(id, center);
+      return effect ? [hook(id, effect, shake.start, shake.end)] : [];
+    },
   );
-  return [...sweeps, ...landings, ...impacts];
+  return [...sweeps, ...landed, ...impacts];
 }
 
-// The blackboard entry a skill's area of effect reads its radius from (metres)
-const REACH_KEY = 'radius';
+// The blackboard entry a move's energy coefficient is read from: how hard the move hits for its
+// level, the measure of how heavy it lands
+const ENERGY_KEY = 'atk_scale';
 
 interface GroundImpact {
   id: string;
   impact: TimelineAction<'cameraImpulse'>;
-  // The skill's area of effect, metres, when it names one
-  reach: number | undefined;
   center: CastCenter;
 }
 
@@ -611,7 +606,6 @@ function groundImpacts(
     const shakesHit = declared[id];
     if (!skill || !shakesHit || id === landing) return [];
     const shakes = actionsOf(skill, 'cameraImpulse');
-    const reach = skill.blackboard[REACH_KEY]?.value;
     return shakesHit.flatMap((index) => {
       const impact = shakes[index];
       if (!impact) {
@@ -625,7 +619,7 @@ function groundImpacts(
         );
         return [];
       }
-      return [{ id, impact, reach, center }];
+      return [{ id, impact, center }];
     });
   });
 }

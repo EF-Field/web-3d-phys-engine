@@ -2,12 +2,13 @@ import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { mat3, quat, vec3 } from 'gl-matrix';
 import { type PropCluster, radiusOf } from '../../../components/physics/PropCluster';
-import type { Flight, PropPile } from '../../../components/physics/PropPile';
+import type { Flight, LiftFlight, PropPile } from '../../../components/physics/PropPile';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { ballDrag, flightDrag, liftSpeed, peel, quatOf, throwVelocity } from '../propAir';
 import { type PropActions, type PropPull, type PropSweep, WAKE_TURBULENCE } from './actions';
-import { type FieldKind, type KickInput, PropState, ROW_FLOATS } from './protocol';
+import { kickVelocity } from './kick';
+import { type FieldKind, type HoldInput, type KickInput, PropState, ROW_FLOATS } from './protocol';
 import type { PropField, PropWorld } from './PropWorld';
 import { writeRows } from './rows';
 
@@ -91,19 +92,7 @@ export class PropPiles {
       for (const kick of actions.kicks) this.kick(field, pile, kick);
       for (const sweep of actions.sweeps) this.cut(field, pile, sweep);
       if (deltaTime > 0) {
-        for (const hold of actions.holds) {
-          const { base, radius, height, acceleration, rate } = hold;
-          pile.holdFlying(
-            base,
-            radius,
-            base[1],
-            base[1] + height,
-            acceleration,
-            rate,
-            deltaTime,
-            Physics.const.GRAVITY * field.unit,
-          );
-        }
+        for (const hold of actions.holds) this.hold(field, pile, hold, deltaTime);
         this.stir(actions, pile, field, deltaTime);
         this.shove(actions, pile, field.unit);
         this.release(pile, field, bodies);
@@ -326,19 +315,71 @@ export class PropPiles {
 
   // A kick on a field that heaps its plates moves all of it within its column at once: every
   // heap there lifts whole, the clusters there break up and what flies there flies on, each
-  // gaining the kick's velocity
+  // gaining the kick's velocity, scattered its own way. What a ballistic kick lifts flies
+  // without bodies, all of it clear of the air. What flies is kicked before the heaps lift, or
+  // what they lift would be kicked twice
   private kick(field: PropField, pile: PropPile, kick: KickInput): void {
-    const { base, radius, height, velocity } = kick;
+    const { base, radius, height, ballistic } = kick;
+    const given = (out: Float32Array, offset: number) =>
+      kickVelocity(out, offset, kick, this.random);
+    pile.kickFlying(
+      base,
+      radius,
+      base[1],
+      base[1] + height,
+      given,
+      ballistic,
+      Physics.const.GRAVITY * field.unit,
+    );
+    this.liftColumn(field, pile, kick, given, {
+      individual: ballistic ? 0 : LIFTED_BODIES,
+      ballistic,
+    });
+  }
+
+  // A force field on a field that heaps its plates: what flies in its column it holds, and once
+  // it pushes what rests there up harder than gravity holds it down the heaps and clusters there
+  // lift whole (a body force reaches the bottom of a heap as much as its top), to be held from
+  // then on
+  private hold(field: PropField, pile: PropPile, hold: HoldInput, deltaTime: number): void {
+    const { base, radius, height, acceleration, rate } = hold;
+    const gravity = Physics.const.GRAVITY * field.unit;
+    if (acceleration[1] > gravity) {
+      this.liftColumn(field, pile, hold, (out, offset) => out.fill(0, offset, offset + 3), {
+        individual: LIFTED_BODIES,
+      });
+    }
+    pile.holdFlying(
+      base,
+      radius,
+      base[1],
+      base[1] + height,
+      acceleration,
+      rate,
+      deltaTime,
+      gravity,
+    );
+  }
+
+  // Every heap within an upright column lifts whole and every cluster there breaks up, each prop
+  // set flying as `flight` says at the velocity `given` gives it
+  private liftColumn(
+    field: PropField,
+    pile: PropPile,
+    column: KickInput | HoldInput,
+    given: (out: Float32Array, offset: number) => void,
+    flight: LiftFlight,
+  ): void {
+    const { base, radius, height } = column;
     const low = base[1];
     const high = base[1] + height;
     const horizontal = (p: Vec3 | vec3) => Math.hypot(p[0] - base[0], p[2] - base[2]);
-    const given = (out: Float32Array, offset: number) => out.set(velocity, offset);
     for (const cluster of [...pile.clusters]) {
       const p = cluster.position;
       const r = cluster.radius;
       if (!cluster.alive || horizontal(p) > radius + r || p[1] + r < low || p[1] - r > high)
         continue;
-      pile.strip(cluster, () => true, given, { individual: LIFTED_BODIES }, field.unit);
+      pile.strip(cluster, () => true, given, flight, field.unit);
     }
     pile.lift(
       base,
@@ -351,10 +392,9 @@ export class PropPiles {
         return top[1] < low || below(0)![1] > high ? 0 : Math.max(k, 1);
       },
       given,
-      { individual: LIFTED_BODIES },
+      flight,
       field.unit,
     );
-    pile.kickFlying(base, radius, low, high, velocity, Physics.const.GRAVITY * field.unit);
   }
 
   // A pull in a field that heaps its plates gathers them into a cluster at its center: the

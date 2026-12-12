@@ -6,6 +6,10 @@ import {
   type CastCenter,
   CastEffectsComponent,
 } from '../../../components/combat/CastEffectsComponent';
+import {
+  MotionSourceComponent,
+  realMotionGain,
+} from '../../../components/combat/MotionSourceComponent';
 import { SkillSpawnsComponent } from '../../../components/combat/SkillSpawnsComponent';
 import {
   type RigidPropKind,
@@ -18,6 +22,12 @@ import type { Vec3 } from '../../../types/types';
 import { createRigidProps, scatterProps } from '../../../entities/rigidProps';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
 import { aeroForce, airAt, flightDrag, liftSpeed, peel, throwVelocity } from '../propAir';
+
+// A caster of 10 kg, 1 m tall, whose impact of IMPACT_SCALE sets free the energy that sets the air
+// within 1 m going at 14 m/s
+const IMPACTOR = { mass: 10, volume: 0.01, height: 1, weaponMass: 0, gain: realMotionGain() };
+const IMPACT_SCALE =
+  (0.5 * Physics.const.AIR_DENSITY * Math.PI * 0.5 * 14 ** 2) / (10 * Physics.const.GRAVITY);
 
 const UNIT = 4;
 const LEAF: RigidPropKind = {
@@ -297,9 +307,10 @@ describe('prop air', () => {
     );
     const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
     caster.addComponent(strikes);
+    caster.addComponent(new MotionSourceComponent(IMPACTOR));
     world.addEntity(caster);
     strikes.active.push({
-      effect: { kind: 'blast', tier: 'attack', center: 'caster', radius: 1, speed: 14 },
+      effect: { kind: 'impact', center: 'caster', scale: IMPACT_SCALE },
       seconds: Infinity,
       dealt: false,
     });
@@ -341,9 +352,10 @@ describe('prop air', () => {
     });
     if (landing) spawns.context.set('triggerpos', [{ point: vec3.fromValues(...landing) }]);
     caster.addComponent(spawns);
+    caster.addComponent(new MotionSourceComponent(IMPACTOR));
     world.addEntity(caster);
     strikes.active.push({
-      effect: { kind: 'blast', tier: 'attack', center, radius: 1, speed: 14 },
+      effect: { kind: 'impact', center, scale: IMPACT_SCALE },
       seconds: Infinity,
       dealt: false,
     });

@@ -93,18 +93,24 @@ export interface PullInput {
 
 /**
  * A kick: every prop within the upright column standing on `base`, `radius` around its axis and
- * `height` tall, gains `velocity` at once, whatever holds it (world units).
+ * `height` tall, gains `velocity` at once, whatever holds it (world units), scattered about it by
+ * up to `spread` of its speed, each prop its own way. A `ballistic` kick carries what it lifts
+ * clear of the air: each flies on its velocity and gravity alone until it lands or a field takes
+ * it.
  */
 export interface KickInput {
   base: Vec3;
   radius: number;
   height: number;
   velocity: Vec3;
+  spread: number;
+  ballistic: boolean;
 }
 
 /**
- * What a cast holds on the props within an upright column (KickInput's, world units) for as long
- * as it is sent: they gain `acceleration` and their motion dies away at `rate` per second.
+ * A force field on the props within an upright column (KickInput's, world units) for as long as
+ * it is sent: every prop in it, a heap's bottom as much as its top, gains `acceleration`, and its
+ * motion dies away at `rate` per second.
  */
 export interface HoldInput {
   base: Vec3;

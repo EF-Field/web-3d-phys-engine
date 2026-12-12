@@ -133,6 +133,72 @@ function advectVelocity(air: Air, dt: number): void {
 }
 
 /**
+ * 1/s the flow at a point (cell units) is brought to the atmosphere's: `rate` at the open
+ * boundary, falling off as the square of the depth to none `depthCells` in.
+ */
+export function absorbRate(
+  nx: number,
+  ny: number,
+  nz: number,
+  open: Air['open'],
+  depthCells: number,
+  rate: number,
+  x: number,
+  y: number,
+  z: number,
+): number {
+  let depth = Infinity;
+  if (open.sides) depth = Math.min(x, nx - x, z, nz - z);
+  if (open.top) depth = Math.min(depth, ny - y);
+  if (!(depth < depthCells)) return 0;
+  const near = 1 - depth / depthCells;
+  return rate * near * near;
+}
+
+/**
+ * The flow near the open boundary brought toward the atmosphere's (the wind along the ground,
+ * at rest upward) by `absorbRate`, ahead of the projection, which keeps what results one the
+ * air can hold.
+ */
+function absorb(air: Air, dt: number): void {
+  const { nx, ny, nz, open, wind } = air;
+  if ((!open.sides && !open.top) || !(air.absorb.depth > 0)) return;
+  const depth = air.absorb.depth / air.cellSize;
+  const relax = (
+    field: Float64Array,
+    sx: number,
+    sy: number,
+    sz: number,
+    offset: [number, number, number],
+    toward: number,
+  ) => {
+    for (let k = 0; k < sz; k++) {
+      for (let j = 0; j < sy; j++) {
+        for (let i = 0; i < sx; i++) {
+          const rate = absorbRate(
+            nx,
+            ny,
+            nz,
+            open,
+            depth,
+            air.absorb.rate,
+            i + offset[0],
+            j + offset[1],
+            k + offset[2],
+          );
+          if (rate === 0) continue;
+          const f = i + sx * (j + sy * k);
+          field[f] = toward + (field[f] - toward) * Math.exp(-rate * dt);
+        }
+      }
+    }
+  };
+  relax(air.u, nx + 1, ny, nz, [0, 0.5, 0.5], wind[0]);
+  relax(air.v, nx, ny + 1, nz, [0.5, 0, 0.5], 0);
+  relax(air.w, nx, ny, nz + 1, [0.5, 0.5, 0], wind[2]);
+}
+
+/**
  * The faces nothing crosses carry nothing: the floor, and the boundary where the grid is
  * closed. An open side face carries the wind outside, which the projection then corrects.
  */
@@ -510,6 +576,7 @@ export function stepAir(
   buoy(air, dt);
   if (forces) forceFaces(air, forces, dt);
   advectVelocity(air, dt);
+  absorb(air, dt);
   setWalls(air);
   project(air, dt);
   transport(air, dt);

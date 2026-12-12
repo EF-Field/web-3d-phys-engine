@@ -3,7 +3,7 @@ import { AirFlowComponent } from '@ecs/components/physics/AirFlowComponent';
 import { WorldActionsComponent } from '@ecs/components/physics/WorldActionsComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
-import { createAirGrid } from '@reaction/air/air';
+import { createAirGrid, WINDOW_ABSORB } from '@reaction/air/air';
 import { STANDARD_CONTENT } from '@reaction/content/standard';
 import { createAir } from '@reaction/core/medium';
 import { compileRules } from '@reaction/core/rules';
@@ -74,6 +74,7 @@ export function setHGRPAir<K extends keyof AirSettings>(
     cellSize,
     origin: [(-side * cellSize) / 2, 0, (-side * cellSize) / 2],
     open: { sides: true, top: true },
+    absorb: WINDOW_ABSORB,
     atmosphere: {
       temperature: 293.15,
       pressure: Physics.const.STANDARD_PRESSURE,

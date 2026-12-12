@@ -399,20 +399,33 @@ export class PropPile {
 
   /**
    * The flying props within `radius` (horizontal) of `center` and between heights `low` and
-   * `high` gain `velocity` (world units a second): each flies on from where it is through the
-   * air, no longer aimed into a cluster. `gravity` (world units a second², down) gives a ballistic
-   * prop's velocity now.
+   * `high` gain the velocity `kick` adds (world units a second, into `out` at `offset`, for the
+   * prop `index` at `position`): each flies on from where it is, no longer aimed into a cluster,
+   * through the air or, `ballistic`, clear of it. `gravity` (world units a second², down) gives
+   * a ballistic prop's velocity now.
    */
   kickFlying(
     center: Vec3,
     radius: number,
     low: number,
     high: number,
-    velocity: Vec3,
+    kick: (out: Float32Array, offset: number, position: Vec3, index: number) => void,
+    ballistic: boolean,
     gravity: number,
   ): void {
-    this.steerFlying(center, radius, low, high, gravity, (v) => {
-      for (let k = 0; k < 3; k++) this.velocity[v + k] += velocity[k];
+    const position: Vec3 = [0, 0, 0];
+    const added = new Float32Array(3);
+    this.steerFlying(center, radius, low, high, gravity, (v, index) => {
+      const s = index * 7;
+      position[0] = this.pose[s];
+      position[1] = this.pose[s + 1];
+      position[2] = this.pose[s + 2];
+      kick(added, 0, position, index);
+      for (let k = 0; k < 3; k++) this.velocity[v + k] += added[k];
+      if (!ballistic) return;
+      this.start.set(this.pose.subarray(s, s + 7), s);
+      this.born[index] = this.time;
+      this.ballistic[index] = 1;
     });
   }
 
@@ -446,7 +459,7 @@ export class PropPile {
     low: number,
     high: number,
     gravity: number,
-    steer: (v: number) => void,
+    steer: (v: number, index: number) => void,
   ): void {
     this.flyingIn(center, radius, (index) => {
       const s = index * 7;
@@ -458,7 +471,7 @@ export class PropPile {
         this.ballistic[index] = 0;
       }
       this.bound[index] = undefined;
-      steer(v);
+      steer(v, index);
     });
   }
 

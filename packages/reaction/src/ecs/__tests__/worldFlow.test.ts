@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Physics } from '@physics';
 import { forcesOf, pushesOf } from '../worldFlow';
 
 describe('what the scene’s casts do to the air', () => {
@@ -15,7 +16,6 @@ describe('what the scene’s casts do to the air', () => {
         },
       ],
       placement,
-      1.2,
     );
     expect(push).toEqual({
       shape: { kind: 'box', center: [0.5, 0.5, -1], size: [1, 0.2, 0.4] },
@@ -23,9 +23,9 @@ describe('what the scene’s casts do to the air', () => {
     });
   });
 
-  it('gives a blast outward from its axis and a kick the momentum of its air', () => {
+  it('gives a blast outward from its axis, and leaves a body force to what it reaches', () => {
     const cylinder = { kind: 'cylinder' as const, base: [0, 2, 0] as [number, number, number] };
-    const [blast, kick] = pushesOf(
+    const pushes = pushesOf(
       [
         {
           serial: 1,
@@ -39,31 +39,34 @@ describe('what the scene’s casts do to the air', () => {
           kind: 'kick',
           shape: { ...cylinder, radius: 10, height: 10 },
           velocity: [0, 5, 0],
+          spread: 0,
+          ballistic: false,
         },
-      ],
-      placement,
-      1.2,
-    );
-    expect(blast).toEqual({
-      shape: { kind: 'cylinder', base: [0, 0, 0], radius: 2, height: 1 },
-      outward: 16,
-    });
-    expect('impulse' in kick && kick.impulse[1]).toBeCloseTo(1.2 * Math.PI * 5, 9);
-  });
-
-  it('holds a draw as an attractor on its cylinder', () => {
-    const [force] = forcesOf(
-      [
         {
-          move: 1,
-          kind: 'draw',
-          shape: { kind: 'cylinder', base: [10, 2, 0], radius: 30, height: 10 },
+          serial: 3,
+          kind: 'pull',
+          shape: { ...cylinder, radius: 30, height: 10 },
           speed: 6,
           seconds: 0.4,
         },
       ],
       placement,
     );
-    expect(force).toEqual({ kind: 'attract', center: [1, 0, 0], radius: 3, height: 1, speed: 6 });
+    expect(pushes).toEqual([
+      { shape: { kind: 'cylinder', base: [0, 0, 0], radius: 2, height: 1 }, outward: 16 },
+    ]);
+  });
+
+  it('damps the air within a force field, and leaves its acceleration to the props', () => {
+    const shape: Physics.Volume.Cylinder = {
+      kind: 'cylinder',
+      base: [10, 2, 0],
+      radius: 30,
+      height: 10,
+    };
+    expect(forcesOf([{ shape, damping: 4 }], placement)).toEqual([
+      { kind: 'damp', shape: { kind: 'cylinder', base: [1, 0, 0], radius: 3, height: 1 }, rate: 4 },
+    ]);
+    expect(forcesOf([{ shape, damping: 0 }], placement)).toEqual([]);
   });
 });

@@ -228,6 +228,40 @@ describe('the air on the GPU', () => {
     }
   });
 
+  it('brings a gust to the wind in the layer along the open boundary as the reference does', async () => {
+    const id = ++entity;
+    const windy: Partial<AirProps> = {
+      open: { sides: true, top: true },
+      wind: [0.5, 0, 0],
+      absorb: { depth: 0.5, rate: 40 },
+    };
+    const reference = room(windy);
+    const mirror = room(windy);
+    const field = new AirField(rules, mirror);
+    field.owed = 0.05;
+    await frame(field, id, reference);
+
+    const push: Push = {
+      shape: { kind: 'box', center: [1, 1, 0.75], size: [0.5, 0.4, 0.3] },
+      impulse: [0.6, 0, 0],
+    };
+    pushAir(reference, [push]);
+    field.addPushes([push]);
+    for (let i = 0; i < 8; i++) {
+      field.owed = 0.05;
+      await frame(field, id, reference);
+    }
+    await bringBack(field, id);
+
+    let fastest = 0;
+    for (const value of reference.u) fastest = Math.max(fastest, Math.abs(value));
+    for (const axis of ['u', 'v', 'w'] as const) {
+      for (let i = 0; i < reference[axis].length; i++) {
+        expect(Math.abs(mirror[axis][i] - reference[axis][i])).toBeLessThan(2e-3 * fastest);
+      }
+    }
+  });
+
   it('moves its window as the reference does, through copies that come back late', async () => {
     const id = ++entity;
     const reference = room();

@@ -13,6 +13,7 @@ import { animationSystems } from '@ecs/systems/animation/bundle';
 import { combatSystems } from '@ecs/systems/combat/bundle';
 import { environmentSystems } from '@ecs/systems/environment/bundle';
 import { Input3DSystem } from '@ecs/systems/interaction/Input3DSystem';
+import { LifecycleSystem } from '@ecs/systems/core/LifecycleSystem';
 import { movementSystems } from '@ecs/systems/movement/bundle';
 import { physicsSystems } from '@ecs/systems/physics/bundle';
 import { PooledPropBackend } from '@ecs/systems/physics/props/pooledBackend';
@@ -76,6 +77,7 @@ export async function bootApp({
   world.addSystems(
     systemBundle('engine', [
       new Input3DSystem(rootElement),
+      new LifecycleSystem(),
       physicsSystems({ propBackend: () => new PooledPropBackend(game.workers) }),
       movementSystems(),
       combatSystems(),

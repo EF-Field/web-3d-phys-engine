@@ -1,6 +1,6 @@
-import { LifecycleComponent } from '@ecs/components';
-import { SystemPriorities } from '@ecs/constants/systemPriorities';
-import { System } from '@ecs/core/ecs/System';
+import { LifecycleComponent } from '../../components/core/LifecycleComponent';
+import { SystemPriorities } from '../../constants/systemPriorities';
+import { System } from '../../core/ecs/System';
 
 export class LifecycleSystem extends System {
   private entitiesToRemove: Set<string> = new Set();

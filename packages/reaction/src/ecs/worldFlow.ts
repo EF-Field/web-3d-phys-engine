@@ -1,8 +1,8 @@
 import { Physics } from '@physics';
 import type { AirFlowField } from '@ecs/components/physics/AirFlowComponent';
-import type { DealtAction, HeldAction } from '@ecs/components/physics/WorldActionsComponent';
+import type { DealtAction } from '@ecs/components/physics/WorldActionsComponent';
 import type { Air } from '../air/air';
-import { kickPush, type MediumForce } from '../air/forces';
+import type { MediumForce } from '../air/forces';
 import type { Push } from '../air/momentum';
 import type { Vec3 } from '../core/geometry';
 
@@ -40,15 +40,15 @@ function metresOf<S extends Physics.Volume.Shape>(shape: S, placement: WorldPlac
 }
 
 /**
- * The pushes the air takes for what the scene's casts and moves dealt it (WorldActionsComponent,
- * world units): a push as it is, a blast outward from its axis, a kick as the momentum its
- * velocity takes at `density` kg/m³. A blade's sweep through what it hits is not the air's.
+ * The pushes the air takes for what the scene's casts and moves dealt it by their momentum
+ * (WorldActionsComponent, world units): a push as it is, a blast outward from its axis. A body
+ * force (a kick, a pull) is not the air's: a force all but uniform over a body of still air is
+ * held by the pressure it raises, and what of it would move the air is its edges — a ring of
+ * air turning over at the rim of a kick, a jet where the grid holds only part of a pull — not
+ * what the force means. It reaches the props in its area (PropActionSystem). A blade's sweep
+ * through what it hits is not the air's either.
  */
-export function pushesOf(
-  dealt: readonly DealtAction[],
-  placement: WorldPlacement,
-  density: number,
-): Push[] {
+export function pushesOf(dealt: readonly DealtAction[], placement: WorldPlacement): Push[] {
   const pushes: Push[] = [];
   for (const action of dealt) {
     switch (action.kind) {
@@ -62,8 +62,7 @@ export function pushesOf(
         pushes.push({ shape: metresOf(action.shape, placement), outward: action.impulse });
         break;
       case 'kick':
-        pushes.push(kickPush(metresOf(action.shape, placement), action.velocity, density));
-        break;
+      case 'pull':
       case 'sweep':
         break;
     }
@@ -71,23 +70,25 @@ export function pushesOf(
   return pushes;
 }
 
-/** The forces the scene's casts hold on the air (WorldActionsComponent) in the air's metres. */
-export function forcesOf(held: readonly HeldAction[], placement: WorldPlacement): MediumForce[] {
-  return held.map((action): MediumForce => {
-    const shape = metresOf(action.shape, placement);
-    switch (action.kind) {
-      case 'draw':
-        return {
-          kind: 'attract',
-          center: shape.base,
-          radius: shape.radius,
-          height: shape.height,
-          speed: action.speed,
-        };
-      case 'accelerate':
-        return { kind: 'accelerate', shape, acceleration: [...action.acceleration] };
-      case 'damp':
-        return { kind: 'damp', shape, rate: action.rate };
+/** A force field laid in the scene (ForceFieldComponent), its cylinder in world units. */
+export interface SceneForceField {
+  shape: Physics.Volume.Cylinder;
+  damping: number;
+}
+
+/**
+ * The forces the scene's force fields put on the air, in the air's metres: the damping of its
+ * motion within each. A field's acceleration is not the air's, as a kick is not (pushesOf).
+ */
+export function forcesOf(
+  fields: readonly SceneForceField[],
+  placement: WorldPlacement,
+): MediumForce[] {
+  const forces: MediumForce[] = [];
+  for (const field of fields) {
+    if (field.damping > 0) {
+      forces.push({ kind: 'damp', shape: metresOf(field.shape, placement), rate: field.damping });
     }
-  });
+  }
+  return forces;
 }

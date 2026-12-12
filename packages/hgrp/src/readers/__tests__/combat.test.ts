@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SkillSlotChange } from '@ecs/components/combat/SkillSlotsComponent';
 import type { HGRPBattle, HGRPMontage, HGRPSkill, HGRPSkillAction } from '../../formats/battle';
 import { hgrpClipCasts, hgrpCombat, hgrpCombatCasts, hgrpCombatPlan } from '../combat';
-import { HGRP_IMPACT_RADIUS, HGRP_LANDING, HGRP_SWEEP, hgrpImpactBlast } from '../castEffects';
+import { HGRP_SWEEP, hgrpImpact } from '../castEffects';
 
 const montage = (clip: string, length: number, loop = false): HGRPMontage => ({
   kind: 'clip',
@@ -691,27 +691,40 @@ describe('the plunge', () => {
     } as unknown as HGRPBattle;
     expect(hgrpCombatPlan(plain, {}).plunge?.dive).toEqual({});
   });
-  it('lands, throwing the air out along the ground, at each hit of the end skill', () => {
+  it('lands, an impact as heavy as the end skill’s energy coefficient, at each of its hits', () => {
     const landing = {
       ...battle,
       skills: {
         ...battle.skills,
-        pl_end: skill(90, 20, [animation(0, 90, 'Attack02'), { kind: 'damage', start: 0, end: 5 }]),
+        pl_end: {
+          ...skill(90, 20, [animation(0, 90, 'Attack02'), { kind: 'damage', start: 0, end: 5 }]),
+          blackboard: blackboard('atk_scale', 0.7),
+        },
       },
     } as unknown as HGRPBattle;
-    const blasts = hgrpCombatPlan(landing, {}).hooks.filter(
-      ({ action }) => action.kind === 'effect' && action.effect.kind === 'landing',
-    );
-    expect(blasts).toEqual([
+    const impacts = (of: HGRPBattle) =>
+      hgrpCombatPlan(of, {}).hooks.filter(
+        ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
+      );
+    expect(impacts(landing)).toEqual([
       {
         on: { kind: 'marker', skill: 'pl_end', at: 0 },
         action: {
           kind: 'effect',
-          effect: HGRP_LANDING,
+          effect: hgrpImpact('caster', 0.7),
           lifetime: { kind: 'window', until: 5 / 30 },
         },
       },
     ]);
+    // A landing whose data has no coefficient is noted, not guessed
+    const unweighed = {
+      ...landing,
+      skills: { ...landing.skills, pl_end: { ...landing.skills.pl_end, blackboard: {} } },
+    } as unknown as HGRPBattle;
+    expect(impacts(unweighed)).toEqual([]);
+    expect(hgrpCombatPlan(unweighed, {}).notes).toContain(
+      'pl_end has no atk_scale: its impact on the ground is not dealt',
+    );
   });
 });
 
@@ -732,9 +745,14 @@ describe('cast effects', () => {
         // A reach the run time widens: its authored value
         blackboard: blackboard('radius', 5, true),
       },
-      cs: { ...ULT_BATTLE.skills.cs, blackboard: blackboard('radius', 3) },
+      cs: {
+        ...ULT_BATTLE.skills.cs,
+        actions: [...ULT_BATTLE.skills.cs.actions, { kind: 'damage', start: 48, end: 50 }],
+        blackboard: blackboard('radius', 3),
+      },
       ult: {
         ...ULT_BATTLE.skills.ult,
+        actions: [...ULT_BATTLE.skills.ult.actions, { kind: 'damage', start: 60, end: 60 }],
         blackboard: { ...blackboard('radius', 5), ...blackboard('duration', 6) },
       },
     },
@@ -748,14 +766,14 @@ describe('cast effects', () => {
     expect(() => hgrpCombatPlan(lacking, {})).toThrow(/cs: no blackboard value radius/);
   });
 
-  it('opens a draw at each hit of the skill, for its pulse', () => {
+  it('opens a pull at each hit of the skill, for its pulse', () => {
     const draws = hgrpCombatPlan(battle, {}).hooks.filter(
-      ({ action }) => action.kind === 'effect' && action.effect.kind === 'draw',
+      ({ action }) => action.kind === 'effect' && action.effect.kind === 'pull',
     );
     const action = {
       kind: 'effect',
       effect: {
-        kind: 'draw',
+        kind: 'pull',
         area: { center: 'spawned', radius: 5, height: 1, above: 0 },
         speed: 6,
       },
@@ -767,7 +785,7 @@ describe('cast effects', () => {
     ]);
   });
 
-  it('blasts at each declared hit on the ground as hard as it shakes, out to the skill’s reach, where it lands', () => {
+  it('sets off an impact at each declared hit on the ground, as heavy as its move, where it lands', () => {
     const impulse = (start: number, amplitude: number): HGRPSkillAction => ({
       kind: 'cameraImpulse',
       start,
@@ -809,9 +827,13 @@ describe('cast effects', () => {
         ...battle.skills,
         // An attack's hit that shakes lightly, then shakes again with no hit on the ground; a
         // skill's slam that shakes hard
-        a1: skill(30, 10, [animation(0, 30, 'Attack01'), impulse(6, -0.04), impulse(20, 0.3)]),
+        a1: {
+          ...skill(30, 10, [animation(0, 30, 'Attack01'), impulse(6, -0.04), impulse(20, 0.3)]),
+          blackboard: blackboard('atk_scale', 0.3),
+        },
         sk: {
           ...battle.skills.sk,
+          blackboard: { ...battle.skills.sk.blackboard, ...blackboard('atk_scale', 2) },
           // Its aftershock two frames on lands where the hit does
           actions: [
             ...battle.skills.sk.actions,
@@ -823,15 +845,15 @@ describe('cast effects', () => {
         },
       },
     } as unknown as HGRPBattle;
-    const blasts = hgrpCombatPlan(shaking, {}, { a1: [0], sk: [0, 1] }).hooks.filter(
-      ({ action }) => action.kind === 'effect' && action.effect.kind === 'blast',
+    const impacts = hgrpCombatPlan(shaking, {}, { a1: [0], sk: [0, 1] }).hooks.filter(
+      ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
     );
-    expect(blasts).toEqual([
+    expect(impacts).toEqual([
       {
         on: { kind: 'marker', skill: 'a1', at: 0.2 },
         action: {
           kind: 'effect',
-          effect: hgrpImpactBlast(-0.04, HGRP_IMPACT_RADIUS, 'caster', 'attack'),
+          effect: hgrpImpact('caster', 0.3),
           lifetime: { kind: 'window', until: 0.2 },
         },
       },
@@ -839,7 +861,7 @@ describe('cast effects', () => {
         on: { kind: 'marker', skill: 'sk', at: 2 },
         action: {
           kind: 'effect',
-          effect: hgrpImpactBlast(0.4, 5, { context: 'triggerpos' }, 'skill'),
+          effect: hgrpImpact({ context: 'triggerpos' }, 2),
           lifetime: { kind: 'window', until: 2 },
         },
       },
@@ -847,21 +869,59 @@ describe('cast effects', () => {
         on: { kind: 'marker', skill: 'sk', at: 61 / 30 },
         action: {
           kind: 'effect',
-          effect: hgrpImpactBlast(0.1, 5, { context: 'triggerpos' }, 'skill'),
+          effect: hgrpImpact({ context: 'triggerpos' }, 2),
           lifetime: { kind: 'window', until: 61 / 30 },
         },
       },
     ]);
-    // A real impact's share of the energy of the air at the speed its shake stands for
-    expect(hgrpImpactBlast(-0.04, 1, 'caster', 'attack')).toMatchObject({
-      speed: 35 * Math.sqrt(0.1) * 0.04,
-    });
   });
 
-  it('draws nothing for a character the table does not list', () => {
+  it('launches what lies over the combo skill’s target, floats it weightless, and holds the ultimate’s place still', () => {
+    const plan = hgrpCombatPlan(battle, {});
+    const effects = (kind: string) =>
+      plan.hooks.flatMap(({ on, action }) =>
+        action.kind === 'effect' && action.effect.kind === kind ? [{ on, action }] : [],
+      );
+    // Thrown 2 m up against gravity alone, each thing its own way
+    const [launch] = effects('kick').map(({ action }) => action);
+    expect(launch).toMatchObject({
+      effect: {
+        area: { center: { context: 'triggerpos' }, radius: 3 },
+        spread: 0.3,
+        ballistic: true,
+      },
+    });
+    const up = Math.sqrt(2 * 9.81 * 2);
+    expect(
+      launch.kind === 'effect' && launch.effect.kind === 'kick' && launch.effect.velocity[1],
+    ).toBeCloseTo(up);
+    const fields = effects('field');
+    expect(fields.map(({ on }) => on.kind === 'marker' && on.skill)).toEqual(['cs', 'ult']);
+    const [lift, hold] = fields.map(({ action }) => action);
+    // Weightless for 3 s from where the launch would stop
+    expect(lift).toMatchObject({
+      effect: { acceleration: [0, 9.81, 0], rate: 0 },
+      lifetime: { kind: 'seconds', seconds: 3 },
+    });
+    expect(lift.kind === 'effect' && lift.effect.kind === 'field' && lift.effect.delay).toBeCloseTo(
+      up / 9.81,
+    );
+    expect(hold).toMatchObject({
+      effect: { acceleration: [0, 0, 0], rate: 20 },
+      lifetime: { kind: 'seconds', seconds: 6 },
+    });
+    // The ultimate does not hit the ground
+    expect(
+      hgrpCombatPlan(battle, {}).hooks.some(
+        ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
+      ),
+    ).toBe(false);
+  });
+
+  it('pulls nothing for a character the table does not list', () => {
     const hooks = hgrpCombatPlan({ ...battle, templateId: 'chr_test' }, {}).hooks;
     expect(
-      hooks.some(({ action }) => action.kind === 'effect' && action.effect.kind === 'draw'),
+      hooks.some(({ action }) => action.kind === 'effect' && action.effect.kind === 'pull'),
     ).toBe(false);
   });
 

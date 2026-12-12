@@ -3,9 +3,9 @@ import type { MoveTier } from './CastEffectsComponent';
 
 /**
  * How many times harder than real ones a character's moves push, dimensionless factors: a
- * sweep's momentum (its share and the weapon momentum that bounds it) takes `strike`, a landing's
- * or an impact's energy takes `impact`, and either takes its move's `tier` factor on top. Its own
- * motion through the air is its drag and takes none.
+ * sweep's momentum (its share and the weapon momentum that bounds it) takes `strike` and its
+ * move's `tier` factor on top, an impact's energy `impact`. Its own motion through the air is its
+ * drag and takes none.
  */
 export interface MotionGain {
   strike: number;
@@ -30,7 +30,7 @@ export interface MotionSourceProps {
 /**
  * A character as what moves: its mass, volume and height (the air it walks through it carries
  * along), its weapon's mass, and how many times harder than real ones its moves push
- * (CastEffectSystem).
+ * (MotionEffectSystem).
  */
 export class MotionSourceComponent extends Component {
   static componentName = 'MotionSource';

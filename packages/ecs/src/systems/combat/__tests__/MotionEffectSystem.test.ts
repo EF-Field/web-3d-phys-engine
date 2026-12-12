@@ -13,9 +13,9 @@ import { AirFlowComponent } from '../../../components/physics/AirFlowComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { WorldActionsComponent } from '../../../components/physics/WorldActionsComponent';
 import { World } from '../../../core/ecs/World';
-import { CastEffectSystem } from '../CastEffectSystem';
+import { MotionEffectSystem } from '../MotionEffectSystem';
 
-describe('CastEffectSystem', () => {
+describe('MotionEffectSystem', () => {
   let world: World;
   let out: WorldActionsComponent;
   let casts: CastEffectsComponent;
@@ -27,7 +27,7 @@ describe('CastEffectSystem', () => {
   beforeEach(() => {
     (World as unknown as { instance: World | null }).instance = null;
     world = new World();
-    world.addSystem(new CastEffectSystem());
+    world.addSystem(new MotionEffectSystem());
     const scene = world.createEntity('object');
     out = new WorldActionsComponent();
     scene.addComponent(out);
@@ -102,7 +102,7 @@ describe('CastEffectSystem', () => {
     expect(of('sweep')[0]).toMatchObject({ transfer: 0.7, lift: 2.5, dt });
     expect(of('push')).toHaveLength(1);
     expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
-    expect(out.live).toEqual([of('sweep')[0].move]);
+    expect(out.sweeping).toEqual([of('sweep')[0].strike]);
     // A share far above a real blade's: the weapon's 6 kg at 15 m/s bounds what it gives
     out.dealt.length = 0;
     move.effect = sweep('attack', 1e4);
@@ -172,50 +172,20 @@ describe('CastEffectSystem', () => {
     expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
   });
 
-  it('sets off a blast around the caster once, its energy times the impact gain', () => {
+  it('sets off an impact around the caster once, as heavy as its move and the impact gain', () => {
     source.gain = { ...realMotionGain(), impact: 2, tier: { attack: 1, skill: 1, ultimate: 4 } };
     world.updateRender(dt);
-    cast({ kind: 'blast', tier: 'ultimate', center: 'caster', radius: 2, speed: 5 });
+    cast({ kind: 'impact', center: 'caster', scale: 0.5 });
     world.updateRender(dt);
     world.updateRender(dt);
     const blasts = of('blast');
     expect(blasts).toHaveLength(1);
-    expect(blasts[0].shape).toEqual({ kind: 'cylinder', base: [0, 0, 0], radius: 2, height: 1 });
-    expect(blasts[0].speed).toBeCloseTo(5 * Math.sqrt(8), 9);
-    const air = Physics.const.AIR_DENSITY * Math.PI * 4;
+    const { base, radius, height } = blasts[0].shape;
+    expect(base).toEqual([0, 0, 0]);
+    // Half its weight, with its weapon, through its height, twice over
+    const energy = 0.5 * 66 * Physics.const.GRAVITY * 1.65 * 2;
+    const air = Physics.const.AIR_DENSITY * Math.PI * radius * radius * height;
+    expect(0.5 * air * blasts[0].speed ** 2).toBeCloseTo(energy, 6);
     expect(blasts[0].impulse).toBeCloseTo(air * blasts[0].speed, 6);
-  });
-
-  it('gives a landing the speed the character came down at', () => {
-    body.setPosition([0, 2, 0]);
-    world.updateRender(dt);
-    body.setPosition([0, 2 - 8 * dt, 0]);
-    world.updateRender(dt);
-    cast({ kind: 'landing', tier: 'attack', radius: 2, share: 0.1 });
-    world.updateRender(dt);
-    world.updateRender(dt);
-    const blasts = of('blast');
-    expect(blasts).toHaveLength(1);
-    const air = Physics.const.AIR_DENSITY * Math.PI * 4;
-    expect(0.5 * air * blasts[0].speed ** 2).toBeCloseTo(0.1 * 0.5 * 66 * 64, 3);
-  });
-
-  it('places the held effects anew every frame and deals a kick once, in world units', () => {
-    out.unit = 2;
-    body.setPosition([4, 0, -2]);
-    const area = { center: 'caster' as const, radius: 3, height: 2, above: 1 };
-    cast({ kind: 'draw', area, speed: 6 }).seconds = 0.4;
-    cast({ kind: 'kick', area, velocity: [0, -12, 0] });
-    world.updateRender(dt);
-    world.updateRender(dt);
-    const shape = { kind: 'cylinder', base: [4, 2, -2], radius: 6, height: 4 };
-    expect(out.held).toEqual([
-      { kind: 'draw', move: expect.any(Number), shape, speed: 6, seconds: 0.4 },
-    ]);
-    expect(of('kick')).toEqual([{ kind: 'kick', shape, velocity: [0, -12, 0], serial: 1 }]);
-    casts.active.length = 0;
-    world.updateRender(dt);
-    expect(out.held).toHaveLength(0);
-    expect(out.live).toHaveLength(0);
   });
 });
