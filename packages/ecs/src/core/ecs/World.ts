@@ -4,6 +4,7 @@ import { PoolManager } from '../pool/PoolManager';
 import { Entity } from './Entity';
 import { EventEmitter } from './EventEmitter';
 import { System } from './System';
+import { isSystemBundle, type SystemBundle } from './SystemBundle';
 import {
   ComponentConstructor,
   ComponentProps,
@@ -33,6 +34,7 @@ export class World implements IWorld {
   systems: Map<string, ISystem> = new Map();
   renderSystems: ISystem[] = [];
   logicSystems: ISystem[] = [];
+  private readonly bundles = new Set<string>();
 
   private eventEmitter: EventEmitter = new EventEmitter();
 
@@ -230,9 +232,25 @@ export class World implements IWorld {
     this.updateSystemOrder();
   }
 
+  /**
+   * Adds every system of the bundle and of the bundles it holds. A bundle already added is
+   * skipped as a whole, so a feature may add the bundle it needs without asking first.
+   */
+  addSystems(bundle: SystemBundle): void {
+    if (this.bundles.has(bundle.name)) return;
+    this.bundles.add(bundle.name);
+    for (const member of bundle.members) {
+      if (isSystemBundle(member)) this.addSystems(member);
+      else this.addSystem(member);
+    }
+  }
+
   removeSystem(systemName: string): void {
+    const system = this.systems.get(systemName);
+    if (!system) return;
     this.systems.delete(systemName);
-    this.updateSystemOrder();
+    this.logicSystems = this.logicSystems.filter((s) => s !== system);
+    this.renderSystems = this.renderSystems.filter((s) => s !== system);
   }
 
   /**

@@ -7,48 +7,17 @@ import { CameraControlComponent } from '@ecs/components/rendering/camera/CameraC
 import { MaterialComponent } from '@ecs/components/rendering/render/MaterialComponent';
 import { MeshRenderComponent } from '@ecs/components/rendering/render/MeshRenderComponent';
 import { type Entity } from '@ecs/core/ecs/Entity';
+import { systemBundle } from '@ecs/core/ecs/SystemBundle';
 import { World } from '@ecs/core/ecs/World';
-import { ClothSystem } from '@ecs/systems/animation/ClothSystem';
-import { FacialSystem } from '@ecs/systems/animation/FacialSystem';
-import { SkeletalAnimationSystem } from '@ecs/systems/animation/SkeletalAnimationSystem';
-import { SkeletonPoseSystem } from '@ecs/systems/animation/SkeletonPoseSystem';
-import { SocketSystem } from '@ecs/systems/animation/SocketSystem';
-import { ClipEffectSystem } from '@ecs/systems/animation/ClipEffectSystem';
-import { SkillEffectSystem } from '@ecs/systems/animation/SkillEffectSystem';
-import { ParameterToggleSystem } from '@ecs/systems/animation/ParameterToggleSystem';
-import { ParameterVisibilitySystem } from '@ecs/systems/animation/ParameterVisibilitySystem';
+import { animationSystems } from '@ecs/systems/animation/bundle';
+import { combatSystems } from '@ecs/systems/combat/bundle';
+import { environmentSystems } from '@ecs/systems/environment/bundle';
 import { Input3DSystem } from '@ecs/systems/interaction/Input3DSystem';
-import { CharacterMovementSystem } from '@ecs/systems/movement/CharacterMovementSystem';
-import { CollisionWorldSystem } from '@ecs/systems/physics/CollisionWorldSystem';
-import { FootIKSystem } from '@ecs/systems/animation/FootIKSystem';
-import { MotionImpulseSystem } from '@ecs/systems/combat/MotionImpulseSystem';
-import { PropActionSystem } from '@ecs/systems/physics/PropActionSystem';
-import { RootFrameSystem } from '@ecs/systems/movement/RootFrameSystem';
-import { LocomotionAnimSystem } from '@ecs/systems/movement/LocomotionAnimSystem';
-import { AttackComboSystem } from '@ecs/systems/combat/AttackComboSystem';
-import { CombatModeSystem } from '@ecs/systems/combat/CombatModeSystem';
-import { StateSkillSystem } from '@ecs/systems/combat/StateSkillSystem';
-import { SkillSpawnSystem } from '@ecs/systems/combat/SkillSpawnSystem';
-import { SkillWeaponSystem } from '@ecs/systems/combat/SkillWeaponSystem';
-import { PlayerControlSystem } from '@ecs/systems/movement/PlayerControlSystem';
-import { SquadFollowSystem } from '@ecs/systems/movement/SquadFollowSystem';
-import { Transform3DSystem } from '@ecs/systems/physics/Transform3DSystem';
-import { OrbitCameraControlSystem } from '@ecs/systems/rendering/OrbitCameraControlSystem';
-import { EffectMeshSystem } from '@ecs/systems/rendering/EffectMeshSystem';
-import { FollowCameraSystem } from '@ecs/systems/rendering/FollowCameraSystem';
-import { SequenceCameraSystem } from '@ecs/systems/rendering/SequenceCameraSystem';
-import { CameraShakeSystem } from '@ecs/systems/rendering/CameraShakeSystem';
-import { SkillCameraSystem } from '@ecs/systems/rendering/SkillCameraSystem';
-import { EntityRenderVfxSystem } from '@ecs/systems/rendering/EntityRenderVfxSystem';
-import { LightGroupSystem } from '@ecs/systems/rendering/LightGroupSystem';
-import { ParticleSimulationSystem } from '@ecs/systems/rendering/ParticleSimulationSystem';
-import { WebGPURenderSystem } from '@ecs/systems/rendering/WebGPURenderSystem';
-import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
-import { WeatherExposureSystem } from '@ecs/systems/environment/WeatherExposureSystem';
-import { DriftFieldSystem } from '@ecs/systems/environment/DriftFieldSystem';
-import { PropEmitterSystem } from '@ecs/systems/physics/PropEmitterSystem';
+import { movementSystems } from '@ecs/systems/movement/bundle';
+import { physicsSystems } from '@ecs/systems/physics/bundle';
 import { PooledPropBackend } from '@ecs/systems/physics/props/pooledBackend';
-import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
+import { cameraSystems, renderSystems } from '@ecs/systems/rendering/bundle';
+import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
 import { Game } from '../game/Game';
 import { createBackdrop, floorSettings } from '../stages/backdrop';
@@ -104,9 +73,18 @@ export async function bootApp({
   const game = new Game();
   const world = game.getWorld();
 
-  world.addSystem(new Input3DSystem(rootElement));
-  world.addSystem(new Transform3DSystem());
-  world.addSystem(new OrbitCameraControlSystem({ targetIndicator }));
+  world.addSystems(
+    systemBundle('engine', [
+      new Input3DSystem(rootElement),
+      physicsSystems({ propBackend: () => new PooledPropBackend(game.workers) }),
+      movementSystems(),
+      combatSystems(),
+      animationSystems(),
+      environmentSystems(),
+      cameraSystems({ targetIndicator }),
+      renderSystems({ rootElement, rendererExtensions }),
+    ]),
+  );
   if (targetIndicator) {
     registerShortcut({
       code: 'KeyT',
@@ -114,42 +92,6 @@ export async function bootApp({
       description: { en: 'Show or hide the orbit target marker', zh: '显示或隐藏环绕目标点标记' },
     });
   }
-  world.addSystem(new PlayerControlSystem());
-  world.addSystem(new SquadFollowSystem());
-  world.addSystem(new CombatModeSystem());
-  world.addSystem(new LocomotionAnimSystem());
-  world.addSystem(new AttackComboSystem());
-  world.addSystem(new SkeletalAnimationSystem());
-  world.addSystem(new CollisionWorldSystem());
-  world.addSystem(new CharacterMovementSystem());
-  world.addSystem(new RootFrameSystem());
-  world.addSystem(new FacialSystem());
-  world.addSystem(new FootIKSystem());
-  world.addSystem(new SkeletonPoseSystem());
-  world.addSystem(new ClothSystem());
-  world.addSystem(new StateSkillSystem());
-  world.addSystem(new SkillSpawnSystem());
-  world.addSystem(new SkillWeaponSystem());
-  world.addSystem(new ClipEffectSystem());
-  world.addSystem(new SkillEffectSystem());
-  world.addSystem(new ParameterVisibilitySystem());
-  world.addSystem(new ParameterToggleSystem());
-  world.addSystem(new WeatherExposureSystem());
-  world.addSystem(new DriftFieldSystem());
-  world.addSystem(new SocketSystem());
-  world.addSystem(new MotionImpulseSystem());
-  world.addSystem(new PropEmitterSystem());
-  world.addSystem(new PropActionSystem());
-  world.addSystem(new PropWorldSystem(() => new PooledPropBackend(game.workers)));
-  world.addSystem(new ParticleSimulationSystem());
-  world.addSystem(new EffectMeshSystem());
-  world.addSystem(new EntityRenderVfxSystem());
-  world.addSystem(new LightGroupSystem());
-  world.addSystem(new FollowCameraSystem());
-  world.addSystem(new SkillCameraSystem());
-  world.addSystem(new SequenceCameraSystem());
-  world.addSystem(new CameraShakeSystem());
-  world.addSystem(new WebGPURenderSystem(rootElement, rendererExtensions));
 
   const camera = create3DCamera(world, cameraConfig);
   // Presets, focus and reset through the orbit system's view API, plus their keys; installed

@@ -1,6 +1,5 @@
 import { MotionImpulsesComponent } from '@ecs/components/combat/MotionImpulsesComponent';
 import { AirFlowComponent } from '@ecs/components/physics/AirFlowComponent';
-import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createAirGrid } from '@reaction/air/air';
@@ -8,9 +7,8 @@ import { STANDARD_CONTENT } from '@reaction/content/standard';
 import { STANDARD_PRESSURE } from '@reaction/core/constants';
 import { createAir } from '@reaction/core/medium';
 import { compileRules } from '@reaction/core/rules';
-import { AirMomentumSystem } from '@reaction/ecs/AirMomentumSystem';
+import { reactionSystems } from '@reaction/ecs/bundle';
 import { airSimulation, ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
-import { ReactionSystem } from '@reaction/ecs/ReactionSystem';
 import { type ParamSchema, type ParamValues, paramDefaults } from '@renderer/params/schema';
 import { hgrpStage } from './characters';
 
@@ -51,10 +49,7 @@ export function setHGRPAir<K extends keyof AirSettings>(
   const old = airOf(world);
   if (old) world.removeEntity(old);
   if (!settings.airMomentum) return;
-  if (!world.getSystem(AirMomentumSystem.systemName, SystemPriorities.RENDER)) {
-    world.addSystem(new AirMomentumSystem());
-    world.addSystem(new ReactionSystem());
-  }
+  world.addSystems(reactionSystems());
   const rules = compileRules(STANDARD_CONTENT);
   const { airCell: cellSize, airExtent, airHeight } = settings;
   const side = Math.max(1, Math.round(airExtent / cellSize));

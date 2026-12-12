@@ -1,5 +1,6 @@
 import { IPoolable, IPoolableConfig } from '../pool/IPoolable';
 import { ComponentData } from './Component';
+import type { SystemBundle } from './SystemBundle';
 import { World } from './World';
 
 // define component constructor type
@@ -142,6 +143,7 @@ export interface IWorld {
     props: ComponentProps<C>,
   ): T;
   addSystem(system: ISystem): void;
+  addSystems(bundle: SystemBundle): void;
   removeSystem(systemName: string): void;
 
   updateLogic(deltaTime: number): void;
