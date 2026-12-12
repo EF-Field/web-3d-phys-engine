@@ -19,14 +19,13 @@ export type SkillSpawnAnchor = 'owner' | 'source' | 'target' | { context: string
 
 /**
  * A direction a spawn reads: world +z, an anchor's forward (an entity's root +z; a point has
- * none), from a point to an anchor, between two anchors, or the active camera's view.
+ * none), from a point to an anchor, or between two anchors.
  */
 export type SkillSpawnDirection =
   | { kind: 'world' }
   | { kind: 'forward'; of: SkillSpawnAnchor }
   | { kind: 'toward'; anchor: SkillSpawnAnchor }
-  | { kind: 'between'; from: SkillSpawnAnchor; to: SkillSpawnAnchor }
-  | { kind: 'camera' };
+  | { kind: 'between'; from: SkillSpawnAnchor; to: SkillSpawnAnchor };
 
 /** One of a context's targets: an entity or a world point. */
 export type SkillContextTarget = { entity: string } | { point: vec3 };

@@ -634,7 +634,7 @@ class SpawnReader {
           facing = { kind: 'forward', of: 'source' };
           break;
         case 'cameraForward':
-          facing = { kind: 'camera' };
+          facing = PLAYER_AIM;
           break;
         default:
           return this.skips.add(`born rotation ${action.facing.rotation}`);
@@ -946,6 +946,10 @@ function anchorOf(target: HGRPTarget): SkillSpawnAnchor | undefined {
   }
 }
 
+// CameraForward is the player's aim. The viewer's player aims with the facing of the character
+// they control, the source at the root of the chain, never with the view, which is free.
+const PLAYER_AIM: SkillSpawnDirection = { kind: 'forward', of: 'source' };
+
 // A selector's DirectionType between its owner and its target -> direction
 function selectorDirection(
   type: string,
@@ -962,7 +966,7 @@ function selectorDirection(
     case 'targetToSource':
       return { kind: 'between', from: target, to: owner };
     case 'cameraForward':
-      return { kind: 'camera' };
+      return PLAYER_AIM;
     default:
       return undefined;
   }
@@ -1003,7 +1007,7 @@ function directionOf(type: string): SkillSpawnDirection | undefined {
     case 'ownerToSource':
       return { kind: 'between', from: 'owner', to: 'source' };
     case 'cameraForward':
-      return { kind: 'camera' };
+      return PLAYER_AIM;
     default:
       return undefined;
   }

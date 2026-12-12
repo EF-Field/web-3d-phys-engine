@@ -642,17 +642,6 @@ export class SkillSpawnSystem extends System {
         const b = this.anchorPoint(frame, direction.to);
         return a && b ? vec3.subtract(out, b, a) : out;
       }
-      case 'camera': {
-        const [camera] = this.world.getEntitiesWithComponents([
-          ActiveCameraTag,
-          Camera3DComponent,
-          Transform3DComponent,
-        ]);
-        if (!camera) return out;
-        const eye = camera.getComponent<Transform3DComponent>(Transform3DComponent.componentName);
-        const view = camera.getComponent<Camera3DComponent>(Camera3DComponent.componentName);
-        return vec3.subtract(out, view.getTarget(), eye.getPosition());
-      }
     }
   }
 
