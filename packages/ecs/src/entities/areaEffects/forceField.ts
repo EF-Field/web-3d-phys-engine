@@ -11,16 +11,18 @@ import type { World } from '../../core/ecs/World';
 export interface ForceFieldEntityProps extends ForceFieldProps {
   // World units: where the field is laid, its region about it and a radial law's source
   at: Physics.Vec3;
-  // Seconds it lasts
-  seconds: number;
+  // Seconds it lasts; without, it lasts until it is removed
+  seconds?: number;
 }
 
 /**
  * A force field (ForceFieldComponent) laid at `at` for `seconds`, an area effect of its own:
- * LifecycleSystem removes it when its time is up, whatever laid it.
+ * LifecycleSystem removes it when its time is up, whatever laid it. One laid without `seconds`
+ * has no lifetime: it acts from the start, its delay unused, until it is removed.
  */
 export function createForceFieldEntity(world: World, props: ForceFieldEntityProps): Entity {
-  if (!(props.seconds > 0) || !Number.isFinite(props.seconds)) {
+  const { seconds } = props;
+  if (seconds !== undefined && (!(seconds > 0) || !Number.isFinite(seconds))) {
     throw new Error(`force field: ${props.seconds} s is not a lifetime`);
   }
   const entity = world.createEntity('areaEffect');
@@ -33,7 +35,9 @@ export function createForceFieldEntity(world: World, props: ForceFieldEntityProp
     }),
   );
   entity.addComponent(world.createComponent(ForceFieldComponent, props));
-  entity.addComponent(world.createComponent(LifecycleComponent, props.seconds * 1000));
+  if (seconds !== undefined) {
+    entity.addComponent(world.createComponent(LifecycleComponent, seconds * 1000));
+  }
   world.addEntity(entity);
   return entity;
 }

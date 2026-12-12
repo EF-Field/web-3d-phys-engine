@@ -149,4 +149,18 @@ describe('ForceFieldSystem', () => {
       /not a lifetime/,
     );
   });
+
+  it('keeps a field laid without seconds acting until it is removed', () => {
+    const entity = createForceFieldEntity(world, {
+      at: [0, 2, 0],
+      region: { kind: 'sphere', center: [0, 0, 0], radius: 3 },
+      law: { kind: 'radial', strength: -40, core: 0.25 },
+      damping: 2,
+    });
+    for (let i = 0; i < 600; i++) world.updateLogic(dt);
+    expect(fields()).toEqual([entity]);
+    expect(forceFieldActs(entity)).toBe(true);
+    world.removeEntity(entity);
+    expect(fields()).toHaveLength(0);
+  });
 });

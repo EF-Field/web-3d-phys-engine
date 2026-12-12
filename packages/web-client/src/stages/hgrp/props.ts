@@ -187,7 +187,7 @@ export function addHGRPCubes(world: World, count: number): number {
     count,
     {
       kind: 0,
-      focus: groundUnder(world, focusOf(world), unit),
+      focus: hgrpGroundUnder(world, hgrpFocus(world), unit),
       radius: emitter.radius,
       height: emitter.height,
       size: emitter.size,
@@ -216,7 +216,8 @@ function collisionOf(world: World): CollisionWorldSystem | null {
   );
 }
 
-function focusOf(world: World): Vec3 {
+/** Where things are laid by hand: under the controlled character, or the camera's target without one. */
+export function hgrpFocus(world: World): Vec3 {
   const controlled = world.getEntitiesWithComponents([PlayerControlComponent])[0];
   const position = controlled?.tryGetComponent(Transform3DComponent)?.position;
   if (position) return [position[0], position[1], position[2]];
@@ -225,8 +226,8 @@ function focusOf(world: World): Vec3 {
   return target ? [target[0], target[1], target[2]] : [0, hgrpStage.groundY, 0];
 }
 
-// The ground below `point` (the floor's height where the collision world has none)
-function groundUnder(world: World, point: Vec3, unit: number): Vec3 {
+/** The ground below `point` (the floor's height where the collision world has none). */
+export function hgrpGroundUnder(world: World, point: Vec3, unit: number): Vec3 {
   const hit = collisionOf(world)?.castGround(
     [point[0], point[1] + 2 * unit, point[2]],
     [0, -1, 0],

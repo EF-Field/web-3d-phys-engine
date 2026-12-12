@@ -41,6 +41,12 @@ import {
   setHGRPSky,
 } from '../../stages/hgrp/environment';
 import { hgrpWeather, hgrpWind } from '../../stages/hgrp/weather';
+import {
+  addHGRPAttractor,
+  type AttractorSettings,
+  hgrpAttractorCount,
+  removeHGRPAttractors,
+} from '../../stages/hgrp/attractors';
 import type { WeatherComponent } from '@ecs/components/environment/WeatherComponent';
 import { HGRP_SCENERY, type HGRPSceneryId, selectHGRPScenery } from '../../stages/hgrp/scenery';
 import {
@@ -313,6 +319,10 @@ export interface WorkbenchLoad {
 const presetBaselines = new Map<string, HGRPShadingState>();
 
 let connectedWorld: World | undefined;
+// The store is connected to the world once, at boot: a copy of it swapped in by a hot update would
+// hold none, and every action of the panels on it would do nothing. An update reaching it
+// reloads the page instead
+import.meta.hot?.accept(() => location.reload());
 // The About notice opens by itself until a visitor has closed it once (NOTICE_STORAGE_KEY); with
 // storage unavailable it opens on every visit, which errs on the side of showing the disclaimer
 const NOTICE_STORAGE_KEY = 'hgrp.notice-acknowledged.v1';
@@ -1010,6 +1020,21 @@ export function addCubes(count: number): void {
 /** Takes cubes away at random: `count` of them, or every one. */
 export function removeCubes(count?: number): void {
   if (connectedWorld) removeHGRPCubes(connectedWorld, count);
+}
+
+/** How many attractors are laid. */
+export function attractorCount(): number {
+  return connectedWorld ? hgrpAttractorCount(connectedWorld) : 0;
+}
+
+/** Lays an attractor ahead of what the middle of the screen looks at. */
+export function addAttractor(settings: AttractorSettings): void {
+  if (connectedWorld) addHGRPAttractor(connectedWorld, settings);
+}
+
+/** Takes the newest attractor away, or every one. */
+export function removeAttractors(all?: boolean): void {
+  if (connectedWorld) removeHGRPAttractors(connectedWorld, all);
 }
 
 /** The scene's weather: what falls through the air with it (leaves) is the physics tab's. */

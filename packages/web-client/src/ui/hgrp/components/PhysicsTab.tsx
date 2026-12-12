@@ -6,9 +6,14 @@ import { LEAF_PALETTES } from '../../../stages/hgrp/proceduralLooks';
 import { Button } from '@radix-ui/themes';
 import { AIR_PARAMS, type AirSettings } from '../../../stages/hgrp/air';
 import { CUBE_PARAMS, type CubeSettings } from '../../../stages/hgrp/props';
+import { ATTRACTOR_PARAMS, type AttractorSettings } from '../../../stages/hgrp/attractors';
+import { paramDefaults } from '@renderer/params/schema';
 import {
+  addAttractor,
   addCubes,
+  attractorCount,
   cubes,
+  removeAttractors,
   leafFall,
   leafFallStats,
   leafLook,
@@ -44,6 +49,11 @@ export function PhysicsTab() {
   const cube = cubes();
   // How many cubes one press adds or removes
   const [count, setCount] = useState(20);
+  const laid = attractorCount();
+  // What the next attractor is laid with: one laid is its entity's to change
+  const [attractor, setAttractor] = useState<AttractorSettings>(() =>
+    paramDefaults(ATTRACTOR_PARAMS),
+  );
 
   const sections: SectionDefinition[] = [
     {
@@ -125,6 +135,67 @@ export function PhysicsTab() {
                     }}
                   >
                     {t.removeAllCubes}
+                  </Button>
+                </div>
+              </div>
+            ),
+          },
+        ]
+      : []),
+    ...(cube
+      ? [
+          {
+            id: 'attractors',
+            title: t.attractors,
+            render: () => (
+              <div className="hgrp-field-list">
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">{t.attractorsNext}</span>
+                </div>
+                <ParamFields
+                  schema={ATTRACTOR_PARAMS}
+                  values={attractor}
+                  labels={t}
+                  onChange={(name, value) =>
+                    setAttractor((settings) => ({ ...settings, [name]: value }))
+                  }
+                />
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">{t.attractorsOut(laid)}</span>
+                </div>
+                <div className="hgrp-field-row">
+                  <Button
+                    size="1"
+                    variant="soft"
+                    onClick={() => {
+                      addAttractor(attractor);
+                      bump();
+                    }}
+                  >
+                    {t.addAttractor}
+                  </Button>
+                  <Button
+                    size="1"
+                    variant="soft"
+                    disabled={laid === 0}
+                    onClick={() => {
+                      removeAttractors();
+                      bump();
+                    }}
+                  >
+                    {t.removeAttractor}
+                  </Button>
+                  <Button
+                    size="1"
+                    variant="soft"
+                    color="red"
+                    disabled={laid === 0}
+                    onClick={() => {
+                      removeAttractors(true);
+                      bump();
+                    }}
+                  >
+                    {t.removeAllAttractors}
                   </Button>
                 </div>
               </div>
