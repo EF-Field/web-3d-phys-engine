@@ -196,6 +196,7 @@ export class Mesh3DComponent extends Component {
     super.reset();
     this.assetDescriptor = undefined;
     this.assetId = '';
+    this.geometryData = undefined;
     this.vertices = [];
     this.indices = [];
     this.bounds = null;
