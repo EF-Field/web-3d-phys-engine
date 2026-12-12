@@ -2,9 +2,12 @@ import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
 import { vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
 import { AirFlowComponent, type AirFlowField } from '../../../components/physics/AirFlowComponent';
+import { PropStrikesComponent } from '../../../components/combat/PropStrikesComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
+import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { createRigidProps } from '../../../entities/rigidProps';
 import { airFlowDensity, airFlowVelocity } from '../airFlow';
+import { flowGust } from '../propAir';
 import { propTestWorld } from './propTestWorld';
 
 // A grid of `n`³ cells of `cell` metres at `origin` (world units), its faces set by `velocity`
@@ -67,6 +70,22 @@ describe('the air flow as the props read it', () => {
     expect(out[1]).toBeCloseTo(-at[0] * unit, 6);
     expect(out[2]).toBeCloseTo(2 * at[2] * unit, 6);
     expect(airFlowDensity(field, [origin[0] + 0.1, origin[1] + 0.1, origin[2] + 0.1])).toBe(1.1);
+  });
+
+  it('gusts below the cells of the grid: none in a uniform flow aloft, κ·|u| along the floor', () => {
+    const scratch = [vec3.create(), vec3.create(), vec3.create()];
+    const field = grid(10, 0.5, 1, [-2.5, 0, -2.5], (axis) => (axis === 0 ? 2 : 0));
+    expect(flowGust(field, [0, 2.5, 0], scratch)).toBeCloseTo(0, 6);
+    // On the floor: the shear of 2 m/s over the still floor half a cell under the grid's first
+    // value, times a mixing length of κ·half a cell
+    expect(flowGust(field, [0, 0.01, 0], scratch)).toBeCloseTo(0.41 * 2, 6);
+  });
+
+  it('gusts with the strain of a shear the grid resolves', () => {
+    const scratch = [vec3.create(), vec3.create(), vec3.create()];
+    // u = 4·y m/s: a simple shear, |S| = 4 /s
+    const field = grid(10, 0.5, 1, [-2.5, 0, -2.5], (axis, p) => (axis === 0 ? 4 * p[1] : 0));
+    expect(flowGust(field, [0, 2.5, 0], scratch)).toBeCloseTo(0.41 * 0.25 * 4, 6);
   });
 
   it('is the wind and the ambient air beyond the grid', () => {
@@ -150,5 +169,58 @@ describe('the air flow as the props read it', () => {
     // Under the lift speed the heap holds; over it its top layers go with the wind
     expect(lifted[0]).toBe(0);
     expect(lifted[1]).toBeGreaterThan(10);
+  });
+
+  it('leaves a pull to a simulated air: still air gathers nothing', async () => {
+    const gathered: number[] = [];
+    for (const simulated of [false, true]) {
+      const t = await propTestWorld();
+      const air = t.world.createEntity('object');
+      const flow = new AirFlowComponent();
+      air.addComponent(flow);
+      t.world.addEntity(air);
+      const entity = createRigidProps(t.world, {
+        label: 'leaves',
+        unit: 1,
+        kinds: [
+          {
+            id: 'leaf',
+            halfExtents: [0.04, 0.001, 0.025],
+            mass: 0.001,
+            air: 'plate',
+            material: GLTF_DEFAULT_MATERIAL,
+          },
+        ],
+        props: Array.from({ length: 24 }, (_, i) => ({
+          kind: 0,
+          position: [((i % 6) - 2.5) * 0.06, 0.02 + 0.01 * Math.floor(i / 6), 0] as [
+            number,
+            number,
+            number,
+          ],
+          rotation: [0, 0, 0, 1] as [number, number, number, number],
+        })),
+      });
+      const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+      field.pile = { cellSize: 0.08, bulk: 1, highlight: false };
+      await t.run(2);
+      if (simulated) flow.field = grid(10, 0.5, 1, [-2.5, 0, -2.5], () => 0);
+      const caster = t.world.createEntity('object');
+      caster.addComponent(t.world.createComponent(Transform3DComponent, { position: [0, 0, 0] }));
+      const strikes = t.world.createComponent(
+        PropStrikesComponent,
+        undefined,
+      ) as PropStrikesComponent;
+      caster.addComponent(strikes);
+      t.world.addEntity(caster);
+      strikes.active.push({
+        effect: { kind: 'pull', radius: 1, share: 0.85, flight: 0.4, center: 'caster' },
+        dealt: false,
+      });
+      await t.run(0.2);
+      gathered.push(field.stats!.clusters);
+    }
+    expect(gathered[0]).toBe(1);
+    expect(gathered[1]).toBe(0);
   });
 });

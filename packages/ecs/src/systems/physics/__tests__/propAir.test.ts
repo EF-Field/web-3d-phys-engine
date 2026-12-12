@@ -13,9 +13,18 @@ import {
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../../components/physics/WakeEmitterComponent';
 import type { World } from '../../../core/ecs/World';
+import type { Vec3 } from '../../../types/types';
 import { createRigidProps, scatterProps } from '../../../entities/rigidProps';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
-import { aeroForce, airAt, throwVelocity } from '../propAir';
+import {
+  aeroForce,
+  airAt,
+  flightDrag,
+  flyThroughAir,
+  liftSpeed,
+  peel,
+  throwVelocity,
+} from '../propAir';
 
 const UNIT = 4;
 const LEAF: RigidPropKind = {
@@ -34,6 +43,77 @@ const BOX: RigidPropKind = {
 };
 const scratch = { normal: vec3.create(), along: vec3.create(), axis: vec3.create() };
 
+describe('peel', () => {
+  // 30 mg, 2.4 × 1.6 cm: a dry leaf, a layer of 6 mm in its heap
+  const DRY = { halfExtents: [0.012, 0.0005, 0.008] as Vec3, mass: 3e-5, air: 'plate' as const };
+
+  it("lifts a heap's top leaf once the air holds its weight, along the ground or up", () => {
+    // Along the ground the suction holds it from about 1.6 m/s; straight up from about 1 m/s
+    expect(peel(DRY, 1, [1.5, 0, 0], 0.006).time).toBe(Infinity);
+    expect(peel(DRY, 1, [2, 0, 0], 0.006).time).toBeLessThan(0.1);
+    expect(peel(DRY, 1, [0, 0.9, 0], 0.006).time).toBe(Infinity);
+    expect(peel(DRY, 1, [0, 1.2, 0], 0.006).time).toBeLessThan(0.2);
+    expect(liftSpeed(DRY, 1)).toBeCloseTo(1.03, 1);
+  });
+
+  it('lifts a well-exposed leaf in a wind that leaves a tucked-in one lying', () => {
+    expect(peel(DRY, 1, [1.8, 0, 0], 0.006, 1.2, 0.6).time).toBe(Infinity);
+    expect(peel(DRY, 1, [1.8, 0, 0], 0.006, 1.2, 1.6).time).toBeLessThan(0.1);
+  });
+
+  it("peels a stronger wind's leaf faster and sends it off faster", () => {
+    const gust = peel(DRY, 1, [3, 0, 0], 0.006);
+    const blast = peel(DRY, 1, [8, 0, 0], 0.006);
+    expect(blast.time).toBeLessThan(gust.time);
+    expect(blast.speed).toBeGreaterThan(gust.speed);
+  });
+
+  it('needs more wind for a bigger leaf: its weight grows as scale³, its face as scale²', () => {
+    expect(liftSpeed(DRY, 2) / liftSpeed(DRY, 1)).toBeCloseTo(Math.SQRT2, 6);
+  });
+});
+
+describe('flyThroughAir', () => {
+  // In metres: a struck leaf of LEAF, broadside
+  const rate = flightDrag(LEAF, 1, 1);
+
+  it('falls through still air at the speed its broadside drag holds against its weight', () => {
+    const position = vec3.create();
+    const velocity = vec3.create();
+    for (let i = 0; i < 300; i++) flyThroughAir(position, velocity, [0, 0, 0], rate, 9.81, 1 / 60);
+    expect(-velocity[1]).toBeCloseTo(Math.sqrt(9.81 / rate), 2);
+  });
+
+  it("loses a strike's speed to the air within a few of its drag lengths, not a parabola", () => {
+    const position = vec3.create();
+    const velocity = vec3.fromValues(15, 3, 0);
+    for (let i = 0; i < 60; i++) flyThroughAir(position, velocity, [0, 0, 0], rate, 9.81, 1 / 60);
+    // A second on: a throw through no air would be 15 m out; drag holds it to about a metre and
+    // a half, and its speed across is gone
+    expect(position[0]).toBeGreaterThan(0.5);
+    expect(position[0]).toBeLessThan(1.5);
+    expect(Math.abs(velocity[0])).toBeLessThan(0.05);
+  });
+
+  it('is carried at the speed of the air it flies in, whatever the step', () => {
+    for (const dt of [1 / 240, 1 / 15]) {
+      const position = vec3.create();
+      const velocity = vec3.fromValues(-10, 0, 0);
+      for (let t = 0; t < 2; t += dt) flyThroughAir(position, velocity, [4, 0, 0], rate, 9.81, dt);
+      expect(velocity[0]).toBeCloseTo(4, 2);
+    }
+  });
+
+  it('agrees with aeroForce at full drag', () => {
+    const force = vec3.create();
+    const offset = vec3.create();
+    // A flat leaf falling at 1 m/s in still air takes its whole face's pressure
+    aeroForce(LEAF, quat.create(), [0, -UNIT, 0], [0, 0, 0], UNIT, 1, 1e-6, force, offset, scratch);
+    const acceleration = force[1] / LEAF.mass;
+    expect(acceleration).toBeCloseTo(flightDrag(LEAF, 1, UNIT) * UNIT * UNIT, 6);
+  });
+});
+
 describe('aeroForce', () => {
   it('holds a falling flat leaf near its broadside terminal speed', () => {
     // Weight balances face pressure at v² = 2 m g / (ρ C A)
@@ -45,6 +125,7 @@ describe('aeroForce', () => {
       [0, -terminal * UNIT, 0],
       [0, 0, 0],
       UNIT,
+      1,
       1 / 60,
       force,
       vec3.create(),
@@ -62,6 +143,7 @@ describe('aeroForce', () => {
       [0, 0, 0],
       [-4 * UNIT, 0, 0],
       UNIT,
+      1,
       1 / 60,
       force,
       vec3.create(),
@@ -78,6 +160,7 @@ describe('aeroForce', () => {
       [0, 0, 0],
       [0, 1000, 0],
       UNIT,
+      1,
       1 / 60,
       force,
       vec3.create(),
@@ -95,6 +178,7 @@ describe('aeroForce', () => {
         velocity,
         air,
         UNIT,
+        1,
         1 / 60,
         force,
         vec3.create(),

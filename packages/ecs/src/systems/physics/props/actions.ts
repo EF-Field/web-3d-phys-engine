@@ -4,12 +4,21 @@ import { createNoise4D } from 'simplex-noise';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { type AirFlowSample, airFlowDensity, airFlowVelocity } from '../airFlow';
-import { AIR_DENSITY, type AirSource, airAt, type BlastWave, type Turbulence } from '../propAir';
+import {
+  AIR_DENSITY,
+  type AirSource,
+  airAt,
+  type BlastWave,
+  flowGust,
+  type Turbulence,
+} from '../propAir';
 import { flowViews, type PropInput, type PullInput, type SweepInput } from './protocol';
 
 // The size of the air's eddies (metres) and how fast they turn over (a second)
 const EDDY_SIZE = 0.3;
 const EDDY_RATE = 2;
+/** How strongly a wake swirls, as a share of its speed. */
+export const WAKE_TURBULENCE = 0.6;
 const UP: Vec3 = [0, 1, 0];
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 
@@ -66,6 +75,7 @@ export class PropActions {
   private readonly hits = new Map<number, Set<number>>();
   private readonly random = new ParticleRandom(0xa1e);
   private readonly noise = createNoise4D(() => this.random.next());
+  private readonly gust = [vec3.create(), vec3.create(), vec3.create()];
 
   constructor(private readonly rapier: typeof RAPIER) {}
 
@@ -95,7 +105,10 @@ export class PropActions {
       });
     }
     this.pulls.length = 0;
-    for (const pull of input.pulls) this.pulls.push(pullOf(pull));
+    // A pull is a gathering of the air too: in a simulated air the force that gathers moves the
+    // air, which peels and carries the props (PropPiles.stir, flyThroughAir); thrown here, they would be
+    // gathered twice
+    for (const pull of this.flow ? [] : input.pulls) this.pulls.push(pullOf(pull));
     const live = new Set(input.strikes);
     for (const id of this.hits.keys()) if (!live.has(id)) this.hits.delete(id);
     this.sweeps.length = 0;
@@ -108,15 +121,18 @@ export class PropActions {
 
   /**
    * The air's velocity at `point`. A scene whose air is simulated has it from the flow, which
-   * the moves push and which resolves its own eddies; the wakes and blast waves stand in for
+   * the moves push and which resolves its own eddies down to its cells, and with `turbulence`
+   * the gusts of the eddies smaller (flowGust) on the eddy field; the wakes and blast waves stand in for
    * that air only where there is none (airAt), or a move would blow the props twice. The wakes
    * still take up room (PropPiles.shove) and the blades still hit: those are contact, not air.
    */
   air(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Turbulence, swirl: vec3): vec3 {
     if (!this.flow)
       return airAt(out, point as Vec3, this.sources, this.waves, turbulence, eddies, swirl);
-    vec3.zero(swirl);
-    return airFlowVelocity(out, this.flow, point);
+    airFlowVelocity(out, this.flow, point);
+    if (turbulence <= 0) return out;
+    // The gusts the grid does not resolve, the same eddy field the wakes swirl with
+    return vec3.scaleAndAdd(out, out, eddies(swirl, point), flowGust(this.flow, point, this.gust));
   }
 
   /** Whether the air anywhere may move at `speed` (world units a second) or faster. */

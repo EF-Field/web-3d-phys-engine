@@ -1,11 +1,19 @@
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { mat3, quat, vec3 } from 'gl-matrix';
 import { type PropCluster, radiusOf } from '../../../components/physics/PropCluster';
-import type { PropPile } from '../../../components/physics/PropPile';
+import type { Flight, PropPile } from '../../../components/physics/PropPile';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
-import { quatOf, throwVelocity } from '../propAir';
-import type { PropActions, PropPull, PropSweep } from './actions';
+import {
+  ballDrag,
+  flightDrag,
+  flyThroughAir,
+  liftSpeed,
+  peel,
+  quatOf,
+  throwVelocity,
+} from '../propAir';
+import { type PropActions, type PropPull, type PropSweep, WAKE_TURBULENCE } from './actions';
 import { type FieldKind, PropState, ROW_FLOATS } from './protocol';
 import { GRAVITY, type PropField, type PropWorld } from './PropWorld';
 import { writeRows } from './rows';
@@ -16,19 +24,18 @@ const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 // A pile's props put back into the world a frame, at most: a strike on a large heap spreads its
 // cost over frames
 const RELEASE_BUDGET = 200;
-// Metres a second: the air over a heap that lifts its top prop, and each further one a layer
-// deeper; a lifted prop leaves with this share of the air's velocity, and this much upward
-const LIFT_SPEED = 1.5;
-const LAYER_SPEED = 0.75;
-const CARRY = 0.6;
+// How much of a lying leaf's face the air takes hold of, across a heap's leaves (how each lies:
+// curled, an edge up, half under its neighbours), spread evenly between these, fixed per leaf.
+// Litter's leaves differ: one wind lifts some and not others, and a heap thins out softly
+const EXPOSURE_LEAST = 0.6;
+const EXPOSURE_MOST = 1.6;
+// Metres a second: how fast up a prop a body walking into its heap knocks out leaves
 const LIFT_UP = 0.8;
 // Of the props one strike lifts out of a pile, how many come back as bodies of their own; the
 // rest fly without bodies (PropPile.advance), so a strike's cost does not grow with what it lifts
 const LIFTED_BODIES = 16;
 // Metres a second: how hard a body walking into a heap shoves what it touches aside
 const SHOVE = 1.5;
-// Metres a second: a leaf's fall in still air
-const LEAF_FALL = 1;
 // Radians: the most a plate landing on a heap leans
 const LANDING_TILT = 0.3;
 // Metres a second: a plate slower than this, touching something, has come to rest — on the
@@ -64,6 +71,7 @@ export class PropPiles {
   private readonly air = vec3.create();
   private readonly swirl = vec3.create();
   private readonly velocity = vec3.create();
+  private readonly wind = vec3.create();
   private readonly offset = vec3.create();
   private readonly lean = quat.create();
 
@@ -89,10 +97,10 @@ export class PropPiles {
       for (const pull of actions.pulls) this.pull(field, pile, pull);
       for (const sweep of actions.sweeps) this.cut(field, pile, sweep);
       if (deltaTime > 0) {
-        this.stir(actions, pile, field);
+        this.stir(actions, pile, field, deltaTime);
         this.shove(actions, pile, field.unit);
         this.release(pile, field, bodies);
-        pile.advance(deltaTime, GRAVITY * field.unit, LEAF_FALL * field.unit, posed);
+        pile.advance(deltaTime, GRAVITY * field.unit, this.flight(actions, field), posed);
         this.clump(field, posed);
       }
     }
@@ -102,6 +110,21 @@ export class PropPiles {
       this.world.freeBall(ball);
       this.balls.delete(cluster);
     }
+  }
+
+  // A field's flying props in the air that moves the bodies (PropBodies): the same air, the
+  // same drag law (flightDrag, aeroForce at full drag), so a prop flies alike with or without
+  // a body of its own
+  private flight(actions: PropActions, field: PropField): Flight {
+    const unit = field.unit;
+    const gravity = GRAVITY * unit;
+    const eddies = actions.eddies(unit);
+    return (index, position, velocity, dt) => {
+      const prop = field.props[index];
+      actions.air(this.air, position, WAKE_TURBULENCE, eddies, this.swirl);
+      const rate = flightDrag(field.kinds[prop.kind], prop.scale, unit, actions.density(position));
+      flyThroughAir(position, velocity, this.air, rate, gravity, dt);
+    };
   }
 
   /** Writes each prop's state byte (PropField.states); how many of its bodies move and sleep. */
@@ -451,41 +474,88 @@ export class PropPiles {
     );
   }
 
-  // The air over a pile's heaps lifts their top props, and strips its clusters' outer shells
-  // and pushes their balls: the faster, the more layers
-  private stir(actions: PropActions, pile: PropPile, field: PropField): void {
+  // The air over a pile's heaps peels their top props off (propAir.peel: its lift on a plate
+  // lying flat against the plate's weight, the law a plate with a body of its own feels on the
+  // ground), and drags its clusters' balls and peels their outer shells. A column loses its
+  // props one after another, each once the one above it is clear: over `deltaTime` as many as
+  // their peel times fill, the last by its chance of fitting. What leaves flies in that air
+  // (flyThroughAir) from the speed up the peel gave it.
+  private stir(actions: PropActions, pile: PropPile, field: PropField, deltaTime: number): void {
     const unit = field.unit;
-    const lift = LIFT_SPEED * unit;
-    if (!actions.mayReach(lift)) return;
-    const none = () => vec3.zero(this.swirl);
-    const layer = this.typicalLayer(field);
-    const carried = (out: Float32Array, offset: number, position: Vec3) => {
-      actions.air(this.air, position, 0, none, this.swirl);
-      out[offset] = this.air[0] * CARRY;
-      out[offset + 1] = Math.max(0, this.air[1]) * CARRY + LIFT_UP * unit;
-      out[offset + 2] = this.air[2] * CARRY;
+    let least = Infinity;
+    for (const prop of field.props) {
+      const kind = field.kinds[prop.kind];
+      if (kind.air === 'plate') least = Math.min(least, liftSpeed(kind, prop.scale));
+    }
+    // A probe: the best-exposed leaf in a gust at the eddies' full size
+    const gusty = 1 + Math.sqrt(3) * WAKE_TURBULENCE;
+    if (!actions.mayReach((least * unit) / (Math.sqrt(EXPOSURE_MOST) * gusty))) return;
+    const eddies = actions.eddies(unit);
+    const windAt = (position: Vec3 | vec3) => {
+      actions.air(this.air, position, WAKE_TURBULENCE, eddies, this.swirl);
+      return vec3.scale(this.wind, this.air, 1 / unit);
     };
+    // How many props leave from the top, each peeled in `timeOf(k)` seconds (k from the top)
+    const peeled = (timeOf: (k: number) => number, most: number) => {
+      let left = deltaTime;
+      for (let k = 0; k < most; k++) {
+        const time = timeOf(k);
+        if (time > left) return k + (this.random.next() < left / time ? 1 : 0);
+        left -= time;
+      }
+      return most;
+    };
+    const kindOf = (index: number) => field.kinds[field.props[index].kind];
+    const peelOf = (index: number, position: Vec3 | vec3, exposure = exposureOf(index)) => {
+      const kind = kindOf(index);
+      if (kind.air !== 'plate') return { time: Infinity, speed: 0 };
+      return peel(
+        kind,
+        field.props[index].scale,
+        windAt(position),
+        this.layerOf(kind, field, index) / unit,
+        actions.density(position),
+        exposure,
+      );
+    };
+    const leaves = (out: Float32Array, offset: number, position: Vec3, index: number) => {
+      out[offset] = 0;
+      out[offset + 1] = peelOf(index, position).speed * unit;
+      out[offset + 2] = 0;
+    };
+    const layer = this.typicalLayer(field);
+    const typical = field.props[0];
     for (const cluster of [...pile.clusters]) {
-      const speed = vec3.length(actions.air(this.air, cluster.position, 0, none, this.swirl));
-      if (speed < lift) continue;
+      windAt(cluster.position);
       const ball = this.balls.get(cluster);
       if (ball) {
         const v = ball.linvel();
-        const mass = ball.mass();
-        ball.applyImpulse(
-          {
-            x: (this.air[0] * CARRY - v.x) * mass,
-            y: Math.max(0, this.air[1] * CARRY - v.y) * mass,
-            z: (this.air[2] * CARRY - v.z) * mass,
-          },
-          true,
+        vec3.set(this.velocity, v.x, v.y, v.z);
+        ballDrag(
+          this.offset,
+          cluster.radius,
+          ball.mass(),
+          this.velocity,
+          this.air,
+          unit,
+          deltaTime,
+          actions.density(cluster.position),
         );
+        ball.applyImpulse({ x: this.offset[0], y: this.offset[1], z: this.offset[2] }, true);
       }
-      const depth = (1 + Math.floor((speed - lift) / (LAYER_SPEED * unit))) * layer;
+      if (!typical) continue;
+      // A shell of the typical prop lying as a typical leaf does, the air at the ball's center
+      const shell = peelOf(0, cluster.position, 1);
+      const depth = peeled(() => shell.time, Math.ceil(cluster.radius / layer)) * layer;
+      if (depth <= 0) continue;
       pile.strip(
         cluster,
         (_, inward) => inward < depth,
-        carried,
+        (out, offset) => {
+          out[offset] = 0;
+          out[offset + 1] = shell.speed * unit;
+          out[offset + 2] = 0;
+        },
         { individual: LIFTED_BODIES },
         unit,
       );
@@ -493,11 +563,12 @@ export class PropPiles {
     pile.lift(
       [0, 0, 0],
       Infinity,
-      (top) => {
-        const speed = vec3.length(actions.air(this.air, top, 0, none, this.swirl));
-        return speed < lift ? 0 : 1 + Math.floor((speed - lift) / (LAYER_SPEED * unit));
-      },
-      carried,
+      (top, below, propAt) =>
+        peeled((k) => {
+          const position = k === 0 ? top : below(k);
+          return position ? peelOf(propAt(k), position).time : Infinity;
+        }, Infinity),
+      leaves,
       { individual: LIFTED_BODIES },
       unit,
     );
@@ -601,4 +672,12 @@ export class PropPiles {
 interface Gathering {
   cluster: PropCluster;
   aim(out: vec3, from: vec3): void;
+}
+
+// A leaf's exposure (EXPOSURE_LEAST..EXPOSURE_MOST), fixed by its index: an integer hash to [0, 1)
+function exposureOf(index: number): number {
+  let h = Math.imul(index ^ 0x9e3779b9, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  h ^= h >>> 16;
+  return EXPOSURE_LEAST + ((h >>> 0) / 4294967296) * (EXPOSURE_MOST - EXPOSURE_LEAST);
 }

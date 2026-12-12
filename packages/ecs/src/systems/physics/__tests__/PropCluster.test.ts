@@ -2,6 +2,7 @@ import { vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
 import { radiusOf } from '../../../components/physics/PropCluster';
 import { PropPile } from '../../../components/physics/PropPile';
+import { flightIn, STILL_AIR } from './flights';
 
 const FLAT = [0, 0, 0, 1];
 const LAYER = 0.01;
@@ -33,7 +34,7 @@ function heapVolume(pile: PropPile): number {
 // Runs the pile's flights until nothing flies or settles
 function land(pile: PropPile): void {
   for (let step = 0; step < 600 && pile.airborne + pile.settling > 0; step++) {
-    pile.advance(1 / 60, 9.8, 1, () => {});
+    pile.advance(1 / 60, 9.8, STILL_AIR, () => {});
   }
 }
 
@@ -111,7 +112,7 @@ describe('PropCluster', () => {
     const top = [...before].reduce((a, b) => (b[1][1] > a[1][1] ? b : a))[0];
     const heights: number[] = [];
     for (let step = 0; step < 600 && pile.settling > 0; step++) {
-      pile.advance(1 / 60, 9.8, 1, () => {});
+      pile.advance(1 / 60, 9.8, STILL_AIR, () => {});
       heights.push(pile.pose[top * 7 + 1]);
     }
     expect(pile.settling).toBe(0);
@@ -160,7 +161,7 @@ describe('PropCluster', () => {
       1,
     );
     expect(pile.airborne).toBe(20);
-    for (let step = 0; step < 40; step++) pile.advance(1 / 60, 9.8, 1, () => {});
+    for (let step = 0; step < 40; step++) pile.advance(1 / 60, 9.8, STILL_AIR, () => {});
     expect(pile.airborne).toBe(0);
     expect(cluster.members).toHaveLength(20);
     expect(pile.size).toBe(0);
@@ -174,7 +175,7 @@ describe('PropCluster gathering again', () => {
     for (let i = 0; i < 50; i++) pile.join(first, i, [0.01 * (i % 5), 0, 0], FLAT, LAYER);
     first.position[1] = 2;
     pile.collapse(first, 0.2, 9.8);
-    pile.advance(1 / 60, 9.8, 1, () => {});
+    pile.advance(1 / 60, 9.8, STILL_AIR, () => {});
     expect(pile.settling).toBe(50);
     const next = pile.gather([0, 0, 0], 0, 0.3);
     expect(pile.countIn([0, 0, 0], 1)).toBe(50);
@@ -186,7 +187,7 @@ describe('PropCluster gathering again', () => {
       { individual: 0, into: next, arrive: 0.3 },
       1,
     );
-    for (let step = 0; step < 20; step++) pile.advance(1 / 60, 9.8, 1, () => {});
+    for (let step = 0; step < 20; step++) pile.advance(1 / 60, 9.8, STILL_AIR, () => {});
     expect(next.members).toHaveLength(50);
     expect(pile.size).toBe(0);
   });
@@ -217,11 +218,11 @@ describe('PropCluster streaming', () => {
       1,
     );
     expect(from.members).toHaveLength(0);
-    for (let step = 0; step < 21; step++) pile.advance(1 / 60, 9.8, 1, () => {});
+    for (let step = 0; step < 21; step++) pile.advance(1 / 60, 9.8, STILL_AIR, () => {});
     const joined = new Set(into.members);
     expect(near.every((i) => joined.has(i))).toBe(true);
     expect(far.some((i) => joined.has(i))).toBe(false);
-    for (let step = 0; step < 20; step++) pile.advance(1 / 60, 9.8, 1, () => {});
+    for (let step = 0; step < 20; step++) pile.advance(1 / 60, 9.8, STILL_AIR, () => {});
     expect(into.members).toHaveLength(400);
   });
 });

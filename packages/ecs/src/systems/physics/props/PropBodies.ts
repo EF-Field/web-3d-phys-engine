@@ -2,12 +2,10 @@ import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../../types/types';
 import { aeroForce, quatOf, throwVelocity, type Turbulence } from '../propAir';
-import type { PropActions, PropPull, PropSweep } from './actions';
+import { type PropActions, type PropPull, type PropSweep, WAKE_TURBULENCE } from './actions';
 import type { FieldKind } from './protocol';
 import { GRAVITY, type PropWorld } from './PropWorld';
 
-// How strongly a wake swirls, as a share of its speed
-const TURBULENCE = 0.6;
 // Air slower than this (world units a second) leaves a resting prop asleep
 const STILL_AIR = 1e-3;
 const DOWN: Vec3 = [0, -1, 0];
@@ -44,8 +42,8 @@ export class PropBodies {
       for (let i = 0; i < field.bodies.length; i++) {
         const body = field.bodies[i];
         if (!body.isEnabled()) continue;
-        const kind = field.kinds[field.props[i].kind];
-        this.blow(actions, body, kind, field.unit, eddies, deltaTime);
+        const prop = field.props[i];
+        this.blow(actions, body, field.kinds[prop.kind], field.unit, prop.scale, eddies, deltaTime);
       }
     }
   }
@@ -111,6 +109,7 @@ export class PropBodies {
     body: RAPIER.RigidBody,
     kind: FieldKind,
     unit: number,
+    scale: number,
     eddies: Turbulence,
     deltaTime: number,
   ): void {
@@ -119,7 +118,7 @@ export class PropBodies {
     body.resetTorques(false);
     const t = body.translation();
     vec3.set(this.point, t.x, t.y, t.z);
-    actions.air(this.air, this.point, TURBULENCE, eddies, this.swirl);
+    actions.air(this.air, this.point, WAKE_TURBULENCE, eddies, this.swirl);
     if (body.isSleeping() && vec3.length(this.air) < STILL_AIR) return;
     const v = body.linvel();
     vec3.set(this.velocity, v.x, v.y, v.z);
@@ -135,6 +134,7 @@ export class PropBodies {
       this.velocity,
       this.air,
       unit,
+      scale,
       deltaTime,
       this.force,
       this.offset,

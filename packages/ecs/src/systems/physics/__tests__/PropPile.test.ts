@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PropPile } from '../../../components/physics/PropPile';
+import { flightIn, STILL_AIR } from './flights';
 
 const FLAT = [0, 0, 0, 1];
 
@@ -81,16 +82,43 @@ describe('PropPile', () => {
     expect(bodies).toEqual([2]);
     let moved = 0;
     for (let frame = 0; frame < 300 && pile.airborne > 0; frame++) {
-      pile.advance(1 / 60, 9.81, 1, () => moved++);
+      pile.advance(1 / 60, 9.81, STILL_AIR, () => moved++);
     }
     expect(moved).toBeGreaterThan(2);
     expect(pile.airborne).toBe(0);
     expect(pile.size).toBe(2);
-    // Carried across by the drift and back down to the ground the column stood on
+    // Thrown across at 2 m/s, the air's drag takes its speed within a few tenths of a metre
+    // (no drag would carry it on for 0.8 m), and it comes back down to the ground the column
+    // stood on
     const x = pile.pose[0];
-    expect(x).toBeGreaterThan(1);
+    expect(x).toBeGreaterThan(0.6);
+    expect(x).toBeLessThan(1);
     expect(pile.pose[1]).toBeGreaterThanOrEqual(0);
     expect(pile.pose[1]).toBeLessThan(0.2);
+  });
+
+  it('carries what flies in moving air along with it', () => {
+    // A wind across with an updraft about the leaf's fall, so it stays up
+    const pile = new PropPile(1, 1);
+    pile.add(0, [0.5, 0.05, 0.5], FLAT, 0.1);
+    pile.lift(
+      [0.5, 0, 0.5],
+      1,
+      () => Infinity,
+      (out, offset) => out.set([0, 10, 0], offset),
+      {
+        individual: 0,
+      },
+      1,
+    );
+    const wind = flightIn([2, 1.05, 0]);
+    for (let frame = 0; frame < 30; frame++) pile.advance(1 / 60, 9.81, wind, () => {});
+    expect(pile.pose[1]).toBeGreaterThan(0.1);
+    expect(pile.airborne).toBe(1);
+    // Half a second in, moving at about the wind's speed across it
+    const before = pile.pose[0];
+    pile.advance(1 / 60, 9.81, wind, () => {});
+    expect(Math.abs((pile.pose[0] - before) * 60 - 2)).toBeLessThan(0.2);
   });
 
   it('slides what lands on a steep heap down its side, so heaps stand as cones', () => {
