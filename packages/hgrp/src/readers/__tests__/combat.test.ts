@@ -764,7 +764,7 @@ describe('prop strikes', () => {
     ]);
   });
 
-  it('blasts at each impact as hard as it shakes the camera, out to the skill’s reach, where it lands', () => {
+  it('blasts at each declared hit on the ground as hard as it shakes, out to the skill’s reach, where it lands', () => {
     const impulse = (start: number, amplitude: number): HGRPSkillAction => ({
       kind: 'cameraImpulse',
       start,
@@ -804,8 +804,9 @@ describe('prop strikes', () => {
       templateId: 'chr_test',
       skills: {
         ...battle.skills,
-        // An attack's hit that shakes lightly, a skill's slam that shakes hard
-        a1: skill(30, 10, [animation(0, 30, 'Attack01'), impulse(6, -0.04)]),
+        // An attack's hit that shakes lightly, then shakes again with no hit on the ground; a
+        // skill's slam that shakes hard
+        a1: skill(30, 10, [animation(0, 30, 'Attack01'), impulse(6, -0.04), impulse(20, 0.3)]),
         sk: {
           ...battle.skills.sk,
           // Its aftershock two frames on lands where the hit does
@@ -819,7 +820,7 @@ describe('prop strikes', () => {
         },
       },
     } as unknown as HGRPBattle;
-    const blasts = hgrpCombatPlan(shaking, {}).hooks.filter(
+    const blasts = hgrpCombatPlan(shaking, {}, { a1: [0], sk: [0, 1] }).hooks.filter(
       ({ action }) => action.kind === 'strike' && action.effect.kind === 'blast',
     );
     expect(blasts).toEqual([

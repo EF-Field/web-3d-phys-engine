@@ -7,6 +7,7 @@ import type { StrikeCenter } from '@ecs/components/combat/PropStrikesComponent';
 import { AIR_DENSITY } from '@physics/fluid/air';
 import { PLATE_NORMAL } from '@physics/fluid/plate';
 import { type ParamSchema, type ParamValues, withParamDefaults } from '@renderer/params/schema';
+import { HGRP_IMPACT_PEAK } from './propStrikes';
 
 // What a character's moves give the world as momentum (MotionSourceComponent). The skill data
 // says when a skill hits and when a plunge lands, not how heavy anything is: the masses and the
@@ -118,19 +119,23 @@ export const HGRP_SLAM: Extract<MotionEffect, { kind: 'slam' }> = {
   radius: HGRP_IMPACT_RADIUS,
 };
 
+/**
+ * The moves that hit the ground, by skill id: the camera shakes of the skill's timeline (by their
+ * order in it) at which it does. The data marks no hit as one on the ground, so the content
+ * declares them; a plunging attack's landing is one without an entry.
+ */
+export const HGRP_GROUND_IMPACTS: Readonly<Record<string, readonly number[]>> = {};
+
 /** A blade's sweep through a hit of a move of `tier`. */
 export function hgrpSweepMotion(tier: MotionTier): MotionEffect {
   return { kind: 'sweep', tier, share: HGRP_SWEEP_SHARE };
 }
 
-// m/s of air an impact sets moving per unit of its camera shake's amplitude, before its share
-const IMPACT_SPEED = 35;
-
 /**
- * The impact of a move of `tier` whose camera shake has `amplitude`, out to `radius` metres
- * around `center`: the energy of the air within that hemisphere moving at the speed the shake
- * stands for, its share of which goes into the air. The data says how hard a hit shakes, not
- * how much energy it sets free: the shake is the measure.
+ * The ground impact of a move of `tier` whose camera shake has `amplitude`, out to `radius`
+ * metres around `center`: the energy of the air within that hemisphere moving at the speed the
+ * shake stands for, its share of which goes into the air. The data says how hard a declared
+ * impact shakes, not how much energy it sets free: its shake is the measure.
  */
 export function hgrpImpactMotion(
   amplitude: number,
@@ -139,6 +144,6 @@ export function hgrpImpactMotion(
   tier: MotionTier,
 ): MotionEffect {
   const air = AIR_DENSITY * (2 / 3) * Math.PI * radius ** 3;
-  const speed = IMPACT_SPEED * Math.abs(amplitude);
+  const speed = HGRP_IMPACT_PEAK * Math.abs(amplitude);
   return { kind: 'blast', tier, energy: 0.5 * air * speed * speed * IMPACT_SHARE, radius, center };
 }

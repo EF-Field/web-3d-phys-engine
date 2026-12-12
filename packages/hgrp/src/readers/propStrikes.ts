@@ -5,8 +5,9 @@ import type { StrikeCenter, StrikeEffect } from '@ecs/components/combat/PropStri
 // the skill's timeline (its damage actions) and per impact (its camera shakes). The skill data
 // says when a skill hits, how hard an impact shakes the camera and how far a hit reaches, not how
 // it moves loose objects: the effect and its tuning are the engine's own, written here: every
-// attack sweeps with the weapon's blade, every impact is a blast as strong as its shake, a
-// plunging attack's landing is a blast on the ground, and a skill on a key does what its
+// attack sweeps with the weapon's blade, every hit on the ground the content declares
+// (HGRP_GROUND_IMPACTS) is a blast as strong as its shake, a plunging attack's landing is a blast
+// on the ground, and a skill on a key does what its
 // character's entry says, by template id and key.
 
 // A pull's reach is the skill's blackboard entry it names, metres; a blast is as written
