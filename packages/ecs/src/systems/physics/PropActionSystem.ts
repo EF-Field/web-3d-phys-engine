@@ -2,7 +2,6 @@ import { HUMAN_BONES } from '@animation/humanoid/humanoid';
 import { Physics } from '@physics';
 import { mat4, vec3 } from 'gl-matrix';
 import { CastEffectsComponent } from '../../components/combat/CastEffectsComponent';
-import { LifecycleComponent } from '../../components/core/LifecycleComponent';
 import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../components/physics/WakeEmitterComponent';
@@ -150,7 +149,6 @@ export class PropActionSystem extends System {
         law: Physics.Field.scaled(field.law, unit),
         source: forceFieldSource(entity),
         rate: field.damping,
-        seconds: entity.tryGetComponent(LifecycleComponent)?.remaining ?? Infinity,
       });
     }
   }

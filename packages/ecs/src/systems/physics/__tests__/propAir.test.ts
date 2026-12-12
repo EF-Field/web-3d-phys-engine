@@ -202,7 +202,7 @@ describe('prop air', () => {
       props: positions.map((position, kind) => ({ kind, position, rotation: [0, 0, 0, 1] })),
     });
     return () =>
-      t.bodies(entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName));
+      t.present(entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName));
   };
 
   it('lets fluttering leaves come to rest on the ground, still and asleep', async () => {
@@ -215,7 +215,7 @@ describe('prop air', () => {
     });
     const entity = createRigidProps(world, { label: 'leaves', unit: UNIT, kinds: [LEAF], props });
     for (let i = 0; i < 4 * 60; i++) await world.updateRender(1 / 60);
-    const bodies = t.bodies(
+    const bodies = t.present(
       entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName),
     );
     // A torque the air left on a leaf the frame before would keep it spinning on the ground

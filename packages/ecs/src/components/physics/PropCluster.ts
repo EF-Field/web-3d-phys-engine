@@ -22,6 +22,9 @@ export class PropCluster {
   gathering = 0;
   // Whether its members moved in its frame (joined, left, packed) since they were last posed
   dirty = false;
+  // The ball's pose its members were last posed at
+  readonly posedAt = vec3.create();
+  readonly posedRotation = quat.create();
   alive = true;
 
   constructor(position: Vec3, floor: number) {
@@ -32,6 +35,12 @@ export class PropCluster {
   /** The radius of a ball of its volume. */
   get radius(): number {
     return radiusOf(this.volume);
+  }
+
+  /** How far a member at the ball's surface has moved since the members were last posed. */
+  get drift(): number {
+    const turned = quat.getAngle(this.rotation, this.posedRotation);
+    return vec3.distance(this.position, this.posedAt) + turned * this.radius;
   }
 }
 

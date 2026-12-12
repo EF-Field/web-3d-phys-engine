@@ -23,7 +23,10 @@ export interface PropTestWorld {
   props: PropWorldSystem;
   /** A field as the simulation holds it (its bodies, its pile); it must have been sent. */
   field(component: RigidPropsComponent): PropField;
-  bodies(component: RigidPropsComponent): RAPIER.RigidBody[];
+  /** A field's bodies by prop: none for a prop out of the world on its own (dormant, piled, flying, clustered). */
+  bodies(component: RigidPropsComponent): (RAPIER.RigidBody | undefined)[];
+  /** A field's bodies by prop, every one of which must have one. */
+  present(component: RigidPropsComponent): RAPIER.RigidBody[];
   run(seconds: number, step?: number): Promise<void>;
 }
 
@@ -65,6 +68,11 @@ export async function propTestWorld(before: System[] = [], unit = 1): Promise<Pr
     props,
     field,
     bodies: (component) => field(component).bodies,
+    present: (component) =>
+      field(component).bodies.map((body, index) => {
+        if (!body) throw new Error(`prop ${index} has no body`);
+        return body;
+      }),
     run: async (seconds, step = 1 / 60) => {
       for (let t = 0; t < seconds; t += step) await world.updateRender(step);
     },

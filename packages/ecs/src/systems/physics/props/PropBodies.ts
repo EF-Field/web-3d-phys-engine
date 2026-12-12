@@ -50,9 +50,8 @@ export class PropBodies {
     for (const hold of actions.holds) this.hold(hold, deltaTime);
     for (const field of this.world.fields.values()) {
       const eddies = actions.eddies(field.unit);
-      for (let i = 0; i < field.bodies.length; i++) {
-        const body = field.bodies[i];
-        if (!body.isEnabled()) continue;
+      for (const i of field.live) {
+        const body = field.bodies[i]!;
         const prop = field.props[i];
         this.blow(actions, body, field.kinds[prop.kind], field.unit, prop.scale, eddies, deltaTime);
       }
@@ -70,7 +69,7 @@ export class PropBodies {
       const column = new this.world.rapier.Cylinder(height / 2, radius);
       const center: Vec3 = [base[0], base[1] + height / 2, base[2]];
       for (const body of this.world.propsIn(center, IDENTITY, column, this.reached)) {
-        if (!this.world.propOf(body) || !body.isEnabled()) continue;
+        if (!this.world.propOf(body)) continue;
         const v = body.linvel();
         kickVelocity(added, 0, kick, this.random);
         body.setLinvel({ x: v.x + added[0], y: v.y + added[1], z: v.z + added[2] }, true);
@@ -92,7 +91,7 @@ export class PropBodies {
     const a = this.held;
     const at: Vec3 = [0, 0, 0];
     for (const body of this.world.propsIn(center, IDENTITY, box, this.reached)) {
-      if (!this.world.propOf(body) || !body.isEnabled()) continue;
+      if (!this.world.propOf(body)) continue;
       const t = body.translation();
       at[0] = t.x;
       at[1] = t.y;

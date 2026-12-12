@@ -47,7 +47,11 @@ const CCD_PREDICTION = 0.05;
 
 /** A field of props in the simulation: their bodies, heaps and output. */
 export class PropField {
-  readonly bodies: RAPIER.RigidBody[] = [];
+  // Per prop: its body, while it is in the world on its own. A prop asleep (dormant), in a heap,
+  // flying out of one or in a cluster has none: PropWorld makes and frees them (`enter`, `leave`)
+  readonly bodies: (RAPIER.RigidBody | undefined)[];
+  // The props that have a body
+  readonly live = new Set<number>();
   readonly pile: PropPile | undefined;
   // The props' instance rows as last written: a heaped prop is written when it moves only
   readonly rows: Float32Array;
@@ -63,6 +67,7 @@ export class PropField {
     pile: { cellSize: number; bulk: number } | undefined,
   ) {
     const count = props.length;
+    this.bodies = new Array<RAPIER.RigidBody | undefined>(count).fill(undefined);
     this.rows = new Float32Array(count * ROW_FLOATS);
     this.states = new Uint8Array(count);
     this.output = fieldOutput(output, count);
@@ -204,10 +209,7 @@ export class PropWorld {
       case 'remove': {
         const field = this.fields.get(change.id);
         if (!field) break;
-        for (const body of field.bodies) {
-          this.owners.delete(body.handle);
-          this.physics.removeRigidBody(body);
-        }
+        for (const index of [...field.live]) this.leave(field, index);
         this.fields.delete(change.id);
         break;
       }
@@ -230,29 +232,70 @@ export class PropWorld {
     rotation: [number, number, number, number],
     scale: number,
   ): void {
-    const body = field.bodies[index];
     field.pile?.remove(index);
     const prop = field.props[index];
-    const kind = field.kinds[prop.kind];
-    const [hx, hy, hz] = kind.halfExtents;
-    const size = field.unit * scale;
-    const collider = body.collider(0);
-    collider.setHalfExtents({ x: hx * size, y: hy * size, z: hz * size });
-    collider.setMass(kind.mass * scale ** 3);
     prop.scale = scale;
     prop.dormant = false;
-    const [x, y, z, w] = rotation;
-    body.setEnabled(true);
-    body.setTranslation({ x: position[0], y: position[1], z: position[2] }, true);
-    body.setRotation({ x, y, z, w }, true);
+    this.leave(field, index);
+    const body = this.enter(field, index, position, rotation);
     body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  }
+
+  /**
+   * Puts a prop into the world as a body of its own at `position` / `rotation`, at rest; the one
+   * it has if it has one. Its size and mass are its kind's at its scale.
+   */
+  enter(
+    field: PropField,
+    index: number,
+    position: ArrayLike<number>,
+    rotation: ArrayLike<number>,
+  ): RAPIER.RigidBody {
+    const known = field.bodies[index];
+    if (known) return known;
+    const rapier = this.rapier;
+    const physics = this.physics;
+    const unit = field.unit;
+    const prop = field.props[index];
+    const kind = field.kinds[prop.kind];
+    const body = physics.createRigidBody(
+      rapier.RigidBodyDesc.dynamic()
+        .setTranslation(position[0], position[1], position[2])
+        .setRotation({ x: rotation[0], y: rotation[1], z: rotation[2], w: rotation[3] })
+        .setGravityScale(unit)
+        .setAngularDamping(kind.air === 'plate' ? PLATE_SPIN_DAMPING : 0)
+        .setSoftCcdPrediction(CCD_PREDICTION * unit),
+    );
+    const [hx, hy, hz] = kind.halfExtents;
+    const size = unit * prop.scale;
+    physics.createCollider(
+      rapier.ColliderDesc.cuboid(hx * size, hy * size, hz * size)
+        .setMass(kind.mass * prop.scale ** 3)
+        .setFriction(0.8)
+        .setCollisionGroups(PROP_GROUPS),
+      body,
+    );
+    this.owners.set(body.handle, { field, index });
+    field.bodies[index] = body;
+    field.live.add(index);
+    return body;
+  }
+
+  /** Takes a prop's body out of the world, if it has one. */
+  leave(field: PropField, index: number): void {
+    const body = field.bodies[index];
+    if (!body) return;
+    this.owners.delete(body.handle);
+    this.physics.removeRigidBody(body);
+    field.bodies[index] = undefined;
+    field.live.delete(index);
   }
 
   /** Takes a prop out of the world: its body off, the prop dormant. */
   retireProp(field: PropField, index: number): void {
     field.pile?.remove(index);
-    field.bodies[index].setEnabled(false);
+    this.leave(field, index);
     field.props[index].dormant = true;
     // Its slot may be drawn before the main thread knows: drawn degenerate, it does not show
     field.rows.fill(0, index * ROW_FLOATS, (index + 1) * ROW_FLOATS);
@@ -298,9 +341,8 @@ export class PropWorld {
   /** Writes the rows of a field's moving bodies, where the last step left them. */
   writeBodies(field: PropField): void {
     const pose = this.pose;
-    for (let i = 0; i < field.bodies.length; i++) {
-      const body = field.bodies[i];
-      if (!body.isEnabled()) continue;
+    for (const i of field.live) {
+      const body = field.bodies[i]!;
       const t = body.translation();
       const r = body.rotation();
       pose[0] = t.x;
@@ -436,33 +478,9 @@ export class PropWorld {
   }
 
   private createBodies(field: PropField): void {
-    const rapier = this.rapier;
-    const physics = this.physics;
-    const unit = field.unit;
-    physics.lengthUnit = unit;
+    this.physics.lengthUnit = field.unit;
     field.props.forEach((prop, index) => {
-      const kind = field.kinds[prop.kind];
-      const [x, y, z, w] = prop.rotation;
-      const body = physics.createRigidBody(
-        rapier.RigidBodyDesc.dynamic()
-          .setTranslation(prop.position[0], prop.position[1], prop.position[2])
-          .setRotation({ x, y, z, w })
-          .setGravityScale(unit)
-          .setAngularDamping(kind.air === 'plate' ? PLATE_SPIN_DAMPING : 0)
-          .setSoftCcdPrediction(CCD_PREDICTION * unit)
-          .setEnabled(!prop.dormant),
-      );
-      const [hx, hy, hz] = kind.halfExtents;
-      const size = unit * prop.scale;
-      physics.createCollider(
-        rapier.ColliderDesc.cuboid(hx * size, hy * size, hz * size)
-          .setMass(kind.mass * prop.scale ** 3)
-          .setFriction(0.8)
-          .setCollisionGroups(PROP_GROUPS),
-        body,
-      );
-      this.owners.set(body.handle, { field, index });
-      field.bodies.push(body);
+      if (!prop.dormant) this.enter(field, index, prop.position, prop.rotation);
     });
   }
 

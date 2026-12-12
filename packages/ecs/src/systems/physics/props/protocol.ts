@@ -103,14 +103,13 @@ export interface KickInput {
 /**
  * A force field on the props within `region` (world units) for as long as it is sent: every prop
  * in it, a heap's bottom as much as its top, is accelerated by `law` (world units, a radial one
- * sourced at `source`), and its motion dies away at `rate` per second. It lasts `seconds` more.
+ * sourced at `source`), and its motion dies away at `rate` per second.
  */
 export interface HoldInput {
   region: Physics.Volume.Shape;
   law: Physics.Field.Law;
   source: Vec3;
   rate: number;
-  seconds: number;
 }
 
 /**

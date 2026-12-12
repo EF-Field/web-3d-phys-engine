@@ -120,7 +120,7 @@ describe('the air flow as the props read it', () => {
       });
       const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
       await t.run(1.5);
-      heights.push(t.bodies(field)[0].translation().y);
+      heights.push(t.present(field)[0].translation().y);
     }
     // Still air lets it fall to the floor; air rising faster than it falls carries it up
     expect(heights[0]).toBeLessThan(0.1);
@@ -221,11 +221,13 @@ describe('the air flow as the props read it', () => {
     expect(piled - field.stats!.piled).toBeGreaterThan(55);
     expect(field.stats!.piled).toBeGreaterThan(40);
     // Thrown up: a leaf's drag slows it fast, but it has risen well clear of the ground
-    const risen = t.bodies(field).filter((body) => body.isEnabled() && body.translation().y > 0.2);
+    const risen = t
+      .bodies(field)
+      .filter((body) => body !== undefined && body.translation().y > 0.2);
     expect(risen.length).toBeGreaterThan(5);
     // Read once: a later frame kicks nothing again
     await t.run(0.3);
-    expect(t.bodies(field).every((body) => body.linvel().y < 6)).toBe(true);
+    expect(t.bodies(field).every((body) => body === undefined || body.linvel().y < 6)).toBe(true);
   });
 
   it('gathers by an attractor whether the air is simulated or not: a body force needs no air', async () => {

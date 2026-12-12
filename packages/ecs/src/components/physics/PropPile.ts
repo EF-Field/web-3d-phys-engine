@@ -87,6 +87,9 @@ export class PropPile {
   private readonly floor: Float32Array;
   private readonly ballistic: Uint8Array;
   private flying: number[] = [];
+  // Per prop: whether it has an entry in `flying`, one at most, however often it flies and is
+  // caught before the flight moves on (an entry whose prop is no longer flying stays until then)
+  private readonly listed: Uint8Array;
   // Props settling into a heap they are already counted in: each moves from where it was (`start`,
   // since `born`) to its place there (`rest`) over `settle` seconds (-1: not settling), drawn on
   // its way (`pose`)
@@ -124,6 +127,7 @@ export class PropPile {
     this.born = new Float32Array(count);
     this.floor = new Float32Array(count);
     this.ballistic = new Uint8Array(count);
+    this.listed = new Uint8Array(count);
     this.rest = new Float32Array(count * 7);
     this.settle = new Float32Array(count).fill(-1);
     this.owner = new Array(count).fill(undefined);
@@ -181,7 +185,9 @@ export class PropPile {
 
   /** Props flying out of the heaps without bodies. */
   get airborne(): number {
-    return this.flying.length;
+    let n = 0;
+    for (const index of this.flying) if (this.state[index] === FLYING) n++;
+    return n;
   }
 
   /** Props on their way to their place in a heap (a cluster falling apart). */
@@ -415,6 +421,31 @@ export class PropPile {
     });
   }
 
+  /**
+   * The flying props within `radius` (horizontal) of `center` that `inside` holds are struck:
+   * each takes the velocity `struck` gives it (world units a second, into `out` at `offset`, for
+   * the prop `index` at `position`) and flies on from where it is through the air, tumbling as a
+   * prop leaving that fast does (`unit` world units a metre).
+   */
+  strikeFlying(
+    center: Vec3,
+    radius: number,
+    inside: (position: Vec3) => boolean,
+    struck: (out: Float32Array, offset: number, position: Vec3, index: number) => void,
+    unit: number,
+  ): void {
+    const position: Vec3 = [0, 0, 0];
+    this.flyingIn(center, radius, (index) => {
+      const s = index * 7;
+      position[0] = this.pose[s];
+      position[1] = this.pose[s + 1];
+      position[2] = this.pose[s + 2];
+      if (!inside(position)) return;
+      struck(this.velocity, index * 3, position, index);
+      this.launch(index, this.floor[index], false, unit);
+    });
+  }
+
   // The flying props in a place, each turned from a ballistic flight into a free one before `steer` changes its velocity (at `v` in `velocity`)
   private steerFlying(
     region: Physics.Volume.Shape,
@@ -485,9 +516,10 @@ export class PropPile {
   }
 
   /**
-   * Puts a prop into a cluster where it is, `position` / `rotation` (world), held there in the
-   * ball's frame: what fills the ball is where its props arrive. `layer` is the height it would
-   * add to a heap.
+   * Puts a prop into a cluster on the side it arrived from, `position` / `rotation` (world), held
+   * in the ball's frame on the surface of the volume its members fill with it: a ball fills from
+   * the inside out, its size always that of what it holds, however far out a prop was caught.
+   * `layer` is the height it would add to a heap.
    */
   join(
     cluster: PropCluster,
@@ -507,6 +539,9 @@ export class PropPile {
       position[2] - cluster.position[2],
     );
     vec3.transformQuat(way, way, inverse);
+    const out = vec3.length(way);
+    if (out > 1e-9) vec3.scale(way, way, cluster.radius / out);
+    else vec3.set(way, 0, cluster.radius, 0);
     const s = index * 7;
     this.local.set(way, s);
     const turn = quat.multiply(quat.create(), inverse, rotation as quat);
@@ -528,6 +563,8 @@ export class PropPile {
       this.place(cluster, index, at, turn);
       moved(index);
     }
+    vec3.copy(cluster.posedAt, cluster.position);
+    quat.copy(cluster.posedRotation, cluster.rotation);
     cluster.dirty = false;
   }
 
@@ -646,7 +683,15 @@ export class PropPile {
   merge(into: PropCluster, from: PropCluster): void {
     const turn = quat.create();
     const at = vec3.create();
-    for (const index of [...from.members]) {
+    const c = into.position;
+    const far = (index: number) => {
+      this.place(from, index, at, turn);
+      return vec3.distance(at, c);
+    };
+    // Nearest first, so the ball it goes into grows outward from its centre
+    const members = from.members.map((index) => [index, far(index)] as const);
+    members.sort((a, b) => a[1] - b[1]);
+    for (const [index] of members) {
       this.place(from, index, at, turn);
       this.state[index] = NONE;
       this.owner[index] = undefined;
@@ -791,7 +836,10 @@ export class PropPile {
     const velocity = vec3.create();
     let kept = 0;
     for (const index of this.flying) {
-      if (this.state[index] !== FLYING) continue;
+      if (this.state[index] !== FLYING) {
+        this.listed[index] = 0;
+        continue;
+      }
       const t = this.time - this.born[index];
       const s = index * 7;
       const v = index * 3;
@@ -830,6 +878,7 @@ export class PropPile {
         quat.setAxisAngle(lean, vec3.normalize(axis, axis), LANDING_TILT * this.random());
         quat.multiply(q, lean, q);
         this.state[index] = NONE;
+        this.listed[index] = 0;
         this.add(index, position, q, this.layer[index]);
         moved(index);
         continue;
@@ -843,6 +892,14 @@ export class PropPile {
   }
 
   private fly(index: number, ground: number, ballistic: boolean, unit: number): void {
+    this.launch(index, ground, ballistic, unit);
+    if (this.listed[index]) return;
+    this.listed[index] = 1;
+    this.flying.push(index);
+  }
+
+  // Sets prop `index` flying from where it is now, at its velocity
+  private launch(index: number, ground: number, ballistic: boolean, unit: number): void {
     const s = index * 7;
     this.start.set(this.pose.subarray(s, s + 7), s);
     this.born[index] = this.time;
@@ -858,7 +915,6 @@ export class PropPile {
     this.spin.set(axis, index * 4);
     this.spin[index * 4 + 3] = (TUMBLE * speed) / unit;
     this.state[index] = FLYING;
-    this.flying.push(index);
   }
 
   private random(): number {

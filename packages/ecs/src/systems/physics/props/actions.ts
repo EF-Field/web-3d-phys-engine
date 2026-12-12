@@ -21,6 +21,7 @@ const EDDY_RATE = 2;
 export const WAKE_TURBULENCE = 0.6;
 const UP: Vec3 = [0, 1, 0];
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
+const IDENTITY_QUAT = quat.create();
 
 /** A blast wave running: its air speed at the start, how fast its front runs and how far. */
 export type RunningWave = BlastWave & { start: number; speed: number; reach: number };
@@ -57,6 +58,9 @@ export interface PropSweep {
  */
 export class PropActions {
   sources: AirSource[] = [];
+  // The wakes as the props feel them over a simulated air: each the part of its air the grid
+  // does not hold (subgridOf)
+  private subgrid: AirSource[] = [];
   flow: AirFlowSample | undefined;
   // World units a second no point of the flow's grid exceeds
   flowPeak = 0;
@@ -71,6 +75,7 @@ export class PropActions {
   private readonly random = new ParticleRandom(0xa1e);
   private readonly noise = createNoise4D(() => this.random.next());
   private readonly gust = [vec3.create(), vec3.create(), vec3.create()];
+  private readonly local = vec3.create();
 
   constructor(private readonly rapier: typeof RAPIER) {}
 
@@ -82,13 +87,14 @@ export class PropActions {
     const flow = input.flow;
     this.flow = flow && { ...flow, ...flowViews(flow.buffer, flow) };
     this.flowPeak = this.flow ? peakOf(this.flow) : 0;
+    const cell = this.flow && (this.flow.cellSize * this.flow.unit) ** 3;
+    this.subgrid = cell ? this.sources.map((source) => subgridOf(source, cell)) : this.sources;
     for (const wave of this.waves) {
       wave.front += wave.speed * dt;
       wave.peak = wave.start * Math.min(1, wave.width / wave.front);
     }
     this.waves = this.waves.filter((wave) => wave.front - wave.width < wave.reach);
-    // A simulated air carries a blast's push itself (see air)
-    for (const blast of this.flow ? [] : input.blasts) {
+    for (const blast of input.blasts) {
       this.waves.push({
         center: vec3.clone(blast.center),
         front: 0,
@@ -107,21 +113,33 @@ export class PropActions {
     for (const sweep of input.sweeps) {
       let hits = this.hits.get(sweep.strike);
       if (!hits) this.hits.set(sweep.strike, (hits = new Set()));
-      this.sweeps.push(sweptBy(this.rapier, sweep, hits));
+      for (const part of arcOf(sweep)) this.sweeps.push(sweptBy(this.rapier, part, hits));
     }
   }
 
   /**
-   * The air's velocity at `point`. A scene whose air is simulated has it from the flow, which
-   * the moves push and which resolves its own eddies down to its cells, and with `turbulence`
-   * the gusts of the eddies smaller (flowGust) on the eddy field; the wakes and blast waves stand in for
-   * that air only where there is none (airAt), or a move would blow the props twice. The wakes
-   * still take up room (PropPiles.shove) and the blades still hit: those are contact, not air.
+   * The air's velocity at `point`. Without a simulated air it is the wakes' and the blast waves'
+   * (airAt). A scene whose air is simulated has it from the flow, which the moves push and which
+   * resolves its own eddies down to its cells, and with `turbulence` the gusts of the eddies
+   * smaller (flowGust) on the eddy field; on top of it what the grid cannot hold: the blast
+   * waves, whose outward rush is the air compressed, which the grid's projection takes out
+   * whole, and of each wake the part finer than its cells (subgridOf). The wakes still take up
+   * room (PropPiles.shove) and the blades still hit: those are contact, not air.
    */
   air(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Turbulence, swirl: vec3): vec3 {
     if (!this.flow)
       return airAt(out, point as Vec3, this.sources, this.waves, turbulence, eddies, swirl);
+    const local = airAt(
+      this.local,
+      point as Vec3,
+      this.subgrid,
+      this.waves,
+      turbulence,
+      eddies,
+      swirl,
+    );
     airFlowVelocity(out, this.flow, point);
+    vec3.add(out, out, local);
     if (turbulence <= 0) return out;
     // The gusts the grid does not resolve, the same eddy field the wakes swirl with
     return vec3.scaleAndAdd(out, out, eddies(swirl, point), flowGust(this.flow, point, this.gust));
@@ -129,8 +147,10 @@ export class PropActions {
 
   /** Whether the air anywhere may move at `speed` (world units a second) or faster. */
   mayReach(speed: number): boolean {
-    if (this.flow) return this.flowPeak >= speed;
-    return this.waves.length > 0 || this.sources.some((s) => vec3.length(s.velocity) >= speed);
+    if (this.waves.length > 0) return true;
+    let local = 0;
+    for (const source of this.subgrid) local = Math.max(local, vec3.length(source.velocity));
+    return this.flowPeak + local >= speed;
   }
 
   /** kg/m³ of the air at `point`. */
@@ -151,6 +171,63 @@ export class PropActions {
         noise(p[0] / size, p[1] / size + 47.2, p[2] / size, s),
       );
   }
+}
+
+// A wake as the props feel it over a grid of cells `cell` world units³: the grid takes the wake's
+// momentum into the cells it lies in, so of its velocity the grid shows it a cell's worth
+// diluted by the cell's volume over the wake's own; the rest is too fine for the grid
+function subgridOf(source: AirSource, cell: number): AirSource {
+  const held = Math.min(1, ((4 / 3) * Math.PI * source.radius ** 3) / cell);
+  return { ...source, velocity: vec3.scale(vec3.create(), source.velocity, 1 - held) };
+}
+
+// A frame's sweep as the blade went: turning as it moved, its far end ran on an arc, which the
+// quad between its ends then and now cuts across as a chord. The blade turned from its direction
+// then to its direction now, about the shortest axis, as its near end went straight: the sweep is
+// cut into steps over which the chord strays from the arc by no more than the blade's thickness.
+function arcOf(sweep: SweepInput): SweepInput[] {
+  const { before, from, to, radius } = sweep;
+  const near0 = vec3.fromValues(before[0], before[1], before[2]);
+  const along0 = vec3.fromValues(
+    before[3] - before[0],
+    before[4] - before[1],
+    before[5] - before[2],
+  );
+  const along1 = vec3.fromValues(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+  const length0 = vec3.length(along0);
+  const length1 = vec3.length(along1);
+  const length = Math.max(length0, length1);
+  if (length0 === 0 || length1 === 0 || length <= radius) return [sweep];
+  vec3.scale(along0, along0, 1 / length0);
+  vec3.scale(along1, along1, 1 / length1);
+  const turned = vec3.angle(along0, along1);
+  // A chord over the angle φ strays from its arc by length·(1 − cos(φ/2))
+  const most = 2 * Math.acos(1 - radius / length);
+  const steps = Math.ceil(turned / most);
+  if (steps <= 1) return [sweep];
+  const turn = quat.rotationTo(quat.create(), along0, along1);
+  const part = quat.create();
+  const ends = (s: number): [number, number, number, number, number, number] => {
+    quat.slerp(part, IDENTITY_QUAT, turn, s);
+    const direction = vec3.transformQuat(vec3.create(), along0, part);
+    const near = vec3.lerp(vec3.create(), near0, from as vec3, s);
+    const far = vec3.scaleAndAdd(vec3.create(), near, direction, length0 + (length1 - length0) * s);
+    return [near[0], near[1], near[2], far[0], far[1], far[2]];
+  };
+  const parts: SweepInput[] = [];
+  let then = ends(0);
+  for (let k = 1; k <= steps; k++) {
+    const now = k === steps ? [...from, ...to] : ends(k / steps);
+    parts.push({
+      ...sweep,
+      before: then,
+      from: [now[0], now[1], now[2]],
+      to: [now[3], now[4], now[5]],
+      dt: sweep.dt / steps,
+    });
+    then = [now[0], now[1], now[2], now[3], now[4], now[5]];
+  }
+  return parts;
 }
 
 // The shape a blade swept from its ends a frame ago to now: the quad between them rounded by the

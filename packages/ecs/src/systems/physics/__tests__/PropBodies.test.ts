@@ -31,7 +31,7 @@ describe('prop bodies', () => {
 
   const run = (seconds: number) => t.run(seconds);
   const bodiesOf = (entity: Entity) =>
-    t.bodies(entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName));
+    t.present(entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName));
 
   beforeEach(async () => {
     t = await propTestWorld([], UNIT);
