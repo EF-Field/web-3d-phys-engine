@@ -6,6 +6,11 @@ import {
   hgrpContent,
   HGRPStageCharacter,
 } from '../../../stages/hgrp/characters';
+import {
+  characterPhysics,
+  resetCharacterPhysics,
+  setCharacterPhysics,
+} from '../../../stages/hgrp/physics';
 import { EntityBlackboardComponent } from '@ecs/components/combat/EntityBlackboardComponent';
 import { ClothComponent } from '@ecs/components/rendering/ClothComponent';
 import { resolveGLTFModel } from '@ecs/systems/animation/skeletonModel';
@@ -14,7 +19,6 @@ import { hgrpWeaponsFor } from '@hgrp/prefabs/weapon';
 import { HGRP_PHYSICS_PARAMS, type HGRPPhysics } from '@hgrp/readers/motion';
 import {
   applyHGRPPlacement,
-  characterPhysics,
   collectHGRPMaterials,
   ensureCharacterBaseline,
   exportCharacterOverrides,
@@ -25,11 +29,9 @@ import {
   importCharacterOverrides,
   notifyInspectorChange,
   resetCharacterOverrides,
-  resetCharacterPhysics,
   resetHGRPPlacement,
   saveCharacterOverrides,
   selectCharacterWeapon,
-  setCharacterPhysics,
   setCharacterMaxPotential,
   setCharacterWeaponRefined,
   setHGRPWeaponVisible,
