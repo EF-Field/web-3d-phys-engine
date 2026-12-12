@@ -732,8 +732,21 @@ describe('cast effects', () => {
         // A reach the run time widens: its authored value
         blackboard: blackboard('radius', 5, true),
       },
+      cs: { ...ULT_BATTLE.skills.cs, blackboard: blackboard('radius', 3) },
+      ult: {
+        ...ULT_BATTLE.skills.ult,
+        blackboard: { ...blackboard('radius', 5), ...blackboard('duration', 6) },
+      },
     },
   } as unknown as HGRPBattle;
+
+  it('rejects a rule reading a blackboard value its skill does not hold', () => {
+    const lacking = {
+      ...battle,
+      skills: { ...battle.skills, cs: { ...battle.skills.cs, blackboard: {} } },
+    } as unknown as HGRPBattle;
+    expect(() => hgrpCombatPlan(lacking, {})).toThrow(/cs: no blackboard value radius/);
+  });
 
   it('opens a draw at each hit of the skill, for its pulse', () => {
     const draws = hgrpCombatPlan(battle, {}).hooks.filter(

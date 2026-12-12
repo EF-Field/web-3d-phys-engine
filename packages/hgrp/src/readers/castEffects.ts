@@ -68,7 +68,7 @@ export function hgrpImpactBlast(
 export interface HGRPEffectRule {
   hits?: readonly number[];
   seconds: number | { blackboard: string };
-  effect: (blackboard: (key: string, fallback: number) => number) => CastEffect;
+  effect: (blackboard: (key: string) => number) => CastEffect;
 }
 
 export const HGRP_SKILL_EFFECTS: Readonly<
@@ -83,7 +83,7 @@ export const HGRP_SKILL_EFFECTS: Readonly<
         seconds: 0.4,
         effect: (bb) => ({
           kind: 'draw',
-          area: { center: 'spawned', radius: bb('radius', 5), height: 1, above: 0 },
+          area: { center: 'spawned', radius: bb('radius'), height: 1, above: 0 },
           speed: 6,
         }),
       },
@@ -94,7 +94,7 @@ export const HGRP_SKILL_EFFECTS: Readonly<
         seconds: 0.1,
         effect: (bb) => ({
           kind: 'kick',
-          area: { center: { context: 'triggerpos' }, radius: bb('radius', 3), height: 2, above: 0 },
+          area: { center: { context: 'triggerpos' }, radius: bb('radius'), height: 2, above: 0 },
           velocity: [0, 8, 0],
         }),
       },
@@ -105,7 +105,7 @@ export const HGRP_SKILL_EFFECTS: Readonly<
         seconds: 0.1,
         effect: (bb) => ({
           kind: 'kick',
-          area: { center: { context: 'triggerpos' }, radius: bb('radius', 5), height: 3, above: 1 },
+          area: { center: { context: 'triggerpos' }, radius: bb('radius'), height: 3, above: 1 },
           velocity: [0, -12, 0],
         }),
       },
@@ -113,7 +113,7 @@ export const HGRP_SKILL_EFFECTS: Readonly<
         seconds: { blackboard: 'duration' },
         effect: (bb) => ({
           kind: 'damp',
-          area: { center: { context: 'triggerpos' }, radius: bb('radius', 5), height: 3, above: 0 },
+          area: { center: { context: 'triggerpos' }, radius: bb('radius'), height: 3, above: 0 },
           rate: 4,
         }),
       },
@@ -131,12 +131,18 @@ export function skillEffectHooks(
     const id = base[key as SkillKey];
     const skill = id ? battle.skills[id] : undefined;
     if (!id || !skill || !list) return [];
-    const blackboard = (name: string, fallback: number) =>
-      skill.blackboard[name]?.value ?? fallback;
+    // A rule reads what its skill's data holds: a key the skill lacks is an error in the rule
+    const blackboard = (name: string) => {
+      const value = skill.blackboard[name]?.value;
+      if (value === undefined) {
+        throw new Error(`[hgrp] ${battle.templateId} ${id}: no blackboard value ${name}`);
+      }
+      return value;
+    };
     const hits = skill.actions.filter((action) => action.kind === 'damage');
     return list.flatMap((rule) => {
       const seconds =
-        typeof rule.seconds === 'number' ? rule.seconds : blackboard(rule.seconds.blackboard, 1);
+        typeof rule.seconds === 'number' ? rule.seconds : blackboard(rule.seconds.blackboard);
       const effect = rule.effect(blackboard);
       return hits
         .filter((_, index) => !rule.hits || rule.hits.includes(index))
