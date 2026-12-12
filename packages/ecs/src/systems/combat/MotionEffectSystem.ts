@@ -12,6 +12,7 @@ import { arcLength } from '../../components/physics/AirWaveComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { dealAction, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
+import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
@@ -198,6 +199,17 @@ export class MotionEffectSystem extends System {
       const placement = entity
         .getComponent<Transform3DComponent>(Transform3DComponent.componentName)
         .getWorldMatrix(this.placement);
+      // A blade on a node of the weapon's pose is where that pose puts it; before the weapon
+      // has one it is nowhere
+      const pose = entity.tryGetComponent(SkeletonComponent)?.worldMatrices;
+      const node = blade.node;
+      if (node !== undefined) {
+        if (!pose) {
+          blade.primed = false;
+          continue;
+        }
+        mat4.multiply(placement, placement, pose.subarray(node * 16, node * 16 + 16));
+      }
       const from = vec3.transformMat4(vec3.create(), blade.from, placement);
       const to = vec3.transformMat4(vec3.create(), blade.to, placement);
       const shown = drawn(entity);

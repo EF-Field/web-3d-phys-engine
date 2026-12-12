@@ -1,5 +1,6 @@
 import { readJson } from '@renderer/assets/download';
 import { createSocketedModel } from '@ecs/entities/socketedModel';
+import { attachWeaponBlade, weaponBladeOf } from '@ecs/entities/weaponBlade';
 import { preloadEntities } from '@ecs/systems/rendering/preload';
 import { mat4 } from 'gl-matrix';
 import {
@@ -258,6 +259,9 @@ export function attachHGRPWorldWeapons(
         fightTags: FIGHT_CLIPS,
       }),
     );
+    // Swung in a sweep of its wielder's (laevat's ultimate sword), it strikes as a held weapon does
+    const blade = model && weaponBladeOf(model);
+    if (blade) attachWeaponBlade(world, entity, host.id, blade);
     return entity;
   });
   character.worldWeapons = entities;

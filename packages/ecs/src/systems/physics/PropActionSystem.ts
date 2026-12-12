@@ -204,8 +204,8 @@ export class PropActionSystem extends System {
       const pose = entity.tryGetComponent(SkeletonComponent)?.worldMatrices;
       wake.points.forEach((point, i) => {
         const at = vec3.copy(this.point, point.local);
-        if (point.bone) {
-          const node = nodes?.[i] ?? -1;
+        if (point.bone || point.node !== undefined) {
+          const node = point.node ?? nodes?.[i] ?? -1;
           if (node < 0 || !pose) return;
           vec3.transformMat4(at, at, pose.subarray(node * 16, node * 16 + 16));
         }

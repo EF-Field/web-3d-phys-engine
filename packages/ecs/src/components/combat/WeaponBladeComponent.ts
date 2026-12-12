@@ -4,7 +4,9 @@ import type { Vec3 } from '../../types/types';
 export interface WeaponBladeProps {
   // The entity wielding it, whose sweeps it deals (CastEffectsComponent)
   host: string;
-  // The blade's ends and half width in the weapon's model space, metres
+  // The node of the weapon's pose that carries it, undefined for the weapon itself
+  node?: number;
+  // The blade's ends and half width in that frame, metres
   from: Vec3;
   to: Vec3;
   radius: number;
@@ -24,6 +26,7 @@ export class WeaponBladeComponent extends Component {
   static componentName = 'WeaponBlade';
 
   host = '';
+  node: number | undefined = undefined;
   from: Vec3 = [0, 0, 0];
   to: Vec3 = [0, 0, 0];
   radius = 0;
@@ -46,6 +49,7 @@ export class WeaponBladeComponent extends Component {
   reset(): void {
     super.reset();
     this.host = '';
+    this.node = undefined;
     this.from = [0, 0, 0];
     this.to = [0, 0, 0];
     this.radius = 0;
@@ -55,8 +59,9 @@ export class WeaponBladeComponent extends Component {
     this.primed = false;
   }
 
-  private assign({ host, from, to, radius, normal, thickness }: WeaponBladeProps): void {
+  private assign({ host, node, from, to, radius, normal, thickness }: WeaponBladeProps): void {
     this.host = host;
+    this.node = node;
     this.from = from;
     this.to = to;
     this.radius = radius;

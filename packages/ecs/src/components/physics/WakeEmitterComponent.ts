@@ -3,12 +3,14 @@ import { Component } from '../../core/ecs/Component';
 import type { Vec3 } from '../../types/types';
 
 /**
- * A point of an entity that stirs the air as it moves: on a humanoid bone (its node's pose), or
- * fixed in the entity's own frame (a blade's tip on a weapon). `local` is in the bone's or the
- * entity's frame, model units; `radius` is how far the stirred air reaches, metres.
+ * A point of an entity that stirs the air as it moves: on a humanoid bone or a node of the
+ * entity's own pose, or fixed in the entity's own frame (a blade's tip on a weapon). `local` is
+ * in the bone's, the node's or the entity's frame, model units; `radius` is how far the stirred
+ * air reaches, metres.
  */
 export interface WakePoint {
   bone?: HumanBone;
+  node?: number;
   local: Vec3;
   radius: number;
 }
