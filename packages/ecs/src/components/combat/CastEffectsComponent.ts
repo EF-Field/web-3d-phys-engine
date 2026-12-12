@@ -48,10 +48,12 @@ export type CastHitShape = {
  * goes on. A body force reaches every prop in its area, characters excepted:
  * - `sweep`: the caster's weapon blade sweeps: it leaves the air it goes through `share` of its
  *   speed, up to the momentum the weapon has, and carries what it hits on at `transfer` of its
- *   speed, lifting it at `lift` m/s;
- * - `impact`: once, the move hits the ground at `center` with the energy of a move of coefficient
- *   `scale` (the move's own, from its data: a slam's far above a plain attack's), which sets how
- *   far and how fast the air runs out along the ground;
+ *   speed, lifting it at `lift` m/s; with an `aim` (a unit direction in the caster's frame: the
+ *   way the move's hit volumes reach) it throws an air wave that way as it ends;
+ * - `impact`: once, the caster's body hits the ground at `center` with the kinetic energy of
+ *   its fall, which sets how far and how fast the air runs out along the ground; a `slam` (a hit
+ *   the move's data puts on the ground) hits the ground under `center` instead, with the energy
+ *   of a move of that coefficient: `slam` times the caster's weight over its height;
  * - `kick`: once, everything within the area gains `velocity`, scattered about it by up to
  *   `spread` of its speed, each its own way; a `ballistic` kick carries what it lifts clear of
  *   the air, on its velocity and gravity alone, until it lands or a field takes it;
@@ -64,8 +66,15 @@ export type CastHitShape = {
  * A sweep is as heavy as its `tier`, an impact as its caster (MotionSourceComponent's gains).
  */
 export type CastEffect =
-  | { kind: 'sweep'; tier: MoveTier; share: number; transfer: number; lift: number }
-  | { kind: 'impact'; center: CastCenter; scale: number }
+  | {
+      kind: 'sweep';
+      tier: MoveTier;
+      share: number;
+      transfer: number;
+      lift: number;
+      aim?: Physics.Vec3;
+    }
+  | { kind: 'impact'; center: CastCenter; slam?: number }
   | {
       kind: 'kick';
       area: CastArea;
@@ -84,24 +93,41 @@ export type CastEffect =
   | { kind: 'hitArea'; shapes: CastHitShape[] };
 
 /**
+ * What a sweep has gathered for the air wave it throws off as it ends, metres: the points its
+ * blade's middle went through, the blade's fastest speed (m/s) and its half width.
+ */
+export interface AirWaveCharge {
+  path: number[];
+  speed: number;
+  radius: number;
+}
+
+/**
  * An effect of a cast going on: for how long it was opened (seconds; Infinity for one its cast
- * ends), and whether a one-off effect has been dealt (a force field laid counts as dealt).
+ * ends), whether a one-off effect has been dealt (a force field laid counts as dealt), and for
+ * a sweep the air wave it has gathered so far, the number its strike goes by for what reads it
+ * (once it has one) and the momentum (N·s) it has given the air.
  */
 export interface CastMove {
   effect: CastEffect;
   seconds: number;
   dealt: boolean;
+  wave?: AirWaveCharge;
+  strike?: number;
+  given?: number;
 }
 
 /**
  * The effects of a character's casts going on now. A combat hook opens each as a state of the
- * cast (CombatAction `effect`) and its end takes it away; a force field it laid stays for its own
- * time.
+ * cast (CombatAction `effect`) and its end takes it away, into `ended` — what ended since
+ * MotionEffectSystem last took them (a sweep's end throws its air wave); a force field it laid
+ * stays for its own time.
  */
 export class CastEffectsComponent extends Component {
   static componentName = 'CastEffects';
 
   active: CastMove[] = [];
+  ended: CastMove[] = [];
 
   constructor() {
     super(CastEffectsComponent.componentName);
@@ -114,5 +140,6 @@ export class CastEffectsComponent extends Component {
   reset(): void {
     super.reset();
     this.active = [];
+    this.ended = [];
   }
 }

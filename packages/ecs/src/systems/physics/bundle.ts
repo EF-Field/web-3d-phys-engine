@@ -1,4 +1,5 @@
 import { systemBundle, type SystemBundle } from '../../core/ecs/SystemBundle';
+import { AirWaveSystem } from './AirWaveSystem';
 import { CollisionWorldSystem } from './CollisionWorldSystem';
 import { PropActionSystem } from './PropActionSystem';
 import { PropEmitterSystem } from './PropEmitterSystem';
@@ -16,6 +17,7 @@ export function physicsSystems({ propBackend }: PhysicsSystemsOptions): SystemBu
     new Transform3DSystem(),
     new CollisionWorldSystem(),
     new PropEmitterSystem(),
+    new AirWaveSystem(),
     new PropActionSystem(),
     new PropWorldSystem(propBackend),
   ]);

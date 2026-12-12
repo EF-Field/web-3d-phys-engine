@@ -4,18 +4,21 @@ import type { MoveTier } from './CastEffectsComponent';
 /**
  * How many times harder than real ones a character's moves push, dimensionless factors: a
  * sweep's momentum (its share and the weapon momentum that bounds it) takes `strike` and its
- * move's `tier` factor on top, an impact's energy `impact`. Its own motion through the air is its
- * drag and takes none.
+ * move's `tier` factor on top, an impact gives the air its kinetic energy times `impact`;
+ * the air wave a sweep throws off carries the air its blade swept times the same factors, and
+ * turns back off the ground at `rebound` of its speed into it (an air wave has no restitution of its
+ * own to measure). Its own motion through the air is its drag and takes none.
  */
 export interface MotionGain {
   strike: number;
   impact: number;
   tier: Record<MoveTier, number>;
+  rebound: number;
 }
 
 /** The gain that leaves every move as real as its model. */
 export function realMotionGain(): MotionGain {
-  return { strike: 1, impact: 1, tier: { attack: 1, skill: 1, ultimate: 1 } };
+  return { strike: 1, impact: 1, tier: { attack: 1, skill: 1, ultimate: 1 }, rebound: 0 };
 }
 
 export interface MotionSourceProps {
@@ -40,6 +43,11 @@ export class MotionSourceComponent extends Component {
   height = 0;
   weaponMass = 0;
   gain: MotionGain = realMotionGain();
+  // MotionEffectSystem's record of the body's motion, metres: where it was last frame (once
+  // `placed`) and the height it last rose to
+  readonly previous = new Float32Array(3);
+  placed = false;
+  fallFrom = 0;
 
   constructor(props: MotionSourceProps) {
     super(MotionSourceComponent.componentName);
@@ -58,6 +66,9 @@ export class MotionSourceComponent extends Component {
     this.height = 0;
     this.weaponMass = 0;
     this.gain = realMotionGain();
+    this.previous.fill(0);
+    this.placed = false;
+    this.fallFrom = 0;
   }
 
   private assign(props: MotionSourceProps): void {

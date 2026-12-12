@@ -98,7 +98,9 @@ export const SystemPriorities = {
   SOCKETS: base(SystemGroup.SKILLS) + 50, // Place carried entities on their host's composed pose
   FORCE_FIELDS: base(SystemGroup.SKILLS) + 52, // Lay the force fields the casts open in the world (kick, accelerate, damp, draw) about where they center
   MOTION_EFFECTS: base(SystemGroup.SKILLS) + 54, // Deal what the bodies and blades do to the world (sweeps, blasts, landings, the walk's wake) from the frame's final poses
+  AIR_WAVES: base(SystemGroup.SKILLS) + 55, // Move the air waves the sweeps threw: slow and widen them, turn them off the ground, hand the air what they lose
   PROP_ACTIONS: base(SystemGroup.SKILLS) + 56, // Gather what acts on the loose props from the frame's final poses: the wakes' air and what the casts do
+  AIR_WAVE_VIEW: base(SystemGroup.SKILLS) + 57, // Show the air waves where they are now, when asked to
   PROP_WORLD: base(SystemGroup.SKILLS) + 58, // Send the frame's prop changes and actions to the prop simulation; draw its latest result
   STRIKE_VIEW: base(SystemGroup.SKILLS) + 59, // Leave the volumes the strikes act on the props with drawn in the world, fading, when asked to
   PROP_EMITTERS: base(SystemGroup.SKILLS) + 60, // Let the weather's props fall (leaves) at the rate the prop simulation just moved on

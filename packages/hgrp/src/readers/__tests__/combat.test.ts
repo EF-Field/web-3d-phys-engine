@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SkillSlotChange } from '@ecs/components/combat/SkillSlotsComponent';
 import type { HGRPBattle, HGRPMontage, HGRPSkill, HGRPSkillAction } from '../../formats/battle';
 import { hgrpClipCasts, hgrpCombat, hgrpCombatCasts, hgrpCombatPlan } from '../combat';
-import { HGRP_SWEEP, hgrpImpact } from '../castEffects';
+import { HGRP_LANDING, HGRP_SWEEP } from '../castEffects';
 
 const montage = (clip: string, length: number, loop = false): HGRPMontage => ({
   kind: 'clip',
@@ -691,40 +691,27 @@ describe('the plunge', () => {
     } as unknown as HGRPBattle;
     expect(hgrpCombatPlan(plain, {}).plunge?.dive).toEqual({});
   });
-  it('lands, an impact as heavy as the end skill’s energy coefficient, at each of its hits', () => {
+  it('lands, an impact of the caster’s fall, at each of the end skill’s hits', () => {
     const landing = {
       ...battle,
       skills: {
         ...battle.skills,
-        pl_end: {
-          ...skill(90, 20, [animation(0, 90, 'Attack02'), { kind: 'damage', start: 0, end: 5 }]),
-          blackboard: blackboard('atk_scale', 0.7),
-        },
+        pl_end: skill(90, 20, [animation(0, 90, 'Attack02'), { kind: 'damage', start: 0, end: 5 }]),
       },
     } as unknown as HGRPBattle;
-    const impacts = (of: HGRPBattle) =>
-      hgrpCombatPlan(of, {}).hooks.filter(
-        ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
-      );
-    expect(impacts(landing)).toEqual([
+    const impacts = hgrpCombatPlan(landing, {}).hooks.filter(
+      ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
+    );
+    expect(impacts).toEqual([
       {
         on: { kind: 'marker', skill: 'pl_end', at: 0 },
         action: {
           kind: 'effect',
-          effect: hgrpImpact('caster', 0.7),
+          effect: HGRP_LANDING,
           lifetime: { kind: 'window', until: 5 / 30 },
         },
       },
     ]);
-    // A landing whose data has no coefficient is noted, not guessed
-    const unweighed = {
-      ...landing,
-      skills: { ...landing.skills, pl_end: { ...landing.skills.pl_end, blackboard: {} } },
-    } as unknown as HGRPBattle;
-    expect(impacts(unweighed)).toEqual([]);
-    expect(hgrpCombatPlan(unweighed, {}).notes).toContain(
-      'pl_end has no atk_scale: its impact on the ground is not dealt',
-    );
   });
 });
 
@@ -800,97 +787,6 @@ describe('cast effects', () => {
     expect((-law.strength * at!) / rim).toBeGreaterThan(9.81);
   });
 
-  it('sets off an impact at each declared hit on the ground, as heavy as its move, where it lands', () => {
-    const impulse = (start: number, amplitude: number): HGRPSkillAction => ({
-      kind: 'cameraImpulse',
-      start,
-      end: start,
-      amplitude,
-      frequency: 1,
-      duration: 0.2,
-      signal: 'shake',
-      legacy: true,
-      shake2D: true,
-      randomize: true,
-      repeat: 'loop',
-      envelope: {
-        attack: 0,
-        sustain: 0.1,
-        decay: 0.1,
-        attackShape: null,
-        decayShape: null,
-        holdForever: false,
-        scaleWithImpact: false,
-      },
-      radius: 100,
-      dissipation: { mode: 'exponential', distance: 100 },
-      mount: 'None',
-      offset: [0, 0, 0],
-    });
-    // The slam's hit searches around the point the cast keeps as `triggerpos`
-    const selector = {
-      kind: 'findTarget',
-      start: 60,
-      end: 61,
-      key: 'hit',
-      search: { center: { kind: 'context', key: 'triggerpos' }, finder: { kind: 'none' } },
-    };
-    const shaking = {
-      ...battle,
-      templateId: 'chr_test',
-      skills: {
-        ...battle.skills,
-        // An attack's hit that shakes lightly, then shakes again with no hit on the ground; a
-        // skill's slam that shakes hard
-        a1: {
-          ...skill(30, 10, [animation(0, 30, 'Attack01'), impulse(6, -0.04), impulse(20, 0.3)]),
-          blackboard: blackboard('atk_scale', 0.3),
-        },
-        sk: {
-          ...battle.skills.sk,
-          blackboard: { ...battle.skills.sk.blackboard, ...blackboard('atk_scale', 2) },
-          // Its aftershock two frames on lands where the hit does
-          actions: [
-            ...battle.skills.sk.actions,
-            { kind: 'damage', start: 60, end: 61 },
-            selector,
-            impulse(60, 0.4),
-            impulse(61, 0.1),
-          ],
-        },
-      },
-    } as unknown as HGRPBattle;
-    const impacts = hgrpCombatPlan(shaking, {}, { a1: [0], sk: [0, 1] }).hooks.filter(
-      ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
-    );
-    expect(impacts).toEqual([
-      {
-        on: { kind: 'marker', skill: 'a1', at: 0.2 },
-        action: {
-          kind: 'effect',
-          effect: hgrpImpact('caster', 0.3),
-          lifetime: { kind: 'window', until: 0.2 },
-        },
-      },
-      {
-        on: { kind: 'marker', skill: 'sk', at: 2 },
-        action: {
-          kind: 'effect',
-          effect: hgrpImpact({ context: 'triggerpos' }, 2),
-          lifetime: { kind: 'window', until: 2 },
-        },
-      },
-      {
-        on: { kind: 'marker', skill: 'sk', at: 61 / 30 },
-        action: {
-          kind: 'effect',
-          effect: hgrpImpact({ context: 'triggerpos' }, 2),
-          lifetime: { kind: 'window', until: 61 / 30 },
-        },
-      },
-    ]);
-  });
-
   it('launches what lies over the combo skill’s target, floats it weightless, and holds the ultimate’s place still', () => {
     const plan = hgrpCombatPlan(battle, {});
     const effects = (kind: string) =>
@@ -958,7 +854,10 @@ describe('cast effects', () => {
       },
     } as unknown as HGRPBattle;
     const sweeps = hgrpCombatPlan(swinging, {}).hooks.filter(
-      ({ action }) => action.kind === 'effect' && action.effect.kind === 'sweep',
+      ({ action }) =>
+        action.kind === 'effect' &&
+        action.effect.kind === 'sweep' &&
+        action.effect.tier === 'attack',
     );
     expect(sweeps).toEqual([
       {
@@ -971,6 +870,83 @@ describe('cast effects', () => {
       },
     ]);
   });
+
+  it('sweeps with the blade over the frames its hit box searches, touching ones as one', () => {
+    const search = (start: number, end: number) =>
+      ({
+        kind: 'findTarget',
+        key: 'tar',
+        search: { finder: { kind: 'hitBox', faction: 'anti', shapes: [] } },
+        start,
+        end,
+      }) as unknown as HGRPSkillAction;
+    const swinging = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        a1: skill(30, 10, [animation(0, 30, 'Attack01'), search(12, 13), search(13, 15)]),
+      },
+    } as unknown as HGRPBattle;
+    const windows = hgrpCombatPlan(swinging, {})
+      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
+      .flatMap(({ on, action }) =>
+        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'sweep'
+          ? [[on.at, action.lifetime.kind === 'window' ? action.lifetime.until : -1]]
+          : [],
+      );
+    expect(windows).toEqual([[0.4, 0.5]]);
+  });
+
+  it('aims a sweep flat the way its hit volumes on the caster reach, and none without them', () => {
+    const search = (start: number, end: number, offset: number[], positionRef = 0) =>
+      ({
+        kind: 'findTarget',
+        key: 'tar',
+        search: {
+          center: { kind: 'source' },
+          finder: {
+            kind: 'hitBox',
+            faction: 'anti',
+            shapes: [
+              {
+                kind: 'sphere',
+                positionRef,
+                positionMount: 'None',
+                offset,
+                rotation: [0, 0, 0, 1],
+                radius: 1,
+              },
+            ],
+          },
+        },
+        start,
+        end,
+      }) as unknown as HGRPSkillAction;
+    const damage = (start: number, end: number) =>
+      ({ kind: 'damage', start, end }) as unknown as HGRPSkillAction;
+    const swinging = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        a1: skill(30, 10, [
+          animation(0, 30, 'Attack01'),
+          search(6, 7, [1, 1, 1]),
+          search(20, 21, [0, 0, 2], 1),
+          damage(20, 21),
+        ]),
+      },
+    } as unknown as HGRPBattle;
+    const aims = hgrpCombatPlan(swinging, {})
+      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
+      .flatMap(({ action }) =>
+        action.kind === 'effect' && action.effect.kind === 'sweep' ? [action.effect.aim] : [],
+      );
+    expect(aims[1]).toBeUndefined();
+    aims[0]!.forEach((value, i) =>
+      expect(value).toBeCloseTo([Math.SQRT1_2, 0, Math.SQRT1_2][i], 12),
+    );
+  });
+
   it('opens the volumes of a hit box search as a hit area over its frames', () => {
     const box = {
       kind: 'box',
@@ -1042,5 +1018,80 @@ describe('cast effects', () => {
         },
       },
     ]);
+  });
+
+  it('slams the ground where a hit lands about a center on the ground, by the skill’s coefficient', () => {
+    const search = (key: string, center: unknown, centerToGround: boolean, start: number) =>
+      ({
+        kind: 'findTarget',
+        key,
+        search: { center, centerToGround, finder: { kind: 'none' } },
+        start,
+        end: start,
+      }) as unknown as HGRPSkillAction;
+    const hit = (start: number) =>
+      ({ kind: 'damage', start, end: start + 3 }) as unknown as HGRPSkillAction;
+    const caster = { kind: 'source' };
+    const aim = { kind: 'context', key: 'aim' };
+    const slamming = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        a1: {
+          ...skill(60, 10, [
+            animation(0, 60, 'Attack01'),
+            // Aimed on the ground ahead of its hits: no hit of its own
+            search('aim', caster, true, 0),
+            // The same hit on the ground twice (a branch's alternatives) is one slam
+            search('tar', caster, true, 12),
+            search('tar', caster, true, 12),
+            hit(12),
+            // About the point aimed on the ground
+            search('tar', aim, false, 30),
+            hit(30),
+            // Off the ground, or about a target
+            search('tar', caster, false, 45),
+            search('tar', { kind: 'target' }, true, 45),
+            hit(45),
+            // An entity born on the point aimed on the ground deals its first hit from there
+            {
+              kind: 'spawn',
+              entity: 'bolt',
+              skill: 'a1_bolt',
+              at: aim,
+              start: 48,
+              end: 48,
+            } as unknown as HGRPSkillAction,
+          ]),
+          blackboard: { atk_scale: { value: 2.5, dynamic: false } },
+        },
+        a1_bolt: {
+          ...skill(30, 10, [hit(3), hit(9)]),
+          blackboard: { atk_scale: { value: 0.5, dynamic: false } },
+        },
+      },
+    } as unknown as HGRPBattle;
+    const slams = hgrpCombatPlan(slamming, {})
+      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
+      .flatMap(({ on, action }) =>
+        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'impact'
+          ? [{ at: on.at, effect: action.effect }]
+          : [],
+      );
+    expect(slams).toEqual([
+      { at: 0.4, effect: { kind: 'impact', center: 'caster', slam: 2.5 } },
+      { at: 1, effect: { kind: 'impact', center: { context: 'aim' }, slam: 2.5 } },
+      { at: 1.7, effect: { kind: 'impact', center: { context: 'aim' }, slam: 0.5 } },
+    ]);
+  });
+
+  it('sweeps with the blade at each hit of a skill on a key, as heavy as its key', () => {
+    const tiers = hgrpCombatPlan(battle, {})
+      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'sk')
+      .flatMap(({ action }) =>
+        action.kind === 'effect' && action.effect.kind === 'sweep' ? [action.effect.tier] : [],
+      );
+    expect(tiers.length).toBeGreaterThan(0);
+    expect(tiers.every((tier) => tier === 'skill')).toBe(true);
   });
 });

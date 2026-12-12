@@ -2,6 +2,7 @@ import { HUMAN_BONES } from '@animation/humanoid/humanoid';
 import { Physics } from '@physics';
 import { mat4, vec3 } from 'gl-matrix';
 import { CastEffectsComponent } from '../../components/combat/CastEffectsComponent';
+import { AirWaveComponent } from '../../components/physics/AirWaveComponent';
 import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../components/physics/WakeEmitterComponent';
@@ -18,7 +19,7 @@ import {
 } from '../../entities/areaEffects/forceField';
 import { resolveGLTFModel } from '../animation/skeletonModel';
 import type { AirSource } from './propAir';
-import type { BlastInput, HoldInput, KickInput, SweepInput } from './props/protocol';
+import type { AirWaveInput, BlastInput, HoldInput, KickInput, SweepInput } from './props/protocol';
 
 // m/s: how fast a blast's front runs out along the ground, and the air speed its wave ends at
 const BLAST_FRONT = 12;
@@ -36,6 +37,7 @@ export interface PropFrameActions {
   kicks: KickInput[];
   sweeps: SweepInput[];
   holds: HoldInput[];
+  airWaves: AirWaveInput[];
   strikes: number[];
 }
 
@@ -43,7 +45,7 @@ export interface PropFrameActions {
  * Gathers what acts on the loose props this frame (PropFrameActions) from the frame's final
  * poses, what the casts and moves did to the world (WorldActionsComponent: the wakes' air, each
  * blast, kick and blade sweep dealt since the last frame) and the force fields laid in it
- * (ForceFieldComponent).
+ * (ForceFieldComponent), and the air waves flying in it (AirWaveComponent).
  */
 export class PropActionSystem extends System {
   static readonly systemName = 'PropActionSystem';
@@ -54,6 +56,7 @@ export class PropActionSystem extends System {
     kicks: [],
     sweeps: [],
     holds: [],
+    airWaves: [],
     strikes: [],
   };
   // The serial of the last action of each scene's actions dealt to the props
@@ -69,6 +72,33 @@ export class PropActionSystem extends System {
     this.gatherWakes(deltaTime);
     this.gatherCasts();
     this.gatherFields();
+    this.gatherAirWaves();
+  }
+
+  // The air waves flying now: the air of their tubes
+  private gatherAirWaves(): void {
+    const { airWaves } = this.actions;
+    airWaves.length = 0;
+    const unit =
+      this.world
+        .getEntitiesWithComponents([WorldActionsComponent])[0]
+        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    for (const entity of this.world.getEntitiesWithComponents([
+      AirWaveComponent,
+      Transform3DComponent,
+    ])) {
+      const wave = entity.getComponent<AirWaveComponent>(AirWaveComponent.componentName);
+      const { position } = entity.getComponent<Transform3DComponent>(
+        Transform3DComponent.componentName,
+      );
+      const v = wave.velocity;
+      airWaves.push({
+        anchor: [position[0], position[1], position[2]],
+        arc: Array.from(wave.arc, (value) => value * unit),
+        radius: wave.radius * unit,
+        velocity: [v[0] * unit, v[1] * unit, v[2] * unit],
+      });
+    }
   }
 
   // What the casts and moves did to the world since the last frame

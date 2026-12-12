@@ -12,7 +12,9 @@ import { WeaponBladeComponent } from '../../../components/combat/WeaponBladeComp
 import { AirFlowComponent } from '../../../components/physics/AirFlowComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { WorldActionsComponent } from '../../../components/physics/WorldActionsComponent';
+import { System } from '../../../core/ecs/System';
 import { World } from '../../../core/ecs/World';
+import { CollisionWorldSystem } from '../../physics/CollisionWorldSystem';
 import { MotionEffectSystem } from '../MotionEffectSystem';
 
 describe('MotionEffectSystem', () => {
@@ -172,20 +174,105 @@ describe('MotionEffectSystem', () => {
     expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
   });
 
-  it('sets off an impact around the caster once, as heavy as its move and the impact gain', () => {
+  it('sets off an impact around the caster once, as heavy as its fall and the impact gain', () => {
     source.gain = { ...realMotionGain(), impact: 2, tier: { attack: 1, skill: 1, ultimate: 4 } };
+    // Up to 1.5 m, then a dive far faster than a fall (held a frame on the way down)
+    body.setPosition([0, 1, 0]);
     world.updateRender(dt);
-    cast({ kind: 'impact', center: 'caster', scale: 0.5 });
+    body.setPosition([0, 1.5, 0]);
+    world.updateRender(dt);
+    body.setPosition([0, 1.4, 0]);
+    world.updateRender(dt);
+    world.updateRender(dt);
+    body.setPosition([0, 0, 0]);
+    world.updateRender(dt);
+    world.updateRender(dt);
+    cast({ kind: 'impact', center: 'caster' });
     world.updateRender(dt);
     world.updateRender(dt);
     const blasts = of('blast');
     expect(blasts).toHaveLength(1);
     const { base, radius, height } = blasts[0].shape;
     expect(base).toEqual([0, 0, 0]);
-    // Half its weight, with its weapon, through its height, twice over
-    const energy = 0.5 * 66 * Physics.const.GRAVITY * 1.65 * 2;
+    // The energy of its fall from 1.5 m with its weapon, twice over
+    const energy = 66 * Physics.const.GRAVITY * 1.5 * 2;
     const air = Physics.const.AIR_DENSITY * Math.PI * radius * radius * height;
-    expect(0.5 * air * blasts[0].speed ** 2).toBeCloseTo(energy, 6);
+    expect(0.5 * air * blasts[0].speed ** 2).toBeCloseTo(energy, 2);
     expect(blasts[0].impulse).toBeCloseTo(air * blasts[0].speed, 6);
+  });
+
+  it('sets off a slam on the ground under its center, as hard as its coefficient', async () => {
+    class Ground extends System {
+      constructor() {
+        super(CollisionWorldSystem.systemName, 0, 'render');
+      }
+      update(): void {}
+      castGround(origin: [number, number, number], _: unknown, maxDistance: number) {
+        return origin[1] >= 0 && origin[1] <= maxDistance
+          ? { point: [origin[0], 0, origin[2]], normal: [0, 1, 0], distance: origin[1] }
+          : undefined;
+      }
+    }
+    world.addSystem(new Ground());
+    // In the air, 2 m over the ground: the slam still hits the ground under it
+    body.setPosition([1, 2, 0]);
+    await world.updateRender(dt);
+    cast({ kind: 'impact', center: 'caster', slam: 3 });
+    await world.updateRender(dt);
+    await world.updateRender(dt);
+    const blasts = of('blast');
+    expect(blasts).toHaveLength(1);
+    const { base, radius, height } = blasts[0].shape;
+    expect(base).toEqual([1, 0, 0]);
+    const energy = 3 * 66 * Physics.const.GRAVITY * 1.65;
+    const air = Physics.const.AIR_DENSITY * Math.PI * radius * radius * height;
+    expect(0.5 * air * blasts[0].speed ** 2).toBeCloseTo(energy, 2);
+  });
+
+  it('sets off no impact where a blade comes down onto the ground: only a cast’s impact does', async () => {
+    // Flat ground at y = 0
+    class Ground extends System {
+      constructor() {
+        super(CollisionWorldSystem.systemName, 0, 'render');
+      }
+      update(): void {}
+      castGround(origin: [number, number, number], _: unknown, maxDistance: number) {
+        return origin[1] >= 0 && origin[1] <= maxDistance
+          ? { point: [origin[0], 0, origin[2]], normal: [0, 1, 0], distance: origin[1] }
+          : undefined;
+      }
+    }
+    world.addSystem(new Ground());
+    // The blade held flat 0.3 m over the ground, brought down at 9 m/s
+    weapon.setPosition([0, 0.3, 0]);
+    await world.updateRender(dt);
+    weapon.setPosition([0, 0.15, 0]);
+    await world.updateRender(dt);
+    expect(out.dealt.filter((action) => action.kind === 'blast')).toHaveLength(0);
+    // Onto the ground
+    weapon.setPosition([0, 0, 0]);
+    await world.updateRender(dt);
+    expect(out.dealt.filter((action) => action.kind === 'blast')).toHaveLength(0);
+  });
+
+  it('takes a reused source for a body it has not seen, not the last one’s motion', () => {
+    body.setPosition([0, 2, 0]);
+    world.updateRender(dt);
+    body.setPosition([0, 1.8, 0]);
+    world.updateRender(dt);
+    expect(source.fallFrom).toBe(2);
+    // Released and taken again for a character standing elsewhere
+    source.recreate({
+      mass: 60,
+      volume: 0.065,
+      height: 1.65,
+      weaponMass: 6,
+      gain: realMotionGain(),
+    });
+    out.dealt.length = 0;
+    body.setPosition([20, 0, 0]);
+    world.updateRender(dt);
+    expect(out.dealt.filter((action) => action.kind === 'push')).toHaveLength(0);
+    expect(source.fallFrom).toBe(0);
   });
 });

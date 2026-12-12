@@ -8,12 +8,14 @@ import {
 import { MotionSourceComponent } from '../../components/combat/MotionSourceComponent';
 import { WeaponBladeComponent } from '../../components/combat/WeaponBladeComponent';
 import { AirFlowComponent, type AirFlowField } from '../../components/physics/AirFlowComponent';
+import { arcLength } from '../../components/physics/AirWaveComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { dealAction, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
+import { airWaveOf, createAirWaveEntity } from '../../entities/areaEffects/airWave';
 import { airFlowVelocity } from '../physics/airFlow';
 import { CollisionWorldSystem } from '../physics/CollisionWorldSystem';
 import { castCenterOf } from './castCenter';
@@ -22,25 +24,27 @@ import { impactBlast, type Push, sweepPush, wakePush } from './castPushes';
 const DOWN: [number, number, number] = [0, -1, 0];
 // Metres: how near the ground an impact's center lies for its wave to run along it
 const GROUND_PROBE = 0.5;
+// Metres: how far under its center a slam finds the ground it hits
+const SLAM_REACH = 50;
+// m/s: an air wave slower than this through the air can move nothing (a leaf lying flat needs
+// about 1.5 m/s of air to rise) and has spread into it
+const WAVE_END_SPEED = 1;
 
 /**
  * Deals what the characters' bodies and blades do to the world this frame, from the frame's final
  * poses, into the scene's WorldActionsComponent: each sweeping blade's pass since the last frame,
- * both through what it hits and as the momentum it gives the air; each impact of a cast once;
- * and the air each character's body moves through. An impact whose center has not been found
- * goes off nowhere yet. It keeps where the blades and the bodies were for that, and how
- * much of its own momentum each sweep's weapon has given. The body forces of a cast are
- * ForceFieldSystem's.
+ * both through what it hits and as the momentum it gives the air; each impact of a cast once, of its caster's
+ * body's kinetic energy as it fell; and the air each character's body moves through. An impact whose center has not been found
+ * goes off nowhere yet. A sweep with an aim throws off an air wave as it ends
+ * (CastEffectsComponent.ended): the air its blade swept, the way it aims, at the blade's fastest. Where the blades and the bodies were for that is kept on
+ * their components (WeaponBladeComponent, MotionSourceComponent), so a component used again
+ * starts afresh, and what each sweep has done so far on its move (CastMove). The body forces of
+ * a cast are ForceFieldSystem's.
  */
 export class MotionEffectSystem extends System {
   static readonly systemName = 'MotionEffectSystem';
 
-  // Where each character was last frame, metres
-  private readonly bodies = new WeakMap<MotionSourceComponent, vec3>();
-  // N·s each sweep has given the air
-  private readonly given = new WeakMap<CastMove, number>();
-  // The number each sweep strike goes by for what reads it, and the last one given
-  private readonly strikes = new WeakMap<CastMove, number>();
+  // The last number a sweep strike was given
   private struck = 0;
   private readonly placement = mat4.create();
   private readonly centerScratch = mat4.create();
@@ -68,6 +72,7 @@ export class MotionEffectSystem extends System {
         if (move.effect.kind === 'sweep') out.sweeping.push(this.strikeOf(move));
         if (move.effect.kind === 'impact') this.impact(out, caster, move, source, collision);
       }
+      for (const move of casts.ended.splice(0)) this.throwWave(out, caster, move, source);
     }
     if (!(deltaTime > 0)) return;
     const flow = this.world
@@ -77,8 +82,10 @@ export class MotionEffectSystem extends System {
     this.sweepBlades(deltaTime, out);
   }
 
-  // An impact of a cast, once, about where it centers: a move hitting the ground sets the air
-  // moving out along it
+  // An impact of a cast, once, about where it centers: the caster's body hitting the ground sets
+  // the air moving out along it with the kinetic energy of its fall, the weight of body and weapon
+  // over the height it came down from. Its speed as its clip moves it is not that: a clip may
+  // dive faster than anything falls
   private impact(
     out: WorldActionsComponent,
     caster: Entity,
@@ -94,12 +101,24 @@ export class MotionEffectSystem extends System {
     move.dealt = true;
     // A body of no physique has no energy to set free
     if (!source) return;
+    const mass = source.mass + source.weaponMass;
+    if (effect.slam !== undefined) {
+      const above: Physics.Vec3 = [center[0], center[1] + GROUND_PROBE * unit, center[2]];
+      const ground = collision?.castGround(above, DOWN, SLAM_REACH * unit)?.point ?? center;
+      const metres: Physics.Vec3 = [ground[0] / unit, ground[1] / unit, ground[2] / unit];
+      const energy =
+        effect.slam * mass * Physics.const.GRAVITY * source.height * source.gain.impact;
+      this.dealBlast(out, impactBlast(metres, energy));
+      return;
+    }
     // The wave runs along the ground: an impact in the air sets none off
     const probe = GROUND_PROBE * unit;
     const above: Physics.Vec3 = [center[0], center[1] + probe, center[2]];
     if (collision && !collision.castGround(above, DOWN, 2 * probe)) return;
     const metres: Physics.Vec3 = [center[0] / unit, center[1] / unit, center[2] / unit];
-    this.dealBlast(out, impactBlast(metres, impactEnergy(source, effect.scale)));
+    const drop = Math.max(0, source.fallFrom - metres[1]);
+    const energy = mass * Physics.const.GRAVITY * drop * source.gain.impact;
+    this.dealBlast(out, impactBlast(metres, energy));
   }
 
   // The characters' own motion: the air each walks through
@@ -120,11 +139,15 @@ export class MotionEffectSystem extends System {
         .getComponent<Transform3DComponent>(Transform3DComponent.componentName)
         .getWorldMatrix(this.placement);
       const at = vec3.scale(vec3.create(), mat4.getTranslation(vec3.create(), placement), 1 / unit);
-      const before = this.bodies.get(source);
-      if (!before) {
-        this.bodies.set(source, at);
+      if (!source.placed) {
+        source.previous.set(at);
+        source.fallFrom = at[1];
+        source.placed = true;
         continue;
       }
+      const before = source.previous;
+      // The top of its fall: a frame it does not move (its logic did not step) is still within it
+      if (at[1] > before[1]) source.fallFrom = at[1];
       // The air at the body's middle, m/s
       const air = vec3.zero(this.air);
       if (flow) {
@@ -133,7 +156,7 @@ export class MotionEffectSystem extends System {
         vec3.scale(air, airFlowVelocity(air, flow, middle), 1 / unit);
       }
       this.dealPush(out, wakePush(before, at, source.volume, source.height, deltaTime, air));
-      vec3.copy(before, at);
+      before.set(at);
     }
   }
 
@@ -157,6 +180,7 @@ export class MotionEffectSystem extends System {
         host
           ?.tryGetComponent(CastEffectsComponent)
           ?.active.filter((move) => move.effect.kind === 'sweep') ?? [];
+      const wielder = host?.tryGetComponent(MotionSourceComponent);
       if (shown && blade.primed && sweeps.length > 0) {
         const scale = Math.hypot(placement[0], placement[1], placement[2]);
         const p = blade.previous;
@@ -182,7 +206,7 @@ export class MotionEffectSystem extends System {
             dt: deltaTime,
           });
         }
-        const source = host?.tryGetComponent(MotionSourceComponent);
+        const source = wielder;
         if (source) {
           this.sweepAir(
             out,
@@ -243,8 +267,21 @@ export class MotionEffectSystem extends System {
       2 * blade.radius * scale * Math.abs(vec3.dot(moved, normal));
     for (const move of sweeps) {
       const effect = move.effect as Extract<CastEffect, { kind: 'sweep' }>;
+      // The way the blade's middle went, from where it stood as the sweep began
+      const charge = (move.wave ??= {
+        path: [
+          0.5 * (before[0] + before[3]),
+          0.5 * (before[1] + before[4]),
+          0.5 * (before[2] + before[5]),
+        ],
+        speed: 0,
+        radius: 0,
+      });
+      charge.path.push(0.5 * (from[0] + to[0]), 0.5 * (from[1] + to[1]), 0.5 * (from[2] + to[2]));
+      charge.speed = Math.max(charge.speed, speed);
+      charge.radius = blade.radius * scale;
       const gain = source.gain.strike * source.gain.tier[effect.tier];
-      const given = this.given.get(move) ?? 0;
+      const given = move.given ?? 0;
       // The weapon gives the air no more than the momentum it has itself
       const left = gain * source.weaponMass * speed - given;
       const push = sweepPush(
@@ -258,9 +295,53 @@ export class MotionEffectSystem extends System {
         left,
       );
       if (!push) continue;
-      this.given.set(move, given + Math.hypot(...push.impulse));
+      move.given = given + Math.hypot(...push.impulse);
       this.dealPush(out, push);
     }
+  }
+
+  // A sweep with an aim throws off an air wave as it ends, about the middle of the way its blade
+  // went: the way its hit volumes reach from where the caster stands now, at the blade's fastest.
+  // Its air is what the blade swept, a tube as thick as the blade about that way, carrying the
+  // sweep's gain: thickened, so it keeps the length of its arc
+  private throwWave(
+    out: WorldActionsComponent,
+    caster: Entity,
+    move: CastMove,
+    source: MotionSourceComponent | undefined,
+  ): void {
+    const effect = move.effect;
+    const charge = move.wave;
+    if (effect.kind !== 'sweep' || !effect.aim || !charge || !source) return;
+    const transform = caster.tryGetComponent(Transform3DComponent);
+    if (!transform) return;
+    const facing = mat3.fromMat4(mat3.create(), transform.getWorldMatrix(this.placement));
+    const way = vec3.normalize(
+      vec3.create(),
+      vec3.transformMat3(vec3.create(), effect.aim as unknown as vec3, facing),
+    );
+    const gain = source.gain.strike * source.gain.tier[effect.tier];
+    const radius = charge.radius * Math.sqrt(gain);
+    const amount =
+      Physics.Fluid.Puff.mass(Physics.const.AIR_DENSITY, radius, arcLength(charge.path)) *
+      charge.speed;
+    const { path } = charge;
+    const middle = 3 * Math.floor(path.length / 6);
+    const anchor = path.slice(middle, middle + 3);
+    const arc = path.map((value, i) => value - anchor[i % 3]);
+    const props = airWaveOf(
+      arc,
+      [way[0] * amount, way[1] * amount, way[2] * amount],
+      charge.speed,
+      WAVE_END_SPEED,
+      source.gain.rebound,
+    );
+    if (!props) return;
+    const { unit } = out;
+    createAirWaveEntity(this.world, {
+      ...props,
+      anchor: [anchor[0] * unit, anchor[1] * unit, anchor[2] * unit],
+    });
   }
 
   // A push worked out in metres, dealt in world units
@@ -280,17 +361,9 @@ export class MotionEffectSystem extends System {
   }
 
   private strikeOf(move: CastMove): number {
-    let strike = this.strikes.get(move);
-    if (strike === undefined) this.strikes.set(move, (strike = ++this.struck));
-    return strike;
+    move.strike ??= ++this.struck;
+    return move.strike;
   }
-}
-
-// J a move of energy coefficient `scale` hitting the ground gives the air: a move of coefficient 1
-// sets free its caster's weight through the caster's height, times the caster's impact gain
-function impactEnergy(source: MotionSourceComponent, scale: number): number {
-  const mass = source.mass + source.weaponMass;
-  return scale * mass * Physics.const.GRAVITY * source.height * source.gain.impact;
 }
 
 function inWorld<S extends Physics.Volume.Shape>(shape: S, unit: number): S {

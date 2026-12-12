@@ -1,6 +1,7 @@
 import type { System } from '../../core/ecs/System';
 import { systemBundle } from '../../core/ecs/SystemBundle';
 import type { IWorld } from '../../core/ecs/types';
+import { AirWaveViewSystem } from './AirWaveViewSystem';
 import { SelectionMarkerSystem } from './SelectionMarkerSystem';
 import { StrikeViewSystem, type StrikeViewOptions } from './StrikeViewSystem';
 
@@ -16,6 +17,8 @@ export const DEBUG_VIEWS = {
   selectionMarkers: () => [new SelectionMarkerSystem()],
   // The volumes the strikes act with, left drawn and fading
   strikeView: (options: StrikeViewOptions) => [new StrikeViewSystem(options)],
+  // The air waves the strikes throw, each a tube along its arc
+  airWaves: () => [new AirWaveViewSystem()],
 } satisfies Record<string, (...args: never[]) => System[]>;
 
 export type DebugView = keyof typeof DEBUG_VIEWS;

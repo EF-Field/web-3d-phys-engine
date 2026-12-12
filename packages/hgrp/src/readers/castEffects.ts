@@ -5,19 +5,17 @@ import type { CombatHook } from '@ecs/components/combat/CombatStatesComponent';
 import type { HGRPBattle } from '../formats/battle';
 
 // What a character's moves and skills do to the world around them (CastEffectsComponent): the
-// air and the loose props alike. The skill data says when a skill hits, how hard a move hits for
-// its level (its energy coefficient) and how far a hit reaches, not what it does to the air or to
-// loose objects: the effects and their tuning are the engine's own, written here. Every attack's
-// hit sweeps the weapon's blade, a plunging attack's landing and every hit on the ground the
-// content declares (HGRP_GROUND_IMPACTS) is an impact as heavy as its move's coefficient, and a
-// skill on a key does what its character's entry says, by template id and key. What a move does
-// by its momentum (a sweep, an impact) is aerodynamic; what a skill does by magic (a pull, a
+// air and the loose props alike. The skill data says when a skill hits and how far a hit
+// reaches, not what it does to the air or to loose objects: the effects and their tuning are the
+// engine's own, written here. Every attack's hit sweeps the weapon's blade, a plunging attack's
+// landing is an impact of the caster's body by its fall, and a skill on a key does what its
+// character's entry says, by template id and key. What a move does by its momentum (a sweep, an impact) is aerodynamic; what a skill does by magic (a pull, a
 // lift, a damping) is a body force on what lies in its area.
 
 // A blade leaves the air it sweeps C_d / 2 of a flat plate's share of its speed, and carries
 // what it hits on at most of its speed (a share), throwing it up (m/s). A character's gain
 // makes its strikes stronger than real ones (HGRP_GAIN_PARAMS)
-export const HGRP_SWEEP: CastEffect = {
+export const HGRP_SWEEP: Extract<CastEffect, { kind: 'sweep' }> = {
   kind: 'sweep',
   tier: 'attack',
   share: Physics.Fluid.Plate.NORMAL / 2,
@@ -25,17 +23,8 @@ export const HGRP_SWEEP: CastEffect = {
   lift: 2.5,
 };
 
-/**
- * The moves that hit the ground, by skill id: the camera shakes of the skill's timeline (by their
- * order in it) at which it does. The data marks no hit as one on the ground, so the content
- * declares them; a plunging attack's landing is one without an entry.
- */
-export const HGRP_GROUND_IMPACTS: Readonly<Record<string, readonly number[]>> = {};
-
-/** A move hitting the ground at `center` with energy coefficient `scale`. */
-export function hgrpImpact(center: CastCenter, scale: number): CastEffect {
-  return { kind: 'impact', center, scale };
-}
+/** A plunging attack's landing: the caster's body hits the ground with what speed it falls at. */
+export const HGRP_LANDING: CastEffect = { kind: 'impact', center: 'caster' };
 
 /**
  * An effect at some hits of a skill: `hits` picks them by their place among the skill's damage

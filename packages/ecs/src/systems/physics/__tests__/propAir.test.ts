@@ -17,17 +17,18 @@ import {
 } from '../../../components/physics/RigidPropsComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../../components/physics/WakeEmitterComponent';
+import type { Entity } from '../../../core/ecs/Entity';
 import type { World } from '../../../core/ecs/World';
 import type { Vec3 } from '../../../types/types';
 import { createRigidProps, scatterProps } from '../../../entities/rigidProps';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
 import { aeroForce, airAt, flightDrag, liftSpeed, peel } from '../propAir';
 
-// A caster of 10 kg, 1 m tall, whose impact of IMPACT_SCALE sets free the energy that sets the air
-// within 1 m going at 14 m/s
+// A caster of 10 kg, 1 m tall, landing from IMPACT_DROP m: the energy that sets the air within
+// 1 m going at 14 m/s
 const IMPACTOR = { mass: 10, volume: 0.01, height: 1, weaponMass: 0, gain: realMotionGain() };
-const IMPACT_SCALE =
-  (0.5 * Physics.const.AIR_DENSITY * Math.PI * 0.5 * 14 ** 2) / (10 * Physics.const.GRAVITY);
+const IMPACT_DROP =
+  (Physics.const.AIR_DENSITY * Math.PI * 0.5 * 0.5 * 14 ** 2) / (10 * Physics.const.GRAVITY);
 
 const UNIT = 4;
 const LEAF: RigidPropKind = {
@@ -299,8 +300,9 @@ describe('prop air', () => {
     caster.addComponent(strikes);
     caster.addComponent(new MotionSourceComponent(IMPACTOR));
     world.addEntity(caster);
+    await land(caster, [0, 0, 0]);
     strikes.active.push({
-      effect: { kind: 'impact', center: 'caster', scale: IMPACT_SCALE },
+      effect: { kind: 'impact', center: 'caster' },
       seconds: Infinity,
       dealt: false,
     });
@@ -316,9 +318,18 @@ describe('prop air', () => {
     expect(Math.hypot(box.x - start[1].x, box.z - start[1].z)).toBeLessThan(0.05 * UNIT);
   });
 
-  // A blast struck by a caster standing at `at`, centered on `center`; its cast keeps a point
+  // The caster comes down onto `at` from IMPACT_DROP over its last frames
+  const land = async (caster: Entity, at: [number, number, number]) => {
+    const transform = caster.getComponent<Transform3DComponent>(Transform3DComponent.componentName);
+    for (const k of [0, 2, 1, 0]) {
+      transform.setPosition([at[0], at[1] + (k * IMPACT_DROP * UNIT) / 2, at[2]]);
+      await world.updateRender(1 / 60);
+    }
+  };
+
+  // A blast struck by a caster landing at `at`, centered on `center`; its cast keeps a point
   // `landing` under the name `triggerpos`
-  const blastFrom = (
+  const blastFrom = async (
     at: [number, number, number],
     center: CastCenter,
     landing?: [number, number, number],
@@ -344,8 +355,9 @@ describe('prop air', () => {
     caster.addComponent(spawns);
     caster.addComponent(new MotionSourceComponent(IMPACTOR));
     world.addEntity(caster);
+    await land(caster, at);
     strikes.active.push({
-      effect: { kind: 'impact', center, scale: IMPACT_SCALE },
+      effect: { kind: 'impact', center },
       seconds: Infinity,
       dealt: false,
     });
@@ -361,7 +373,7 @@ describe('prop air', () => {
     );
     for (let i = 0; i < 60; i++) await world.updateRender(1 / 60);
     const start = bodies().map((b) => ({ ...b.translation() }));
-    blastFrom([-20 * UNIT, 0, 0], { context: 'triggerpos' }, [0, 0, 0]);
+    await blastFrom([-20 * UNIT, 0, 0], { context: 'triggerpos' }, [0, 0, 0]);
     for (let i = 0; i < 120; i++) await world.updateRender(1 / 60);
     const [near, under] = bodies().map((b) => b.translation());
     expect(near.x - start[0].x).toBeGreaterThan(0.2 * UNIT);
@@ -372,7 +384,7 @@ describe('prop air', () => {
     const bodies = bodiesOf([LEAF], [[2 * UNIT, 0.004, 0]]);
     for (let i = 0; i < 60; i++) await world.updateRender(1 / 60);
     const start = { ...bodies()[0].translation() };
-    blastFrom([0, 3 * UNIT, 0], 'caster');
+    await blastFrom([0, 3 * UNIT, 0], 'caster');
     for (let i = 0; i < 120; i++) await world.updateRender(1 / 60);
     const leaf = bodies()[0].translation();
     expect(Math.hypot(leaf.x - start.x, leaf.z - start.z)).toBeLessThan(0.01 * UNIT);

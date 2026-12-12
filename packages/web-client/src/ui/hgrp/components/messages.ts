@@ -292,6 +292,7 @@ const en = {
       attack: 'Attack ×',
       skill: 'Skill ×',
       ultimate: 'Ultimate ×',
+      rebound: 'Air wave rebound',
     },
     resetPhysics: 'Reset physics',
     materials: (count: number) => `Materials (${count})`,
@@ -398,6 +399,7 @@ const en = {
   physics: {
     air: 'Air momentum',
     airMomentum: 'Moves stir the air',
+    showAirWaves: 'Show air waves',
     airCell: 'Cell size (m)',
     airExtent: 'Extent (m)',
     airHeight: 'Height (m)',
@@ -792,6 +794,7 @@ const zh: Messages = {
       attack: '普攻 ×',
       skill: '技能 ×',
       ultimate: '终结技 ×',
+      rebound: '剑气反弹',
     },
     resetPhysics: '重置物理',
     materials: (count) => `材质（${count}）`,
@@ -896,6 +899,7 @@ const zh: Messages = {
   physics: {
     air: '空气动量',
     airMomentum: '动作搅动空气',
+    showAirWaves: '显示剑气',
     airCell: '气格边长（米）',
     airExtent: '范围（米）',
     airHeight: '高度（米）',

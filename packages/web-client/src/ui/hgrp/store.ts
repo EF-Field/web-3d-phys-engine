@@ -1,4 +1,13 @@
-import { type AirSettings, hgrpAir, setHGRPAir } from '../../stages/hgrp/air';
+import {
+  AIR_VIEW_PARAMS,
+  type AirSettings,
+  type AirViewSettings,
+  hgrpAir,
+  hgrpAirView,
+  setHGRPAir,
+  setHGRPAirView,
+} from '../../stages/hgrp/air';
+import { paramDefaults } from '@renderer/params/schema';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import { AnimGraphComponent } from '@ecs/components/rendering/AnimGraphComponent';
 import { ActiveCameraTag } from '@ecs/components/rendering/camera/ActiveCameraTag';
@@ -47,7 +56,6 @@ import {
   hgrpAttractorCount,
   removeHGRPAttractors,
 } from '../../stages/hgrp/attractors';
-import { paramDefaults } from '@renderer/params/schema';
 import {
   hgrpStrikeView,
   setHGRPStrikeView,
@@ -1008,6 +1016,18 @@ export function stageAir(): AirSettings {
 
 export function setStageAir<K extends keyof AirSettings>(name: K, value: AirSettings[K]): void {
   if (connectedWorld) setHGRPAir(connectedWorld, name, value);
+}
+
+/** What of the air the stage shows (AIR_VIEW_PARAMS). */
+export function stageAirView(): AirViewSettings {
+  return connectedWorld ? hgrpAirView(connectedWorld) : paramDefaults(AIR_VIEW_PARAMS);
+}
+
+export function setStageAirView<K extends keyof AirViewSettings>(
+  name: K,
+  value: AirViewSettings[K],
+): void {
+  if (connectedWorld) setHGRPAirView(connectedWorld, name, value);
 }
 
 /** The cubes' settings (CUBE_PARAMS) and how many are out. */

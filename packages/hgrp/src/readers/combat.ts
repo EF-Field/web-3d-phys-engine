@@ -8,6 +8,7 @@ import type {
   CastCenter,
   CastEffect,
   CastHitShape,
+  MoveTier,
 } from '@ecs/components/combat/CastEffectsComponent';
 import type { SkillDive, SkillMoveWindow } from '@ecs/components/combat/SkillMovesComponent';
 import type {
@@ -31,12 +32,13 @@ import type {
   HGRPHitShape,
   HGRPMode,
   HGRPMontageClip,
+  HGRPSearch,
   HGRPSkill,
   HGRPSkillAction,
   HGRPValue,
 } from '../formats/battle';
 import { curveOf, keyOf, type Skip, SkillValues } from './context';
-import { HGRP_GROUND_IMPACTS, HGRP_SWEEP, hgrpImpact, skillEffectHooks } from './castEffects';
+import { HGRP_LANDING, HGRP_SWEEP, skillEffectHooks } from './castEffects';
 import { HGRP_ULTIMATE_STATES, type HGRPUltimateState } from './ultimateStates';
 
 // A character's attacks and skills as its skill data gives them (battle.json): every skill its
@@ -286,7 +288,6 @@ function modeAttackList(def: CombatModeDef, mode: HGRPMode): string[] {
 export function hgrpCombatPlan(
   battle: HGRPBattle,
   state: HGRPUltimateState | undefined = HGRP_ULTIMATE_STATES[battle.templateId],
-  impacts: Readonly<Record<string, readonly number[]>> = HGRP_GROUND_IMPACTS,
 ): HGRPCombatPlan {
   const notes: string[] = [];
   const list = battle.bundle.attacks;
@@ -510,7 +511,7 @@ export function hgrpCombatPlan(
     }));
     if (allowed.length > 0) allows.set(id, allowed);
   }
-  hooks.push(...castHooks(battle, base, attackLists, plunge?.end, impacts, notes));
+  hooks.push(...castHooks(battle, attackLists, keys, plunge?.end));
   hooks.push(...skillEffectHooks(battle, base));
 
   return {
@@ -535,18 +536,24 @@ function marker(skill: string, at: number): CombatEvent {
   return { kind: 'marker', skill, at };
 }
 
-// What the moves do to the world around by their momentum: every attack's hit is a sweep of the
-// blade for as long as the hit lasts, and the plunging attack's landing and every hit on the
-// ground the content declares (groundImpacts) an impact as heavy as the move's own energy
-// coefficient (its skill's ENERGY_KEY), which sets how far and how fast its air runs. Every
-// search of a hit box of those moves opens its volumes as a hit area for its frames (hitAreas)
+// The weight of the moves of each key: a skill's sweeps are a skill's, an ultimate's an
+// ultimate's
+const KEY_TIERS: Readonly<Record<SkillKey, MoveTier>> = {
+  skill: 'skill',
+  comboSkill: 'skill',
+  ultimate: 'ultimate',
+};
+
+// What the moves do to the world around by their momentum: every hit of an attack or of a key's
+// skill (bladeHits) is a sweep of the blade for as long as the hit lasts, as heavy as its move (a blade that
+// strikes the ground sets off an impact of its own, MotionEffectSystem), and the plunging
+// attack's landing is an impact of the caster's body. Every search of a hit box of those skills
+// opens its volumes as a hit area for its frames (hitAreas)
 function castHooks(
   battle: HGRPBattle,
-  base: Partial<Record<SkillKey, string>>,
   attacks: readonly string[][],
+  keys: Readonly<Record<SkillKey, string[]>>,
   landing: string | undefined,
-  declared: Readonly<Record<string, readonly number[]>>,
-  notes: string[],
 ): CombatHook[] {
   const hook = (id: string, effect: CastEffect, from: number, to: number): CombatHook => {
     const { frameRate } = skillOf(battle, id);
@@ -558,38 +565,136 @@ function castHooks(
   const sweeps = attacks.flat().flatMap((id) => {
     const skill = battle.skills[id];
     if (!skill || id === landing) return [];
-    return actionsOf(skill, 'damage').map((hit) => hook(id, HGRP_SWEEP, hit.start, hit.end));
-  });
-  // A move's impact as heavy as its energy coefficient: a move whose data has none is noted
-  const impact = (id: string, center: CastCenter) => {
-    const scale = battle.skills[id]?.blackboard[ENERGY_KEY]?.value;
-    if (scale === undefined) {
-      notes.push(`${id} has no ${ENERGY_KEY}: its impact on the ground is not dealt`);
-      return undefined;
-    }
-    return hgrpImpact(center, scale);
-  };
-  const landings = landing && battle.skills[landing] ? [landing] : [];
-  const landed = landings.flatMap((id) => {
-    const effect = impact(id, 'caster');
-    if (!effect) return [];
-    return actionsOf(battle.skills[id], 'damage').map((hit) =>
-      hook(id, effect, hit.start, hit.end),
+    return bladeHits(skill).map((hit) =>
+      hook(id, aimed(skill, HGRP_SWEEP, hit), hit.start, hit.end),
     );
   });
-  const moves = [...attacks.flat(), ...Object.values(base)];
-  const impacts = groundImpacts(battle, moves, landing, declared, notes).flatMap(
-    ({ id, impact: shake, center }) => {
-      const effect = impact(id, center);
-      return effect ? [hook(id, effect, shake.start, shake.end)] : [];
-    },
+  const keySweeps = (Object.keys(keys) as SkillKey[]).flatMap((key) =>
+    keys[key].flatMap((id) => {
+      const skill = battle.skills[id];
+      if (!skill || id === landing) return [];
+      const sweep: CastEffect = { ...HGRP_SWEEP, tier: KEY_TIERS[key] };
+      return bladeHits(skill).map((hit) => hook(id, aimed(skill, sweep, hit), hit.start, hit.end));
+    }),
   );
-  const areas = moves.flatMap((id) => {
+  const landed =
+    landing && battle.skills[landing]
+      ? actionsOf(battle.skills[landing], 'damage').map((hit) =>
+          hook(landing, HGRP_LANDING, hit.start, hit.end),
+        )
+      : [];
+  const areas = [...attacks.flat(), ...Object.values(keys).flat()].flatMap((id) => {
     const skill = battle.skills[id];
     return skill ? hitAreas(skill).map((area) => hook(id, area.effect, area.start, area.end)) : [];
   });
-  return [...sweeps, ...landed, ...impacts, ...areas];
+  const slams = [...new Set([...attacks.flat(), ...Object.values(keys).flat()])].flatMap((id) => {
+    const skill = battle.skills[id];
+    if (!skill || id === landing) return [];
+    return groundSlams(battle, skill).map((slam) => hook(id, slam.effect, slam.start, slam.end));
+  });
+  return [...sweeps, ...keySweeps, ...landed, ...areas, ...slams];
 }
+
+// The blackboard key of a skill's energy coefficient (its damage multiplier): how much harder
+// than a plain move it hits, which a slam of it hits the ground by; a skill without one hits as
+// a plain move
+const SLAM_ENERGY_KEY = 'atk_scale';
+
+// A skill's hits on the ground: by definition (ours, on trial), each hit (DamageAction) about a
+// center on the ground, when it lands. A center is on the ground when a search puts it there
+// (centerToGround), or it is a point a search on the ground kept: a search ahead of the hit (an
+// ultimate's, during its show) only aims where it will land. A hit is the skill's own, selected
+// by a search starting with it, or the first of an ability entity it spawns on such a point (one
+// that deals the hit from there, as a bolt of lightning). It hits once, as hard as the energy
+// coefficient of the skill dealing it.
+function groundSlams(
+  battle: HGRPBattle,
+  skill: HGRPSkill,
+): { effect: CastEffect; start: number; end: number }[] {
+  const energy = (of: HGRPSkill) => of.blackboard[SLAM_ENERGY_KEY]?.value ?? 1;
+  const actions = flatActions(skill.actions);
+  const searches = actions.filter(
+    (action): action is TimelineAction<'findTarget'> => action.kind === 'findTarget',
+  );
+  const grounded = new Set(searches.filter((s) => s.search.centerToGround).map((s) => s.key));
+  const onGround = (center: HGRPSearch['center'], toGround = false) =>
+    toGround || (center.kind === 'context' && grounded.has(center.key));
+  const own = actions.flatMap((hit) =>
+    hit.kind !== 'damage'
+      ? []
+      : searches.flatMap(({ search, start }) =>
+          start === hit.start && onGround(search.center, search.centerToGround)
+            ? [{ center: search.center, slam: energy(skill), start: hit.start, end: hit.end }]
+            : [],
+        ),
+  );
+  const spawned = actions.flatMap((spawn) => {
+    if (spawn.kind !== 'spawn' || !spawn.skill || spawn.at.kind === 'search') return [];
+    const child = battle.skills[spawn.skill];
+    if (!child || !onGround(spawn.at)) return [];
+    const [hit] = flatActions(child.actions).filter((action) => action.kind === 'damage');
+    if (!hit) return [];
+    const frame = (childFrame: number) =>
+      spawn.start + (childFrame / child.frameRate) * skill.frameRate;
+    const slam = child.blackboard[SLAM_ENERGY_KEY]?.value ?? energy(skill);
+    return [{ center: spawn.at, slam, start: frame(hit.start), end: frame(hit.end) }];
+  });
+  // Hits of one moment about the same center (a branch's alternatives, its several targets) are
+  // one hit on the ground
+  const seen = new Set<string>();
+  return [...own, ...spawned].flatMap(({ center: at, slam, start, end }) => {
+    const center = slamCenter(at);
+    const key = `${start} ${JSON.stringify(center)}`;
+    if (!center || !(slam > 0) || seen.has(key)) return [];
+    seen.add(key);
+    return [{ effect: { kind: 'impact' as const, center, slam }, start, end }];
+  });
+}
+
+// A timeline's actions with those of its branches, in order
+function flatActions(actions: readonly HGRPSkillAction[]): HGRPSkillAction[] {
+  return actions.flatMap((action) =>
+    action.kind === 'branch'
+      ? [action, ...flatActions(action.then), ...flatActions(action.else ?? [])]
+      : [action],
+  );
+}
+
+function slamCenter(center: HGRPSearch['center']): CastCenter | undefined {
+  switch (center.kind) {
+    case 'source':
+    case 'owner':
+    case 'mainCharacter':
+      return 'caster';
+    case 'context':
+      return { context: center.key };
+    default:
+      return undefined;
+  }
+}
+
+// A sweep aimed the way the hit volumes on the caster's root searched in its frames reach from
+// the caster, flat: where the move's data says its hits land. A sweep whose frames search none
+// has no aim
+function aimed(
+  skill: HGRPSkill,
+  sweep: Extract<CastEffect, { kind: 'sweep' }>,
+  hit: { start: number; end: number },
+): Extract<CastEffect, { kind: 'sweep' }> {
+  let x = 0;
+  let z = 0;
+  for (const area of hitAreas(skill)) {
+    if (area.end < hit.start || area.start > hit.end || area.effect.kind !== 'hitArea') continue;
+    for (const shape of area.effect.shapes) {
+      if (!shape.known) continue;
+      x += shape.offset[0];
+      z += shape.offset[2];
+    }
+  }
+  const length = Math.hypot(x, z);
+  return length > 0 ? { ...sweep, aim: [x / length, 0, z / length] } : sweep;
+}
+
 // The hit boxes a skill's timeline searches, each search's volumes over its frames. A volume
 // sized by a value of the skill's blackboard is left out: what it holds is the cast's
 function hitAreas(skill: HGRPSkill): { effect: CastEffect; start: number; end: number }[] {
@@ -633,87 +738,25 @@ function hitShapeOf(shape: HGRPHitShape): CastHitShape | undefined {
   }
 }
 
-// The blackboard entry a move's energy coefficient is read from: how hard the move hits for its
-// level, the measure of how heavy it lands
-const ENERGY_KEY = 'atk_scale';
-
-interface GroundImpact {
-  id: string;
-  impact: TimelineAction<'cameraImpulse'>;
-  center: CastCenter;
-}
-
-// The moves' hits on the ground the content declares (`declared`, HGRP_GROUND_IMPACTS: a
-// skill's camera shakes by their order), each where its hit lands; the landing of a plunging attack is its own.
-// The data marks no hit as one on the ground, and a shake is not one: a pull's last pulse shakes
-// as hard as a slam.
-function groundImpacts(
-  battle: HGRPBattle,
-  moves: readonly string[],
-  landing: string | undefined,
-  declared: Readonly<Record<string, readonly number[]>>,
-  notes: string[] = [],
-): GroundImpact[] {
-  return [...new Set(moves)].flatMap((id) => {
-    const skill = battle.skills[id];
-    const shakesHit = declared[id];
-    if (!skill || !shakesHit || id === landing) return [];
-    const shakes = actionsOf(skill, 'cameraImpulse');
-    return shakesHit.flatMap((index) => {
-      const impact = shakes[index];
-      if (!impact) {
-        notes.push(`${id} has no camera shake ${index}: its ground impact is not dealt`);
-        return [];
-      }
-      const center = impactCenter(skill, impact.start);
-      if (typeof center === 'string' && center !== 'caster') {
-        notes.push(
-          `${id} hits the ground at frame ${impact.start} around its ${center}: not dealt`,
-        );
-        return [];
-      }
-      return [{ id, impact, center }];
-    });
-  });
-}
-
-// Where an impact at `frame` of a skill lands: the center of the selector of the hit it shakes
-// for (the DamageAction whose frames hold it, and the FindTargetAction starting with it) — the
-// caster, or a point the cast keeps under a context name (where the skill lands). An impact that
-// shakes for no hit is the caster's own. The name of a center the props cannot stand on is
-// returned as it is.
-function impactCenter(skill: HGRPSkill, frame: number): CastCenter | string {
-  const actions = flatActions(skill.actions);
-  const hit = actions.find(
-    (action) => action.kind === 'damage' && action.start <= frame && frame <= action.end,
-  );
-  const selector =
-    hit &&
-    actions.find(
-      (action): action is TimelineAction<'findTarget'> =>
-        action.kind === 'findTarget' && action.start === hit.start,
-    );
-  if (!selector) return 'caster';
-  const { center } = selector.search;
-  switch (center.kind) {
-    case 'source':
-    case 'owner':
-    case 'mainCharacter':
-      return 'caster';
-    case 'context':
-      return { context: center.key };
-    default:
-      return center.kind === 'other' ? center.name : center.kind;
+// The frames a skill's blade hits in: its damage actions and the searches of its weapon's hit
+// box (a move whose hits the hit box deals has no damage action of its own), runs of them
+// touching one another one window
+function bladeHits(skill: HGRPSkill): { start: number; end: number }[] {
+  const windows = skill.actions
+    .filter(
+      (action) =>
+        action.kind === 'damage' ||
+        (action.kind === 'findTarget' && action.search.finder.kind === 'hitBox'),
+    )
+    .map(({ start, end }) => ({ start, end }))
+    .sort((a, b) => a.start - b.start);
+  const merged: { start: number; end: number }[] = [];
+  for (const window of windows) {
+    const last = merged[merged.length - 1];
+    if (last && window.start <= last.end) last.end = Math.max(last.end, window.end);
+    else merged.push({ ...window });
   }
-}
-
-// A timeline's actions with those of its branches, in order
-function flatActions(actions: readonly HGRPSkillAction[]): HGRPSkillAction[] {
-  return actions.flatMap((action) =>
-    action.kind === 'branch'
-      ? [action, ...flatActions(action.then), ...flatActions(action.else ?? [])]
-      : [action],
-  );
+  return merged;
 }
 
 // Where the timelines of the skills the character holds create `buff` and finish it, seconds of

@@ -169,6 +169,7 @@ function run(at: Combatant, action: CombatAction, source: CombatState): void {
         casts.active.push(move);
         state.undo.push(() => {
           casts.active = casts.active.filter((other) => other !== move);
+          casts.ended.push(move);
         });
       });
     }

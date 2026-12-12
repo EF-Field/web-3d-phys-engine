@@ -1,6 +1,7 @@
 import { Physics } from '@physics';
 import { AirFlowComponent } from '@ecs/components/physics/AirFlowComponent';
 import { WorldActionsComponent } from '@ecs/components/physics/WorldActionsComponent';
+import { debugViewShown, hideDebugView, showDebugView } from '@ecs/systems/debug/bundle';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createAirGrid, WINDOW_ABSORB } from '@reaction/air/air';
@@ -26,10 +27,32 @@ export const AIR_PARAMS = {
 
 export type AirSettings = ParamValues<typeof AIR_PARAMS>;
 
+// What of the air is shown: the air waves the strikes throw
+export const AIR_VIEW_PARAMS = {
+  showAirWaves: { type: 'bool', default: false },
+} as const satisfies ParamSchema;
+
+export type AirViewSettings = ParamValues<typeof AIR_VIEW_PARAMS>;
+
 const AIR = 'hgrp:air';
 const WORLD_ACTIONS = 'hgrp:worldActions';
 // The settings outlive the air they build: it is built anew on every change
 const settings: AirSettings = paramDefaults(AIR_PARAMS);
+
+/** What of the air the stage shows. */
+export function hgrpAirView(world: World): AirViewSettings {
+  return { showAirWaves: debugViewShown(world, 'airWaves') };
+}
+
+export function setHGRPAirView<K extends keyof AirViewSettings>(
+  world: World,
+  name: K,
+  value: AirViewSettings[K],
+): void {
+  if (name !== 'showAirWaves') return;
+  if (value) showDebugView(world, 'airWaves');
+  else hideDebugView(world, 'airWaves');
+}
 
 function airOf(world: World): Entity | undefined {
   return world

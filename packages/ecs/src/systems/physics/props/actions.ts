@@ -5,8 +5,10 @@ import { createNoise4D } from 'simplex-noise';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { type AirFlowSample, airFlowDensity, airFlowVelocity, FlowPeaks } from '../airFlow';
+import { airWaveAt } from '../airWave';
 import { type AirSource, airAt, type BlastWave, FlowGusts, type Turbulence } from '../propAir';
 import {
+  type AirWaveInput,
   flowViews,
   type HoldInput,
   type KickInput,
@@ -69,6 +71,8 @@ export class PropActions {
   // or not, wherever its grid lies
   kicks: KickInput[] = [];
   holds: HoldInput[] = [];
+  // Air waves are air of their own: within one, its air is all there is, whatever air lies about
+  airWaves: AirWaveInput[] = [];
   readonly sweeps: PropSweep[] = [];
   time = 0;
   private readonly hits = new Map<number, Set<number>>();
@@ -110,6 +114,7 @@ export class PropActions {
     }
     this.kicks = input.kicks;
     this.holds = input.holds;
+    this.airWaves = input.airWaves;
     const live = new Set(input.strikes);
     for (const id of this.hits.keys()) if (!live.has(id)) this.hits.delete(id);
     this.sweeps.length = 0;
@@ -130,6 +135,7 @@ export class PropActions {
    * room (PropPiles.shove) and the blades still hit: those are contact, not air.
    */
   air(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Turbulence, swirl: vec3): vec3 {
+    if (inAirWave(out, this.airWaves, point)) return out;
     if (!this.flow)
       return airAt(out, point as Vec3, this.sources, this.waves, turbulence, eddies, swirl);
     const local = airAt(
@@ -155,6 +161,7 @@ export class PropActions {
    * waves' wherever they are.
    */
   mayReach(speed: number, point?: Vec3 | vec3): boolean {
+    if (this.airWaves.some((wave) => Math.hypot(...wave.velocity) >= speed)) return true;
     if (this.waves.length > 0) return true;
     let local = 0;
     for (const source of this.subgrid) local = Math.max(local, vec3.length(source.velocity));
@@ -188,6 +195,18 @@ export class PropActions {
 function subgridOf(source: AirSource, cell: number): AirSource {
   const held = Math.min(1, ((4 / 3) * Math.PI * source.radius ** 3) / cell);
   return { ...source, velocity: vec3.scale(vec3.create(), source.velocity, 1 - held) };
+}
+
+// The air of the air wave `point` lies in, into `out`: whether it lies in one
+function inAirWave(out: vec3, waves: AirWaveInput[], point: Vec3 | vec3): boolean {
+  for (const wave of waves) {
+    const velocity = airWaveAt(wave, wave.anchor, point);
+    if (velocity) {
+      vec3.set(out, velocity[0], velocity[1], velocity[2]);
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

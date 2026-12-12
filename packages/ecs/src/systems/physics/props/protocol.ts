@@ -125,6 +125,17 @@ export interface BlastInput {
 }
 
 /**
+ * An air wave now (AirWaveComponent), world units: a tube `radius` thick about `arc` (points
+ * relative to `anchor`) whose air moves at `velocity`.
+ */
+export interface AirWaveInput {
+  anchor: Vec3;
+  arc: number[];
+  radius: number;
+  velocity: Vec3;
+}
+
+/**
  * A blade's sweep under one of its wielder's sweeps (`strike`: the move's number): its ends a
  * frame ago (`before`: from, then to) and now, `radius` thick, over `dt` seconds.
  */
@@ -192,6 +203,8 @@ export interface PropInput {
   sweeps: SweepInput[];
   // What the casts hold on the props now
   holds: HoldInput[];
+  // The air waves flying now
+  airWaves: AirWaveInput[];
   // The moves going on: what a sweep has hit is forgotten once its move ends
   strikes: number[];
 }
@@ -269,6 +282,7 @@ export function emptyInput(): PropInput {
     kicks: [],
     sweeps: [],
     holds: [],
+    airWaves: [],
     strikes: [],
   };
 }
