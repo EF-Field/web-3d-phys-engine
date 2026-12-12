@@ -47,6 +47,13 @@ import {
   hgrpAttractorCount,
   removeHGRPAttractors,
 } from '../../stages/hgrp/attractors';
+import { paramDefaults } from '@renderer/params/schema';
+import {
+  hgrpStrikeView,
+  setHGRPStrikeView,
+  STRIKE_VIEW_PARAMS,
+  type StrikeViewSettings,
+} from '../../stages/hgrp/strikeView';
 import type { WeatherComponent } from '@ecs/components/environment/WeatherComponent';
 import { HGRP_SCENERY, type HGRPSceneryId, selectHGRPScenery } from '../../stages/hgrp/scenery';
 import {
@@ -1020,6 +1027,18 @@ export function addCubes(count: number): void {
 /** Takes cubes away at random: `count` of them, or every one. */
 export function removeCubes(count?: number): void {
   if (connectedWorld) removeHGRPCubes(connectedWorld, count);
+}
+
+/** Whether the strikes' volumes are left drawn, and for how long. */
+export function strikeView(): StrikeViewSettings {
+  return connectedWorld ? hgrpStrikeView(connectedWorld) : paramDefaults(STRIKE_VIEW_PARAMS);
+}
+
+export function setStrikeView<K extends keyof StrikeViewSettings>(
+  name: K,
+  value: StrikeViewSettings[K],
+): void {
+  if (connectedWorld) setHGRPStrikeView(connectedWorld, name, value);
 }
 
 /** How many attractors are laid. */

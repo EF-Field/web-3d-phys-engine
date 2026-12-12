@@ -7,6 +7,7 @@ import { Button } from '@radix-ui/themes';
 import { AIR_PARAMS, type AirSettings } from '../../../stages/hgrp/air';
 import { CUBE_PARAMS, type CubeSettings } from '../../../stages/hgrp/props';
 import { ATTRACTOR_PARAMS, type AttractorSettings } from '../../../stages/hgrp/attractors';
+import { STRIKE_VIEW_PARAMS, type StrikeViewSettings } from '../../../stages/hgrp/strikeView';
 import { paramDefaults } from '@renderer/params/schema';
 import {
   addAttractor,
@@ -22,7 +23,9 @@ import {
   setStageAir,
   stageAir,
   setLeafFall,
+  setStrikeView,
   stageWeather,
+  strikeView,
 } from '../store';
 import {
   LazyAccordion,
@@ -67,6 +70,23 @@ export function PhysicsTab() {
             labels={t}
             onChange={(name, value) => {
               setStageAir(name as keyof AirSettings, value as never);
+              bump();
+            }}
+          />
+        </div>
+      ),
+    },
+    {
+      id: 'strikes',
+      title: t.strikes,
+      render: () => (
+        <div className="hgrp-field-list">
+          <ParamFields
+            schema={STRIKE_VIEW_PARAMS}
+            values={strikeView()}
+            labels={t}
+            onChange={(name, value) => {
+              setStrikeView(name as keyof StrikeViewSettings, value as never);
               bump();
             }}
           />

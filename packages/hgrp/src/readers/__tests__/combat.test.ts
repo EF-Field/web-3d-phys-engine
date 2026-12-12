@@ -832,7 +832,7 @@ describe('cast effects', () => {
       start: 60,
       end: 61,
       key: 'hit',
-      search: { center: { kind: 'context', key: 'triggerpos' } },
+      search: { center: { kind: 'context', key: 'triggerpos' }, finder: { kind: 'none' } },
     };
     const shaking = {
       ...battle,
@@ -959,6 +959,78 @@ describe('cast effects', () => {
           kind: 'effect',
           effect: HGRP_SWEEP,
           lifetime: { kind: 'window', until: 0.3 },
+        },
+      },
+    ]);
+  });
+  it('opens the volumes of a hit box search as a hit area over its frames', () => {
+    const box = {
+      kind: 'box',
+      positionRef: 0,
+      positionMount: 'None',
+      offset: [0, 1, 1],
+      rotation: [0, 0, 0, 1],
+      size: [2, 2, 3],
+    };
+    const sector = {
+      kind: 'cylinder',
+      positionRef: 1,
+      positionMount: 'None',
+      offset: [0, 0, 0],
+      rotation: [0, 0, 0, 1],
+      radius: 3,
+      innerRadius: 0,
+      height: 2,
+      angle: 120,
+    };
+    const sized = { ...sector, radius: { key: 'radius' } };
+    const swinging = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        a1: skill(30, 10, [
+          animation(0, 30, 'Attack01'),
+          {
+            kind: 'findTarget',
+            key: 'tar',
+            search: { finder: { kind: 'hitBox', faction: 'anti', shapes: [box, sector, sized] } },
+            start: 12,
+            end: 13,
+          } as unknown as HGRPSkillAction,
+        ]),
+      },
+    } as unknown as HGRPBattle;
+    const areas = hgrpCombatPlan(swinging, {})
+      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
+      .flatMap(({ on, action }) =>
+        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'hitArea'
+          ? [{ at: on.at, effect: action.effect }]
+          : [],
+      );
+    expect(areas).toEqual([
+      {
+        at: 0.4,
+        effect: {
+          kind: 'hitArea',
+          shapes: [
+            {
+              known: true,
+              offset: [0, 1, 1],
+              rotation: [0, 0, 0, 1],
+              shape: 'box',
+              size: [2, 2, 3],
+            },
+            {
+              known: false,
+              offset: [0, 0, 0],
+              rotation: [0, 0, 0, 1],
+              shape: 'cylinder',
+              radius: 3,
+              inner: 0,
+              height: 2,
+              angle: 120,
+            },
+          ],
         },
       },
     ]);

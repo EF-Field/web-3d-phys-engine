@@ -23,6 +23,24 @@ export interface CastArea {
 }
 
 /**
+ * A volume a move's hits land in, as its character's data gives it, metres, placed by `offset`
+ * and turned by `rotation` in the frame of the caster's root (`known`), or of something the data
+ * does not name (not `known`: placed on the caster's root all the same). A box spans `size` about
+ * its place; a cylinder stands on its place `height` tall, between `inner` and `radius` round,
+ * the sector of it `angle` degrees wide about its forward (+z) when given; a sphere is `radius`
+ * round about its place.
+ */
+export type CastHitShape = {
+  known: boolean;
+  offset: Physics.Vec3;
+  rotation: [number, number, number, number];
+} & (
+  | { shape: 'box'; size: Physics.Vec3 }
+  | { shape: 'cylinder'; radius: number; inner: number; height: number; angle?: number }
+  | { shape: 'sphere'; radius: number }
+);
+
+/**
  * What a cast does to the world around it (SI units, metres). What the bodies and blades do by
  * their momentum — sweep, impact — MotionEffectSystem deals, to the air and the props alike; the
  * body forces — kick, field — ForceFieldSystem: a kick at once, a field as a
@@ -41,6 +59,8 @@ export interface CastArea {
  *   accelerated by `law`, and its motion dies away at `rate` per second; the field is laid `at`
  *   metres over the center (the area's foot unless given), where a radial law has its source.
  *   Fields add up: a cast that both draws and lifts lays two.
+ * - `hitArea`: the volumes the move's hits land in by its data (CastHitShape), which nothing
+ *   deals: they are drawn when asked (StrikeViewSystem), beside what the blade really sweeps.
  * A sweep is as heavy as its `tier`, an impact as its caster (MotionSourceComponent's gains).
  */
 export type CastEffect =
@@ -60,7 +80,8 @@ export type CastEffect =
       law: Physics.Field.Law;
       rate: number;
       delay?: number;
-    };
+    }
+  | { kind: 'hitArea'; shapes: CastHitShape[] };
 
 /**
  * An effect of a cast going on: for how long it was opened (seconds; Infinity for one its cast

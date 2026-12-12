@@ -17,6 +17,7 @@ import {
   WATER_MATERIAL_DEFAULT_PARAMS,
   WaterMaterialShaderModule,
   CHECKERBOARD_PARAMS,
+  TINT_PARAMS,
 } from './types/material';
 import { ShaderModule } from './types/shader';
 import {
@@ -261,6 +262,38 @@ export function createEmissiveShaderModule(): EmissiveShaderModule {
     version: '1.0.0',
     author: 'WebGPU 3D Physics Engine',
     tags: ['emissive', 'animation', 'pulsing', 'color-cycle'],
+  };
+}
+
+export function createTintShaderModule(): ShaderModule {
+  return {
+    id: 'tint_shader',
+    name: 'Tint Shader',
+    description: 'Translucent unlit surface, denser at its silhouette, inflated along its normals',
+    type: 'render',
+    fileName: 'materials/Tint.wgsl',
+    sourceCode: shaderFragmentRegistry.get('materials/Tint.wgsl') || '',
+    includes: [
+      'core/constants.wgsl',
+      'core/uniforms.wgsl',
+      'core/vertex_types.wgsl',
+      'bindings/simple_bindings.wgsl',
+    ],
+    compilationOptions: {
+      vertexFormat: ['full'],
+    },
+    runtimeParams: TINT_PARAMS,
+    renderState: {
+      blendMode: 'alpha-blend',
+      depthTest: true,
+      depthWrite: false,
+      cullMode: 'none',
+      frontFace: 'ccw',
+      sampleCount: 1,
+    },
+    version: '1.0.0',
+    author: 'WebGPU 3D Physics Engine',
+    tags: ['tint', 'transparent', 'unlit', 'debug'],
   };
 }
 
@@ -661,6 +694,7 @@ export function createShaderModules(): ShaderModule[] {
     createCheckerboardShaderModule(),
     createCoordinateShaderModule(),
     createEmissiveShaderModule(),
+    createTintShaderModule(),
     createPulsewaveShaderModule(),
     createPMXMaterialShaderModule(),
     createWaterMaterialShaderModule(),

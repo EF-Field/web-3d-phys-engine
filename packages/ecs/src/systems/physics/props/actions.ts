@@ -181,11 +181,13 @@ function subgridOf(source: AirSource, cell: number): AirSource {
   return { ...source, velocity: vec3.scale(vec3.create(), source.velocity, 1 - held) };
 }
 
-// A frame's sweep as the blade went: turning as it moved, its far end ran on an arc, which the
-// quad between its ends then and now cuts across as a chord. The blade turned from its direction
-// then to its direction now, about the shortest axis, as its near end went straight: the sweep is
-// cut into steps over which the chord strays from the arc by no more than the blade's thickness.
-function arcOf(sweep: SweepInput): SweepInput[] {
+/**
+ * A frame's sweep as the blade went: turning as it moved, its far end ran on an arc, which the
+ * quad between its ends then and now cuts across as a chord. The blade turned from its direction
+ * then to its direction now, about the shortest axis, as its near end went straight: the sweep is
+ * cut into steps over which the chord strays from the arc by no more than the blade's thickness.
+ */
+export function arcOf(sweep: SweepInput): SweepInput[] {
   const { before, from, to, radius } = sweep;
   const near0 = vec3.fromValues(before[0], before[1], before[2]);
   const along0 = vec3.fromValues(

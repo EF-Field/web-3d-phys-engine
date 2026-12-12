@@ -1,3 +1,4 @@
+import type { StrikeViewOptions } from '@ecs/systems/physics/StrikeViewSystem';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import { ModelBoundsComponent } from '@ecs/components/rendering/ModelBoundsComponent';
 import { RootFrameComponent } from '@ecs/components/rendering/RootFrameComponent';
@@ -88,6 +89,8 @@ export const hgrpStage = {
   characters: [] as HGRPStageCharacter[],
   // The published asset set the roster was read from, and what its characters share
   content: undefined as HGRPContent | undefined,
+  // What the strike view shows when it is switched on (strikeView.ts)
+  strikeView: { hidden: new Set(), fade: 3 } as StrikeViewOptions,
 };
 
 export function hgrpContent(): HGRPContent {

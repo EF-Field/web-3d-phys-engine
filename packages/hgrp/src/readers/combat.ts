@@ -4,7 +4,11 @@ import type {
   CombatHook,
   CombatModeDef,
 } from '@ecs/components/combat/CombatStatesComponent';
-import type { CastCenter, CastEffect } from '@ecs/components/combat/CastEffectsComponent';
+import type {
+  CastCenter,
+  CastEffect,
+  CastHitShape,
+} from '@ecs/components/combat/CastEffectsComponent';
 import type { SkillDive, SkillMoveWindow } from '@ecs/components/combat/SkillMovesComponent';
 import type {
   SkillSignalJump,
@@ -24,10 +28,12 @@ import {
 import type {
   HGRPBattle,
   HGRPCondition,
+  HGRPHitShape,
   HGRPMode,
   HGRPMontageClip,
   HGRPSkill,
   HGRPSkillAction,
+  HGRPValue,
 } from '../formats/battle';
 import { curveOf, keyOf, type Skip, SkillValues } from './context';
 import { HGRP_GROUND_IMPACTS, HGRP_SWEEP, hgrpImpact, skillEffectHooks } from './castEffects';
@@ -532,7 +538,8 @@ function marker(skill: string, at: number): CombatEvent {
 // What the moves do to the world around by their momentum: every attack's hit is a sweep of the
 // blade for as long as the hit lasts, and the plunging attack's landing and every hit on the
 // ground the content declares (groundImpacts) an impact as heavy as the move's own energy
-// coefficient (its skill's ENERGY_KEY), which sets how far and how fast its air runs
+// coefficient (its skill's ENERGY_KEY), which sets how far and how fast its air runs. Every
+// search of a hit box of those moves opens its volumes as a hit area for its frames (hitAreas)
 function castHooks(
   battle: HGRPBattle,
   base: Partial<Record<SkillKey, string>>,
@@ -577,7 +584,53 @@ function castHooks(
       return effect ? [hook(id, effect, shake.start, shake.end)] : [];
     },
   );
-  return [...sweeps, ...landed, ...impacts];
+  const areas = moves.flatMap((id) => {
+    const skill = battle.skills[id];
+    return skill ? hitAreas(skill).map((area) => hook(id, area.effect, area.start, area.end)) : [];
+  });
+  return [...sweeps, ...landed, ...impacts, ...areas];
+}
+// The hit boxes a skill's timeline searches, each search's volumes over its frames. A volume
+// sized by a value of the skill's blackboard is left out: what it holds is the cast's
+function hitAreas(skill: HGRPSkill): { effect: CastEffect; start: number; end: number }[] {
+  return skill.actions.flatMap((action) => {
+    if (action.kind !== 'findTarget' || action.search.finder.kind !== 'hitBox') return [];
+    const shapes = action.search.finder.shapes.flatMap((shape) => {
+      const area = hitShapeOf(shape);
+      return area ? [area] : [];
+    });
+    if (shapes.length === 0) return [];
+    const effect: CastEffect = { kind: 'hitArea', shapes };
+    return [{ effect, start: action.start, end: action.end }];
+  });
+}
+
+function hitShapeOf(shape: HGRPHitShape): CastHitShape | undefined {
+  const value = (v: HGRPValue) => (typeof v === 'number' ? v : undefined);
+  const known = shape.positionRef === 0 && shape.positionMount === 'None';
+  const offset = shape.offset;
+  const rotation = shape.rotation;
+  const place = { known, offset, rotation };
+  switch (shape.kind) {
+    case 'box': {
+      const [x, y, z] = shape.size.map(value);
+      if (x === undefined || y === undefined || z === undefined) return undefined;
+      return { ...place, shape: 'box', size: [x, y, z] };
+    }
+    case 'cylinder': {
+      const radius = value(shape.radius);
+      const inner = value(shape.innerRadius);
+      const height = value(shape.height);
+      const angle = shape.angle === null ? null : value(shape.angle);
+      if (radius === undefined || inner === undefined || height === undefined) return undefined;
+      if (angle === undefined) return undefined;
+      return { ...place, shape: 'cylinder', radius, inner, height, angle: angle ?? undefined };
+    }
+    case 'sphere': {
+      const radius = value(shape.radius);
+      return radius === undefined ? undefined : { ...place, shape: 'sphere', radius };
+    }
+  }
 }
 
 // The blackboard entry a move's energy coefficient is read from: how hard the move hits for its

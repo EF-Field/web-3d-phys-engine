@@ -1,0 +1,106 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { CastEffectsComponent } from '../../../components/combat/CastEffectsComponent';
+import { StrikeTraceComponent } from '../../../components/physics/StrikeTraceComponent';
+import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
+import { World } from '../../../core/ecs/World';
+import { PropActionSystem } from '../PropActionSystem';
+import { STRIKE_VIEW, type StrikeViewOptions, strikeViewSystems } from '../StrikeViewSystem';
+
+describe('StrikeViewSystem', () => {
+  let world: World;
+  let options: StrikeViewOptions;
+  let actions: PropActionSystem;
+  let casts: CastEffectsComponent;
+  const dt = 1 / 60;
+
+  beforeEach(() => {
+    (World as unknown as { instance: World | null }).instance = null;
+    world = new World();
+    actions = new PropActionSystem();
+    options = { hidden: new Set(), fade: 3 };
+    world.addSystem(actions);
+    const host = world.createEntity('object');
+    casts = new CastEffectsComponent();
+    host.addComponent(casts);
+    host.addComponent(new Transform3DComponent({ position: [2, 0, 0] }));
+    world.addEntity(host);
+  });
+
+  const show = () => world.addSystems(strikeViewSystems(options));
+  const update = (seconds: number) =>
+    world.systems.get('StrikeViewSystem')?.update(seconds, 'render');
+  const traces = () =>
+    world
+      .getEntitiesWithComponents([StrikeTraceComponent])
+      .map((entity) =>
+        entity.getComponent<StrikeTraceComponent>(StrikeTraceComponent.componentName),
+      );
+  const sweep = () =>
+    actions.actions.sweeps.push({
+      strike: 1,
+      transfer: 1,
+      lift: 0,
+      before: [0, 1, 0, 0, 2, 0],
+      from: [0.1, 1, 0],
+      to: [0.1, 2, 0],
+      radius: 0.05,
+      dt,
+    });
+
+  it('leaves a swept slab where the blade went, fading out over its time', () => {
+    show();
+    options.fade = 1;
+    sweep();
+    update(dt);
+    expect(traces().map((trace) => trace.volume?.kind)).toEqual(['slab']);
+    actions.actions.sweeps.length = 0;
+    update(0.5);
+    expect(traces()).toHaveLength(1);
+    update(0.6);
+    expect(traces()).toHaveLength(0);
+  });
+
+  it('runs only while added, and takes away all it drew once removed', () => {
+    sweep();
+    expect(world.systems.has('StrikeViewSystem')).toBe(false);
+    show();
+    update(dt);
+    expect(traces()).toHaveLength(1);
+    world.removeSystems(STRIKE_VIEW);
+    expect(world.systems.has('StrikeViewSystem')).toBe(false);
+    expect(traces()).toHaveLength(0);
+  });
+
+  it('draws no category hidden, and takes away what it drew of one once hidden', () => {
+    show();
+    options.hidden.add('sweep');
+    sweep();
+    update(dt);
+    expect(traces()).toHaveLength(0);
+    options.hidden.delete('sweep');
+    update(dt);
+    expect(traces()).toHaveLength(1);
+    options.hidden.add('sweep');
+    update(dt);
+    expect(traces()).toHaveLength(0);
+  });
+
+  it("places a move's hit area on its caster once, as it opens", () => {
+    show();
+    casts.active.push({
+      effect: {
+        kind: 'hitArea',
+        shapes: [
+          { known: true, offset: [0, 1, 1], rotation: [0, 0, 0, 1], shape: 'box', size: [2, 2, 3] },
+        ],
+      },
+      seconds: Infinity,
+      dealt: false,
+    });
+    update(dt);
+    update(dt);
+    const drawn = traces();
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0].volume).toMatchObject({ kind: 'box', center: [2, 1, 1], size: [2, 2, 3] });
+  });
+});
