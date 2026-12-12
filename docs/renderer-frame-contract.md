@@ -160,8 +160,15 @@ transp.: sort by renderOrder → sortPriority → view-space depth, back to fron
          state dedup); the overlay-shadow shells multiply here, gated on the stencil the
          opaque walk left; particle batches sort in alongside (sortingOrder as renderOrder,
          sortingFudge added to the depth — see Particle batches)
+frame:   one at a time — WebGPURenderer.render() refuses a frame while the last has not
+         submitted (frameInFlight), and WebGPURenderSystem skips such a tick, handing the time
+         it skipped to the next frame. Every pass writes per-frame state and the shared uniform
+         buffers between its prepare and the submit, so two frames in flight would draw with
+         each other's matrices
 prepare: async — resolve pipelines (once per pipelineKey), geometry, material bind groups
-         (once per materialKey per frame), PMX animation buffers (once per asset per frame)
+         (once per materialKey per frame, onto the frame's draws: DrawItem.bindGroup, a pass's
+         own draw list), PMX animation buffers (once per asset per frame); encode binds only
+         what its frame's prepare resolved and throws on a draw without it
 preload: the same resolution ahead of the frame that first draws (WebGPURenderer.preload,
          WebGPURenderSystem.preload): renderables that need not be visible, particle batches
          that have not emitted, and every pipeline of every pass compiled with

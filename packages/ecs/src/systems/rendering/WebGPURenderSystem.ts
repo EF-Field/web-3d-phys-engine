@@ -100,6 +100,8 @@ export class WebGPURenderSystem extends System {
   private readonly unshaken = mat4.create();
 
   private dpr: number = 1;
+  // s of the ticks skipped while a frame was in flight
+  private skippedTime = 0;
   private coarseMode: boolean = false;
   private resizeObserver?: ResizeObserver;
 
@@ -333,6 +335,14 @@ export class WebGPURenderSystem extends System {
   }
 
   update(deltaTime: number): void {
+    // One frame at a time (IWebGPURenderer.render): a tick that finds the last frame still in
+    // flight draws nothing, and the next frame takes the time it skipped
+    if (this.renderer.frameInFlight) {
+      this.skippedTime += deltaTime;
+      return;
+    }
+    deltaTime += this.skippedTime;
+    this.skippedTime = 0;
     this.updateGlobalUniforms(deltaTime);
 
     this.casters = ultimateShowCasters(this.world);
@@ -348,8 +358,8 @@ export class WebGPURenderSystem extends System {
       this.gatherFields(),
     );
 
-    // call renderer update, passing the new RenderContext
-    this.renderer.render(deltaTime, frameData);
+    // Resolved at submit; render() reports its own errors
+    void this.renderer.render(deltaTime, frameData);
   }
 
   /**

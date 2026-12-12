@@ -1,6 +1,5 @@
-// Completed WebGPURenderer.render() calls. render() is fire-and-forget and a frame whose
-// prepare awaits pipeline compiles can overlap the next one, so this counts completions,
-// not starts.
+// Completed WebGPURenderer.render() calls: frames submitted, not started (a tick that finds a
+// frame in flight starts none).
 let presented = 0;
 const waiters: { target: number; resolve: () => void }[] = [];
 

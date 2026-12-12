@@ -48,6 +48,32 @@ export interface DrawItem {
   pipeline?: GPURenderPipeline;
   /** Resolved in the prepare phase — see the interface note. */
   geometry?: GeometryCacheItem;
+  /**
+   * The bind group its material binds at group 2 in the stage drawing it, resolved in the
+   * prepare phase like the pipeline: what a frame draws with is the frame's own, never a table
+   * on the stage that another prepare refills.
+   */
+  bindGroup?: GPUBindGroup;
+}
+
+/** A draw's prepared group-2 bind group (DrawItem.bindGroup). */
+export function drawBindGroup(item: DrawItem): GPUBindGroup {
+  return preparedBindGroup(item.bindGroup, item.renderable);
+}
+
+/**
+ * A bind group a pass's prepare resolved onto a frame's draw of `renderable`: a draw encoded
+ * without it was not prepared for this frame, an error rather than a reason to keep whatever
+ * group the pass last bound.
+ */
+export function preparedBindGroup(
+  group: GPUBindGroup | undefined,
+  renderable: RenderData,
+): GPUBindGroup {
+  if (!group) {
+    throw new Error(`[draw] ${renderable.materialKey} has no bind group: not prepared`);
+  }
+  return group;
 }
 
 /**

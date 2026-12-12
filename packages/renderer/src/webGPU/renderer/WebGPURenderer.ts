@@ -184,9 +184,10 @@ export class WebGPURenderer implements IWebGPURenderer {
   private readonly sceneShadowPass: SceneShadowPass;
   private readonly depthPrepass: DepthPrepass;
   private readonly entityVfxResolver: EntityVfxResolver;
-  // Frames and preloads encoding now: GPU resources are released only while there are none,
-  // since any of them may hold one (render is not awaited by its caller, so frames overlap)
+  // The frame and the preloads encoding now: GPU resources are released only while there are
+  // none, since any of them may hold one (preloads run beside the frames)
   private encoding = 0;
+  private framePending = false;
   private readonly stopAssetEvictions: () => void;
   private readonly forwardPass: ForwardPass;
   private readonly bloomPass: BloomPass;
@@ -970,15 +971,21 @@ export class WebGPURenderer implements IWebGPURenderer {
     }
   }
 
-  /**
-   * Main render loop
-   */
+  get frameInFlight(): boolean {
+    return this.framePending;
+  }
+
+  /** Draws a frame; one at a time (IWebGPURenderer.render). */
   async render(deltaTime: number, frameData: FrameData): Promise<void> {
+    if (this.framePending) {
+      throw new Error('[WebGPURenderer] render() while a frame is in flight');
+    }
     if (!frameData.scene.camera) {
       console.warn('No camera entity provided in render context');
       return;
     }
 
+    this.framePending = true;
     this.encoding++;
     try {
       // Begin frame
@@ -994,6 +1001,7 @@ export class WebGPURenderer implements IWebGPURenderer {
     } catch (error) {
       console.error('Render loop error:', error);
     } finally {
+      this.framePending = false;
       this.encodingDone();
     }
   }
@@ -1086,8 +1094,8 @@ export class WebGPURenderer implements IWebGPURenderer {
       frameData.scene.lights,
       this.materialFamilies,
     );
-    await this.characterShadowPass.prepare(frameData);
-    await this.depthPrepass.prepare(frameData);
+    const casters = await this.characterShadowPass.prepare(frameData);
+    const prepassDraws = await this.depthPrepass.prepare(frameData);
     if (lightCount > 0) {
       this.device.queue.writeBuffer(
         this.getPunctualLightBuffer(),
@@ -1119,9 +1127,9 @@ export class WebGPURenderer implements IWebGPURenderer {
     );
     this.computePass.encode(commandEncoder);
     this.environmentBakePass.execute(commandEncoder);
-    this.characterShadowPass.execute(commandEncoder, frameData);
-    this.sceneShadowPass.execute(commandEncoder, frameData);
-    this.depthPrepass.execute(commandEncoder, frameData);
+    this.characterShadowPass.execute(commandEncoder, frameData, casters);
+    this.sceneShadowPass.execute(commandEncoder, frameData, casters);
+    this.depthPrepass.execute(commandEncoder, frameData, prepassDraws);
     await this.forwardPass.execute(commandEncoder, frameData);
     if (debugView === 'off' || debugView === 'diff') {
       this.bloomPass.execute(commandEncoder);

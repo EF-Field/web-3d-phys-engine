@@ -15,7 +15,7 @@ import { getOrCreateHGRPOutlineDissolveBindGroupLayout } from './HGRPDissolveRes
 import { HGRP_OUTLINE_DISSOLVE_SHADER_ID, HGRP_OUTLINE_SHADER_ID } from './shaderModules';
 import { Inject, ServiceTokens } from '@renderer/webGPU/core/decorators';
 import { WebGPUContext } from '@renderer/webGPU/core/WebGPUContext';
-import { DrawItem } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
+import { DrawItem, drawBindGroup } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
 import { drawGeometryId } from '@renderer/webGPU/core/drawOwnership';
 import { HGRPMaterialBinder } from './HGRPMaterialBinder';
 import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/shadingResources';
@@ -100,7 +100,6 @@ export class HGRPOutlineStage {
   // The whole current roster collapses to two entries; the map exists so a preset value
   // outside that set lands on its own pipeline instead of being silently rendered wrong.
   private readonly pipelines = new RenderPipelineCache(() => this.device);
-  private frameBindings = new Map<string, GPUBindGroup>();
 
   // The frame group carries the prepass depth (its size is the half-pixel floor of the stroke
   // width) and the scene lighting the stroke color is lit with.
@@ -129,10 +128,7 @@ export class HGRPOutlineStage {
   }
 
   async prepare(items: DrawItem[]): Promise<void> {
-    this.frameBindings.clear();
-    if (items.length === 0) {
-      return;
-    }
+    const bound = new Map<string, GPUBindGroup>();
     for (const item of items) {
       const { renderable } = item;
       const material = hgrpMaterialOf(renderable.material);
@@ -140,12 +136,12 @@ export class HGRPOutlineStage {
       item.geometry = this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
         geometryData: renderable.geometryData,
       });
-      if (!this.frameBindings.has(renderable.materialKey)) {
-        this.frameBindings.set(
-          renderable.materialKey,
-          await this.hgrpBinder.ensureOutlineBindGroup(renderable),
-        );
+      let bindGroup = bound.get(renderable.materialKey);
+      if (!bindGroup) {
+        bindGroup = await this.hgrpBinder.ensureOutlineBindGroup(renderable);
+        bound.set(renderable.materialKey, bindGroup);
       }
+      item.bindGroup = bindGroup;
     }
   }
 
@@ -178,7 +174,7 @@ export class HGRPOutlineStage {
         boundPipeline = item.pipeline;
       }
       if (renderable.materialKey !== boundMaterialKey) {
-        renderPass.setBindGroup(2, this.frameBindings.get(renderable.materialKey)!);
+        renderPass.setBindGroup(2, drawBindGroup(item));
         boundMaterialKey = renderable.materialKey;
       }
       if (renderable.geometryId !== boundGeometryId) {

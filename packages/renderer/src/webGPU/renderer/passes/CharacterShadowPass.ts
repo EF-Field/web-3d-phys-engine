@@ -1,4 +1,5 @@
 import { FrameData, RenderData } from '@renderer/frame/types';
+import { preparedBindGroup } from '../frame/DrawListBuilder';
 import { growByTransformedBox } from '../../../geometry/bounds';
 import { mat4, vec3 } from 'gl-matrix';
 
@@ -26,12 +27,18 @@ import {
 } from '../../core/shadingResources';
 
 // A renderable a material family casts into the map
-interface CasterDraw {
+/**
+ * A character caster of a frame, with the bind groups its cutout and dissolve clip bind,
+ * resolved by `prepare`: the frame's own, never a table on the pass.
+ */
+export interface CasterDraw {
   renderable: RenderData;
   family: MaterialFamily;
   depth: FamilyDepthHooks;
   cutout: boolean;
   clips: boolean;
+  cutoutGroup?: GPUBindGroup;
+  dissolveGroup?: GPUBindGroup;
 }
 
 /**
@@ -65,10 +72,6 @@ export class CharacterShadowPass {
   // One module per family: each splices its own clip
   private readonly shaderModules = new Map<MaterialFamily, GPUShaderModule>();
   private cameraBindGroup?: GPUBindGroup;
-  // This frame's cutout bind group per alpha-tested material, resolved in prepare
-  private readonly cutoutBindings = new Map<string, GPUBindGroup>();
-  // This frame's dissolve clip bind group per dissolving material, resolved in prepare
-  private readonly dissolveBindings = new Map<string, GPUBindGroup>();
 
   // The light's view-projection for this frame, which the shading needs to look the map up;
   // identity and `valid` false when nothing casts.
@@ -125,28 +128,29 @@ export class CharacterShadowPass {
 
   /**
    * Fits the light volume to this frame's casters, writes the light camera and resolves the
-   * alpha-tested casters' cutout bindings. Runs before the SceneLighting uniform is packed,
-   * because that uniform carries the matrix the shading reads.
+   * casters' cutout and dissolve bindings, returning the frame's casters for `execute` and the
+   * scene shadow (encodeCasters). Runs before the SceneLighting uniform is packed, because that
+   * uniform carries the matrix the shading reads.
    */
-  async prepare(frameData: FrameData): Promise<void> {
+  async prepare(frameData: FrameData): Promise<CasterDraw[]> {
     this.valid = false;
-    this.cutoutBindings.clear();
-    this.dissolveBindings.clear();
     const casters = this.casters(frameData);
-    // The scene shadow draws the same casters (encodeCasters), so their bindings resolve
-    // whichever map is on
-    if (sceneSettings.shadow.enabled || sceneSettings.sceneShadow.enabled) {
-      for (const { renderable, depth, cutout, clips } of casters) {
-        if (cutout && !this.cutoutBindings.has(renderable.materialKey)) {
-          this.cutoutBindings.set(renderable.materialKey, await depth.bindShadowCutout(renderable));
-        }
-        if (clips && !this.dissolveBindings.has(renderable.materialKey)) {
-          this.dissolveBindings.set(renderable.materialKey, await depth.bindClip(renderable));
-        }
+    const cutouts = new Map<string, GPUBindGroup>();
+    const dissolves = new Map<string, GPUBindGroup>();
+    for (const draw of casters) {
+      const { renderable, depth, cutout, clips } = draw;
+      const key = renderable.materialKey;
+      if (cutout) {
+        draw.cutoutGroup = cutouts.get(key) ?? (await depth.bindShadowCutout(renderable));
+        cutouts.set(key, draw.cutoutGroup);
+      }
+      if (clips) {
+        draw.dissolveGroup = dissolves.get(key) ?? (await depth.bindClip(renderable));
+        dissolves.set(key, draw.dissolveGroup);
       }
     }
     if (!sceneSettings.shadow.enabled || casters.length === 0) {
-      return;
+      return casters;
     }
 
     const min = vec3.fromValues(Infinity, Infinity, Infinity);
@@ -181,9 +185,10 @@ export class CharacterShadowPass {
     this.valid = true;
 
     this.device.queue.writeBuffer(this.cameraBuffer(), 0, new Float32Array(this.lightViewProj));
+    return casters;
   }
 
-  execute(commandEncoder: GPUCommandEncoder, frameData: FrameData): void {
+  execute(commandEncoder: GPUCommandEncoder, frameData: FrameData, casters: CasterDraw[]): void {
     if (!this.valid) {
       // Nothing to render AND nothing to hide: `prepare` left the parameters marked invalid, so
       // the shading returns 1 without sampling and a stale map cannot leak into the picture.
@@ -203,7 +208,7 @@ export class CharacterShadowPass {
       },
     });
 
-    this.encodeCasters(renderPass, frameData, this.ensureCameraBindGroup());
+    this.encodeCasters(renderPass, frameData, casters, this.ensureCameraBindGroup());
     renderPass.end();
   }
 
@@ -218,14 +223,15 @@ export class CharacterShadowPass {
 
   /**
    * Draws this frame's character casters depth-only into an open pass, from the light camera
-   * `camera` holds: this pass's own map, or the scene shadow's. Resolved by `prepare`.
+   * `camera` holds: this pass's own map, or the scene shadow's. `casters` are those `prepare`
+   * returned for the frame.
    */
   encodeCasters(
     renderPass: GPURenderPassEncoder,
     frameData: FrameData,
+    casters: CasterDraw[],
     camera: GPUBindGroup,
   ): void {
-    const casters = this.casters(frameData);
     if (casters.length === 0) return;
     renderPass.setBindGroup(1, camera);
 
@@ -239,8 +245,8 @@ export class CharacterShadowPass {
     let boundMvpKey: string | undefined;
     for (const draw of ordered) {
       const { renderable, family } = draw;
-      const cutout = draw.cutout ? this.cutoutBindings.get(renderable.materialKey) : undefined;
-      const dissolve = draw.clips ? this.dissolveBindings.get(renderable.materialKey) : undefined;
+      const cutout = draw.cutout ? preparedBindGroup(draw.cutoutGroup, renderable) : undefined;
+      const dissolve = draw.clips ? preparedBindGroup(draw.dissolveGroup, renderable) : undefined;
       const pipeline = this.pipelines.get(this.pipelineRequest(family, !!cutout, !!dissolve));
       if (pipeline !== boundPipeline) {
         renderPass.setPipeline(pipeline);

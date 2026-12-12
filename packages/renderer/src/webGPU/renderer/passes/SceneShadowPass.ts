@@ -21,7 +21,7 @@ import { BufferType } from '../../core/types';
 import type { CullView } from '../compute/cull/InstanceCullStage';
 import { GLTF_MATERIAL_LAYOUT_ID, InstanceStage } from '../instancing/InstanceStage';
 import { sceneSettings, ShadowLookup } from '../sceneSettings';
-import { CharacterShadowPass } from './CharacterShadowPass';
+import { type CasterDraw, CharacterShadowPass } from './CharacterShadowPass';
 
 export interface SceneShadowTargets {
   getShadowView(): GPUTextureView;
@@ -152,7 +152,7 @@ export class SceneShadowPass {
     this.device.queue.writeBuffer(this.cameraBuffer(), 0, new Float32Array(this.lightViewProj));
   }
 
-  execute(commandEncoder: GPUCommandEncoder, frameData: FrameData): void {
+  execute(commandEncoder: GPUCommandEncoder, frameData: FrameData, casters: CasterDraw[]): void {
     if (!this.valid) return;
 
     const renderPass = commandEncoder.beginRenderPass({
@@ -196,7 +196,7 @@ export class SceneShadowPass {
       'scene_shadow_character_camera_bind_group',
       this.cameraBuffer(),
     );
-    this.characters.encodeCasters(renderPass, frameData, this.characterCameraBindGroup);
+    this.characters.encodeCasters(renderPass, frameData, casters, this.characterCameraBindGroup);
     renderPass.end();
   }
 
