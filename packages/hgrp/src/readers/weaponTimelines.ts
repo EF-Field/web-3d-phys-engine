@@ -49,6 +49,16 @@ export function weaponTimelines(
         }
       }
     }
+    // A skill that drives the weapon's Animator and never says whether it shows has the weapon
+    // in play while the drive lasts: laevat's skill in her ultimate swings the ultimate sword it
+    // animates, a cast that names the weapon's visibility nowhere
+    if (visibility.length === 0) {
+      for (const { start, end } of animations) {
+        visibility.push({ start, visible: true });
+        const driven = animations.some((other) => other.start <= end && end < other.end);
+        if (!driven) visibility.push({ start: end, visible: false });
+      }
+    }
     if (visibility.length > 0 || animations.length > 0 || moves.length > 0) {
       // Stable: actions of one frame keep their timeline order, the last one holding
       visibility.sort((a, b) => a.start - b.start);
