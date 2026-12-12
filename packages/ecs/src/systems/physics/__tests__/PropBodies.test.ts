@@ -150,6 +150,8 @@ describe('prop bodies', () => {
       from: [0, 0.1, -0.5],
       to: [0, 0.1, 0.5],
       radius: 0.02,
+      normal: [1, 0, 0],
+      thickness: 0.01,
     });
     world.addEntity(weapon);
     await run(0.3);
@@ -194,6 +196,8 @@ describe('prop bodies', () => {
       from: [0, 0.1, -0.5],
       to: [0, 0.1, 0.5],
       radius: 0.02,
+      normal: [1, 0, 0],
+      thickness: 0.01,
     });
     world.addEntity(weapon);
     await run(0.3);
@@ -244,6 +248,8 @@ describe('weaponBladeOf', () => {
     expect(blade.from[1]).toBeCloseTo(1);
     expect(blade.to[1]).toBeCloseTo(2.2);
     expect(blade.radius).toBeCloseTo(0.05);
+    expect(blade.normal).toEqual([0, 0, 1]);
+    expect(blade.thickness).toBeCloseTo(0.04);
   });
 
   it('has none for a model posed by its own skeleton', () => {

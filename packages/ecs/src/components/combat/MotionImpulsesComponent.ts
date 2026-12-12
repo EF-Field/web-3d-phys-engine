@@ -1,5 +1,9 @@
 import { Component } from '../../core/ecs/Component';
 import type { Vec3 } from '../../types/types';
+import type { StrikeCenter } from './PropStrikesComponent';
+
+/** How heavy a move is: an attack's, a skill's or an ultimate's. */
+export type MotionTier = 'attack' | 'skill' | 'ultimate';
 
 /**
  * What a move of a cast gives the world around it as momentum (MotionImpulseSystem works it
@@ -7,16 +11,36 @@ import type { Vec3 } from '../../types/types';
  * - `sweep`: while it lasts, the caster's weapon blade gives the air it sweeps through `share`
  *   of its own speed, up to the momentum the weapon itself has;
  * - `slam`: once, the caster lands: `share` of its kinetic energy goes out along the ground as
- *   a wave of air within `radius` metres.
+ *   a wave of air within `radius` metres;
+ * - `blast`: once, an impact at `center` sends `energy` J out along the ground as a wave of air
+ *   within `radius` metres.
  */
 export type MotionEffect =
-  | { kind: 'sweep'; share: number }
-  | { kind: 'slam'; share: number; radius: number };
+  | { kind: 'sweep'; tier: MotionTier; share: number }
+  | { kind: 'slam'; tier: MotionTier; share: number; radius: number }
+  | { kind: 'blast'; tier: MotionTier; energy: number; radius: number; center: StrikeCenter };
 
 /** A move going on, and whether a one-off effect has been dealt. */
 export interface MotionMove {
   effect: MotionEffect;
   dealt: boolean;
+}
+
+/**
+ * How much harder than real ones a character's moves push: a sweep's momentum (its share and
+ * the weapon momentum that bounds it) takes `strike`, a landing's or an impact's energy takes
+ * `impact`, and either takes its move's tier's power on top. Its own motion through the air is
+ * its drag and takes none.
+ */
+export interface MotionForce {
+  strike: number;
+  impact: number;
+  power: Record<MotionTier, number>;
+}
+
+/** A force that leaves every move as real as its model. */
+export function realMotionForce(): MotionForce {
+  return { strike: 1, impact: 1, power: { attack: 1, skill: 1, ultimate: 1 } };
 }
 
 export interface MotionSourceProps {
@@ -25,6 +49,7 @@ export interface MotionSourceProps {
   volume: number;
   height: number;
   weaponMass: number;
+  force: MotionForce;
 }
 
 /**
@@ -38,6 +63,7 @@ export class MotionSourceComponent extends Component {
   volume = 0;
   height = 0;
   weaponMass = 0;
+  force: MotionForce = realMotionForce();
   active: MotionMove[] = [];
 
   constructor(props: MotionSourceProps) {
@@ -56,6 +82,7 @@ export class MotionSourceComponent extends Component {
     this.volume = 0;
     this.height = 0;
     this.weaponMass = 0;
+    this.force = realMotionForce();
     this.active = [];
   }
 
@@ -64,6 +91,7 @@ export class MotionSourceComponent extends Component {
     this.volume = props.volume;
     this.height = props.height;
     this.weaponMass = props.weaponMass;
+    this.force = { ...props.force, power: { ...props.force.power } };
   }
 }
 

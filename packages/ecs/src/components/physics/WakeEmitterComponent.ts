@@ -15,6 +15,9 @@ export interface WakePoint {
 
 export interface WakeEmitterProps {
   points: WakePoint[];
+  // The entity whose sweep strikes (PropStrikesComponent) alone set the points stirring: a
+  // weapon carried along moves no more air than the hand that holds it; swung, it does
+  striker?: string;
 }
 
 /**
@@ -26,6 +29,7 @@ export class WakeEmitterComponent extends Component {
   static componentName = 'WakeEmitter';
 
   points: WakePoint[] = [];
+  striker: string | undefined = undefined;
   // World positions of the points last frame (3 a point), and whether they hold one
   previous = new Float32Array(0);
   primed = false;
@@ -43,12 +47,14 @@ export class WakeEmitterComponent extends Component {
   reset(): void {
     super.reset();
     this.points = [];
+    this.striker = undefined;
     this.previous = new Float32Array(0);
     this.primed = false;
   }
 
-  private assign({ points }: WakeEmitterProps): void {
+  private assign({ points, striker }: WakeEmitterProps): void {
     this.points = points;
+    this.striker = striker;
     this.previous = new Float32Array(points.length * 3);
     this.primed = false;
   }

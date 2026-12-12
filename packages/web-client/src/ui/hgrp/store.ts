@@ -1,4 +1,9 @@
 import { type AirSettings, hgrpAir, setHGRPAir } from '../../stages/hgrp/air';
+export {
+  characterPhysics,
+  resetCharacterPhysics,
+  setCharacterPhysics,
+} from '../../stages/hgrp/physics';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import { AnimGraphComponent } from '@ecs/components/rendering/AnimGraphComponent';
 import { ActiveCameraTag } from '@ecs/components/rendering/camera/ActiveCameraTag';

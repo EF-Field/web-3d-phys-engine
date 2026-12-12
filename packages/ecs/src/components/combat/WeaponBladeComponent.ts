@@ -4,10 +4,14 @@ import type { Vec3 } from '../../types/types';
 export interface WeaponBladeProps {
   // The entity wielding it, whose strikes it deals (PropStrikesComponent)
   host: string;
-  // The blade's ends and half thickness in the weapon's model space, metres
+  // The blade's ends and half width in the weapon's model space, metres
   from: Vec3;
   to: Vec3;
   radius: number;
+  // Its flat side's normal (unit, model space) and its thickness along it, metres: edge first
+  // it meets the air with its thickness, flat first with its width
+  normal: Vec3;
+  thickness: number;
 }
 
 /**
@@ -22,6 +26,8 @@ export class WeaponBladeComponent extends Component {
   from: Vec3 = [0, 0, 0];
   to: Vec3 = [0, 0, 0];
   radius = 0;
+  normal: Vec3 = [0, 0, 1];
+  thickness = 0;
   // World positions of `from` and `to` last frame, and whether they hold them
   previous = new Float32Array(6);
   primed = false;
@@ -42,15 +48,19 @@ export class WeaponBladeComponent extends Component {
     this.from = [0, 0, 0];
     this.to = [0, 0, 0];
     this.radius = 0;
+    this.normal = [0, 0, 1];
+    this.thickness = 0;
     this.previous.fill(0);
     this.primed = false;
   }
 
-  private assign({ host, from, to, radius }: WeaponBladeProps): void {
+  private assign({ host, from, to, radius, normal, thickness }: WeaponBladeProps): void {
     this.host = host;
     this.from = from;
     this.to = to;
     this.radius = radius;
+    this.normal = normal;
+    this.thickness = thickness;
     this.primed = false;
   }
 }

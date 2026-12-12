@@ -13,8 +13,9 @@ import type { Vec3 } from '../types/types';
 const WAKE_AT = [1 / 6, 1 / 2, 5 / 6];
 
 /**
- * A rigid weapon model's blade: the long axis of its bounds through their center, as thick as
- * the bounds are across it. Undefined for a model with no rigid mesh (a skinned weapon is posed
+ * A rigid weapon model's blade: the long axis of its bounds through their center, as wide as
+ * the bounds' larger extent across it and as thick as the smaller, whose axis is its flat
+ * side's normal. Undefined for a model with no rigid mesh (a skinned weapon is posed
  * by its own skeleton, not held as one piece).
  */
 export function weaponBladeOf(model: GLTFModel): Omit<WeaponBladeProps, 'host'> | undefined {
@@ -46,12 +47,22 @@ export function weaponBladeOf(model: GLTFModel): Omit<WeaponBladeProps, 'host'> 
   const to: Vec3 = [center[0], center[1], center[2]];
   from[axis] = min[axis];
   to[axis] = max[axis];
-  return { from, to, radius: Math.max(size[(axis + 1) % 3], size[(axis + 2) % 3]) / 2 };
+  const [a, b] = [(axis + 1) % 3, (axis + 2) % 3];
+  const flat = size[a] <= size[b] ? a : b;
+  const normal: Vec3 = [0, 0, 0];
+  normal[flat] = 1;
+  return {
+    from,
+    to,
+    radius: Math.max(size[a], size[b]) / 2,
+    normal,
+    thickness: Math.min(size[a], size[b]),
+  };
 }
 
 /**
  * Makes `entity`, a weapon `host` holds, strike the loose props with `blade` and stir the air
- * along it as it moves.
+ * along it as it swings in a sweep strike.
  */
 export function attachWeaponBlade(
   world: World,
@@ -63,6 +74,7 @@ export function attachWeaponBlade(
   const length = vec3.distance(blade.from, blade.to);
   entity.addComponent(
     world.createComponent(WakeEmitterComponent, {
+      striker: host,
       points: WAKE_AT.map((t) => ({
         local: [
           blade.from[0] + (blade.to[0] - blade.from[0]) * t,

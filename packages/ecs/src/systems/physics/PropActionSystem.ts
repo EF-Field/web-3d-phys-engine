@@ -5,11 +5,8 @@ import { WakeEmitterComponent } from '../../components/physics/WakeEmitterCompon
 import {
   type PropStrike,
   PropStrikesComponent,
-  type StrikeCenter,
 } from '../../components/combat/PropStrikesComponent';
-import { SpawnedHostComponent } from '../../components/combat/SpawnedHostComponent';
 import { WeaponBladeComponent } from '../../components/combat/WeaponBladeComponent';
-import { SkillSpawnsComponent } from '../../components/combat/SkillSpawnsComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
@@ -17,6 +14,7 @@ import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import type { Vec3 } from '../../types/types';
 import { resolveGLTFModel } from '../animation/skeletonModel';
+import { strikeCenterOf } from '../combat/strikeCenter';
 import { CollisionWorldSystem } from './CollisionWorldSystem';
 import type { AirSource } from './propAir';
 import type { BlastInput, PullInput, SweepInput } from './props/protocol';
@@ -83,8 +81,8 @@ export class PropActionSystem extends System {
       Transform3DComponent,
     ])) {
       const wake = entity.getComponent<WakeEmitterComponent>(WakeEmitterComponent.componentName);
-      // What is not drawn (a weapon put away) moves no air
-      if (!drawn(entity)) {
+      // What is not drawn (a weapon put away) moves no air, nor a weapon that is not swung
+      if (!drawn(entity) || !this.stirring(wake)) {
         wake.primed = false;
         continue;
       }
@@ -121,6 +119,12 @@ export class PropActionSystem extends System {
     sources.length = used;
   }
 
+  private stirring(wake: WakeEmitterComponent): boolean {
+    if (wake.striker === undefined) return true;
+    const strikes = this.world.getEntityById(wake.striker)?.tryGetComponent(PropStrikesComponent);
+    return strikes?.active.some((strike) => strike.effect.kind === 'sweep') ?? false;
+  }
+
   // Deals the one-off strikes the casts opened: a pull, a blast's wave set off
   private strike(collision: CollisionWorldSystem | null): void {
     this.actions.pulls.length = 0;
@@ -140,7 +144,7 @@ export class PropActionSystem extends System {
           .getWorldMatrix(this.placement);
         const scale = Math.hypot(placement[0], placement[1], placement[2]);
         // A center the cast has not found: the strike lands nowhere
-        const center = this.centerOf(caster, effect.center);
+        const center = strikeCenterOf(this.world, caster, effect.center, this.placement);
         if (!center) continue;
         if (effect.kind === 'blast') {
           // A blast runs along the ground: an impact in the air sets none off
@@ -216,29 +220,6 @@ export class PropActionSystem extends System {
 
   // Where a strike centers: the caster, the entity its cast spawned last, or the first target its
   // cast keeps under a context name; undefined when the context names nothing there is
-  private centerOf(caster: Entity, center: StrikeCenter): vec3 | undefined {
-    let from: Entity | undefined = caster;
-    if (center === 'spawned') {
-      for (const spawned of this.world.getEntitiesWithComponents([
-        SpawnedHostComponent,
-        Transform3DComponent,
-      ])) {
-        const host = spawned.getComponent<SpawnedHostComponent>(SpawnedHostComponent.componentName);
-        if (host.owner === caster.id && (from === caster || spawned.numericId > from!.numericId)) {
-          from = spawned;
-        }
-      }
-    } else if (typeof center === 'object') {
-      const [first] =
-        caster.tryGetComponent(SkillSpawnsComponent)?.context.get(center.context) ?? [];
-      if (!first) return undefined;
-      if ('point' in first) return vec3.clone(first.point);
-      from = this.world.getEntityById(first.entity);
-    }
-    const placement = from?.tryGetComponent(Transform3DComponent)?.getWorldMatrix(this.placement);
-    return placement && mat4.getTranslation(vec3.create(), placement);
-  }
-
   // The skeleton nodes of a wake's bone points (-1 for none), from its model's humanoid binding
   private nodesOf(entity: Entity, wake: WakeEmitterComponent): Int32Array | undefined {
     if (!wake.points.some((point) => point.bone)) return undefined;

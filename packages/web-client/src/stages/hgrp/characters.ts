@@ -71,6 +71,9 @@ export class HGRPStageCharacter extends HGRPCharacter {
   offset = { x: 0, y: 0, z: 0 };
   rotation = { x: 0, y: 0, z: 0 };
   scale = 1;
+  // The body type it moves with (its battle data's, or the one chosen for it); undefined until
+  // known
+  bodyType: string | undefined = undefined;
 
   // Footprint along X, what the row layout spaces the characters by
   get width(): number {
@@ -311,6 +314,7 @@ async function loadStageCharacter(world: World, character: HGRPStageCharacter): 
     clip: requestedClipOf(character)?.name,
     onProgress: notifyLoadProgress,
   });
+  character.bodyType ??= (await hgrpContent().battle(character.source.battlePath))?.clipSet;
   homeHGRPCharacter(world, character);
 }
 

@@ -36,7 +36,8 @@ import {
 import type { HGRPLocomotionSlot } from '@hgrp/formats/clips';
 import type { HGRPMontageClip } from '@hgrp/formats/battle';
 import { type HGRPCombat, hgrpCombat } from '@hgrp/readers/combat';
-import { hgrpMotionBody } from '@hgrp/readers/motion';
+import { hgrpMotionSource } from '@hgrp/readers/motion';
+import { characterPhysics } from './physics';
 import { hgrpBody, hgrpMovementTuning } from '@hgrp/readers/movement';
 import { attachHGRPModeModels } from '@hgrp/prefabs/modeModels';
 import { attachHGRPSkillVfx, hasHGRPSkillVfx, setHGRPSkillCamera } from '@hgrp/prefabs/skills';
@@ -322,7 +323,7 @@ async function controlOptions(
       hooks: combat.hooks,
       moves: combat.moves,
       dives: combat.plunge && new Map([[combat.plunge.skill, combat.plunge.dive]]),
-      body: hgrpMotionBody(character.weapon?.type),
+      body: hgrpMotionSource(characterPhysics(character)),
     },
     clip: (name) => {
       const clip = byName.get(name);
@@ -360,6 +361,7 @@ async function bodyTypeOf(
   if (!available.includes(bodyType)) {
     throw new Error(`[hgrp] ${character.label}: no ${bodyType} locomotion set in the clip pool`);
   }
+  character.bodyType = bodyType;
   return bodyType;
 }
 

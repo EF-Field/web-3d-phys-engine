@@ -43,6 +43,7 @@ import {
   setHGRPPotentialEffects,
 } from './displayEffects';
 import { loadHGRPLightRig } from './lightRig';
+import type { HGRPPhysics } from '../readers/motion';
 import type { HGRPSkillVfx } from './skills';
 
 /** The formation / team screen's clips. */
@@ -118,6 +119,8 @@ export class HGRPCharacter {
   // Max potential unlocked: the CharacterNPR_VFX layer and the potential effects
   // are on
   maxPotential: boolean;
+  // The fields of its physics block the user set (hgrpPhysics), over its own
+  physics: Partial<HGRPPhysics> = {};
   // Undefined until the character is loaded (assets fetched, entity created)
   entity: Entity | undefined = undefined;
   // The props mounted on the character; known once the model is loaded

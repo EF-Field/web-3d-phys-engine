@@ -11,8 +11,10 @@ import { ClothComponent } from '@ecs/components/rendering/ClothComponent';
 import { resolveGLTFModel } from '@ecs/systems/animation/skeletonModel';
 import { hgrpHasPotentialEffects } from '@hgrp/prefabs/displayEffects';
 import { hgrpWeaponsFor } from '@hgrp/prefabs/weapon';
+import { HGRP_PHYSICS_PARAMS, type HGRPPhysics } from '@hgrp/readers/motion';
 import {
   applyHGRPPlacement,
+  characterPhysics,
   collectHGRPMaterials,
   ensureCharacterBaseline,
   exportCharacterOverrides,
@@ -23,9 +25,11 @@ import {
   importCharacterOverrides,
   notifyInspectorChange,
   resetCharacterOverrides,
+  resetCharacterPhysics,
   resetHGRPPlacement,
   saveCharacterOverrides,
   selectCharacterWeapon,
+  setCharacterPhysics,
   setCharacterMaxPotential,
   setCharacterWeaponRefined,
   setHGRPWeaponVisible,
@@ -41,6 +45,7 @@ import {
 } from './ControlFields';
 import { hgrpGatedLayers } from '@hgrp/render/material/shadingState';
 import { gameText } from '../../i18n/text';
+import { ParamFields } from './ParamFields';
 import { useMessages } from './messages';
 import { useText, useWorkbench } from './hooks';
 
@@ -187,21 +192,6 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
               />
             );
           })}
-          {(() => {
-            const entity = character.entity;
-            const cloth = entity?.tryGetComponent(ClothComponent);
-            if (!entity || !cloth || !resolveGLTFModel(entity)?.cloth) return null;
-            return (
-              <SwitchField
-                label={t.cloth}
-                checked={cloth.enabled}
-                onCheckedChange={(next) => {
-                  cloth.enabled = next;
-                  bump();
-                }}
-              />
-            );
-          })()}
           {character.weapon &&
             hgrpContent().weapons.find((weapon) => weapon.id === character.weapon?.id)?.refined && (
               <SwitchField
@@ -264,6 +254,53 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
               {t.resetPlacement}
             </Button>
           </div>
+        </div>
+      ),
+    },
+    {
+      id: `${character.assetId}:physics`,
+      title: t.physics,
+      badge: Object.keys(character.physics).length > 0 ? t.overrides : undefined,
+      render: () => (
+        <div className="hgrp-section-stack">
+          {(() => {
+            const entity = character.entity;
+            const cloth = entity?.tryGetComponent(ClothComponent);
+            if (!entity || !cloth || !resolveGLTFModel(entity)?.cloth) return null;
+            return (
+              <SwitchField
+                label={t.cloth}
+                checked={cloth.enabled}
+                onCheckedChange={(next) => {
+                  cloth.enabled = next;
+                  bump();
+                }}
+              />
+            );
+          })()}
+          <div className="hgrp-field-list">
+            <ParamFields
+              schema={HGRP_PHYSICS_PARAMS}
+              values={characterPhysics(character)}
+              labels={t.physicsFields}
+              onChange={(name, value) => {
+                setCharacterPhysics(character, name as keyof HGRPPhysics, value as number);
+                bump();
+              }}
+            />
+          </div>
+          <Button
+            size="1"
+            variant="soft"
+            color="gray"
+            onClick={() => {
+              resetCharacterPhysics(character);
+              bump();
+            }}
+          >
+            <RotateCcw size={12} />
+            {t.resetPhysics}
+          </Button>
         </div>
       ),
     },

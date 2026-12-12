@@ -8,7 +8,7 @@ describe('what a move gives the air', () => {
   const to = [0.25, 1, 1.2];
 
   it('gives the swept air the blade’s speed times its share, along its way', () => {
-    const record = sweepImpulse(before, from, to, 0.075, 1 / 60, 0.6, Infinity)!;
+    const record = sweepImpulse(before, from, to, 0.075, 0.15, 1 / 60, 0.6, Infinity)!;
     const air = AIR_DENSITY * 1.2 * 0.15 * 0.25;
     expect(record.impulse[0]).toBeCloseTo(air * 15 * 0.6, 6);
     expect(record.impulse[1]).toBe(0);
@@ -20,20 +20,20 @@ describe('what a move gives the air', () => {
   });
 
   it('gives no more than the weapon has left to give', () => {
-    const record = sweepImpulse(before, from, to, 0.075, 1 / 60, 6, 0.1)!;
+    const record = sweepImpulse(before, from, to, 0.075, 0.15, 1 / 60, 6, 0.1)!;
     expect(Math.hypot(...record.impulse)).toBeCloseTo(0.1, 9);
-    expect(sweepImpulse(before, from, to, 0.075, 1 / 60, 6, 0)).toBeUndefined();
-    expect(sweepImpulse(before, [0, 1, 0], [0, 1, 1.2], 0.075, 1 / 60, 1, 1)).toBeUndefined();
+    expect(sweepImpulse(before, from, to, 0.075, 0.15, 1 / 60, 6, 0)).toBeUndefined();
+    expect(sweepImpulse(before, [0, 1, 0], [0, 1, 1.2], 0.075, 0.15, 1 / 60, 1, 1)).toBeUndefined();
   });
 
-  it('turns a share of a landing’s energy into the air’s outward momentum', () => {
-    // 65 kg coming down at 8 m/s: 2080 J, a tenth of it to the air within 2 m
-    const record = slamImpulse([1, 0, 2], 2, 65, 8, 0.1)!;
+  it('turns an impact’s energy into the air’s outward momentum', () => {
+    // A tenth of 65 kg coming down at 8 m/s, to the air within 2 m
+    const record = slamImpulse([1, 0, 2], 2, 208)!;
     const air = AIR_DENSITY * (2 / 3) * Math.PI * 8;
     const speed = record.impulse / air;
     expect(0.5 * air * speed * speed).toBeCloseTo(208, 6);
     expect(speed).toBeGreaterThan(3);
     expect(speed).toBeLessThan(6);
-    expect(slamImpulse([0, 0, 0], 2, 65, 0, 0.1)).toBeUndefined();
+    expect(slamImpulse([0, 0, 0], 2, 0)).toBeUndefined();
   });
 });

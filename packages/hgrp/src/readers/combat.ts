@@ -4,7 +4,7 @@ import type {
   CombatHook,
   CombatModeDef,
 } from '@ecs/components/combat/CombatStatesComponent';
-import type { MotionEffect } from '@ecs/components/combat/MotionImpulsesComponent';
+import type { MotionEffect, MotionTier } from '@ecs/components/combat/MotionImpulsesComponent';
 import type { StrikeCenter, StrikeEffect } from '@ecs/components/combat/PropStrikesComponent';
 import type { SkillDive, SkillMoveWindow } from '@ecs/components/combat/SkillMovesComponent';
 import type {
@@ -37,7 +37,7 @@ import {
   HGRP_PROP_STRIKES,
   hgrpImpactBlast,
 } from './propStrikes';
-import { HGRP_ATTACK_MOTION, HGRP_SLAM } from './motion';
+import { HGRP_IMPACT_RADIUS, HGRP_SLAM, hgrpImpactMotion, hgrpSweepMotion } from './motion';
 import { HGRP_ULTIMATE_STATES, type HGRPUltimateState } from './ultimateStates';
 
 // A character's attacks and skills as its skill data gives them (battle.json): every skill its
@@ -511,7 +511,7 @@ export function hgrpCombatPlan(
     if (allowed.length > 0) allows.set(id, allowed);
   }
   hooks.push(...strikeHooks(battle, base, attackLists, plunge?.end, notes));
-  hooks.push(...motionHooks(battle, attackLists, plunge?.end));
+  hooks.push(...motionHooks(battle, base, attackLists, plunge?.end));
 
   return {
     combo,
@@ -535,30 +535,56 @@ function marker(skill: string, at: number): CombatEvent {
   return { kind: 'marker', skill, at };
 }
 
-// The momentum the skills give the world: every attack's hit is a sweep of the blade through the
-// air for as long as the hit lasts, and the plunging attack's landing a slam
+// The momentum the moves give the world, each as heavy as its tier (an attack's, a skill's or an
+// ultimate's): every attack's hit is a sweep of the blade through the air for as long as the hit
+// lasts, the plunging attack's landing a slam, and every impact of a move (a camera shake: the
+// end of a combo, a skill hitting the ground) a blast as strong as it shakes, out to the
+// skill's reach
 function motionHooks(
   battle: HGRPBattle,
+  base: Partial<Record<SkillKey, string>>,
   attacks: readonly string[][],
   landing: string | undefined,
 ): CombatHook[] {
-  const effects = new Map<string, MotionEffect>(
-    attacks.flat().map((id) => [id, HGRP_ATTACK_MOTION]),
-  );
-  if (landing) effects.set(landing, HGRP_SLAM);
-  return [...effects].flatMap(([id, effect]) => {
-    const skill = battle.skills[id];
-    if (!skill) return [];
+  const tiers = new Map<string, MotionTier>(attacks.flat().map((id) => [id, 'attack']));
+  for (const key of SKILL_KEYS) {
+    const id = base[key];
+    if (id) tiers.set(id, key === 'ultimate' ? 'ultimate' : 'skill');
+  }
+  const hook = (id: string, effect: MotionEffect, from: number, to: number): CombatHook => {
     const { frameRate } = skillOf(battle, id);
-    return actionsOf(skill, 'damage').map((hit): CombatHook => ({
-      on: marker(id, hit.start / frameRate),
-      action: {
-        kind: 'impulse',
-        effect,
-        lifetime: { kind: 'window', until: hit.end / frameRate },
-      },
-    }));
+    return {
+      on: marker(id, from / frameRate),
+      action: { kind: 'impulse', effect, lifetime: { kind: 'window', until: to / frameRate } },
+    };
+  };
+  const sweeps = attacks.flat().flatMap((id) => {
+    const skill = battle.skills[id];
+    if (!skill || id === landing) return [];
+    return actionsOf(skill, 'damage').map((hit) =>
+      hook(id, hgrpSweepMotion('attack'), hit.start, hit.end),
+    );
   });
+  const slams =
+    landing && battle.skills[landing]
+      ? actionsOf(battle.skills[landing], 'damage').map((hit) =>
+          hook(landing, HGRP_SLAM, hit.start, hit.end),
+        )
+      : [];
+  const impacts = [...tiers].flatMap(([id, tier]) => {
+    const skill = battle.skills[id];
+    if (!skill || id === landing) return [];
+    const reach = skill.blackboard[REACH_KEY]?.value ?? HGRP_IMPACT_RADIUS;
+    return actionsOf(skill, 'cameraImpulse').flatMap((impact) => {
+      const center = impactCenter(skill, impact.start);
+      // A center the air cannot be found at (strikeHooks notes it)
+      if (typeof center === 'string' && center !== 'caster') return [];
+      return [
+        hook(id, hgrpImpactMotion(impact.amplitude, reach, center, tier), impact.start, impact.end),
+      ];
+    });
+  });
+  return [...sweeps, ...slams, ...impacts];
 }
 
 // The strikes the skills deal to the loose props: the attacks' sweeps (HGRP_ATTACK_SWEEP), the
