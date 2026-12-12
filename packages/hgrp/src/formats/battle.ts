@@ -17,7 +17,7 @@
 import type { UnityCurveKeys } from './curve';
 
 /** The battle.json schema these types describe; the cook writes the same number. */
-export const HGRP_BATTLE_SCHEMA = 8;
+export const HGRP_BATTLE_SCHEMA = 9;
 
 /** A position or direction in the engine's frame. */
 export type HGRPVec3 = [number, number, number];
@@ -389,6 +389,67 @@ export type HGRPSkillAction = { start: number; end: number } & (
       key: string;
       from: HGRPTarget;
       keeps: boolean;
+    }
+  // What a hit does to the targets it reaches, at its frames (the hit reactions): thrown up,
+  // blown off, knocked or taken down, pushed back, pulled. Seconds and metres
+  | {
+      // Thrown up to `height`, kept aloft `duration`; `forced` throws a target that would
+      // otherwise resist it; `speedFactor` how much faster than its own the rise is
+      kind: 'airborne';
+      target: HGRPTarget;
+      forced: boolean;
+      height: HGRPValue;
+      duration: HGRPValue;
+      speedFactor: number;
+    }
+  | {
+      // Blown off `distance` (give or take `distanceRandom`) along `direction`, rising `height`
+      // (null: the reaction's own arc), down for `duration`
+      kind: 'crush';
+      target: HGRPTarget;
+      distance: HGRPValue;
+      distanceRandom: HGRPValue;
+      height: HGRPValue | null;
+      direction: HGRPDirection;
+      duration: HGRPValue;
+    }
+  | {
+      // Knocked off its feet for `duration`, held `immobilized` after
+      kind: 'knockDown';
+      target: HGRPTarget;
+      forced: boolean;
+      duration: HGRPValue;
+      immobilized: number;
+    }
+  | {
+      // Brought down where it stands for `duration`, held `immobilized` after
+      kind: 'takeDown';
+      target: HGRPTarget;
+      duration: HGRPValue;
+      immobilized: number;
+    }
+  | {
+      // Pushed `distance` over `duration` away from `from`; `direction` is the source's
+      // PushBackDirection value, which its enums do not name; `distanceCurve`: the distance
+      // follows a curve the contract does not carry
+      kind: 'pushBack';
+      target: HGRPTarget;
+      from: HGRPTarget;
+      direction: number;
+      distance: HGRPValue;
+      duration: HGRPValue;
+      distanceCurve: boolean;
+    }
+  | {
+      // Pulled toward `destination` at `speed` m/s for `duration` (`infinite`: until the action
+      // ends it); `fixedDistance` moves it a set distance rather than to the destination
+      kind: 'pull';
+      target: HGRPTarget;
+      destination: HGRPTarget;
+      speed: HGRPValue;
+      duration: number;
+      infinite: boolean;
+      fixedDistance: boolean;
     }
   | {
       // From `start` the skill can be interrupted (by movement, another skill) even within its
