@@ -1,6 +1,6 @@
 import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
-import { mat3, quat, vec3 } from 'gl-matrix';
+import { quat, vec3 } from 'gl-matrix';
 import { type PropCluster, radiusOf } from '../../../components/physics/PropCluster';
 import {
   type Flight,
@@ -10,12 +10,11 @@ import {
 } from '../../../components/physics/PropPile';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
-import { ballDrag, flightDrag, liftSpeed, peel, quatOf } from '../propAir';
+import { ballDrag, flightDrag, peel, quatOf } from '../propAir';
 import { type PropActions, type PropSweep, WAKE_TURBULENCE } from './actions';
 import { kickVelocity } from './kick';
-import { type FieldKind, type HoldInput, type KickInput, PropState, ROW_FLOATS } from './protocol';
+import { type FieldKind, type HoldInput, type KickInput, PropState } from './protocol';
 import type { PropField, PropWorld } from './PropWorld';
-import { writeRows } from './rows';
 
 const DOWN: Vec3 = [0, -1, 0];
 const UP: Vec3 = [0, 1, 0];
@@ -30,9 +29,12 @@ const EXPOSURE_LEAST = 0.6;
 const EXPOSURE_MOST = 1.6;
 // Metres a second: how fast up a prop a body walking into its heap knocks out leaves
 const LIFT_UP = 0.8;
-// Of the props one strike lifts out of a pile, how many come back as bodies of their own; the
-// rest fly without bodies (PropPile.advance), so a strike's cost does not grow with what it lifts
-const LIFTED_BODIES = 16;
+// The most of a field's props that are bodies of their own at once (dropped, or lifted out of a
+// pile and come back as bodies): of what anything lifts, only as many as are left under it come
+// back as bodies, for the detail of a few, and the rest fly without (PropPile.advance). The
+// bound is on the bodies there are, not on each lift: the fields and the air lift every step,
+// and a share of each would grow the bodies without end
+const MOST_BODIES = 64;
 // Metres a second: how hard a body walking into a heap shoves what it touches aside
 const SHOVE = 1.5;
 // Radians: the most a plate landing on a heap leans
@@ -60,7 +62,6 @@ export class PropPiles {
   private readonly reached: RAPIER.RigidBody[] = [];
   private readonly random = new ParticleRandom(0x9e1e);
 
-  private readonly rotation = mat3.create();
   private readonly orientation = quat.create();
   private readonly point = vec3.create();
   private readonly target = vec3.create();
@@ -80,15 +81,7 @@ export class PropPiles {
     for (const field of this.world.fields.values()) {
       const pile = field.pile;
       if (!pile) continue;
-      const posed = (index: number) =>
-        writeRows(
-          field.rows,
-          index * ROW_FLOATS,
-          pile.pose,
-          index * 7,
-          field.drawScale(index),
-          this.rotation,
-        );
+      const posed = (index: number) => field.write(index, pile.pose, index * 7);
       this.settleAll(field, pile, posed);
       for (const kick of actions.kicks) this.kick(field, pile, kick);
       for (const sweep of actions.sweeps) this.cut(field, pile, sweep);
@@ -96,7 +89,7 @@ export class PropPiles {
         for (const cluster of pile.clusters) cluster.pulls.length = 0;
         for (const hold of actions.holds) this.hold(field, pile, hold, deltaTime);
         this.stir(actions, pile, field, deltaTime);
-        this.shove(actions, pile, field.unit);
+        this.shove(actions, pile, field);
         this.release(pile, field);
         pile.advance(
           deltaTime,
@@ -317,6 +310,11 @@ export class PropPiles {
     }
   }
 
+  // How many more of a field's props may come back into the world as bodies (MOST_BODIES)
+  private bodiesLeft(field: PropField): number {
+    return Math.max(0, MOST_BODIES - field.live.size - (field.pile?.queued ?? 0));
+  }
+
   // The thinnest a field's props are, half through: world units
   private thinnest(field: PropField): number {
     let thinnest = Infinity;
@@ -371,7 +369,7 @@ export class PropPiles {
       kickVelocity(out, offset, kick, this.random);
     pile.kickFlying(region, given, ballistic, Physics.const.GRAVITY * field.unit);
     this.liftColumn(field, pile, region, given, () => true, true, {
-      individual: ballistic ? 0 : LIFTED_BODIES,
+      individual: ballistic ? 0 : this.bodiesLeft(field),
       ballistic,
     });
   }
@@ -400,7 +398,7 @@ export class PropPiles {
       (out, offset) => out.fill(0, offset, offset + 3),
       lifts,
       kept.length === 0,
-      { individual: LIFTED_BODIES },
+      { individual: this.bodiesLeft(field) },
     );
     pile.holdFlying(
       region,
@@ -503,7 +501,7 @@ export class PropPiles {
     };
     for (const cluster of [...pile.clusters]) {
       if (vec3.distance(cluster.position, center) >= cluster.radius + bound + radius) continue;
-      pile.strip(cluster, inside, struck, { individual: LIFTED_BODIES }, field.unit);
+      pile.strip(cluster, inside, struck, { individual: this.bodiesLeft(field) }, field.unit);
     }
     pile.lift(
       center,
@@ -516,7 +514,7 @@ export class PropPiles {
         return deepest + 1;
       },
       struck,
-      { individual: LIFTED_BODIES },
+      { individual: this.bodiesLeft(field) },
       field.unit,
     );
     pile.strikeFlying(center, bound + radius, inside, struck, field.unit);
@@ -530,14 +528,11 @@ export class PropPiles {
   // (flyThroughAir) from the speed up the peel gave it.
   private stir(actions: PropActions, pile: PropPile, field: PropField, deltaTime: number): void {
     const unit = field.unit;
-    let least = Infinity;
-    for (const prop of field.props) {
-      const kind = field.kinds[prop.kind];
-      if (kind.air === 'plate') least = Math.min(least, liftSpeed(kind, prop.scale));
-    }
+    const least = field.leastLift;
     // A probe: the best-exposed leaf in a gust at the eddies' full size
     const gusty = 1 + Math.sqrt(3) * WAKE_TURBULENCE;
-    if (!actions.mayReach((least * unit) / (Math.sqrt(EXPOSURE_MOST) * gusty))) return;
+    const lifting = (least * unit) / (Math.sqrt(EXPOSURE_MOST) * gusty);
+    if (!actions.mayReach(lifting)) return;
     const eddies = actions.eddies(unit);
     const windAt = (position: Vec3 | vec3) => {
       actions.air(this.air, position, WAKE_TURBULENCE, eddies, this.swirl);
@@ -607,7 +602,7 @@ export class PropPiles {
           out[offset + 1] = shell.speed * unit;
           out[offset + 2] = 0;
         },
-        { individual: LIFTED_BODIES },
+        { individual: this.bodiesLeft(field) },
         unit,
       );
     }
@@ -615,12 +610,14 @@ export class PropPiles {
       [0, 0, 0],
       Infinity,
       (top, below, propAt) =>
-        peeled((k) => {
-          const position = k === 0 ? top : below(k);
-          return position && peelOf(propAt(k), position).time;
-        }),
+        actions.mayReach(lifting, top)
+          ? peeled((k) => {
+              const position = k === 0 ? top : below(k);
+              return position && peelOf(propAt(k), position).time;
+            })
+          : 0,
       leaves,
-      { individual: LIFTED_BODIES },
+      { individual: this.bodiesLeft(field) },
       unit,
     );
   }
@@ -628,7 +625,8 @@ export class PropPiles {
   // What moves the air also takes up room: a heap's props inside a wake's sphere (a foot, the
   // body about the hips) are knocked out of it, with everything above them in their column, at
   // the wake's velocity and shoved aside from its center
-  private shove(actions: PropActions, pile: PropPile, unit: number): void {
+  private shove(actions: PropActions, pile: PropPile, field: PropField): void {
+    const unit = field.unit;
     for (const source of actions.sources) {
       const center = source.center;
       const radius = source.radius;
@@ -646,7 +644,7 @@ export class PropPiles {
           cluster,
           (position) => vec3.distance(position, center) < radius,
           shoved,
-          { individual: LIFTED_BODIES },
+          { individual: this.bodiesLeft(field) },
           unit,
         );
       }
@@ -661,7 +659,7 @@ export class PropPiles {
           return deepest + 1;
         },
         shoved,
-        { individual: LIFTED_BODIES },
+        { individual: this.bodiesLeft(field) },
         unit,
       );
     }

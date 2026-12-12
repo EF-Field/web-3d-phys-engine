@@ -244,6 +244,13 @@ export function ballDrag(
  * does not hold: there the gusts are κ·|u_t|, a log layer's.
  */
 export function flowGust(field: AirFlowSample, point: ArrayLike<number>, scratch: vec3[]): number {
+  const strain = flowStrain(field, point, scratch);
+  return gustOf(field, point, strain, airFlowVelocity(scratch[1], field, point));
+}
+
+// |S| of the flow of `field` at `point`, a second⁻¹: central differences of its velocity half a
+// cell either way along each axis
+function flowStrain(field: AirFlowSample, point: ArrayLike<number>, scratch: vec3[]): number {
   const h = field.cellSize * field.unit;
   const [p, a, b] = scratch;
   const g = [0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -262,13 +269,145 @@ export function flowGust(field: AirFlowSample, point: ArrayLike<number>, scratch
       strain += 2 * s * s;
     }
   }
-  let rate = Math.sqrt(strain);
-  const height = point[1] - field.origin[1];
-  if (height < h) {
-    airFlowVelocity(a, field, point);
-    rate = Math.max(rate, Math.hypot(a[0], a[2]) / (h / 2));
+  return Math.sqrt(strain);
+}
+
+// flowGust from the strain at `point` and the flow's velocity there
+function gustOf(
+  field: AirFlowSample,
+  point: ArrayLike<number>,
+  strain: number,
+  velocity: ArrayLike<number>,
+): number {
+  const h = field.cellSize * field.unit;
+  let rate = strain;
+  if (point[1] - field.origin[1] < h) {
+    rate = Math.max(rate, Math.hypot(velocity[0], velocity[2]) / (h / 2));
   }
   return KARMAN * (h / 2) * rate;
+}
+
+/**
+ * flowGust for many points in one state of a flow: the strain is the flow's over a cell, so it is
+ * worked out once at each cell's center, the first time a point near it asks, and interpolated
+ * between the centers; the floor's shear is the point's own. `renew` takes the flow's next state.
+ */
+export class FlowGusts {
+  private field: AirFlowSample | undefined;
+  private strain = new Float32Array(0);
+  private known = new Uint8Array(0);
+  private readonly gradient = new Float64Array(9);
+
+  renew(field: AirFlowSample): void {
+    this.field = field;
+    const cells = field.nx * field.ny * field.nz;
+    if (this.strain.length !== cells) {
+      this.strain = new Float32Array(cells);
+      this.known = new Uint8Array(cells);
+    } else {
+      this.known.fill(0);
+    }
+  }
+
+  /** The gusts at `point`, where the flow moves at `velocity` (airFlowVelocity there). */
+  at(point: ArrayLike<number>, velocity: ArrayLike<number>): number {
+    const field = this.field!;
+    const { origin, nx, ny, nz } = field;
+    const h = field.cellSize * field.unit;
+    const x = (point[0] - origin[0]) / h;
+    const y = (point[1] - origin[1]) / h;
+    const z = (point[2] - origin[2]) / h;
+    const inside = x >= 0 && y >= 0 && z >= 0 && x <= nx && y <= ny && z <= nz;
+    return gustOf(field, point, inside ? this.interpolate(x - 0.5, y - 0.5, z - 0.5) : 0, velocity);
+  }
+
+  // The strain at (x, y, z) in the cells' centers' index space, clamped to them
+  private interpolate(x: number, y: number, z: number): number {
+    const { nx, ny, nz } = this.field!;
+    x = Math.min(Math.max(x, 0), nx - 1);
+    y = Math.min(Math.max(y, 0), ny - 1);
+    z = Math.min(Math.max(z, 0), nz - 1);
+    const x0 = Math.min(Math.floor(x), Math.max(nx - 2, 0));
+    const y0 = Math.min(Math.floor(y), Math.max(ny - 2, 0));
+    const z0 = Math.min(Math.floor(z), Math.max(nz - 2, 0));
+    const x1 = Math.min(x0 + 1, nx - 1);
+    const y1 = Math.min(y0 + 1, ny - 1);
+    const z1 = Math.min(z0 + 1, nz - 1);
+    const fx = x - x0;
+    const fy = y - y0;
+    const fz = z - z0;
+    const a = this.cell(x0, y0, z0) + (this.cell(x1, y0, z0) - this.cell(x0, y0, z0)) * fx;
+    const b = this.cell(x0, y1, z0) + (this.cell(x1, y1, z0) - this.cell(x0, y1, z0)) * fx;
+    const c = this.cell(x0, y0, z1) + (this.cell(x1, y0, z1) - this.cell(x0, y0, z1)) * fx;
+    const d = this.cell(x0, y1, z1) + (this.cell(x1, y1, z1) - this.cell(x0, y1, z1)) * fx;
+    const near = a + (b - a) * fy;
+    return near + (c + (d - c) * fy - near) * fz;
+  }
+
+  // The strain at the center of cell (i, j, k): the flow's gradient there from its faces, each
+  // component's along its own axis across the cell, along the others between the centers either
+  // side (a cell's own at the grid's edge) — what central differences of the interpolated
+  // velocity half a cell either way give (flowStrain), without interpolating
+  private cell(i: number, j: number, k: number): number {
+    const field = this.field!;
+    const { nx, ny, nz, u, v, w } = field;
+    const index = i + nx * (j + ny * k);
+    if (this.known[index]) return this.strain[index];
+    const g = this.gradient;
+    const at = [i, j, k];
+    const sizes = [nx, ny, nz];
+    const center = (axis: number, x: number, y: number, z: number) => {
+      if (axis === 0) {
+        const f = x + (nx + 1) * (y + ny * z);
+        return (u[f] + u[f + 1]) / 2;
+      }
+      if (axis === 1) {
+        const f = x + nx * (y + (ny + 1) * z);
+        return (v[f] + v[f + nx]) / 2;
+      }
+      const f = x + nx * (y + ny * z);
+      return (w[f] + w[f + nx * ny]) / 2;
+    };
+    for (let a = 0; a < 3; a++) {
+      for (let b = 0; b < 3; b++) {
+        if (a === b) {
+          const near = [i, j, k];
+          near[a]++;
+          const face = (n: number[]) =>
+            a === 0
+              ? u[n[0] + (nx + 1) * (n[1] + ny * n[2])]
+              : a === 1
+                ? v[n[0] + nx * (n[1] + (ny + 1) * n[2])]
+                : w[n[0] + nx * (n[1] + ny * n[2])];
+          g[3 * a + b] = (face(near) - face(at)) / field.cellSize;
+          continue;
+        }
+        const low = Math.max(at[b] - 1, 0);
+        const high = Math.min(at[b] + 1, sizes[b] - 1);
+        if (high === low) {
+          g[3 * a + b] = 0;
+          continue;
+        }
+        const p = [i, j, k];
+        const q = [i, j, k];
+        p[b] = high;
+        q[b] = low;
+        g[3 * a + b] =
+          (center(a, p[0], p[1], p[2]) - center(a, q[0], q[1], q[2])) /
+          ((high - low) * field.cellSize);
+      }
+    }
+    let strain = 0;
+    for (let a = 0; a < 3; a++) {
+      for (let b = 0; b < 3; b++) {
+        const e = 0.5 * (g[3 * a + b] + g[3 * b + a]);
+        strain += 2 * e * e;
+      }
+    }
+    this.strain[index] = Math.sqrt(strain);
+    this.known[index] = 1;
+    return this.strain[index];
+  }
 }
 
 /** The rotation of a rapier body as gl-matrix's. */

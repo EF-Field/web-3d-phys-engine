@@ -7,7 +7,7 @@ import { RigidPropsComponent } from '../../../components/physics/RigidPropsCompo
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { createRigidProps } from '../../../entities/rigidProps';
 import { airFlowDensity, airFlowVelocity } from '../airFlow';
-import { flowGust } from '../propAir';
+import { FlowGusts, flowGust } from '../propAir';
 import { propTestWorld } from './propTestWorld';
 
 // A grid of `n`³ cells of `cell` metres at `origin` (world units), its faces set by `velocity`
@@ -86,6 +86,35 @@ describe('the air flow as the props read it', () => {
     // u = 4·y m/s: a simple shear, |S| = 4 /s
     const field = grid(10, 0.5, 1, [-2.5, 0, -2.5], (axis, p) => (axis === 0 ? 4 * p[1] : 0));
     expect(flowGust(field, [0, 2.5, 0], scratch)).toBeCloseTo(0.41 * 0.25 * 4, 6);
+  });
+
+  it('gusts at a cell center as at that point, its strain read off the faces once per cell', () => {
+    const scratch = [vec3.create(), vec3.create(), vec3.create()];
+    const unit = 2;
+    const origin: [number, number, number] = [1, 0, -1];
+    const field = grid(
+      6,
+      0.25,
+      unit,
+      origin,
+      (axis, p) => Math.sin(3 * p[0] + axis) * Math.cos(2 * p[1]) + p[2] * p[(axis + 1) % 3],
+    );
+    const gusts = new FlowGusts();
+    gusts.renew(field);
+    const h = 0.25 * unit;
+    for (let i = 1; i < 5; i++) {
+      for (let j = 2; j < 5; j++) {
+        for (let k = 1; k < 5; k++) {
+          const p = [
+            origin[0] + (i + 0.5) * h,
+            origin[1] + (j + 0.5) * h,
+            origin[2] + (k + 0.5) * h,
+          ];
+          const velocity = airFlowVelocity(vec3.create(), field, p);
+          expect(gusts.at(p, velocity)).toBeCloseTo(flowGust(field, p, scratch), 6);
+        }
+      }
+    }
   });
 
   it('is the wind and the ambient air beyond the grid', () => {

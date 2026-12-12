@@ -122,6 +122,7 @@ export class PropPile {
   // Props leaving the heaps, oldest first, with the velocity each leaves with
   private queue: number[] = [];
   private head = 0;
+  private waiting = 0;
   private readonly velocity: Float32Array;
 
   constructor(count: number, cellSize: number) {
@@ -150,6 +151,11 @@ export class PropPile {
   /** The pile's clock, seconds. */
   get now(): number {
     return this.time;
+  }
+
+  /** Props lifted out to come back as bodies (`release`), not yet handed out. */
+  get queued(): number {
+    return this.waiting;
   }
 
   /** Props in clusters. */
@@ -314,6 +320,7 @@ export class PropPile {
       if (cell.stack.length === 0) this.cells.delete(key);
     }
     // A queued or flying prop's entry stays and is skipped
+    if (this.state[index] === QUEUED) this.waiting--;
     this.state[index] = NONE;
   }
 
@@ -369,6 +376,7 @@ export class PropPile {
         if (individual-- > 0) {
           this.state[index] = QUEUED;
           this.queue.push(index);
+          this.waiting++;
         } else {
           this.fly(index, ground, flight.ballistic ?? false, unit);
         }
@@ -722,6 +730,7 @@ export class PropPile {
       if (individual-- > 0) {
         this.state[index] = QUEUED;
         this.queue.push(index);
+        this.waiting++;
       } else {
         this.fly(index, cluster.floor, flight.ballistic ?? false, unit);
       }
@@ -884,6 +893,7 @@ export class PropPile {
       const index = this.queue[this.head++];
       if (this.state[index] !== QUEUED) continue;
       this.state[index] = NONE;
+      this.waiting--;
       leave(index, this.velocity, index * 3);
       budget--;
     }

@@ -221,7 +221,7 @@ export function hgrpLeafFallStats(world: World): LeafFallStats | undefined {
     clusters: stats?.clusters ?? 0,
     moving: stats?.moving ?? 0,
     sleeping: stats?.sleeping ?? 0,
-    physicsMs: props?.stepMs ?? 0,
+    physicsMs: props?.callMs ?? 0,
   };
 }
 

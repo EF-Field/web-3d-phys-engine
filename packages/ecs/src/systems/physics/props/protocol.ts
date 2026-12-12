@@ -209,8 +209,8 @@ export interface FieldStats {
 export interface PropOutput {
   // Simulated seconds this call stepped through: `dt`, up to the most steps a call runs
   stepped: number;
-  // Milliseconds the call's steps took
-  stepMs: number;
+  // Milliseconds the call took
+  callMs: number;
   stats: { id: number; stats: FieldStats }[];
 }
 
@@ -230,21 +230,29 @@ export const PropState = {
  */
 export const ROW_FLOATS = 12;
 
-/** A field's output buffer: `count` props' rows and then a state byte each. */
+/**
+ * A field's output buffer: `count` props' rows, the props whose rows the last call wrote, and a
+ * state byte each.
+ */
 export function outputBytes(count: number): number {
-  // Rows first: the byte states after them start aligned
-  return count * ROW_FLOATS * 4 + Math.ceil(count / 4) * 4;
+  // Rows and the written list first: the byte states after them start aligned
+  return count * ROW_FLOATS * 4 + (count + 1) * 4 + Math.ceil(count / 4) * 4;
 }
 
 export interface FieldOutput {
+  // Every prop's rows as last written: a call writes only those of the props that moved
   rows: Float32Array;
+  // How many props' rows the last call wrote, then which
+  written: Int32Array;
   states: Uint8Array;
 }
 
 export function fieldOutput(buffer: SharedArrayBuffer, count: number): FieldOutput {
+  const rows = count * ROW_FLOATS * 4;
   return {
     rows: new Float32Array(buffer, 0, count * ROW_FLOATS),
-    states: new Uint8Array(buffer, count * ROW_FLOATS * 4, count),
+    written: new Int32Array(buffer, rows, count + 1),
+    states: new Uint8Array(buffer, rows + (count + 1) * 4, count),
   };
 }
 

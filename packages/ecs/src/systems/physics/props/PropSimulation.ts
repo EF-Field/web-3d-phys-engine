@@ -26,6 +26,7 @@ export class PropSimulation {
   }
 
   run(input: PropInput): PropOutput {
+    const start = performance.now();
     const world = this.world;
     world.applyStatics(input.statics);
     world.applyPushers(input.pushers);
@@ -46,9 +47,7 @@ export class PropSimulation {
     this.bodies.kick(this.actions);
     this.piles.update(this.actions, span);
     this.bodies.update(this.actions, span);
-    const start = performance.now();
     const stepped = world.step(input.dt);
-    const stepMs = performance.now() - start;
     const stats: PropOutput['stats'] = [];
     for (const field of world.fields.values()) {
       world.writeBodies(field);
@@ -67,7 +66,7 @@ export class PropSimulation {
         },
       });
     }
-    return { stepped, stepMs, stats };
+    return { stepped, callMs: performance.now() - start, stats };
   }
 
   free(): void {

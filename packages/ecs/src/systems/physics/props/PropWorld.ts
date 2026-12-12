@@ -1,6 +1,5 @@
 import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
-import { mat3 } from 'gl-matrix';
 import { PropPile } from '../../../components/physics/PropPile';
 import type { Vec3 } from '../../../types/types';
 import {
@@ -15,6 +14,7 @@ import {
   type StaticChange,
   type StaticShape,
 } from './protocol';
+import { liftSpeed } from '../propAir';
 import { writeRows } from './rows';
 
 type Rapier = typeof RAPIER;
@@ -53,10 +53,17 @@ export class PropField {
   // The props that have a body
   readonly live = new Set<number>();
   readonly pile: PropPile | undefined;
-  // The props' instance rows as last written: a heaped prop is written when it moves only
+  // The props' instance rows as last written, in the shared output: a call writes those of the
+  // props that moved only (`write`), and lists them for the main thread
   readonly rows: Float32Array;
   readonly states: Uint8Array;
+  // m/s: the least air speed that lifts any plate the field has held, at any scale it was placed
+  // at (liftSpeed). A bound that only ever falls is still a bound: a probe for whether the air can
+  // peel a heap at all
+  leastLift = Infinity;
   private readonly output: FieldOutput;
+  private readonly written: number[] = [];
+  private readonly listed: Uint8Array;
 
   constructor(
     readonly id: number,
@@ -68,9 +75,11 @@ export class PropField {
   ) {
     const count = props.length;
     this.bodies = new Array<RAPIER.RigidBody | undefined>(count).fill(undefined);
-    this.rows = new Float32Array(count * ROW_FLOATS);
-    this.states = new Uint8Array(count);
     this.output = fieldOutput(output, count);
+    this.rows = this.output.rows;
+    this.states = this.output.states;
+    this.listed = new Uint8Array(count);
+    for (const prop of props) this.lifts(prop);
     if (pile) {
       this.pile = new PropPile(count, pile.cellSize);
       this.pile.bulk = pile.bulk;
@@ -83,10 +92,41 @@ export class PropField {
     return this.kinds[prop.kind].drawUnit * prop.scale;
   }
 
-  /** Copies the rows and states into the shared output. */
+  /** Takes a prop at its scale into `leastLift`. */
+  lifts(prop: FieldProp): void {
+    const kind = this.kinds[prop.kind];
+    if (kind.air === 'plate')
+      this.leastLift = Math.min(this.leastLift, liftSpeed(kind, prop.scale));
+  }
+
+  /** Writes a prop's rows from its pose (position, then quaternion, at `at` in `pose`). */
+  write(index: number, pose: ArrayLike<number>, at: number): void {
+    writeRows(this.rows, index * ROW_FLOATS, pose, at, this.drawScale(index));
+    this.list(index);
+  }
+
+  /** Writes a prop's rows degenerate: drawn so, it does not show. */
+  clear(index: number): void {
+    this.rows.fill(0, index * ROW_FLOATS, (index + 1) * ROW_FLOATS);
+    this.list(index);
+  }
+
+  /** Lists the props whose rows the call wrote in the output, for the main thread to copy. */
   publish(): void {
-    this.output.rows.set(this.rows);
-    this.output.states.set(this.states);
+    const { written } = this.output;
+    written[0] = this.written.length;
+    for (let n = 0; n < this.written.length; n++) {
+      const index = this.written[n];
+      written[n + 1] = index;
+      this.listed[index] = 0;
+    }
+    this.written.length = 0;
+  }
+
+  private list(index: number): void {
+    if (this.listed[index]) return;
+    this.listed[index] = 1;
+    this.written.push(index);
   }
 }
 
@@ -116,7 +156,6 @@ export class PropWorld {
   readonly fields = new Map<number, PropField>();
   // Each prop body's field and index, by the body's handle
   private readonly owners = new Map<number, PropOwner>();
-  private readonly matrix = mat3.create();
   private readonly pose = new Float32Array(7);
 
   private constructor(
@@ -236,6 +275,7 @@ export class PropWorld {
     const prop = field.props[index];
     prop.scale = scale;
     prop.dormant = false;
+    field.lifts(prop);
     this.leave(field, index);
     const body = this.enter(field, index, position, rotation);
     body.setLinvel({ x: 0, y: 0, z: 0 }, true);
@@ -298,7 +338,7 @@ export class PropWorld {
     this.leave(field, index);
     field.props[index].dormant = true;
     // Its slot may be drawn before the main thread knows: drawn degenerate, it does not show
-    field.rows.fill(0, index * ROW_FLOATS, (index + 1) * ROW_FLOATS);
+    field.clear(index);
   }
 
   /**
@@ -352,7 +392,7 @@ export class PropWorld {
       pose[4] = r.y;
       pose[5] = r.z;
       pose[6] = r.w;
-      writeRows(field.rows, i * ROW_FLOATS, pose, 0, field.drawScale(i), this.matrix);
+      field.write(i, pose, 0);
     }
   }
 

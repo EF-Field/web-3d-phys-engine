@@ -4,8 +4,8 @@ import { quat, vec3 } from 'gl-matrix';
 import { createNoise4D } from 'simplex-noise';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
-import { type AirFlowSample, airFlowDensity, airFlowVelocity } from '../airFlow';
-import { type AirSource, airAt, type BlastWave, flowGust, type Turbulence } from '../propAir';
+import { type AirFlowSample, airFlowDensity, airFlowVelocity, FlowPeaks } from '../airFlow';
+import { type AirSource, airAt, type BlastWave, FlowGusts, type Turbulence } from '../propAir';
 import {
   flowViews,
   type HoldInput,
@@ -63,8 +63,7 @@ export class PropActions {
   // does not hold (subgridOf)
   private subgrid: AirSource[] = [];
   flow: AirFlowSample | undefined;
-  // World units a second no point of the flow's grid exceeds
-  flowPeak = 0;
+  private readonly peaks = new FlowPeaks();
   waves: RunningWave[] = [];
   // A kick and a hold are body forces: they act on the props themselves, simulated air
   // or not, wherever its grid lies
@@ -75,7 +74,7 @@ export class PropActions {
   private readonly hits = new Map<number, Set<number>>();
   private readonly random = new ParticleRandom(0xa1e);
   private readonly noise = createNoise4D(() => this.random.next());
-  private readonly gust = [vec3.create(), vec3.create(), vec3.create()];
+  private readonly gusts = new FlowGusts();
   private readonly local = vec3.create();
 
   constructor(private readonly rapier: typeof RAPIER) {}
@@ -87,7 +86,10 @@ export class PropActions {
     this.sources = input.air;
     const flow = input.flow;
     this.flow = flow && { ...flow, ...flowViews(flow.buffer, flow) };
-    this.flowPeak = this.flow ? peakOf(this.flow) : 0;
+    if (this.flow) {
+      this.peaks.renew(this.flow);
+      this.gusts.renew(this.flow);
+    }
     const cell = this.flow && (this.flow.cellSize * this.flow.unit) ** 3;
     this.subgrid = cell ? this.sources.map((source) => subgridOf(source, cell)) : this.sources;
     for (const wave of this.waves) {
@@ -140,18 +142,24 @@ export class PropActions {
       swirl,
     );
     airFlowVelocity(out, this.flow, point);
+    const gust = turbulence > 0 ? this.gusts.at(point, out) : 0;
     vec3.add(out, out, local);
     if (turbulence <= 0) return out;
     // The gusts the grid does not resolve, the same eddy field the wakes swirl with
-    return vec3.scaleAndAdd(out, out, eddies(swirl, point), flowGust(this.flow, point, this.gust));
+    return vec3.scaleAndAdd(out, out, eddies(swirl, point), gust);
   }
 
-  /** Whether the air anywhere may move at `speed` (world units a second) or faster. */
-  mayReach(speed: number): boolean {
+  /**
+   * Whether the air may move at `speed` (world units a second) or faster anywhere, or about
+   * `point`: there the flow's only in the cell the point lies in (FlowPeaks), the wakes' and the
+   * waves' wherever they are.
+   */
+  mayReach(speed: number, point?: Vec3 | vec3): boolean {
     if (this.waves.length > 0) return true;
     let local = 0;
     for (const source of this.subgrid) local = Math.max(local, vec3.length(source.velocity));
-    return this.flowPeak + local >= speed;
+    if (!this.flow) return local >= speed;
+    return !point || this.peaks.at(point) + local >= speed;
   }
 
   /** kg/m³ of the air at `point`. */
@@ -299,15 +307,4 @@ function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): P
       }
     },
   };
-}
-
-// An interpolated velocity is no faster along an axis than that axis's fastest face, so no faster
-// than those three together
-function peakOf(flow: AirFlowSample): number {
-  const most = (values: ArrayLike<number>) => {
-    let m = Math.hypot(...flow.wind);
-    for (let i = 0; i < values.length; i++) m = Math.max(m, Math.abs(values[i]));
-    return m;
-  };
-  return Math.hypot(most(flow.u), most(flow.v), most(flow.w)) * flow.unit;
 }

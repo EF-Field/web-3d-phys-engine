@@ -61,8 +61,8 @@ export class PropWorldSystem extends System {
    * stepped only so far, so whatever feeds props in at a rate goes by it.
    */
   stepped = 0;
-  // Milliseconds the simulation's last steps took
-  stepMs = 0;
+  // Milliseconds the simulation's last call took, all of it: what acts on the props and the steps
+  callMs = 0;
 
   constructor(private readonly make: () => PropBackend) {
     super(PropWorldSystem.systemName, SystemPriorities.PROP_WORLD, 'render');
@@ -145,6 +145,14 @@ export class PropWorldSystem extends System {
     this.pending.commands.push({ kind: 'retire', field: this.register(component).id, index });
   }
 
+  /**
+   * A prop of a field is drawn at another slot of its batch (RigidPropsComponent.slots): it is
+   * drawn there from the next result on, moved or not.
+   */
+  reslot(component: RigidPropsComponent, index: number): void {
+    this.register(component).moved.push(index);
+  }
+
   // The simulation's fields go with it: the components forget them
   destroy(): void {
     for (const entity of this.world.getEntitiesWithComponents([RigidPropsComponent])) {
@@ -178,6 +186,8 @@ export class PropWorldSystem extends System {
       id: this.nextField++,
       output: fieldOutput(output, count),
       bulk: component.pile?.bulk,
+      tinted: undefined,
+      moved: [],
       release: () => {
         this.pending.fields.push({ kind: 'remove', id: field.id });
       },
@@ -256,13 +266,14 @@ export class PropWorldSystem extends System {
     }
   }
 
-  // Draws the props from the result that came in since the last frame
+  // Draws the props from the result that came in since the last frame: those the call wrote and
+  // those drawn at another slot since, or every one while their states tint them or the tint goes
   private take(): void {
     const result = this.result;
     this.result = undefined;
     this.stepped = result?.stepped ?? 0;
     if (!result) return;
-    this.stepMs = result.stepMs;
+    this.callMs = result.callMs;
     const stats = new Map(result.stats.map((entry) => [entry.id, entry.stats]));
     for (const entity of this.world.getEntitiesWithComponents([
       RigidPropsComponent,
@@ -273,23 +284,33 @@ export class PropWorldSystem extends System {
       const fieldStats = field && stats.get(field.id);
       if (!field || !fieldStats) continue;
       component.stats = fieldStats;
-      const { rows, states } = field.output;
+      const { rows, written, states } = field.output;
       const batches = entity.getComponent<InstanceRenderComponent>(
         InstanceRenderComponent.componentName,
       ).batches;
       const pile = component.pile;
-      for (let i = 0; i < component.props.length; i++) {
+      const highlight = pile?.highlight ?? false;
+      const every = highlight || field.tinted !== highlight;
+      field.tinted = highlight;
+      const draw = (i: number) => {
         const prop = component.props[i];
-        if (prop.dormant) continue;
+        if (prop.dormant) return;
         const records = batches[prop.kind].records;
-        if (records.kind !== 'upload') continue;
+        if (records.kind !== 'upload') return;
         const at = component.slots[i] * MESH_INSTANCE_FLOATS;
         const data = records.data;
         const from = i * ROW_FLOATS;
         for (let k = 0; k < ROW_FLOATS; k++) data[at + MESH_INSTANCE.row0 + k] = rows[from + k];
-        if (pile)
-          data.set(pile.highlight ? TINTS[states[i]] : UNTINTED, at + MESH_INSTANCE.params + 2);
+        if (pile && every)
+          data.set(highlight ? TINTS[states[i]] : UNTINTED, at + MESH_INSTANCE.params + 2);
+      };
+      if (every) {
+        for (let i = 0; i < component.props.length; i++) draw(i);
+      } else {
+        for (let n = 1; n <= written[0]; n++) draw(written[n]);
+        for (const i of field.moved) draw(i);
       }
+      field.moved.length = 0;
     }
   }
 }
