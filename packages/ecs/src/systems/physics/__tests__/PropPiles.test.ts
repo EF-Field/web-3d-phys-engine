@@ -356,6 +356,140 @@ describe('prop piles', () => {
     expect(outside()).toBeGreaterThan(count / 4);
   });
 
+  it('leaves the gap a thin blade cuts through a held ball open until the pull has turned what it struck', async () => {
+    t = await propTestWorld([new LifecycleSystem()], UNIT);
+    world = t.world;
+    const live = async (seconds: number) => {
+      for (let s = 0; s < seconds; s += 1 / 60) {
+        await world.updateLogic(1 / 60);
+        await world.updateRender(1 / 60);
+      }
+    };
+    const count = 48;
+    const { field } = leaves(count, 0.5);
+    await run(4);
+    const core: [number, number, number] = [0.75, 2 * UNIT, 2.75];
+    createForceFieldEntity(world, {
+      at: core,
+      region: { kind: 'cylinder', base: [0, -2 * UNIT, 0], radius: 3 * UNIT, height: 4 * UNIT },
+      law: { kind: 'radial', strength: -40, core: 0.25 },
+      damping: 2,
+    });
+    const pile = pileOf(field);
+    const clustered = () =>
+      Array.from({ length: count }, (_, i) => i).filter((i) => pile.inCluster(i)).length;
+    await live(3);
+    expect(clustered()).toBe(count);
+    // A blade 2 cm thick through the core, across it along x at 120 world units a second (30 m/s)
+    const dt = 1 / 60;
+    t.actions.dealt.push({
+      kind: 'sweep',
+      strike: 1,
+      transfer: 1,
+      lift: 0,
+      before: [core[0] - 1, core[1] - 2, core[2], core[0] - 1, core[1] + 2, core[2]],
+      from: [core[0] + 1, core[1] - 2, core[2]],
+      to: [core[0] + 1, core[1] + 2, core[2]],
+      radius: 0.02,
+      dt,
+      serial: ++t.actions.serial,
+    });
+    await live(dt);
+    const struck = count - clustered();
+    expect(struck).toBeGreaterThan(0);
+    // Flying out faster than the pull turns them within a leaf of the ball, they are not caught
+    // back at once: only one struck at the blade's edge, barely moving, may be
+    await live(0.1);
+    expect(count - clustered()).toBeGreaterThanOrEqual(struck - 1);
+    // Once the pull has brought them back to rest, the ball takes them in again
+    await live(4);
+    expect(clustered()).toBe(count);
+  });
+
+  it('fills its ball evenly, every way and from the middle out, however it was gathered and cut', async () => {
+    t = await propTestWorld([new LifecycleSystem()], UNIT);
+    world = t.world;
+    const live = async (seconds: number) => {
+      for (let s = 0; s < seconds; s += 1 / 60) {
+        await world.updateLogic(1 / 60);
+        await world.updateRender(1 / 60);
+      }
+    };
+    // Leaves lying on one side of the core, so they all come in from there
+    const count = 600;
+    const side = Math.ceil(Math.sqrt(count));
+    const entity = createRigidProps(world, {
+      label: 'leaves',
+      unit: UNIT,
+      kinds: [LEAF],
+      props: Array.from({ length: count }, (_, i) => ({
+        kind: 0,
+        position: [UNIT + (i % side) * 0.12, 0.2, Math.floor(i / side) * 0.12] as [
+          number,
+          number,
+          number,
+        ],
+        rotation: [0, 0, 0, 1] as [number, number, number, number],
+      })),
+    });
+    const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+    field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+    await run(3);
+    const core: [number, number, number] = [0, 2 * UNIT, 0];
+    createForceFieldEntity(world, {
+      at: core,
+      region: { kind: 'cylinder', base: [0, -2 * UNIT, 0], radius: 4 * UNIT, height: 5 * UNIT },
+      law: { kind: 'radial', strength: -40, core: 0.25 },
+      damping: 2,
+    });
+    const pile = pileOf(field);
+    // Of the members: the share within half the radius (an even ball's is an eighth), and how
+    // many of the outer ones lie toward each of the six ways along the axes
+    const layout = () => {
+      const [cluster] = pile.clusters;
+      const c = cluster.position;
+      const r = cluster.radius;
+      let inner = 0;
+      const ways = [0, 0, 0, 0, 0, 0];
+      for (const i of cluster.members) {
+        const p = pile.pose.subarray(i * 7, i * 7 + 3);
+        const d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+        const out = Math.hypot(d[0], d[1], d[2]);
+        if (out < r / 2) inner++;
+        if (out < 0.6 * r) continue;
+        const axis = [0, 1, 2].reduce((a, b) => (Math.abs(d[b]) > Math.abs(d[a]) ? b : a));
+        ways[2 * axis + (d[axis] > 0 ? 1 : 0)]++;
+      }
+      return { inner: inner / cluster.members.length, ways };
+    };
+    const even = () => {
+      const { inner, ways } = layout();
+      expect(inner).toBeCloseTo(1 / 8, 1);
+      const mean = ways.reduce((a, b) => a + b) / ways.length;
+      for (const n of ways) expect(Math.abs(n - mean)).toBeLessThan(mean / 3);
+    };
+    await live(4);
+    expect(pile.clusters).toHaveLength(1);
+    even();
+    for (let k = 0; k < 3; k++) {
+      const c = pile.clusters[0].position;
+      t.actions.dealt.push({
+        kind: 'sweep',
+        strike: k + 1,
+        transfer: 1,
+        lift: 0,
+        before: [c[0] - 1, c[1] - 2, c[2] + 0.2 * k, c[0] - 1, c[1] + 2, c[2] + 0.2 * k],
+        from: [c[0] + 1, c[1] - 2, c[2] + 0.2 * k],
+        to: [c[0] + 1, c[1] + 2, c[2] + 0.2 * k],
+        radius: 0.02,
+        dt: 1 / 60,
+        serial: ++t.actions.serial,
+      });
+      await live(2);
+      even();
+    }
+  });
+
   it('bats away the leaves flying out of a heap that a blade sweeps through', async () => {
     t = await propTestWorld([], UNIT);
     world = t.world;

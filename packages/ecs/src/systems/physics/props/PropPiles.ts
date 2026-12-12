@@ -2,7 +2,12 @@ import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { mat3, quat, vec3 } from 'gl-matrix';
 import { type PropCluster, radiusOf } from '../../../components/physics/PropCluster';
-import type { Flight, LiftFlight, PropPile } from '../../../components/physics/PropPile';
+import {
+  type Flight,
+  keeps,
+  type LiftFlight,
+  type PropPile,
+} from '../../../components/physics/PropPile';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { ballDrag, flightDrag, liftSpeed, peel, quatOf } from '../propAir';
@@ -88,6 +93,7 @@ export class PropPiles {
       for (const kick of actions.kicks) this.kick(field, pile, kick);
       for (const sweep of actions.sweeps) this.cut(field, pile, sweep);
       if (deltaTime > 0) {
+        for (const cluster of pile.clusters) cluster.pulls.length = 0;
         for (const hold of actions.holds) this.hold(field, pile, hold, deltaTime);
         this.stir(actions, pile, field, deltaTime);
         this.shove(actions, pile, field.unit);
@@ -98,7 +104,7 @@ export class PropPiles {
           this.flight(actions, field),
           posed,
         );
-        this.clump(field, posed);
+        this.clump(field, posed, deltaTime);
       }
     }
     // A cluster that fell apart, or whose field went, takes its ball with it
@@ -195,9 +201,10 @@ export class PropPiles {
 
   // A pile's clusters this frame: each ball made or resized to its volume and read back, taking
   // in the field's bodies and the heaps' props it meets; two that touch become one; one that has
-  // lain still long enough, with nothing gathering into it, falls into the heaps. Members are
-  // posed (`posed`) when the ball moved or they did.
-  private clump(field: PropField, posed: (index: number) => void): void {
+  // lain still long enough, with nothing gathering into it, falls into the heaps. Members on
+  // their way to their slots move on, drawn by what holds the ball; members are posed (`posed`)
+  // when the ball moved or they did.
+  private clump(field: PropField, posed: (index: number) => void, deltaTime: number): void {
     const pile = field.pile!;
     const unit = field.unit;
     for (const cluster of [...pile.clusters]) {
@@ -257,15 +264,38 @@ export class PropPiles {
     // its members are posed again once it is a prop's thickness from where they were drawn
     const still = this.thinnest(field);
     for (const cluster of pile.clusters) {
-      if (cluster.dirty || cluster.drift > still) pile.carry(cluster, posed);
+      const whole = cluster.drift > still;
+      pile.seat(cluster, deltaTime, this.pullOn(cluster, unit), whole ? undefined : posed);
+      if (whole) pile.carry(cluster, posed);
     }
+  }
+
+  // How hard what holds a cluster draws its members in at its surface, world units a second²:
+  // its fields' pull there, gravity's when none holds it
+  private pullOn(cluster: PropCluster, unit: number): number {
+    const gravity = Physics.const.GRAVITY * unit;
+    if (cluster.pulls.length === 0) return gravity;
+    const at: Vec3 = [
+      cluster.position[0],
+      cluster.position[1] + cluster.radius,
+      cluster.position[2],
+    ];
+    const sum = this.gained.fill(0);
+    const one = new Float32Array(3);
+    for (const pull of cluster.pulls) {
+      Physics.Field.accelerationAt(one, 0, pull.law, pull.source, at);
+      for (let k = 0; k < 3; k++) sum[k] += one[k];
+    }
+    return Math.max(gravity, Math.hypot(sum[0], sum[1], sum[2]));
   }
 
   // The field's plate bodies a cluster's ball meets join it
   private meet(field: PropField, cluster: PropCluster): void {
     const pile = field.pile!;
     const at = cluster.position;
-    const reach = new this.world.rapier.Ball(cluster.radius + this.reachOf(field));
+    const within = cluster.radius + this.reachOf(field);
+    const gravity = Physics.const.GRAVITY * field.unit;
+    const reach = new this.world.rapier.Ball(within);
     for (const body of this.world.propsIn([at[0], at[1], at[2]], IDENTITY, reach, this.reached)) {
       const owner = this.world.propOf(body);
       if (owner?.field !== field) continue;
@@ -273,6 +303,8 @@ export class PropPiles {
       const kind = field.kinds[field.props[index].kind];
       if (kind.air !== 'plate') continue;
       const bt = body.translation();
+      const bv = body.linvel();
+      if (!keeps(cluster, [bt.x, bt.y, bt.z], [bv.x, bv.y, bv.z], within, gravity)) continue;
       const br = body.rotation();
       pile.join(
         cluster,
@@ -379,9 +411,10 @@ export class PropPiles {
     );
     const reach = this.reachOf(field);
     for (const cluster of kept) {
+      cluster.pulls.push({ law, source, rate });
       cluster.gathering = Math.max(cluster.gathering, pile.now + deltaTime);
       this.meet(field, cluster);
-      pile.catchFlying(cluster, reach);
+      pile.catchFlying(cluster, reach, gravity);
     }
     const damped = Math.exp(-rate * deltaTime);
     for (const cluster of pile.clusters) {

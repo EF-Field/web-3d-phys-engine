@@ -1,6 +1,6 @@
 import { vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
-import { radiusOf } from '../../../components/physics/PropCluster';
+import { type PropCluster, radiusOf } from '../../../components/physics/PropCluster';
 import { PropPile } from '../../../components/physics/PropPile';
 import { flightIn, STILL_AIR } from './flights';
 
@@ -23,7 +23,14 @@ function clustered(count: number) {
     const r = size * Math.cbrt(random());
     pile.join(cluster, i, [Math.cos(a) * flat * r, rise * r, Math.sin(a) * flat * r], FLAT, LAYER);
   }
+  seated(pile, cluster);
   return { pile, cluster };
+}
+
+// Moves every member of a cluster on its way to its slot all the way there
+function seated(pile: PropPile, cluster: PropCluster): void {
+  pile.seat(cluster, 1, 1e9, undefined);
+  expect(cluster.moving).toHaveLength(0);
 }
 
 // The heaps' volume: every prop's cell area times its layer, as each lies
@@ -57,7 +64,7 @@ describe('PropCluster', () => {
     expect(inner / 2000).toBeCloseTo(1 / 8, 1);
   });
 
-  it('strips its outer shell and packs the rest back into a smaller whole ball', () => {
+  it('strips its outer shell and moves the rest into a smaller whole ball', () => {
     const { pile, cluster } = clustered(1000);
     const radius = cluster.radius;
     pile.carry(cluster, () => {});
@@ -72,6 +79,9 @@ describe('PropCluster', () => {
     expect(left / 1000).toBeCloseTo(1 - 0.8 ** 3, 1);
     expect(cluster.members.length).toBe(1000 - left);
     expect(cluster.radius).toBeCloseTo(radiusOf((1000 - left) * CELL * CELL * LAYER));
+    // As many members as left move in, into their slots
+    expect(cluster.moving.length).toBeLessThanOrEqual(left);
+    seated(pile, cluster);
     pile.carry(cluster, () => {});
     for (const index of cluster.members) {
       const p = pile.pose.subarray(index * 7, index * 7 + 3);

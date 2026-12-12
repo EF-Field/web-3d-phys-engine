@@ -5,6 +5,11 @@ import { mersenne } from 'pure-rand/generator/mersenne';
 import type { Vec3 } from '../../types/types';
 import { PropCluster, radiusOf } from './PropCluster';
 
+// The R2 sequence's steps (1 / g, 1 / g² for the plastic number g): the directions of a
+// cluster's slots, any run of which covers the sphere evenly
+const R2_U = 0.7548776662466927;
+const R2_V = 0.5698402909980532;
+
 const NONE = 0;
 const PILED = 1;
 const QUEUED = 2;
@@ -96,9 +101,14 @@ export class PropPile {
   private readonly rest: Float32Array;
   private readonly settle: Float32Array;
   private settlingList: number[] = [];
-  // Clustered props: the cluster, and the pose in its frame
+  // Clustered props: the cluster, the pose in its frame, its slot there (its place in the
+  // cluster's members) and where that slot lies in its frame, and the cluster whose `moving` it
+  // is listed in while it makes its way to its slot
   private readonly owner: (PropCluster | undefined)[];
   private readonly local: Float32Array;
+  private readonly rank: Int32Array;
+  private readonly slot: Float32Array;
+  private readonly movingIn: (PropCluster | undefined)[];
   /** The clusters there are. */
   readonly clusters: PropCluster[] = [];
   private time = 0;
@@ -132,6 +142,9 @@ export class PropPile {
     this.settle = new Float32Array(count).fill(-1);
     this.owner = new Array(count).fill(undefined);
     this.local = new Float32Array(count * 7);
+    this.rank = new Int32Array(count);
+    this.slot = new Float32Array(count * 3);
+    this.movingIn = new Array(count).fill(undefined);
   }
 
   /** The pile's clock, seconds. */
@@ -290,10 +303,9 @@ export class PropPile {
   remove(index: number): void {
     if (this.state[index] === CLUSTERED) {
       const cluster = this.owner[index]!;
-      cluster.members.splice(cluster.members.indexOf(index), 1);
       cluster.volume = Math.max(0, cluster.volume - this.volumeOf(this.layer[index]));
-      cluster.dirty = true;
       this.owner[index] = undefined;
+      this.vacate(cluster, [this.rank[index]]);
     }
     if (this.state[index] === PILED) {
       const key = this.cellOf[index];
@@ -498,17 +510,21 @@ export class PropPile {
   }
 
   /**
-   * Takes into a cluster the flying props within `reach` of its ball, where each is. How many it
-   * took.
+   * Takes into a cluster, where each is, the flying props within `reach` of its ball that it
+   * keeps (keeps). How many it took.
    */
-  catchFlying(cluster: PropCluster, reach: number): number {
+  catchFlying(cluster: PropCluster, reach: number, gravity: number): number {
     const c = cluster.position;
     const within = cluster.radius + reach;
+    const velocity = vec3.create();
     let caught = 0;
     this.flyingIn(c as unknown as Vec3, within, (index) => {
       const s = index * 7;
       const p = this.pose;
-      if (Math.hypot(p[s] - c[0], p[s + 1] - c[1], p[s + 2] - c[2]) > within) return;
+      const v = index * 3;
+      vec3.set(velocity, this.velocity[v], this.velocity[v + 1], this.velocity[v + 2]);
+      if (this.ballistic[index]) velocity[1] -= gravity * (this.time - this.born[index]);
+      if (!keeps(cluster, p.subarray(s, s + 3), velocity, within, gravity)) return;
       this.join(cluster, index, p.subarray(s, s + 3), p.subarray(s + 3, s + 7), this.layer[index]);
       caught++;
     });
@@ -516,10 +532,9 @@ export class PropPile {
   }
 
   /**
-   * Puts a prop into a cluster on the side it arrived from, `position` / `rotation` (world), held
-   * in the ball's frame on the surface of the volume its members fill with it: a ball fills from
-   * the inside out, its size always that of what it holds, however far out a prop was caught.
-   * `layer` is the height it would add to a heap.
+   * Puts a prop into a cluster, where it is, `position` / `rotation` (world), held in the ball's
+   * frame: it takes the outermost slot, on the shell of the volume its members fill with it, and
+   * makes its way there (seat). `layer` is the height it would add to a heap.
    */
   join(
     cluster: PropCluster,
@@ -539,9 +554,6 @@ export class PropPile {
       position[2] - cluster.position[2],
     );
     vec3.transformQuat(way, way, inverse);
-    const out = vec3.length(way);
-    if (out > 1e-9) vec3.scale(way, way, cluster.radius / out);
-    else vec3.set(way, 0, cluster.radius, 0);
     const s = index * 7;
     this.local.set(way, s);
     const turn = quat.multiply(quat.create(), inverse, rotation as quat);
@@ -549,7 +561,100 @@ export class PropPile {
     this.state[index] = CLUSTERED;
     this.owner[index] = cluster;
     cluster.members.push(index);
-    cluster.dirty = true;
+    this.assign(cluster, index, cluster.members.length - 1, cluster.members.length);
+  }
+
+  /**
+   * Gives a cluster's member `index` slot `k`: its place in the ball's frame, filled from the
+   * inside out — the shell of the volume the members up to it fill, in a direction spread evenly
+   * over the sphere with those before it (an R2 sequence: every run of slots covers it evenly) —
+   * which it then makes its way to.
+   */
+  private assign(cluster: PropCluster, index: number, k: number, n: number): void {
+    this.rank[index] = k;
+    const r = radiusOf(((k + 0.5) / n) * cluster.volume);
+    const u = (0.5 + k * R2_U) % 1;
+    const v = (0.5 + k * R2_V) % 1;
+    const y = 1 - 2 * u;
+    const across = Math.sqrt(Math.max(0, 1 - y * y));
+    const turn = 2 * Math.PI * v;
+    const t = index * 3;
+    this.slot[t] = r * across * Math.cos(turn);
+    this.slot[t + 1] = r * y;
+    this.slot[t + 2] = r * across * Math.sin(turn);
+    if (this.movingIn[index] !== cluster) {
+      this.movingIn[index] = cluster;
+      cluster.moving.push(index);
+    }
+  }
+
+  /**
+   * Fills the slots of a cluster's members `ranks` that left: each that is not among the last
+   * slots taken by the outermost member left, which moves in (so a ball that lost members
+   * anywhere is whole again, moving no more members than it lost), and the members drop to as
+   * many.
+   */
+  private vacate(cluster: PropCluster, ranks: number[]): void {
+    const members = cluster.members;
+    const n = members.length - ranks.length;
+    const gone = new Set(ranks);
+    ranks.sort((a, b) => a - b);
+    let last = members.length - 1;
+    for (const k of ranks) {
+      while (last > k && gone.has(last)) last--;
+      if (last <= k) break;
+      members[k] = members[last];
+      gone.add(last);
+      this.assign(cluster, members[k], k, n);
+      last--;
+    }
+    members.length = n;
+  }
+
+  /**
+   * Moves a cluster's members on their way to their slots (`moving`) by `dt`, each as fast as it
+   * would come to rest there from a standstill under `pull` (world units a second²): no faster
+   * than it can stop, so it arrives without overshooting. Each moved is posed and told to
+   * `moved(index)`, unless the whole cluster is posed after (`moved` undefined).
+   */
+  seat(
+    cluster: PropCluster,
+    dt: number,
+    pull: number,
+    moved: ((index: number) => void) | undefined,
+  ): void {
+    const turn = quat.create();
+    const at = vec3.create();
+    let kept = 0;
+    const moving = cluster.moving;
+    for (const index of moving) {
+      if (this.owner[index] !== cluster || this.movingIn[index] !== cluster) {
+        if (this.movingIn[index] === cluster) this.movingIn[index] = undefined;
+        continue;
+      }
+      const s = index * 7;
+      const t = index * 3;
+      const dx = this.slot[t] - this.local[s];
+      const dy = this.slot[t + 1] - this.local[s + 1];
+      const dz = this.slot[t + 2] - this.local[s + 2];
+      const far = Math.hypot(dx, dy, dz);
+      const step = Math.sqrt(2 * pull * far) * dt;
+      if (step >= far) {
+        this.local.set(this.slot.subarray(t, t + 3), s);
+        this.movingIn[index] = undefined;
+      } else {
+        const f = step / far;
+        this.local[s] += dx * f;
+        this.local[s + 1] += dy * f;
+        this.local[s + 2] += dz * f;
+        moving[kept++] = index;
+      }
+      if (moved) {
+        this.place(cluster, index, at, turn);
+        moved(index);
+      }
+    }
+    moving.length = kept;
   }
 
   /**
@@ -565,7 +670,6 @@ export class PropPile {
     }
     vec3.copy(cluster.posedAt, cluster.position);
     quat.copy(cluster.posedRotation, cluster.rotation);
-    cluster.dirty = false;
   }
 
   // A member's world pose from its pose in the cluster's frame, into `pose`
@@ -581,7 +685,8 @@ export class PropPile {
   /**
    * Strips a cluster of the members `leaves(position, depth)` picks (`depth` how far in from the
    * ball's surface it sits), each leaving with the velocity `velocityOf` gives at its position
-   * plus the ball's own, as a lift's props do (`flight`); the rest are packed back into a ball.
+   * plus the ball's own, as a lift's props do (`flight`); the outermost of the rest move into the
+   * slots they left (vacate).
    * How many left.
    */
   strip(
@@ -596,7 +701,7 @@ export class PropPile {
     const turn = quat.create();
     const at = vec3.create();
     const position: Vec3 = [0, 0, 0];
-    let kept = 0;
+    const gone: number[] = [];
     const members = cluster.members;
     for (let k = 0; k < members.length; k++) {
       const index = members[k];
@@ -606,10 +711,8 @@ export class PropPile {
       position[0] = at[0];
       position[1] = at[1];
       position[2] = at[2];
-      if (!leaves(position, depth)) {
-        members[kept++] = index;
-        continue;
-      }
+      if (!leaves(position, depth)) continue;
+      gone.push(k);
       const v = index * 3;
       velocityOf(this.velocity, v, position, index);
       this.state[index] = NONE;
@@ -623,32 +726,8 @@ export class PropPile {
         this.fly(index, cluster.floor, flight.ballistic ?? false, unit);
       }
     }
-    const left = members.length - kept;
-    members.length = kept;
-    if (left > 0) this.pack(cluster);
-    return left;
-  }
-
-  // Lays a cluster's members back into shells by how deep each sat, each on the shell its share
-  // of the volume puts it on, so a ball that lost members anywhere is whole again
-  private pack(cluster: PropCluster): void {
-    const members = cluster.members;
-    const depth = new Map<number, number>();
-    for (const index of members) {
-      const s = index * 7;
-      depth.set(index, Math.hypot(this.local[s], this.local[s + 1], this.local[s + 2]));
-    }
-    members.sort((a, b) => depth.get(a)! - depth.get(b)!);
-    let volume = 0;
-    for (const index of members) {
-      volume += this.volumeOf(this.layer[index]);
-      const r = depth.get(index)!;
-      const s = index * 7;
-      const to = radiusOf(volume) / (r > 1e-9 ? r : 1);
-      for (let axis = 0; axis < 3; axis++) this.local[s + axis] *= to;
-    }
-    cluster.volume = Math.max(0, volume);
-    cluster.dirty = true;
+    if (gone.length > 0) this.vacate(cluster, gone);
+    return gone.length;
   }
 
   /**
@@ -928,4 +1007,47 @@ export class PropPile {
   private key(ix: number, iz: number): number {
     return (ix + CELL_OFFSET) * 65536 + (iz + CELL_OFFSET);
   }
+}
+
+/**
+ * Whether a cluster keeps a prop at `position` moving at `velocity` (world units) within `within`
+ * of its center anyway, so taking it in changes nothing to be seen: one coming in or at rest
+ * against the ball, or one leaving it that the fields holding the cluster (its pulls) stop,
+ * against gravity, before it passes out of that reach. A prop struck out of the ball flies free
+ * until the fields have turned it.
+ */
+export function keeps(
+  cluster: PropCluster,
+  position: ArrayLike<number>,
+  velocity: ArrayLike<number>,
+  within: number,
+  gravity: number,
+): boolean {
+  const c = cluster.position;
+  const way: Vec3 = [position[0] - c[0], position[1] - c[1], position[2] - c[2]];
+  const out = Math.hypot(way[0], way[1], way[2]);
+  if (out > within) return false;
+  if (out < 1e-9) return true;
+  let leaving = 0;
+  for (let k = 0; k < 3; k++) leaving += ((velocity[k] - cluster.velocity[k]) * way[k]) / out;
+  if (leaving <= 0) return true;
+  const pulled = new Float32Array(3);
+  const at: Vec3 = [position[0], position[1], position[2]];
+  let back = (gravity * way[1]) / out;
+  let rate = 0;
+  for (const pull of cluster.pulls) {
+    Physics.Field.accelerationAt(pulled, 0, pull.law, pull.source, at);
+    back -= (pulled[0] * way[0] + pulled[1] * way[1] + pulled[2] * way[2]) / out;
+    rate += pull.rate;
+  }
+  return stoppingDistance(leaving, back, rate) <= within - out;
+}
+
+// How far a body leaving at `speed` goes before it stops, decelerated by `back` and its motion
+// dying away at `rate` per second: dv/dt = -back - rate·v, integrated from `speed` down to rest
+// (Infinity when nothing turns it)
+function stoppingDistance(speed: number, back: number, rate: number): number {
+  if (back <= 0) return rate > 0 && back === 0 ? speed / rate : Infinity;
+  if (rate <= 0) return (speed * speed) / (2 * back);
+  return speed / rate - (back / (rate * rate)) * Math.log1p((rate * speed) / back);
 }
