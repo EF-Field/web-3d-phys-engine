@@ -17,7 +17,7 @@
 import type { UnityCurveKeys } from './curve';
 
 /** The battle.json schema these types describe; the cook writes the same number. */
-export const HGRP_BATTLE_SCHEMA = 7;
+export const HGRP_BATTLE_SCHEMA = 8;
 
 /** A position or direction in the engine's frame. */
 export type HGRPVec3 = [number, number, number];
@@ -79,11 +79,37 @@ export type HGRPFinder =
   | { kind: 'team' }
   | { kind: 'mainTarget' }
   | { kind: 'allEnemies' }
-  | { kind: 'hitBox'; faction: string }
+  // The hit volumes searched, each placed on its own reference
+  | { kind: 'hitBox'; faction: string; shapes: HGRPHitShape[] }
   // Objects the selector's owner spawned, of these ObjectTypes (names)
   | { kind: 'spawned'; objects: string[] }
   | { kind: 'none' }
   | { kind: 'other'; name: string };
+
+/**
+ * A hit box's volume, metres, in the frame of what `positionRef` names (0 with no mount: the
+ * caster's root; 0 with a mount: that mount point, as `WepR`; the other values are not exported
+ * by name) turned by `directionRef`'s. A box spans `size` about `offset`; a cylinder `radius`
+ * and `height`, a sector of it when `angle` (degrees) is set; a sphere `radius`. `castDirection`
+ * is the hit's direction class (not exported by name), null when the shape has none.
+ */
+export interface HGRPHitShape {
+  kind: 'box' | 'cylinder' | 'sphere';
+  positionRef: number;
+  positionMount: string;
+  directionRef: number;
+  directionMount: string;
+  offset: HGRPVec3;
+  rotation: HGRPQuat;
+  size: [HGRPValue, HGRPValue, HGRPValue];
+  radius: HGRPValue;
+  innerRadius: HGRPValue;
+  outerRadius: HGRPValue;
+  height: HGRPValue;
+  angle: HGRPValue | null;
+  maxHeight: HGRPValue | null;
+  castDirection: number | null;
+}
 
 /** What a selector keeps of what it found. */
 export type HGRPValidator =

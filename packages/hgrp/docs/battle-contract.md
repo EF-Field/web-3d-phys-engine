@@ -1,4 +1,4 @@
-# The battle contract (`battle.json`, schema 7)
+# The battle contract (`battle.json`, schema 8)
 
 What a character does in the world: its skills and their timelines, what they spawn, where its
 effects mount, how it moves. The engine reads it from one file per character,
@@ -12,7 +12,7 @@ file and what each is for.
 
 ## Version
 
-`schemaVersion` must equal `HGRP_BATTLE_SCHEMA` (7). `HGRPAssetSet` refuses a file of any other
+`schemaVersion` must equal `HGRP_BATTLE_SCHEMA` (8). `HGRPAssetSet` refuses a file of any other
 version with an error naming the file, so a set built for an older engine fails at load instead
 of being half-read. A change to the contract that a reader would read differently bumps the
 number; producer and engine move together.
@@ -75,7 +75,9 @@ An action that only runs on the main character's branch carries `mainCharacterBr
 Actions refer to entities through **targets** (`HGRPTarget`): the caster (`owner`), the
 character at the root of the spawn chain (`source`), the main character, the cast's input
 target, targets kept under a context key, or a **search** made on the spot (a center, a finder,
-validators and a direction). Branches, jumps and listeners are gated by **conditions**
+validators and a direction; a hit-box finder carries its hit volumes, `HGRPHitShape`: box,
+cylinder or sector, sphere, placed on the caster or on a mount point such as the right-hand
+weapon). Branches, jumps and listeners are gated by **conditions**
 (`HGRPCondition`: entity counts, value comparisons, distance, buff stacks, …). **Effects**
 (`HGRPEffect`) name the effect and whether it is a VFX prefab or an entity effect, its mount
 (`HGRPMountRef`: a mount point of the host, or of a weapon it carries), how it is placed, turned
