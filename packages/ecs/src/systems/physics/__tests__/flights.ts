@@ -1,5 +1,5 @@
 import type { Flight } from '../../../components/physics/PropPile';
-import { flyThroughAir } from '../propAir';
+import { flyThroughAir } from '@physics/fluid/drag';
 
 /**
  * A pile's flight through air moving at `air` (m/s, in a world of metres) at a leaf's drag rate

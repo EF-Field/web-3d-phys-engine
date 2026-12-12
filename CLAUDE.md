@@ -43,7 +43,8 @@ ecs (`packages/ecs/vitest.config.ts`, jsdom + setup file), renderer
 animation (`packages/animation/vitest.config.ts`, node environment, its own alias only) and
 web-client (`packages/web-client/vitest.config.ts`, node environment, the renderer's aliases;
 the stage modules' pure data resolution), factory (`packages/factory/vitest.config.ts`, node
-environment, its own alias only) and hgrp (`packages/hgrp/vitest.config.ts`, node
+environment, its own alias only), physics (`packages/physics/vitest.config.ts`, node environment,
+its own alias only) and hgrp (`packages/hgrp/vitest.config.ts`, node
 environment, every alias below web-client):
 
 ```bash
@@ -59,6 +60,7 @@ pnpm --filter @web-3d-phys-engine/web-client test:assets   # every local HGRP ch
 pnpm --filter @web-3d-phys-engine/hgrp test           # the asset set, formats and readers
 pnpm --filter @web-3d-phys-engine/factory test        # factory simulation: layout, graph, tick
 pnpm --filter @web-3d-phys-engine/reaction test       # reaction core: enthalpy, ledger, states, fire
+pnpm --filter @web-3d-phys-engine/physics test        # physics formulas: drag laws, grid sampling
 pnpm --filter @web-3d-phys-engine/ecs test:gpu        # the GPU factory tick against the CPU reference
 pnpm --filter @web-3d-phys-engine/reaction test:gpu   # the surface kernels against the CPU step
 ```
@@ -146,7 +148,7 @@ went into carving one working tree into six per-problem commits.
 
 ### Monorepo layout and module resolution (read this first)
 
-Seven source packages plus an asset submodule:
+Eight source packages plus an asset submodule:
 
 - `packages/ecs` — ECS core plus all game components/systems (including the render *systems*).
 - `packages/animation` — animation data and evaluation, no GPU and no ECS: the clip model and
@@ -158,6 +160,13 @@ Seven source packages plus an asset submodule:
   under the player's keys with such a set (`takeCharacterControl` / `releaseCharacterControl`). `AnimatedModel` (`rig.ts`) is the model as animation sees it; the renderer's
   `GLTFModel` extends it. The glTF importer of clips (`convertGLTFAnimations`,
   `attachGLTFClips`) stays in the renderer's `assets/`.
+- `packages/physics` — the physics formulas every other package shares, pure functions in SI
+  units that import no package: constants (`constants.ts`), frame-rate independent smoothing
+  (`relax.ts`), fluid drag (`fluid/`: the law and its exact step in `drag.ts`, one file per
+  shape for its C_d·A and forces — `plate`, `box`, `sphere`, `upright` — the momentum a body
+  sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`) and staggered-grid sampling
+  (`grid/staggered.ts`). A formula a second package needs lives here, never as a copy; world
+  units are converted at the caller. Design: the kb's `design/physics/physics-package.md`.
 - `packages/factory` — the factory-building simulation, no GPU and no ECS: grid placement
   (`layout.ts`), the layout compiled into flat arrays (`graph.ts`: belt lines, building slots,
   recipes, port links), the running state (`state.ts`) and the deterministic fixed-step tick
@@ -172,7 +181,7 @@ Seven source packages plus an asset submodule:
   its read-back mirror: ecs's `factoryJob` stops the GPU, reads back, syncs and re-uploads on an
   edit. Content comes in as `FactoryRules`; the package imports no other package.
 - `packages/reaction` — the reaction engine (heat, phase, burning; the design is the kb's
-  `design/reaction/reaction-engine.md`). `core/` is pure and imports no package: the substance
+  `design/reaction/reaction-engine.md`). `core/` is pure and imports no package but `@physics`: the substance
   table (`substance.ts`: bulk properties grouped thermo / surface / mechanics, compiled into an
   enthalpy curve per substance), a lumped carrier of conserved quantities (`body.ts`: a mass per
   substance and one enthalpy; temperature and the phase split are derived by `equilibrate`, so
@@ -247,7 +256,7 @@ Seven source packages plus an asset submodule:
   live there too.
 
 **Nothing is ever built as a package.** All cross-package imports go through the `@ecs/*` /
-`@renderer/*` / `@animation/*` / `@factory/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
+`@renderer/*` / `@animation/*` / `@factory/*` / `@physics/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
 across directories. Package-name imports (`@web-3d-phys-engine/*`) do not appear in source, and
 ecs/renderer deliberately declare no workspace dependency on each other (doing so created a pnpm
 cyclic-dependency warning). `packages/renderer`'s `main: dist` + `tsc -b` build script is
@@ -255,7 +264,7 @@ vestigial — nothing consumes `dist`.
 
 Aliases are declared in **places that must stay in sync**: root `tsconfig.json` `paths`,
 `packages/web-client/vite.config.ts` `resolve.alias`, and the vitest configs of ecs, renderer,
-animation, factory, reaction, hgrp and web-client (a package's config lists the aliases of what it may import).
+animation, factory, physics, reaction, hgrp and web-client (a package's config lists the aliases of what it may import).
 
 TypeScript uses `module: ESNext` + `moduleResolution: bundler`. Why (and why NodeNext doesn't
 work here, and how to handle a dependency whose `exports` map blocks deep type imports) is
@@ -265,7 +274,8 @@ documented in `docs/toolchain.md` — read it before touching module/resolution 
 
 Target rule: dependencies flow one way — `web-client → hgrp → ecs → renderer → animation →
 (third-party only)`; ecs, hgrp and web-client also import animation and factory directly
-(`packages/factory`, like animation, imports no other package; the renderer never imports it), and an `@hgrp`
+(`packages/factory`, like animation, imports no other package; the renderer never imports it);
+`packages/physics` imports no other package and any package may import it; and an `@hgrp`
 import below web-client is a layering violation. `packages/animation`
 imports no other package: a `@renderer` / `@ecs` import there is a layering violation.
 The renderer owns its input vocabulary (`geometry/`, `assets/`, `material/`, `frame/` — the

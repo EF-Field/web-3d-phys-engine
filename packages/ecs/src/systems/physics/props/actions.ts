@@ -1,17 +1,11 @@
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import { AIR_DENSITY } from '@physics/fluid/air';
 import { quat, vec3 } from 'gl-matrix';
 import { createNoise4D } from 'simplex-noise';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { type AirFlowSample, airFlowDensity, airFlowVelocity } from '../airFlow';
-import {
-  AIR_DENSITY,
-  type AirSource,
-  airAt,
-  type BlastWave,
-  flowGust,
-  type Turbulence,
-} from '../propAir';
+import { type AirSource, airAt, type BlastWave, flowGust, type Turbulence } from '../propAir';
 import { flowViews, type PropInput, type PullInput, type SweepInput } from './protocol';
 
 // The size of the air's eddies (metres) and how fast they turn over (a second)

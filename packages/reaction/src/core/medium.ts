@@ -1,4 +1,5 @@
-import { GAS_CONSTANT } from './constants';
+import { AIR_DENSITY } from '@physics/fluid/air';
+import { GAS_CONSTANT, STANDARD_PRESSURE } from './constants';
 
 /**
  * The medium a carrier sits in, sampled where the carrier is: the state of the matter that
@@ -42,9 +43,9 @@ export function createAir(substanceCount: number): Medium {
     open: 1,
     access: 1,
     tied: false,
-    pressure: 101325,
+    pressure: STANDARD_PRESSURE,
     speed: 0,
-    density: 1.2,
+    density: AIR_DENSITY,
     heatCapacity: 1005,
     oxygen: 0.21,
     vapor: new Float64Array(substanceCount),

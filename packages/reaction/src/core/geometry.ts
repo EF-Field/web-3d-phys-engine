@@ -1,3 +1,4 @@
+import { GRAVITY } from '@physics/constants';
 import { phaseMassOf, type Body } from './body';
 import type { Flame, FlameExposure } from './flame';
 import type { Contact } from './contact';
@@ -5,7 +6,6 @@ import type { Rules } from './rules';
 
 export type Vec3 = [number, number, number];
 
-const GRAVITY = 9.81;
 // Points per axis a body is sampled at to see how much of it stands in a flame
 const SAMPLES = 3;
 

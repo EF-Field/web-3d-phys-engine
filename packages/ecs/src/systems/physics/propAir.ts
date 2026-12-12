@@ -1,27 +1,27 @@
 import { quat, vec3, type ReadonlyQuat, type ReadonlyVec3 } from 'gl-matrix';
+import { GRAVITY } from '@physics/constants';
+import { AIR_DENSITY } from '@physics/fluid/air';
+import { BOX_DRAG, boxDragArea } from '@physics/fluid/box';
+import { dragForce, dragImpulse, dragRate } from '@physics/fluid/drag';
+import {
+  addGroundSuction,
+  liftSpeed as plateLiftSpeed,
+  plateArea,
+  plateDragArea,
+  plateForce,
+  restingLift,
+} from '@physics/fluid/plate';
+import { sphereDragArea } from '@physics/fluid/sphere';
 import type { RigidPropKind } from '../../components/physics/RigidPropsComponent';
 import { type AirFlowSample, airFlowVelocity } from './airFlow';
 
 /** What the air acts on: a prop kind's size, weight and shape. */
 export type AirShape = Pick<RigidPropKind, 'halfExtents' | 'mass' | 'air'>;
 
-// kg/m³ of air at sea level, where nothing says otherwise
-export const AIR_DENSITY = 1.2;
-// Force coefficients: a flat plate across the flow (pressure on its face), along it (skin
-// friction), and a compact body's drag
-const PLATE_NORMAL = 1.2;
-const PLATE_SKIN = 0.05;
-const BODY_DRAG = 1.05;
-// Suction on a plate lying on a surface while air runs over it and not under it (Bernoulli:
-// the pressure drop of the flow above), as a coefficient of its dynamic pressure
-const GROUND_SUCTION = 0.5;
-// Where a plate's pressure acts: a quarter of its chord from the edge the air meets first
-const CENTER_OF_PRESSURE = 0.25;
+// A clump of loose props is rough and porous: it takes a cube's drag, not a smooth ball's
+const CLUMP_DRAG = BOX_DRAG;
 // Von Kármán's constant: a mixing length is this share of the distance to the wall
 const KARMAN = 0.41;
-const UP: ReadonlyVec3 = [0, 1, 0];
-const X: ReadonlyVec3 = [1, 0, 0];
-const Z: ReadonlyVec3 = [0, 0, 1];
 
 /** Moving air around a point: at `velocity` at the center, fading out to `radius`. */
 export interface AirSource {
@@ -112,62 +112,46 @@ export function aeroForce(
   dt: number,
   outForce: vec3,
   outOffset: vec3,
-  scratch: { normal: vec3; along: vec3; axis: vec3 },
+  scratch: { flow: vec3; normal: vec3; along: vec3; axis: vec3 },
   ground?: ReadonlyVec3,
   density = AIR_DENSITY,
 ): void {
-  const hx = kind.halfExtents[0] * scale;
-  const hz = kind.halfExtents[2] * scale;
   // Relative flow, metres a second
-  const flow = vec3.subtract(outForce, air, velocity);
+  const flow = vec3.subtract(scratch.flow, air, velocity);
   vec3.scale(flow, flow, 1 / unit);
   const speed = vec3.length(flow);
+  vec3.zero(outForce);
   vec3.zero(outOffset);
   if (speed === 0) return;
   if (kind.air === 'plate') {
-    const normal = vec3.transformQuat(scratch.normal, UP, rotation);
-    const across = vec3.dot(flow, normal);
-    const along = vec3.scaleAndAdd(scratch.along, flow, normal, -across);
-    const area = 4 * hx * hz;
-    const alongSpeed = vec3.length(along);
-    // Pressure on the face along the normal, friction along the plate
-    vec3.scale(outForce, normal, 0.5 * density * PLATE_NORMAL * area * across * Math.abs(across));
-    vec3.scaleAndAdd(outForce, outForce, along, 0.5 * density * PLATE_SKIN * area * alongSpeed);
-    if (alongSpeed > 0) {
-      // The chord along the flow: the plate's extent in that direction
-      const u = vec3.transformQuat(scratch.axis, X, rotation);
-      const chordX = Math.abs(vec3.dot(along, u)) / alongSpeed;
-      vec3.transformQuat(u, Z, rotation);
-      const chordZ = Math.abs(vec3.dot(along, u)) / alongSpeed;
-      const chord = 2 * (chordX * hx + chordZ * hz);
-      vec3.scale(outOffset, along, (-CENTER_OF_PRESSURE * chord * unit) / alongSpeed);
-    }
+    const hx = kind.halfExtents[0] * scale;
+    const hz = kind.halfExtents[2] * scale;
+    plateForce(outForce, outOffset, rotation, hx, hz, flow, density, scratch);
     if (ground) {
       // The flow over the plate along the surface: the air's own across the ground, not the
       // plate's sliding (a leaf skating over still air is not drawn off the ground)
       const wind = vec3.scale(scratch.axis, air, 1 / unit);
-      const into = vec3.dot(wind, ground);
-      const over = Math.max(0, vec3.squaredLength(wind) - into * into);
-      vec3.scaleAndAdd(outForce, outForce, ground, 0.5 * density * GROUND_SUCTION * area * over);
+      addGroundSuction(outForce, ground, wind, plateArea(hx, hz), density);
     }
   } else {
-    vec3.scale(outForce, flow, 0.5 * density * dragArea(kind) * scale * scale * speed);
+    dragForce(outForce, density, dragArea(kind, scale), flow);
   }
-  // Newtons, then world units
+  // Newtons and metres, then world units
   vec3.scale(outForce, outForce, unit);
+  vec3.scale(outOffset, outOffset, unit);
   const change = (vec3.length(outForce) * dt) / (kind.mass * scale ** 3);
   if (change > speed * unit) vec3.scale(outForce, outForce, (speed * unit) / change);
 }
 
 /**
- * C_d·A, m², of a prop at full drag: a plate broadside to the flow (where the pressure a
- * quarter chord from its leading edge turns it, aeroForce), a body by its mean cross-section
- * (a quarter of a convex body's surface).
+ * C_d·A, m², of a prop drawn `scale` times its kind's size at full drag: a plate broadside to
+ * the flow (where the pressure a quarter chord from its leading edge turns it, aeroForce), a
+ * body by its mean cross-section.
  */
-function dragArea(kind: AirShape): number {
+function dragArea(kind: AirShape, scale: number): number {
   const [hx, hy, hz] = kind.halfExtents;
-  if (kind.air === 'plate') return PLATE_NORMAL * 4 * hx * hz;
-  return BODY_DRAG * 2 * (hx * hy + hy * hz + hx * hz);
+  const area = kind.air === 'plate' ? plateDragArea(hx, hz) : boxDragArea(hx, hy, hz);
+  return area * scale * scale;
 }
 
 /**
@@ -183,84 +167,30 @@ export function flightDrag(
   unit: number,
   density = AIR_DENSITY,
 ): number {
-  return (0.5 * density * dragArea(kind)) / (kind.mass * scale * unit);
+  return dragRate(density, dragArea(kind, scale), kind.mass * scale ** 3) / unit;
 }
 
 /**
- * Moves a flying prop at `position` (world units) on by `dt` seconds under `gravity` (world
- * units a second², down) and the drag of the air moving at `air` past it,
- * a = −rate·|v − air|·(v − air): the air's force and nothing apart from it, so a prop thrown
- * through still air loses its speed to it, and one in moving air is carried at the air's
- * velocity. The drag part is solved exactly over the step (dragKept: v_rel / (1 + rate·|v_rel|·dt), and
- * the distance it carries the prop, ln(1 + rate·|v_rel|·dt) / rate), so a fast prop never
- * overshoots the air however long the step.
- */
-export function flyThroughAir(
-  position: vec3 | [number, number, number],
-  velocity: vec3,
-  air: ReadonlyVec3,
-  rate: number,
-  gravity: number,
-  dt: number,
-): void {
-  // Gravity in two halves about the drag, so the fall it settles into is √(g / rate) at any step
-  velocity[1] -= 0.5 * gravity * dt;
-  const rx = velocity[0] - air[0];
-  const ry = velocity[1] - air[1];
-  const rz = velocity[2] - air[2];
-  const speed = Math.hypot(rx, ry, rz);
-  const kept = dragKept(rate, speed, dt);
-  // Seconds of the relative motion at its starting speed the step's distance is worth
-  const carried = rate * speed > 0 ? -Math.log(kept) / (rate * speed) : dt;
-  position[0] += air[0] * dt + rx * carried;
-  position[1] += air[1] * dt + ry * carried;
-  position[2] += air[2] * dt + rz * carried;
-  velocity[0] = air[0] + rx * kept;
-  velocity[1] = air[1] + ry * kept;
-  velocity[2] = air[2] + rz * kept;
-  velocity[1] -= 0.5 * gravity * dt;
-}
-
-/**
- * N up the air moving at `air` (m/s) puts on a plate lying flat on a surface: the suction of
- * its flow along the surface over the plate and the pressure of its flow up into the face —
- * aeroForce's ground and normal terms for a plate at rest, face up. `scale` as aeroForce's;
- * `exposure` how much of its face the air takes hold of as it lies (curled, an edge up, half
- * under its neighbours: about 1 for a flat leaf lying free).
- */
-export function restingLift(
-  kind: AirShape,
-  scale: number,
-  air: ReadonlyVec3,
-  density = AIR_DENSITY,
-  exposure = 1,
-): number {
-  const area = 4 * kind.halfExtents[0] * kind.halfExtents[2] * scale * scale * exposure;
-  const along = air[0] * air[0] + air[2] * air[2];
-  const up = air[1] * Math.abs(air[1]);
-  return 0.5 * density * area * (GROUND_SUCTION * along + PLATE_NORMAL * up);
-}
-
-/**
- * The least air speed, m/s, that can lift a plate lying flat: a flow straight up into its face
- * (the larger of restingLift's two coefficients) holding its weight.
+ * The least air speed, m/s, that can lift a prop's plate lying flat (fluid/plate's liftSpeed),
+ * drawn `scale` times its kind's size.
  */
 export function liftSpeed(
   kind: AirShape,
   scale: number,
   density = AIR_DENSITY,
-  gravity = 9.81,
+  gravity = GRAVITY,
 ): number {
-  const area = 4 * kind.halfExtents[0] * kind.halfExtents[2] * scale * scale;
-  const coefficient = Math.max(GROUND_SUCTION, PLATE_NORMAL);
-  return Math.sqrt((kind.mass * scale ** 3 * gravity) / (0.5 * density * coefficient * area));
+  const area = plateArea(kind.halfExtents[0], kind.halfExtents[2]) * scale * scale;
+  return plateLiftSpeed(kind.mass * scale ** 3, area, density, gravity);
 }
 
 /**
  * How a plate lying on top of a heap leaves it in the air at `air` (m/s): the seconds it takes
- * to rise clear of its own layer (`layer`, m) under restingLift less its weight, and the speed
+ * to rise clear of its own layer (`layer`, m) under fluid/plate's restingLift less its weight, and the speed
  * up it has then (m/s). Never, while the air does not hold its weight: the one threshold a
- * heap's top has, in any air, whatever moves it. `exposure` as restingLift's.
+ * heap's top has, in any air, whatever moves it. `exposure` is how much of its face the air
+ * takes hold of as it lies (curled, an edge up, half under its neighbours: about 1 for a flat
+ * leaf lying free).
  */
 export function peel(
   kind: AirShape,
@@ -269,19 +199,19 @@ export function peel(
   layer: number,
   density = AIR_DENSITY,
   exposure = 1,
-  gravity = 9.81,
+  gravity = GRAVITY,
 ): { time: number; speed: number } {
-  const rise =
-    restingLift(kind, scale, air, density, exposure) / (kind.mass * scale ** 3) - gravity;
+  const area = plateArea(kind.halfExtents[0], kind.halfExtents[2]) * scale * scale * exposure;
+  const rise = restingLift(area, air, density) / (kind.mass * scale ** 3) - gravity;
   if (rise <= 0) return { time: Infinity, speed: 0 };
   const time = Math.sqrt((2 * layer) / rise);
   return { time, speed: rise * time };
 }
 
 /**
- * The impulse (kg world-units a second) the air at `air` gives a ball of `radius` world units
- * and `mass` kg moving at `velocity` over `dt`: the drag of a body (BODY_DRAG on its cross-
- * section π·r²), solved over the step as flyThroughAir's (dragKept), so it never takes the ball past the air.
+ * The impulse (kg world-units a second) the air at `air` gives a clump of props, a ball of
+ * `radius` world units and `mass` kg moving at `velocity` over `dt`: its drag solved over the
+ * step (dragImpulse), so it never takes the ball past the air.
  */
 export function ballDrag(
   out: vec3,
@@ -293,19 +223,8 @@ export function ballDrag(
   dt: number,
   density = AIR_DENSITY,
 ): vec3 {
-  const metres = radius / unit;
-  const rate = (0.5 * density * BODY_DRAG * Math.PI * metres * metres) / (mass * unit);
-  vec3.subtract(out, air, velocity);
-  const speed = vec3.length(out);
-  return vec3.scale(out, out, mass * (1 - dragKept(rate, speed, dt)));
-}
-
-/**
- * The share of its speed through the air a body keeps over `dt` seconds under drag alone,
- * a = −rate·|v|·v, starting at `speed`: the exact solution, 1 / (1 + rate·speed·dt).
- */
-function dragKept(rate: number, speed: number, dt: number): number {
-  return 1 / (1 + rate * speed * dt);
+  const rate = dragRate(density, sphereDragArea(radius / unit, CLUMP_DRAG), mass) / unit;
+  return dragImpulse(out, mass, velocity, air, rate, dt);
 }
 
 /**

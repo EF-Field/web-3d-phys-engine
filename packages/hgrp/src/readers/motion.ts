@@ -4,7 +4,8 @@ import type {
   MotionTier,
 } from '@ecs/components/combat/MotionImpulsesComponent';
 import type { StrikeCenter } from '@ecs/components/combat/PropStrikesComponent';
-import { AIR_DENSITY } from '@ecs/systems/combat/motionImpulse';
+import { AIR_DENSITY } from '@physics/fluid/air';
+import { PLATE_NORMAL } from '@physics/fluid/plate';
 import { type ParamSchema, type ParamValues, withParamDefaults } from '@renderer/params/schema';
 
 // What a character's moves give the world as momentum (MotionSourceComponent). The skill data
@@ -101,9 +102,9 @@ export function hgrpMotionSource(physics: HGRPPhysics): MotionSourceProps {
   };
 }
 
-// The share of its own speed a blade leaves the air it sweeps with: a flat plate's drag. A
+// The share of its own speed a blade leaves the air it sweeps with: C_d / 2 of a flat plate's. A
 // character's block makes its strikes stronger than real ones (strikeForce)
-export const HGRP_SWEEP_SHARE = 0.6;
+export const HGRP_SWEEP_SHARE = PLATE_NORMAL / 2;
 
 // The share of an impact's energy that goes into the air along the ground
 const IMPACT_SHARE = 0.1;

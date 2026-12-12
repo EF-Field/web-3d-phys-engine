@@ -1,3 +1,7 @@
+import { GRAVITY } from '@physics/constants';
+import { dragKept } from '@physics/fluid/drag';
+import { wallDragRate } from '@physics/fluid/wall';
+import { sampleField, staggeredVelocityAt } from '@physics/grid/staggered';
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
 import { settleAir, type Air } from './air';
@@ -12,7 +16,6 @@ import {
   tieExchange,
 } from './ties';
 
-const GRAVITY = 9.81;
 // Share of a cell's volume that may leave it in one transport sub-step: below 1 no cell is
 // drained past empty; a half keeps the donor-cell scheme's smearing moderate
 const MAX_OUTFLOW = 0.5;
@@ -77,55 +80,11 @@ function forEachFace(air: Air, visit: FaceVisitor): void {
   }
 }
 
-/** Trilinear sample of a staggered field, `p` in its own index space, clamped to it. */
-function sampleField(
-  field: Float64Array,
-  sx: number,
-  sy: number,
-  sz: number,
-  px: number,
-  py: number,
-  pz: number,
-): number {
-  const clamp = (value: number, size: number) => Math.min(Math.max(value, 0), size - 1);
-  px = clamp(px, sx);
-  py = clamp(py, sy);
-  pz = clamp(pz, sz);
-  const x0 = Math.min(Math.floor(px), sx - 2 < 0 ? 0 : sx - 2);
-  const y0 = Math.min(Math.floor(py), sy - 2 < 0 ? 0 : sy - 2);
-  const z0 = Math.min(Math.floor(pz), sz - 2 < 0 ? 0 : sz - 2);
-  const fx = sx > 1 ? px - x0 : 0;
-  const fy = sy > 1 ? py - y0 : 0;
-  const fz = sz > 1 ? pz - z0 : 0;
-  const x1 = Math.min(x0 + 1, sx - 1);
-  const y1 = Math.min(y0 + 1, sy - 1);
-  const z1 = Math.min(z0 + 1, sz - 1);
-  const at = (x: number, y: number, z: number) => field[x + sx * (y + sy * z)];
-  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-  return lerp(
-    lerp(lerp(at(x0, y0, z0), at(x1, y0, z0), fx), lerp(at(x0, y1, z0), at(x1, y1, z0), fx), fy),
-    lerp(lerp(at(x0, y0, z1), at(x1, y0, z1), fx), lerp(at(x0, y1, z1), at(x1, y1, z1), fx), fy),
-    fz,
-  );
-}
-
 /** m/s at a point given in cell units (cell (x, y, z) spans [x, x + 1) …). */
 export function velocityAt(air: Air, x: number, y: number, z: number): [number, number, number] {
-  const { nx, ny, nz } = air;
-  return [
-    sampleField(air.u, nx + 1, ny, nz, x, y - 0.5, z - 0.5),
-    sampleField(air.v, nx, ny + 1, nz, x - 0.5, y, z - 0.5),
-    sampleField(air.w, nx, ny, nz + 1, x - 0.5, y - 0.5, z),
-  ];
-}
-
-/**
- * 1/s the ground slows the air of the lowest cells at: the shear ½·C_f·ρ·|u|·u on the floor
- * spread over the cell's height, for air moving at (vx, vz) along it. Taken implicitly, so a
- * long step stops the air at most.
- */
-function groundRub(air: Air, vx: number, vz: number): number {
-  return (0.5 * air.groundDrag * Math.hypot(vx, vz)) / air.cellSize;
+  const out: [number, number, number] = [0, 0, 0];
+  staggeredVelocityAt(out, air, x, y, z);
+  return out;
 }
 
 /**
@@ -161,7 +120,10 @@ function advectVelocity(air: Air, dt: number): void {
             z - vz * step - offset[2],
           );
           next[i + sx * (j + sy * k)] =
-            rubbed && j === 0 ? carried / (1 + dt * groundRub(air, vx, vz)) : carried;
+            rubbed && j === 0
+              ? carried *
+                dragKept(wallDragRate(air.groundDrag, air.cellSize), Math.hypot(vx, vz), dt)
+              : carried;
         }
       }
     }

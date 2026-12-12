@@ -1,8 +1,9 @@
+import { AIR_DENSITY } from '@physics/fluid/air';
+import { dragForce } from '@physics/fluid/drag';
+import { sweptMomentum } from '@physics/fluid/sweep';
+import { uprightDragArea } from '@physics/fluid/upright';
 import type { MotionImpulse } from '../../components/combat/MotionImpulsesComponent';
 import type { Vec3 } from '../../types/types';
-
-// kg/m³ of the air a move pushes: the open air's, which a place's own air departs little from
-export const AIR_DENSITY = 1.2;
 
 /**
  * What a blade gives the air it sweeps through in a step, metres and seconds: the blade ran
@@ -38,7 +39,7 @@ export function sweepImpulse(
   // The slab the blade's front went through
   const volume = length * front * distance;
   const speed = distance / dt;
-  const given = Math.min(AIR_DENSITY * volume * speed * share, Math.max(0, left));
+  const given = Math.min(sweptMomentum(AIR_DENSITY, volume, speed, share), Math.max(0, left));
   if (!(given > 0)) return undefined;
   return {
     shape: 'box',
@@ -73,15 +74,13 @@ export function slamImpulse(
   };
 }
 
-// A bluff body's drag coefficient: a standing person's, about one
-const BODY_DRAG = 1;
 // m/s: faster than this an entity was placed, not moved
 const PLACED = 50;
 
 /**
  * What a body gives the air it moves through in a step, metres: `volume` m³ standing `height`
  * tall went from `before` to `at` (its feet) through air moving at `air` m/s. The air takes the
- * body's drag, ½·ρ·Cd·A·|Δv|·Δv over the step, Δv the body's velocity relative to the air: air
+ * body's drag (an upright one's) over the step, Δv the body's velocity relative to the air: air
  * already going along with the body takes nothing more, so a walk never drives the air past the
  * walker's own speed. Undefined for a body the air keeps pace with, or one put somewhere else.
  */
@@ -101,7 +100,7 @@ export function wakeImpulse(
   if (!(speed > 0)) return undefined;
   // As wide as it is deep
   const width = Math.sqrt(volume / height);
-  const given = 0.5 * AIR_DENSITY * BODY_DRAG * width * height * speed * speed * dt;
+  const drag = dragForce([0, 0, 0], AIR_DENSITY, uprightDragArea(width, height), relative);
   return {
     shape: 'box',
     center: [
@@ -110,10 +109,6 @@ export function wakeImpulse(
       0.5 * (at[2] + before[2]),
     ],
     size: [width + Math.abs(moved[0]), height + Math.abs(moved[1]), width + Math.abs(moved[2])],
-    impulse: [
-      (given * relative[0]) / speed,
-      (given * relative[1]) / speed,
-      (given * relative[2]) / speed,
-    ],
+    impulse: [drag[0] * dt, drag[1] * dt, drag[2] * dt],
   };
 }

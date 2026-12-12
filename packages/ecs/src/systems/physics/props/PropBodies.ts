@@ -1,10 +1,11 @@
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import { GRAVITY } from '@physics/constants';
 import { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../../types/types';
 import { aeroForce, quatOf, throwVelocity, type Turbulence } from '../propAir';
 import { type PropActions, type PropPull, type PropSweep, WAKE_TURBULENCE } from './actions';
 import type { FieldKind } from './protocol';
-import { GRAVITY, type PropWorld } from './PropWorld';
+import type { PropWorld } from './PropWorld';
 
 // Air slower than this (world units a second) leaves a resting prop asleep
 const STILL_AIR = 1e-3;
@@ -29,7 +30,12 @@ export class PropBodies {
   private readonly velocity = vec3.create();
   private readonly force = vec3.create();
   private readonly offset = vec3.create();
-  private readonly scratch = { normal: vec3.create(), along: vec3.create(), axis: vec3.create() };
+  private readonly scratch = {
+    flow: vec3.create(),
+    normal: vec3.create(),
+    along: vec3.create(),
+    axis: vec3.create(),
+  };
 
   constructor(private readonly world: PropWorld) {}
 

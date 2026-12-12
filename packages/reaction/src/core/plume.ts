@@ -1,10 +1,10 @@
+import { GRAVITY } from '@physics/constants';
 import type { Body } from './body';
 import type { Medium } from './medium';
 import type { Rules } from './rules';
 import type { Substance } from './substance';
 import { vaporPressure } from './vapor';
 
-const GRAVITY = 9.81;
 // Points of the mixing line the condensation is looked for at
 const MIXING_SAMPLES = 24;
 

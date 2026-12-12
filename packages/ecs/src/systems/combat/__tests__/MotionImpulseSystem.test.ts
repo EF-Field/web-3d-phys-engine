@@ -1,3 +1,4 @@
+import { AIR_DENSITY } from '@physics/fluid/air';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   MotionImpulsesComponent,
@@ -9,7 +10,6 @@ import { AirFlowComponent } from '../../../components/physics/AirFlowComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { World } from '../../../core/ecs/World';
 import { MotionImpulseSystem } from '../MotionImpulseSystem';
-import { AIR_DENSITY } from '../motionImpulse';
 
 describe('MotionImpulseSystem', () => {
   let world: World;

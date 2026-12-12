@@ -1,5 +1,6 @@
+import { AIR_DENSITY } from '@physics/fluid/air';
 import { describe, expect, it } from 'vitest';
-import { AIR_DENSITY, slamImpulse, sweepImpulse } from '../motionImpulse';
+import { slamImpulse, sweepImpulse } from '../motionImpulse';
 
 describe('what a move gives the air', () => {
   // A blade 1.2 m long and 0.15 m across, its broad side carried 0.25 m along x in a frame

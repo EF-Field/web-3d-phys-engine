@@ -18,7 +18,7 @@ export default gpuTestConfig(
   defineConfig({
     plugins: [lowerDecorators(), wgslLoader(), gltfLoader()],
     resolve: {
-      alias: ['reaction', 'ecs', 'renderer', 'animation', 'factory'].flatMap(source),
+      alias: ['reaction', 'ecs', 'renderer', 'animation', 'factory', 'physics'].flatMap(source),
     },
   }),
 );

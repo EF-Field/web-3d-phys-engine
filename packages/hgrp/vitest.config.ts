@@ -33,6 +33,8 @@ export default defineConfig({
       { find: /^@factory$/, replacement: resolve(import.meta.dirname, '../factory/src') },
       { find: /^@hgrp\/(.*)/, replacement: resolve(import.meta.dirname, 'src/$1') },
       { find: /^@hgrp$/, replacement: resolve(import.meta.dirname, 'src') },
+      { find: /^@physics\/(.*)/, replacement: resolve(import.meta.dirname, '../physics/src/$1') },
+      { find: /^@physics$/, replacement: resolve(import.meta.dirname, '../physics/src') },
     ],
   },
 });

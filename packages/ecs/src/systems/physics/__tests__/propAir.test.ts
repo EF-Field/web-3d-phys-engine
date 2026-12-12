@@ -1,3 +1,4 @@
+import { flyThroughAir } from '@physics/fluid/drag';
 import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
 import { quat, vec3 } from 'gl-matrix';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -16,15 +17,7 @@ import type { World } from '../../../core/ecs/World';
 import type { Vec3 } from '../../../types/types';
 import { createRigidProps, scatterProps } from '../../../entities/rigidProps';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
-import {
-  aeroForce,
-  airAt,
-  flightDrag,
-  flyThroughAir,
-  liftSpeed,
-  peel,
-  throwVelocity,
-} from '../propAir';
+import { aeroForce, airAt, flightDrag, liftSpeed, peel, throwVelocity } from '../propAir';
 
 const UNIT = 4;
 const LEAF: RigidPropKind = {
@@ -41,7 +34,12 @@ const BOX: RigidPropKind = {
   air: 'body',
   material: GLTF_DEFAULT_MATERIAL,
 };
-const scratch = { normal: vec3.create(), along: vec3.create(), axis: vec3.create() };
+const scratch = {
+  flow: vec3.create(),
+  normal: vec3.create(),
+  along: vec3.create(),
+  axis: vec3.create(),
+};
 
 describe('peel', () => {
   // 30 mg, 2.4 × 1.6 cm: a dry leaf, a layer of 6 mm in its heap
@@ -73,16 +71,9 @@ describe('peel', () => {
   });
 });
 
-describe('flyThroughAir', () => {
+describe('a leaf flying through the air', () => {
   // In metres: a struck leaf of LEAF, broadside
   const rate = flightDrag(LEAF, 1, 1);
-
-  it('falls through still air at the speed its broadside drag holds against its weight', () => {
-    const position = vec3.create();
-    const velocity = vec3.create();
-    for (let i = 0; i < 300; i++) flyThroughAir(position, velocity, [0, 0, 0], rate, 9.81, 1 / 60);
-    expect(-velocity[1]).toBeCloseTo(Math.sqrt(9.81 / rate), 2);
-  });
 
   it("loses a strike's speed to the air within a few of its drag lengths, not a parabola", () => {
     const position = vec3.create();
@@ -93,15 +84,6 @@ describe('flyThroughAir', () => {
     expect(position[0]).toBeGreaterThan(0.5);
     expect(position[0]).toBeLessThan(1.5);
     expect(Math.abs(velocity[0])).toBeLessThan(0.05);
-  });
-
-  it('is carried at the speed of the air it flies in, whatever the step', () => {
-    for (const dt of [1 / 240, 1 / 15]) {
-      const position = vec3.create();
-      const velocity = vec3.fromValues(-10, 0, 0);
-      for (let t = 0; t < 2; t += dt) flyThroughAir(position, velocity, [4, 0, 0], rate, 9.81, dt);
-      expect(velocity[0]).toBeCloseTo(4, 2);
-    }
   });
 
   it('agrees with aeroForce at full drag', () => {

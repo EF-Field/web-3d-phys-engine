@@ -1,3 +1,4 @@
+import { GRAVITY } from '@physics/constants';
 import type { VfxParticleSystem, VfxTrails } from '@renderer/assets/vfx/types';
 import { PARTICLE_INSTANCE, PARTICLE_INSTANCE_FLOATS } from '@renderer/frame/types';
 import { mat3, mat4, quat, vec3 } from 'gl-matrix';
@@ -9,7 +10,6 @@ import type { ParticleShapeMesh } from '@renderer/assets/vfx/resources';
 import { resolveShape, sampleShape, type ResolvedShape } from './shape';
 import { type TrailPath, TrailPaths, TrailWriter } from './trails';
 
-const GRAVITY = -9.81;
 const INITIAL_CAPACITY = 64;
 
 /** What the effect hands a system for one fixed step. */
@@ -443,7 +443,7 @@ export class ParticleSystemSimulation {
     const local = this.local;
 
     // Gravity is a world-space acceleration
-    vec3.set(gravitySim, 0, GRAVITY, 0);
+    vec3.set(gravitySim, 0, -GRAVITY, 0);
     if (local) vec3.transformQuat(gravitySim, gravitySim, rotationInverse);
     const gravityOn = !isZeroCurve(def.gravityModifier);
 

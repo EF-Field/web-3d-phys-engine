@@ -1,21 +1,15 @@
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import { GRAVITY } from '@physics/constants';
+import { flyThroughAir } from '@physics/fluid/drag';
 import { mat3, quat, vec3 } from 'gl-matrix';
 import { type PropCluster, radiusOf } from '../../../components/physics/PropCluster';
 import type { Flight, PropPile } from '../../../components/physics/PropPile';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
-import {
-  ballDrag,
-  flightDrag,
-  flyThroughAir,
-  liftSpeed,
-  peel,
-  quatOf,
-  throwVelocity,
-} from '../propAir';
+import { ballDrag, flightDrag, liftSpeed, peel, quatOf, throwVelocity } from '../propAir';
 import { type PropActions, type PropPull, type PropSweep, WAKE_TURBULENCE } from './actions';
 import { type FieldKind, PropState, ROW_FLOATS } from './protocol';
-import { GRAVITY, type PropField, type PropWorld } from './PropWorld';
+import type { PropField, PropWorld } from './PropWorld';
 import { writeRows } from './rows';
 
 const DOWN: Vec3 = [0, -1, 0];

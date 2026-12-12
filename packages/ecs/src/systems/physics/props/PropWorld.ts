@@ -1,4 +1,5 @@
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import { GRAVITY } from '@physics/constants';
 import { mat3 } from 'gl-matrix';
 import { PropPile } from '../../../components/physics/PropPile';
 import type { Vec3 } from '../../../types/types';
@@ -35,7 +36,6 @@ const GROUND_QUERY = groups(0xffff, STATIC);
 // rather than owing ever more steps to the next
 export const STEP = 1 / 60;
 export const MAX_STEPS = 4;
-export const GRAVITY = 9.81;
 // The air's resistance to a plate (a leaf) spinning, a second⁻¹; its drag along the flow is
 // PropBodies'
 const PLATE_SPIN_DAMPING = 2;
