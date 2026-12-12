@@ -19,7 +19,8 @@ import { hgrpStage } from './characters';
 // own strikes and wakes alone.
 export const AIR_PARAMS = {
   airMomentum: { type: 'bool', default: false },
-  // Metres: a cell's edge, the grid's side along the ground (centred on the stage) and its height
+  // Metres: a cell's edge, the grid's side along the ground (laid around the stage's middle, then
+  // kept around the controlled character) and its height
   airCell: { type: 'f32', default: 0.25, min: 0.1, max: 0.5, step: 0.05, commit: 'release' },
   airExtent: { type: 'f32', default: 12, min: 4, max: 24, step: 1, commit: 'release' },
   airHeight: { type: 'f32', default: 3, min: 2, max: 6, step: 0.5, commit: 'release' },
@@ -71,6 +72,7 @@ export function setHGRPAir<K extends keyof AirSettings>(
     },
   });
   scene.airOnGpu = true;
+  scene.airFollowsPlayer = true;
   scene.placement = { unit: hgrpStage.globalScale, offset: [0, hgrpStage.groundY, 0] };
   const motion = new MotionImpulsesComponent();
   motion.enabled = true;

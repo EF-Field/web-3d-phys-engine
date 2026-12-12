@@ -108,6 +108,9 @@ const PARAMS = {
   ny: i32,
   nz: i32,
   steps: i32,
+  // Cells the window moves by ahead of the frame (`shift`)
+  shift_x: i32,
+  shift_z: i32,
   open_sides: i32,
   open_top: i32,
   cell_size: f32,
@@ -203,6 +206,7 @@ export function airProgram(rules: Rules, air: Air): FieldProgram {
       ...FIELDS,
     ],
     params,
+    rearrange: ['shift'],
     begin: ['take_deposits', 'settle', 'push', 'clear_push'],
     step: [
       'deposit',
@@ -248,6 +252,7 @@ export function airParams(
   dt: number,
   reference: number,
   references: readonly number[],
+  shift: readonly [number, number] = [0, 0],
 ): Record<string, number> {
   const { reservoir, open, wind } = air;
   let heat = reservoir.enthalpy;
@@ -257,6 +262,8 @@ export function airParams(
     ny: air.ny,
     nz: air.nz,
     steps,
+    shift_x: shift[0],
+    shift_z: shift[1],
     open_sides: open.sides ? 1 : 0,
     open_top: open.top ? 1 : 0,
     cell_size: air.cellSize,

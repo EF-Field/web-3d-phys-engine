@@ -887,3 +887,81 @@ fn diffuse(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 }
+
+// ---- The window moves ---------------------------------------------------------------------
+
+fn wrapped(value: i32, n: u32) -> u32 {
+    let m = i32(n);
+    return u32(((value % m) + m) % m);
+}
+
+// The window moves by (shift_x, shift_z) cells along the ground (the twin of `air/window.ts`):
+// a cell takes every field of the cell that lay where it now lies, so the air stays where it is
+// in the world. A cell the window came to cover starts as the atmosphere at the wind's velocity.
+// It also closes the books of one cell the window left behind (the cell it would be were the
+// grid a ring, which pairs each with one): what that cell held went out through the boundary,
+// and the sums it was owed since the last read are settled there with it.
+@compute @workgroup_size(64)
+fn shift(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let c = coords(i);
+    let n = size();
+    let sx = i32(c.x) + p.shift_x;
+    let sz = i32(c.z) + p.shift_z;
+    let x_inside = sx >= 0 && sx < i32(n.x);
+    let z_inside = sz >= 0 && sz < i32(n.z);
+    if (x_inside && z_inside) {
+        let j = cell_at(u32(sx), c.y, u32(sz));
+        for (var f = 0u; f < FIELD_COUNT; f++) {
+            set_field(f, i, kept_field(f, j));
+        }
+        if (c.x == 0u && sx > 0) {
+            set_field(F_WEST, i, kept_field(F_EAST, j - 1u));
+        }
+        if (c.z == 0u && sz > 0) {
+            set_field(F_SOUTH, i, kept_field(F_NORTH, j - n.x * n.y));
+        }
+        return;
+    }
+    let j = cell_at(wrapped(sx, n.x), c.y, wrapped(sz, n.z));
+    for (var f = 0u; f < FIELD_COUNT; f++) {
+        set_field(f, i, 0.0);
+    }
+    let v = volume();
+    var heat = kept_field(F_EDGE_HEAT, j) + p.reservoir_heat * v - kept_field(F_HEAT, j)
+        - kept_field(F_DROP_HEAT, j) - kept_field(F_FALLEN_HEAT, j) + kept_field(F_TIE_HEAT, j);
+    for (var s = 0u; s < GASES; s++) {
+        let fresh = reservoir(s) * v;
+        set_field(F_MASS0 + s, i, fresh);
+        var edge = kept_field(F_EDGE0 + s, j) + fresh - kept_field(F_MASS0 + s, j)
+            - kept_field(F_DRAWN0 + s, j);
+        if (HAS_VAPOUR && s == VAPOUR) {
+            edge -= kept_field(F_DROPS, j) + kept_field(F_FALLEN, j);
+        }
+        set_field(F_EDGE0 + s, i, edge);
+        set_field(F_SHORT0 + s, i, kept_field(F_SHORT0 + s, j));
+        heat -= kept_field(F_DRAWN_HEAT0 + s, j);
+    }
+    set_field(F_EDGE_HEAT, i, heat);
+    set_field(F_HEAT, i, p.reservoir_heat * v);
+    // The face it shares with a cell that stayed is that cell's
+    var east = p.wind_x;
+    if (sx == -1 && z_inside) {
+        east = kept_field(F_WEST, cell_at(0u, c.y, u32(sz)));
+    }
+    var north = p.wind_z;
+    if (sz == -1 && x_inside) {
+        north = kept_field(F_SOUTH, cell_at(u32(sx), c.y, 0u));
+    }
+    set_field(F_EAST, i, east);
+    set_field(F_NORTH, i, north);
+    if (c.x == 0u) {
+        set_field(F_WEST, i, p.wind_x);
+    }
+    if (c.z == 0u) {
+        set_field(F_SOUTH, i, p.wind_z);
+    }
+}
