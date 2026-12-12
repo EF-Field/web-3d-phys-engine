@@ -346,6 +346,11 @@ describe('locomotionGraph', () => {
     expect(continues.plunge_2).toBe('plunge');
     // A ground action is not entered from the plunge
     expect(transitions.some((t) => t.from === 'plunge' && t.to === 'skill')).toBe(false);
+    // Its landing is a finisher: no attack follows it, while a dodge or a skill still cuts it
+    const fromLanding = transitions.filter((t) => t.from === 'plunge_end').map((t) => t.to);
+    expect(fromLanding).not.toContain('attack_1');
+    expect(fromLanding).toEqual(expect.arrayContaining(['skill', 'dodge_forward', 'idle']));
+    expect(transitions.some((t) => t.from === 'skill' && t.to === 'attack_1')).toBe(true);
     expect(() => compileAnimGraph(graph)).not.toThrow();
   });
 

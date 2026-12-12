@@ -93,7 +93,8 @@ export interface LocomotionSet {
     jumps?: readonly ActionJump[];
     // The attack asked in the air (with the set's jumps): `skill`'s parts played in turn from
     // any state in the air, the last playing on until the character is down, then the skill
-    // `end` (one of `skills`) played from the landing as any other skill
+    // `end` (one of `skills`) played from the landing as any other skill, but that no attack cuts
+    // short: the plunge finishes in it
     plunge?: { skill: string; parts: readonly ActionPart[]; end: string };
     dodge?: { forward?: string; back?: string };
     // The dash a tap of the dodge key makes on the move, by the foot it goes off
@@ -733,7 +734,10 @@ function actionStates(
     entries.push({ to: ACTION_STATES.dash(dashes[0].foot), when: onTheMove, from: acting });
   }
   // Asked together with a dodge or a skill, an attack yields to them. Out of a skill it plays as
-  // from the locomotion: how long a skill holds it off is the caller's, as for anything asked
+  // from the locomotion: how long a skill holds it off is the caller's, as for anything asked.
+  // The plunge's landing finishes the plunge: no attack follows it until it ends or something
+  // else cuts it short
+  const finisher = set.actions?.plunge?.end;
   const segment = (i: number) => [
     asked(ACTION_PARAMS.attack),
     { param: COMBO_PARAM, op: '==', value: i } as const,
@@ -743,7 +747,10 @@ function actionStates(
       {
         to: state,
         when: segment(i),
-        from: (source) => source === 'locomotion' || source === 'dodge' || isSkill(source),
+        from: (source) =>
+          source === 'locomotion' ||
+          source === 'dodge' ||
+          (isSkill(source) && source.skill !== finisher),
       },
       {
         to: state,
