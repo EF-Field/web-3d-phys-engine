@@ -143,7 +143,7 @@ export interface IWorld {
     props: ComponentProps<C>,
   ): T;
   addSystem(system: ISystem): void;
-  addSystems(bundle: SystemBundle): void;
+  addSystems(bundle: SystemBundle): Promise<void>;
   removeSystem(systemName: string): void;
   hasSystems(name: string): boolean;
   removeSystems(name: string): void;

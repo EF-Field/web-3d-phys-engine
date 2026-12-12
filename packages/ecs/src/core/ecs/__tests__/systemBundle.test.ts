@@ -56,7 +56,7 @@ describe('World system bundles', () => {
     expect(world.hasSystems('debug')).toBe(false);
     expect(world.hasSystems('nested')).toBe(false);
     expect(world.logicSystems).toHaveLength(0);
-    expect(destroyed).toEqual(['a', 'b']);
+    expect(destroyed).toEqual(['b', 'a']);
     world.addSystems(bundle());
     expect(world.logicSystems.map((s) => s.name)).toEqual(['a', 'b']);
   });
@@ -65,5 +65,64 @@ describe('World system bundles', () => {
     world.addSystems(systemBundle('feature', [new Probe('a', SystemPriorities.INPUT)]));
     world.removeSystem('a');
     expect(world.logicSystems).toHaveLength(0);
+  });
+
+  it('lays what a bundle needs as it is added and takes it away after its systems stop', () => {
+    const events: string[] = [];
+    class Owned extends Probe {
+      destroy(): void {
+        events.push(`destroy ${this.name}`);
+      }
+    }
+    const bundle = systemBundle('feature', [new Owned('a', SystemPriorities.INPUT)], {
+      attach: () => events.push('attach'),
+      detach: (w) => events.push(`detach, running ${w.hasSystems('feature')}`),
+    });
+    world.addSystems(bundle);
+    expect(events).toEqual(['attach']);
+    world.removeSystems('feature');
+    expect(events).toEqual(['attach', 'detach, running false', 'destroy a']);
+    expect(world.logicSystems).toHaveLength(0);
+  });
+
+  it('initializes a bundle added after the world started before any of it runs', async () => {
+    await world.initSystems();
+    const events: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    class Slow extends Probe {
+      async init(): Promise<void> {
+        events.push(`init ${this.name}`);
+        if (this.name === 'early') await gate;
+      }
+    }
+    const added = world.addSystems(
+      systemBundle('late', [
+        new Slow('later', SystemPriorities.RENDER),
+        new Slow('early', SystemPriorities.INPUT),
+      ]),
+    );
+    expect(world.hasSystems('late')).toBe(true);
+    expect(world.logicSystems).toHaveLength(0);
+    release();
+    await added;
+    expect(events).toEqual(['init early', 'init later']);
+    expect(world.logicSystems.map((s) => s.name)).toEqual(['early', 'later']);
+  });
+
+  it('never runs a bundle removed while its systems were initializing', async () => {
+    await world.initSystems();
+    const destroyed: string[] = [];
+    class Owned extends Probe {
+      async init(): Promise<void> {}
+      destroy(): void {
+        destroyed.push(this.name);
+      }
+    }
+    const added = world.addSystems(systemBundle('late', [new Owned('a', SystemPriorities.INPUT)]));
+    world.removeSystems('late');
+    await added;
+    expect(world.logicSystems).toHaveLength(0);
+    expect(destroyed).toEqual(['a']);
   });
 });
