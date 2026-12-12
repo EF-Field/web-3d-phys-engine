@@ -89,6 +89,36 @@ describe('playedHGRPSkill', () => {
     expect(playedHGRPSkill({ ...copies, exclusiveFrame: 100 }).exclusiveFrame).toBe(33);
   });
 
+  it('takes a jump that asks for a buff the skill created on its caster before it', () => {
+    // laevat's skill: a max-energy buff created at the start, a jump on it into the finisher
+    const asks = (buffs: string[]): HGRPCondition => ({
+      kind: 'buffStack',
+      of: { kind: 'owner' },
+      buffs,
+      tags: [],
+      compare: 'ge',
+      value: 1,
+    });
+    const actions = (condition: HGRPCondition): HGRPTimelineAction[] => [
+      { kind: 'createBuff', start: 0, end: 3, buffs: ['max'] },
+      animation(0, 80, 'a'),
+      jump(30, 80, [condition]),
+      jump(37, 215),
+      animation(80, 215, 'finisher'),
+      animation(215, 282, 'tail'),
+    ];
+    const finisher = playedHGRPSkill(skill(actions(asks(['max'])), 282));
+    expect(finisher.actions.map((action) => action.kind === 'animation' && action.montage)).toEqual(
+      [false, 'a', 'finisher', 'tail'],
+    );
+    const other = playedHGRPSkill(skill(actions(asks(['elsewhere'])), 282));
+    expect(other.actions.map((action) => action.kind === 'animation' && action.montage)).toEqual([
+      false,
+      'a',
+      'tail',
+    ]);
+  });
+
   it('leaves a timeline without jumps as it is', () => {
     const plain = skill([animation(0, 30, 'a')], 30);
     expect(playedHGRPSkill(plain)).toBe(plain);

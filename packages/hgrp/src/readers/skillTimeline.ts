@@ -7,8 +7,44 @@
 //
 // A jump with conditions, or inside a branch, depends on state the viewer does not have (the
 // target's distance, buffs, HP); it is not taken, which plays the variant the timeline reaches
-// when none of them is (the first section).
-import type { HGRPSkill, HGRPTimelineAction } from '../formats/battle';
+// when none of them is (the first section). The one state a timeline does say is what it set
+// itself: a jump that only asks for a buff on the caster that the skill created before it is
+// taken (laevat's skill creates buff_chr_0016_laevat_has_max_energy at its start and jumps on
+// it into its finishing slash).
+import type { HGRPCondition, HGRPSkill, HGRPTimelineAction } from '../formats/battle';
+
+type Jump = Extract<HGRPTimelineAction, { kind: 'jump' }>;
+
+// Whether `condition` holds by the buffs the skill created on its caster before `frame`, one
+// stack each; undefined for a condition that asks anything else
+function heldByOwnBuffs(
+  skill: HGRPSkill,
+  condition: HGRPCondition,
+  frame: number,
+): boolean | undefined {
+  if (condition.kind !== 'buffStack' || condition.of.kind !== 'owner') return undefined;
+  if (condition.tags.length > 0 || typeof condition.value !== 'number') return undefined;
+  const created = skill.actions.some(
+    (action) =>
+      action.kind === 'createBuff' &&
+      action.start <= frame &&
+      action.buffs.some((buff) => condition.buffs.includes(buff)),
+  );
+  if (!created) return undefined;
+  const stacks = 1;
+  switch (condition.compare) {
+    case 'ge':
+      return stacks >= condition.value;
+    case 'gt':
+      return stacks > condition.value;
+    default:
+      return undefined;
+  }
+}
+
+function taken(skill: HGRPSkill, jump: Jump): boolean {
+  return jump.conditions.every((condition) => heldByOwnBuffs(skill, condition, jump.start));
+}
 
 // A run of frames the timeline plays, [from, to), starting at `at` frames into the cast
 interface Section {
@@ -19,8 +55,8 @@ interface Section {
 
 function sectionsOf(skill: HGRPSkill): Section[] {
   const jumps = skill.actions
-    .filter((action) => action.kind === 'jump' && action.conditions.length === 0)
-    .sort((a, b) => a.start - b.start) as Extract<HGRPTimelineAction, { kind: 'jump' }>[];
+    .filter((action): action is Jump => action.kind === 'jump' && taken(skill, action))
+    .sort((a, b) => a.start - b.start);
   const sections: Section[] = [];
   let from = 0;
   let at = 0;
