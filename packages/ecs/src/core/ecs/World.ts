@@ -34,7 +34,7 @@ export class World implements IWorld {
   systems: Map<string, ISystem> = new Map();
   renderSystems: ISystem[] = [];
   logicSystems: ISystem[] = [];
-  private readonly bundles = new Set<string>();
+  private readonly bundles = new Map<string, SystemBundle>();
 
   private eventEmitter: EventEmitter = new EventEmitter();
 
@@ -246,10 +246,35 @@ export class World implements IWorld {
    */
   addSystems(bundle: SystemBundle): void {
     if (this.bundles.has(bundle.name)) return;
-    this.bundles.add(bundle.name);
+    this.bundles.set(bundle.name, bundle);
     for (const member of bundle.members) {
       if (isSystemBundle(member)) this.addSystems(member);
       else this.addSystem(member);
+    }
+  }
+
+  /** Whether a bundle of this name is added. */
+  hasSystems(name: string): boolean {
+    return this.bundles.has(name);
+  }
+
+  /**
+   * Removes every system of the bundle of this name and of the bundles it holds, each destroyed
+   * (System.destroy), so a bundle that is added only while its feature is on leaves nothing
+   * running and nothing of what it made behind once it is off. A system the bundle names that
+   * was added on its own (an earlier one of the same name) is not the bundle's and stays.
+   */
+  removeSystems(name: string): void {
+    const bundle = this.bundles.get(name);
+    if (!bundle) return;
+    this.bundles.delete(name);
+    for (const member of bundle.members) {
+      if (isSystemBundle(member)) {
+        this.removeSystems(member.name);
+      } else if (this.systems.get(member.name) === member) {
+        this.removeSystem(member.name);
+        member.destroy();
+      }
     }
   }
 

@@ -7,7 +7,6 @@ import { FollowCameraSystem } from './FollowCameraSystem';
 import { LightGroupSystem } from './LightGroupSystem';
 import { OrbitCameraControlSystem } from './OrbitCameraControlSystem';
 import { ParticleSimulationSystem } from './ParticleSimulationSystem';
-import { SelectionMarkerSystem } from './SelectionMarkerSystem';
 import { SequenceCameraSystem } from './SequenceCameraSystem';
 import { SkillCameraSystem } from './SkillCameraSystem';
 import { WebGPURenderSystem } from './WebGPURenderSystem';
@@ -28,7 +27,7 @@ export interface RenderSystemsOptions {
 }
 
 // The renderer and what feeds its frame beyond the meshes: particles, effect meshes, per-entity
-// effects, light groups, the outlines of entities' bounds
+// effects, light groups
 export function renderSystems({
   rootElement,
   rendererExtensions,
@@ -38,7 +37,6 @@ export function renderSystems({
     new EffectMeshSystem(),
     new EntityRenderVfxSystem(),
     new LightGroupSystem(),
-    new SelectionMarkerSystem(),
     new WebGPURenderSystem(rootElement, rendererExtensions),
   ]);
 }

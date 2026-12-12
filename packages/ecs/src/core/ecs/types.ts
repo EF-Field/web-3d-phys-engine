@@ -145,6 +145,8 @@ export interface IWorld {
   addSystem(system: ISystem): void;
   addSystems(bundle: SystemBundle): void;
   removeSystem(systemName: string): void;
+  hasSystems(name: string): boolean;
+  removeSystems(name: string): void;
 
   updateLogic(deltaTime: number): void;
   updateRender(deltaTime: number): void;
