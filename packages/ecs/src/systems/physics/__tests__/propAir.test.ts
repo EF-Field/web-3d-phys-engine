@@ -26,7 +26,14 @@ import { aeroForce, airAt, flightDrag, liftSpeed, peel } from '../propAir';
 
 // A caster of 10 kg, 1 m tall, landing from IMPACT_DROP m: the energy that sets the air within
 // 1 m going at 14 m/s
-const IMPACTOR = { mass: 10, volume: 0.01, height: 1, weaponMass: 0, gain: realMotionGain() };
+const IMPACTOR = {
+  mass: 10,
+  volume: 0.01,
+  height: 1,
+  weaponMass: 0,
+  jumpHeight: 1,
+  gain: realMotionGain(),
+};
 const IMPACT_DROP =
   (Physics.const.AIR_DENSITY * Math.PI * 0.5 * 0.5 * 14 ** 2) / (10 * Physics.const.GRAVITY);
 

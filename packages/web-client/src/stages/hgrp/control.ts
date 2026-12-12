@@ -297,6 +297,7 @@ async function controlOptions(
     }),
   );
   const locomotion = hgrpLocomotionSet(bodyType, (slot) => loaded.get(slot), named);
+  const movement = hgrpMovementTuning(settings.movement, battle, { follower: false });
   return {
     name: `locomotion ${bodyType}`,
     set: {
@@ -320,7 +321,7 @@ async function controlOptions(
       hooks: combat.hooks,
       moves: combat.moves,
       dives: combat.plunge && new Map([[combat.plunge.skill, combat.plunge.dive]]),
-      body: hgrpMotionSource(character),
+      body: { ...hgrpMotionSource(character), jumpHeight: movement.jumpHeight },
     },
     clip: (name) => {
       const clip = byName.get(name);
@@ -329,7 +330,7 @@ async function controlOptions(
     },
     pivot: character.anchor,
     body: hgrpBody(battle),
-    movement: hgrpMovementTuning(settings.movement, battle, { follower: false }),
+    movement,
     squad: {
       follow: hgrpMovementTuning(settings.movement, battle, { follower: true }),
       speeds: hgrpFollowSpeeds(settings.aiFollow, battle),

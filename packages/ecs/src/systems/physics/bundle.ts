@@ -17,8 +17,19 @@ export function physicsSystems({ propBackend }: PhysicsSystemsOptions): SystemBu
     new Transform3DSystem(),
     new CollisionWorldSystem(),
     new PropEmitterSystem(),
-    new AirWaveSystem(),
+    airWaveSystems(),
     new PropActionSystem(),
     new PropWorldSystem(propBackend),
   ]);
+}
+
+/** The name airWaveSystems' bundle goes by, to remove it. */
+export const AIR_WAVE_FLIGHT = 'airWaveFlight';
+
+/**
+ * The air waves the sweeps throw off as they end, flown as long as the bundle is added: removed,
+ * no sweep throws one and those flying are gone.
+ */
+export function airWaveSystems(): SystemBundle {
+  return systemBundle(AIR_WAVE_FLIGHT, [new AirWaveSystem()]);
 }

@@ -1,3 +1,4 @@
+import { Physics } from '@physics';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   type CastEffect,
@@ -60,6 +61,32 @@ describe('ForceFieldSystem', () => {
       { kind: 'kick', shape, velocity: [0, -12, 0], spread: 0, ballistic: false, serial: 1 },
     ]);
     expect(fields()).toHaveLength(0);
+  });
+
+  it('kicks within a move’s hit volumes, placed on the caster and turned as it faces', () => {
+    out.unit = 2;
+    body.setPosition([4, 0, -2]);
+    // A quarter turn about +y: the caster faces +x
+    body.setRotationQuat([0, Math.SQRT1_2, 0, Math.SQRT1_2]);
+    const shapes = [
+      {
+        known: true,
+        offset: [0, 1, 2] as [number, number, number],
+        rotation: [0, 0, 0, 1] as [number, number, number, number],
+        shape: 'box' as const,
+        size: [1, 2, 2] as [number, number, number],
+      },
+    ];
+    cast({ kind: 'kick', area: { center: 'caster', shapes }, velocity: [0, 6, 0] }, 0.1);
+    world.updateRender(dt);
+    expect(out.dealt).toHaveLength(1);
+    const [kick] = out.dealt;
+    if (kick.kind !== 'kick') throw new Error('not a kick');
+    expect(kick.shape.kind).toBe('compound');
+    // 2 m ahead of the caster at 2 units a metre, along +x
+    expect(Physics.Volume.contains(kick.shape, [8, 2, -2])).toBe(true);
+    expect(Physics.Volume.contains(kick.shape, [8, 2, 0])).toBe(false);
+    expect(Physics.Volume.contains(kick.shape, [4, 2, 2])).toBe(false);
   });
 
   it('lays a field of its own, which acts after its delay for its seconds whatever the cast does', () => {

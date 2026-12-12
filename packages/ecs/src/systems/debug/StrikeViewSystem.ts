@@ -1,4 +1,5 @@
 import type { Vertex3D } from '@renderer/geometry/types';
+import type { Physics } from '@physics';
 import { mat4, quat, vec3 } from 'gl-matrix';
 import {
   CastEffectsComponent,
@@ -20,7 +21,7 @@ import { System } from '../../core/ecs/System';
 import type { Vec3 } from '../../types/types';
 import { rgba } from '../../utils/color';
 import { PropActionSystem } from '../physics/PropActionSystem';
-import { arcOf } from '../physics/props/actions';
+import { arcOf } from '../physics/props/facts';
 
 // Linear colours and opacities when new: a blade's swept slab, a kick's column, a blast as it
 // sets off and as far as it runs, a move's hit area by its data, and one placed on what the data
@@ -100,13 +101,8 @@ export class StrikeViewSystem extends System {
         );
       }
     }
-    for (const { base, radius, height } of actions.kicks) {
-      this.show(
-        { kind: 'cylinder', base, rotation: [0, 0, 0, 1], radius, inner: 0, height },
-        'kick',
-        KICK,
-        KICK_OPACITY,
-      );
+    for (const { region } of actions.kicks) {
+      for (const shape of tracesOf(region)) this.show(shape, 'kick', KICK, KICK_OPACITY);
     }
     for (const blast of actions.blasts) {
       this.show(
@@ -473,4 +469,59 @@ function ball(radius: number): Mesh {
     }
   }
   return { vertices, indices };
+}
+
+// A volume as traces draw it, a compound's one for each of its solids; a capsule has no trace
+// of its own
+function tracesOf(region: Physics.Volume.Shape): StrikeVolume[] {
+  switch (region.kind) {
+    case 'cylinder':
+      return [
+        {
+          kind: 'cylinder',
+          base: [...region.base],
+          rotation: [0, 0, 0, 1],
+          radius: region.radius,
+          inner: 0,
+          height: region.height,
+        },
+      ];
+    case 'sphere':
+      return [{ kind: 'ball', center: [...region.center], radius: region.radius }];
+    case 'box':
+      return [
+        {
+          kind: 'box',
+          center: [...region.center],
+          rotation: [0, 0, 0, 1],
+          size: [...region.size],
+        },
+      ];
+    case 'compound':
+      return region.parts.map(({ at, rotation, solid }): StrikeVolume => {
+        const place = vec3.transformQuat(vec3.create(), at, region.rotation);
+        vec3.add(place, place, region.at);
+        const turn = quat.multiply(quat.create(), region.rotation, rotation);
+        const center: Vec3 = [place[0], place[1], place[2]];
+        const turned: [number, number, number, number] = [turn[0], turn[1], turn[2], turn[3]];
+        switch (solid.kind) {
+          case 'box':
+            return { kind: 'box', center, rotation: turned, size: [...solid.size] };
+          case 'sector':
+            return {
+              kind: 'cylinder',
+              base: center,
+              rotation: turned,
+              radius: solid.radius,
+              inner: solid.inner,
+              height: solid.height,
+              angle: solid.angle,
+            };
+          case 'ball':
+            return { kind: 'ball', center, radius: solid.radius };
+        }
+      });
+    case 'capsule':
+      return [];
+  }
 }

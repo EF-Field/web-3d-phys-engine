@@ -19,6 +19,8 @@ import { SkillWeaponComponent } from '../../components/combat/SkillWeaponCompone
 import { SpawnedHostComponent } from '../../components/combat/SpawnedHostComponent';
 import { FieldSimulationComponent } from '../../components/rendering/FieldSimulationComponent';
 import { AirFlowComponent } from '../../components/physics/AirFlowComponent';
+import { PhysicsZoneComponent } from '../../components/physics/PhysicsZoneComponent';
+import { SimplePhysicsComponent } from '../../components/physics/SimplePhysicsComponent';
 import { AirWaveComponent } from '../../components/physics/AirWaveComponent';
 import { AirWaveViewComponent } from '../../components/physics/AirWaveViewComponent';
 import { StrikeTraceComponent } from '../../components/physics/StrikeTraceComponent';
@@ -198,6 +200,8 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   SpawnedHostComponent,
   ForceFieldComponent,
   AirFlowComponent,
+  PhysicsZoneComponent,
+  SimplePhysicsComponent,
   FieldSimulationComponent,
   AirWaveComponent,
   AirWaveViewComponent,

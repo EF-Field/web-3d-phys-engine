@@ -276,7 +276,11 @@ export class World implements IWorld {
     }
     entry.ready = (async () => {
       systems.sort((a, b) => a.priority - b.priority);
-      for (const system of systems) await system.init();
+      for (const system of systems) {
+        // A system's init looks the world up already
+        system.setWorld(this);
+        await system.init();
+      }
       // Removed while its systems were initializing: they never ran, and go as they would have
       if (entry.removed) {
         for (const system of systems) system.destroy();

@@ -37,8 +37,9 @@ import type {
   HGRPSkillAction,
   HGRPValue,
 } from '../formats/battle';
+import { Physics } from '@physics';
 import { curveOf, keyOf, type Skip, SkillValues } from './context';
-import { HGRP_LANDING, HGRP_SWEEP, skillEffectHooks } from './castEffects';
+import { HGRP_LANDING, HGRP_LAUNCH_SPREAD, HGRP_SWEEP, skillEffectHooks } from './castEffects';
 import { HGRP_ULTIMATE_STATES, type HGRPUltimateState } from './ultimateStates';
 
 // A character's attacks and skills as its skill data gives them (battle.json): every skill its
@@ -511,7 +512,7 @@ export function hgrpCombatPlan(
     }));
     if (allowed.length > 0) allows.set(id, allowed);
   }
-  hooks.push(...castHooks(battle, attackLists, keys, plunge?.end));
+  hooks.push(...castHooks(battle, attackLists, keys, plunge?.end, notes));
   hooks.push(...skillEffectHooks(battle, base));
 
   return {
@@ -547,13 +548,15 @@ const KEY_TIERS: Readonly<Record<SkillKey, MoveTier>> = {
 // What the moves do to the world around by their momentum: every hit of an attack or of a key's
 // skill (bladeHits) is a sweep of the blade for as long as the hit lasts, as heavy as its move (a blade that
 // strikes the ground sets off an impact of its own, MotionEffectSystem), and the plunging
-// attack's landing is an impact of the caster's body. Every search of a hit box of those skills
+// attack's landing is an impact of the caster's body. A hit that throws its targets up throws
+// what lies in its volumes (launches). Every search of a hit box of those skills
 // opens its volumes as a hit area for its frames (hitAreas)
 function castHooks(
   battle: HGRPBattle,
   attacks: readonly string[][],
   keys: Readonly<Record<SkillKey, string[]>>,
   landing: string | undefined,
+  notes: string[],
 ): CombatHook[] {
   const hook = (id: string, effect: CastEffect, from: number, to: number): CombatHook => {
     const { frameRate } = skillOf(battle, id);
@@ -587,17 +590,82 @@ function castHooks(
     const skill = battle.skills[id];
     return skill ? hitAreas(skill).map((area) => hook(id, area.effect, area.start, area.end)) : [];
   });
+  // A slam is weighed against the plunging attack's landing: without one it has no measure
+  const plungeEnergy = landing && battle.skills[landing]?.blackboard[SLAM_ENERGY_KEY]?.value;
   const slams = [...new Set([...attacks.flat(), ...Object.values(keys).flat()])].flatMap((id) => {
     const skill = battle.skills[id];
-    if (!skill || id === landing) return [];
-    return groundSlams(battle, skill).map((slam) => hook(id, slam.effect, slam.start, slam.end));
+    if (!skill || id === landing || !plungeEnergy) return [];
+    return groundSlams(battle, skill, plungeEnergy).map((slam) =>
+      hook(id, slam.effect, slam.start, slam.end),
+    );
   });
-  return [...sweeps, ...keySweeps, ...landed, ...areas, ...slams];
+  const launched = [...new Set([...attacks.flat(), ...Object.values(keys).flat()])].flatMap(
+    (id) => {
+      const skill = battle.skills[id];
+      if (!skill) return [];
+      return launches(id, skill, notes).map((launch) =>
+        hook(id, launch.effect, launch.start, launch.end),
+      );
+    },
+  );
+  return [...sweeps, ...keySweeps, ...landed, ...areas, ...slams, ...launched];
+}
+
+// A skill's launches: each hit that throws its targets up (`airborne`) throws what lies in the
+// hit volumes its targets were found in, up to the height the data throws them to, against
+// gravity alone. The volumes are those of the last hit box search to keep its targets before
+// the throw, on the caster's root (CastHitShape `known`), or on the search's center where that is
+// the caster; a launch with a volume placed anywhere else is noted, not dealt.
+function launches(
+  id: string,
+  skill: HGRPSkill,
+  notes: string[],
+): { effect: CastEffect; start: number; end: number }[] {
+  const values = new SkillValues(skill);
+  const actions = flatActions(skill.actions);
+  return actions.flatMap((action) => {
+    if (action.kind !== 'airborne' || action.target.kind !== 'context') return [];
+    const height = values.of(action.height);
+    if (!(height !== undefined && height > 0)) return [];
+    const { key } = action.target;
+    const search = actions
+      .filter(
+        (found): found is TimelineAction<'findTarget'> =>
+          found.kind === 'findTarget' &&
+          found.key === key &&
+          found.search.finder.kind === 'hitBox' &&
+          found.start <= action.start,
+      )
+      .at(-1);
+    if (!search || search.search.finder.kind !== 'hitBox') return [];
+    const onCaster = slamCenter(search.search.center) === 'caster';
+    const placed = search.search.finder.shapes.every(
+      (shape) => shape.positionMount === 'None' && (shape.positionRef === 0 || onCaster),
+    );
+    const shapes = search.search.finder.shapes.flatMap((shape) => {
+      const area = hitShapeOf(shape);
+      return area ? [{ ...area, known: true }] : [];
+    });
+    if (!placed || shapes.length === 0) {
+      notes.push(`${id} launches at frame ${action.start} from volumes it cannot place`);
+      return [];
+    }
+    const speed = Math.sqrt(2 * Physics.const.GRAVITY * height);
+    const effect: CastEffect = {
+      kind: 'kick',
+      area: { center: 'caster', shapes },
+      velocity: [0, speed, 0],
+      spread: HGRP_LAUNCH_SPREAD,
+      ballistic: true,
+    };
+    return [{ effect, start: action.start, end: action.end }];
+  });
 }
 
 // The blackboard key of a skill's energy coefficient (its damage multiplier): how much harder
-// than a plain move it hits, which a slam of it hits the ground by; a skill without one hits as
-// a plain move
+// than a plain move it hits, which a slam of it hits the ground by, as many times harder than the
+// plunging attack's landing as its coefficient is the landing's; a skill without one hits as hard
+// as the landing
 const SLAM_ENERGY_KEY = 'atk_scale';
 
 // A skill's hits on the ground: by definition (ours, on trial), each hit (DamageAction) about a
@@ -606,12 +674,13 @@ const SLAM_ENERGY_KEY = 'atk_scale';
 // ultimate's, during its show) only aims where it will land. A hit is the skill's own, selected
 // by a search starting with it, or the first of an ability entity it spawns on such a point (one
 // that deals the hit from there, as a bolt of lightning). It hits once, as hard as the energy
-// coefficient of the skill dealing it.
+// coefficient of the skill dealing it over the plunging attack landing's (`plunge`).
 function groundSlams(
   battle: HGRPBattle,
   skill: HGRPSkill,
+  plunge: number,
 ): { effect: CastEffect; start: number; end: number }[] {
-  const energy = (of: HGRPSkill) => of.blackboard[SLAM_ENERGY_KEY]?.value ?? 1;
+  const energy = (of: HGRPSkill) => (of.blackboard[SLAM_ENERGY_KEY]?.value ?? plunge) / plunge;
   const actions = flatActions(skill.actions);
   const searches = actions.filter(
     (action): action is TimelineAction<'findTarget'> => action.kind === 'findTarget',
@@ -636,7 +705,7 @@ function groundSlams(
     if (!hit) return [];
     const frame = (childFrame: number) =>
       spawn.start + (childFrame / child.frameRate) * skill.frameRate;
-    const slam = child.blackboard[SLAM_ENERGY_KEY]?.value ?? energy(skill);
+    const slam = child.blackboard[SLAM_ENERGY_KEY] ? energy(child) : energy(skill);
     return [{ center: spawn.at, slam, start: frame(hit.start), end: frame(hit.end) }];
   });
   // Hits of one moment about the same center (a branch's alternatives, its several targets) are

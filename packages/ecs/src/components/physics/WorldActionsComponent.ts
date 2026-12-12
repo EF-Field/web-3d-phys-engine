@@ -1,5 +1,7 @@
 import type { Physics } from '@physics';
 import { Component } from '../../core/ecs/Component';
+import type { MoveTier } from '../combat/CastEffectsComponent';
+import type { AirWaveProps } from './AirWaveComponent';
 
 // The latest dealt actions kept for their readers
 const KEPT = 256;
@@ -11,12 +13,15 @@ const KEPT = 256;
  *   walking through it);
  * - `blast`: the air within the cylinder takes `impulse` N·s outward from its axis, along the
  *   ground: the air there set moving at `speed` m/s;
- * - `kick`: every mass within the cylinder, the air and the props alike, gains `velocity`,
+ * - `kick`: every mass within the shape, the air and the props alike, gains `velocity`,
  *   scattered about it by up to `spread` of its speed; a `ballistic` one carries what it lifts
  *   clear of the air, on its velocity and gravity alone;
  * - `sweep`: a blade's sweep of the strike `strike`, from its two ends a frame ago (`before`:
- *   from, then to) to `from`–`to`, `radius` thick, over `dt` seconds: what it hits it carries on
- *   at `transfer` of its speed there and lifts at `lift` m/s.
+ *   from, then to) to `from`–`to`, `radius` thick, over `dt` seconds, of a move of `tier`: what
+ *   it hits it strikes as the level of physics there has it; `mass` kg is how heavy the blade
+ *   strikes: its weapon's mass times its wielder's gains for the move (none without a wielder);
+ * - `airWave`: a sweep that ended threw off an air wave (`wave`), its arc about `anchor` (world
+ *   units), for whatever flies air waves to take up (AirWaveSystem); none is thrown without it.
  * A kick is a body force given at once: like gravity's, they reach every mass within,
  * whatever lies around it. What a cast holds on a place for a while is a force field entity
  * (ForceFieldComponent), not an action.
@@ -26,7 +31,7 @@ export type DealtAction = { serial: number } & (
   | { kind: 'blast'; shape: Physics.Volume.Cylinder; impulse: number; speed: number }
   | {
       kind: 'kick';
-      shape: Physics.Volume.Cylinder;
+      shape: Physics.Volume.Shape;
       velocity: Physics.Vec3;
       spread: number;
       ballistic: boolean;
@@ -34,14 +39,15 @@ export type DealtAction = { serial: number } & (
   | {
       kind: 'sweep';
       strike: number;
-      transfer: number;
-      lift: number;
+      mass: number;
+      tier: MoveTier;
       before: [number, number, number, number, number, number];
       from: Physics.Vec3;
       to: Physics.Vec3;
       radius: number;
       dt: number;
     }
+  | { kind: 'airWave'; anchor: Physics.Vec3; wave: AirWaveProps }
 );
 
 /**

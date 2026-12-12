@@ -1,5 +1,6 @@
 import { AirFlowComponent } from '@ecs/components/physics/AirFlowComponent';
 import { ColliderComponent } from '@ecs/components/physics/ColliderComponent';
+import { PhysicsZoneComponent } from '@ecs/components/physics/PhysicsZoneComponent';
 import {
   type RigidProp,
   type RigidPropKind,
@@ -40,7 +41,8 @@ export interface BenchSlab {
 
 /**
  * Loose leaves on the bench, moved by its air: some lying around the specimen, more let go over
- * it all along, on a slab the floor's footprint. They take the air's flow once the air has a place.
+ * it all along, on a slab the floor's footprint. Within the air's grid they are worked out at the
+ * simulated level, in the air's flow, once the air has a place.
  */
 export class BenchLeaves {
   private lying: Entity | undefined;
@@ -53,6 +55,8 @@ export class BenchLeaves {
     scene: Entity,
   ) {
     scene.addComponent(this.flow);
+    // The bench's air is simulated throughout its grid
+    scene.addComponent(new PhysicsZoneComponent({ level: 'simulated', region: 'airGrid' }));
   }
 
   /** Scatters the leaves anew at the bench's scale, `floor` the world height of its top. */

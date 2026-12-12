@@ -5,6 +5,10 @@ import { CastEffectsComponent } from '../../../components/combat/CastEffectsComp
 import { ColliderComponent } from '../../../components/physics/ColliderComponent';
 import type { RigidPropKind } from '../../../components/physics/RigidPropsComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
+import {
+  SIMPLE_PHYSICS,
+  SimplePhysicsComponent,
+} from '../../../components/physics/SimplePhysicsComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { InstanceRenderComponent } from '../../../components/rendering/InstanceRenderComponent';
 import type { Entity } from '../../../core/ecs/Entity';
@@ -147,6 +151,13 @@ describe('prop bodies', () => {
     const wielder = world.createEntity('object');
     const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
     wielder.addComponent(strikes);
+    // A simple level whose strikes throw what they hit up
+    wielder.addComponent(
+      new SimplePhysicsComponent({
+        ...SIMPLE_PHYSICS,
+        sweep: { ...SIMPLE_PHYSICS.sweep, attack: { transfer: 0.7, lift: 2 } },
+      }),
+    );
     world.addEntity(wielder);
     // A 1 m blade lying along z, a hand's breadth above the floor, swung along x across the cube
     const weapon = world.createEntity('object');
@@ -166,7 +177,7 @@ describe('prop bodies', () => {
     await run(0.3);
     const body = bodiesOf(entity)[0];
     const strike = {
-      effect: { kind: 'sweep', tier: 'attack', share: 0, transfer: 0.7, lift: 2 } as const,
+      effect: { kind: 'sweep', tier: 'attack', share: 0 } as const,
       seconds: Infinity,
       dealt: false,
     };
@@ -212,7 +223,7 @@ describe('prop bodies', () => {
     world.addEntity(weapon);
     await run(0.3);
     strikes.active.push({
-      effect: { kind: 'sweep', tier: 'attack', share: 0, transfer: 0.7, lift: 2 },
+      effect: { kind: 'sweep', tier: 'attack', share: 0 },
       seconds: Infinity,
       dealt: false,
     });

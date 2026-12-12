@@ -2,6 +2,7 @@ import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
 import { vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
 import { AirFlowComponent, type AirFlowField } from '../../../components/physics/AirFlowComponent';
+import { PhysicsZoneComponent } from '../../../components/physics/PhysicsZoneComponent';
 import { CastEffectsComponent } from '../../../components/combat/CastEffectsComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
@@ -132,6 +133,7 @@ describe('the air flow as the props read it', () => {
       const flow = new AirFlowComponent();
       flow.field = grid(10, 0.5, 1, [-2.5, 0, -2.5], (axis) => (axis === 1 ? rising : 0));
       air.addComponent(flow);
+      air.addComponent(new PhysicsZoneComponent({ level: 'simulated', region: 'airGrid' }));
       t.world.addEntity(air);
       const entity = createRigidProps(t.world, {
         label: 'leaves',
@@ -163,6 +165,7 @@ describe('the air flow as the props read it', () => {
       const air = t.world.createEntity('object');
       const flow = new AirFlowComponent();
       air.addComponent(flow);
+      air.addComponent(new PhysicsZoneComponent({ level: 'simulated', region: 'airGrid' }));
       t.world.addEntity(air);
       const entity = createRigidProps(t.world, {
         label: 'leaves',
@@ -205,6 +208,7 @@ describe('the air flow as the props read it', () => {
     const air = t.world.createEntity('object');
     const flow = new AirFlowComponent();
     air.addComponent(flow);
+    air.addComponent(new PhysicsZoneComponent({ level: 'simulated', region: 'airGrid' }));
     t.world.addEntity(air);
     const leaves = (x: number) =>
       Array.from({ length: 60 }, (_, i) => ({
@@ -266,6 +270,7 @@ describe('the air flow as the props read it', () => {
       const air = t.world.createEntity('object');
       const flow = new AirFlowComponent();
       air.addComponent(flow);
+      air.addComponent(new PhysicsZoneComponent({ level: 'simulated', region: 'airGrid' }));
       t.world.addEntity(air);
       const entity = createRigidProps(t.world, {
         label: 'leaves',

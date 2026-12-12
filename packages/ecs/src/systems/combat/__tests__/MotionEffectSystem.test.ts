@@ -41,6 +41,7 @@ describe('MotionEffectSystem', () => {
       volume: 0.065,
       height: 1.65,
       weaponMass: 6,
+      jumpHeight: 2.1,
       gain: realMotionGain(),
     });
     body = new Transform3DComponent({ position: [0, 0, 0] });
@@ -73,8 +74,6 @@ describe('MotionEffectSystem', () => {
     kind: 'sweep',
     tier,
     share,
-    transfer: 0.7,
-    lift: 2.5,
   });
   const total = () =>
     out.dealt.reduce(
@@ -101,7 +100,7 @@ describe('MotionEffectSystem', () => {
     world.updateRender(dt);
     // What it hits, and the air it pushes
     expect(of('sweep')).toHaveLength(1);
-    expect(of('sweep')[0]).toMatchObject({ transfer: 0.7, lift: 2.5, dt });
+    expect(of('sweep')[0]).toMatchObject({ tier: 'attack', dt });
     expect(of('push')).toHaveLength(1);
     expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
     expect(out.sweeping).toEqual([of('sweep')[0].strike]);
@@ -201,7 +200,7 @@ describe('MotionEffectSystem', () => {
     expect(blasts[0].impulse).toBeCloseTo(air * blasts[0].speed, 6);
   });
 
-  it('sets off a slam on the ground under its center, as hard as its coefficient', async () => {
+  it('sets off a slam on the ground under its center, its coefficient times a plunge from the top of a jump', async () => {
     class Ground extends System {
       constructor() {
         super(CollisionWorldSystem.systemName, 0, 'render');
@@ -224,7 +223,7 @@ describe('MotionEffectSystem', () => {
     expect(blasts).toHaveLength(1);
     const { base, radius, height } = blasts[0].shape;
     expect(base).toEqual([1, 0, 0]);
-    const energy = 3 * 66 * Physics.const.GRAVITY * 1.65;
+    const energy = 3 * 66 * Physics.const.GRAVITY * 2.1;
     const air = Physics.const.AIR_DENSITY * Math.PI * radius * radius * height;
     expect(0.5 * air * blasts[0].speed ** 2).toBeCloseTo(energy, 2);
   });
@@ -267,6 +266,7 @@ describe('MotionEffectSystem', () => {
       volume: 0.065,
       height: 1.65,
       weaponMass: 6,
+      jumpHeight: 2.1,
       gain: realMotionGain(),
     });
     out.dealt.length = 0;

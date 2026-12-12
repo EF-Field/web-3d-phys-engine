@@ -39,8 +39,8 @@ describe('StrikeViewSystem', () => {
   const sweep = () =>
     actions.actions.sweeps.push({
       strike: 1,
-      transfer: 1,
-      lift: 0,
+      mass: 1,
+      tier: 'attack',
       before: [0, 1, 0, 0, 2, 0],
       from: [0.1, 1, 0],
       to: [0.1, 2, 0],

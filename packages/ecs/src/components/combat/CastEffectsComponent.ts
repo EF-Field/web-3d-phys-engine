@@ -23,6 +23,15 @@ export interface CastArea {
 }
 
 /**
+ * The volumes a move's hits land in (CastHitShape, their places all taken as `known`), placed
+ * about where the cast centers and turned as the caster faces.
+ */
+export interface CastVolumes {
+  center: CastCenter;
+  shapes: CastHitShape[];
+}
+
+/**
  * A volume a move's hits land in, as its character's data gives it, metres, placed by `offset`
  * and turned by `rotation` in the frame of the caster's root (`known`), or of something the data
  * does not name (not `known`: placed on the caster's root all the same). A box spans `size` about
@@ -47,14 +56,14 @@ export type CastHitShape = {
  * force field of its own (ForceFieldComponent) that lasts the effect's seconds, however the cast
  * goes on. A body force reaches every prop in its area, characters excepted:
  * - `sweep`: the caster's weapon blade sweeps: it leaves the air it goes through `share` of its
- *   speed, up to the momentum the weapon has, and carries what it hits on at `transfer` of its
- *   speed, lifting it at `lift` m/s; with an `aim` (a unit direction in the caster's frame: the
+ *   speed, up to the momentum the weapon has, and strikes what it hits as the level of physics
+ *   there has it (SimplePhysicsConfig by its `tier`, or the blade's mass); with an `aim` (a unit direction in the caster's frame: the
  *   way the move's hit volumes reach) it throws an air wave that way as it ends;
  * - `impact`: once, the caster's body hits the ground at `center` with the kinetic energy of
  *   its fall, which sets how far and how fast the air runs out along the ground; a `slam` (a hit
  *   the move's data puts on the ground) hits the ground under `center` instead, with the energy
- *   of a move of that coefficient: `slam` times the caster's weight over its height;
- * - `kick`: once, everything within the area gains `velocity`, scattered about it by up to
+ *   `slam` times that of a plunging attack from the top of the caster's jump;
+ * - `kick`: once, everything within the area (or the hit volumes) gains `velocity`, scattered about it by up to
  *   `spread` of its speed, each its own way; a `ballistic` kick carries what it lifts clear of
  *   the air, on its velocity and gravity alone, until it lands or a field takes it;
  * - `field`: from `delay` seconds on, for the effect's seconds, everything within the area is
@@ -70,14 +79,12 @@ export type CastEffect =
       kind: 'sweep';
       tier: MoveTier;
       share: number;
-      transfer: number;
-      lift: number;
       aim?: Physics.Vec3;
     }
   | { kind: 'impact'; center: CastCenter; slam?: number }
   | {
       kind: 'kick';
-      area: CastArea;
+      area: CastArea | CastVolumes;
       velocity: Physics.Vec3;
       spread?: number;
       ballistic?: boolean;

@@ -4,16 +4,22 @@ import { LifecycleComponent } from '../../components/core/LifecycleComponent';
 import { AirFlowComponent } from '../../components/physics/AirFlowComponent';
 import { AirWaveComponent } from '../../components/physics/AirWaveComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
-import { dealAction, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
+import {
+  dealAction,
+  dealtSince,
+  WorldActionsComponent,
+} from '../../components/physics/WorldActionsComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
+import { createAirWaveEntity } from '../../entities/areaEffects/airWave';
 import { impactBlast } from '../combat/castPushes';
 import { airFlowVelocity } from './airFlow';
 import { airWaveTube, type GroundCast, stepAirWave } from './airWave';
 import { CollisionWorldSystem } from './CollisionWorldSystem';
 
 /**
- * Moves the air waves the blades' sweeps threw (AirWaveComponent) through the air around them by
+ * Flies the air waves the blades' sweeps throw: each thrown (WorldActionsComponent `airWave`)
+ * becomes an entity of its own (AirWaveComponent), and it moves them through the air around them by
  * the line puff law, each frame: the momentum each loses goes to the air of its tube as a push,
  * one that meets the ground turns back off it and what that took goes to the ground there as an
  * impact, and each one's lifetime is what the law leaves it at its speed through the air now —
@@ -23,6 +29,9 @@ export class AirWaveSystem extends System {
   static readonly systemName = 'AirWaveSystem';
 
   private readonly air = vec3.create();
+  // The scene's actions and the serial of the last one read: a record not read before is read
+  // from now on, so waves thrown while no one flew them stay unthrown
+  private taken: { actions: WorldActionsComponent; serial: number } | undefined;
 
   constructor() {
     super(AirWaveSystem.systemName, SystemPriorities.AIR_WAVES, 'render');
@@ -34,6 +43,7 @@ export class AirWaveSystem extends System {
       .getEntitiesWithComponents([WorldActionsComponent])[0]
       ?.tryGetComponent(WorldActionsComponent);
     if (!out) return;
+    this.throwNew(out);
     const { unit } = out;
     const flow = this.world
       .getEntitiesWithComponents([AirFlowComponent])[0]
@@ -95,6 +105,24 @@ export class AirWaveSystem extends System {
       entity
         .getComponent<LifecycleComponent>(LifecycleComponent.componentName)
         .recreate(step.seconds * 1000);
+    }
+  }
+
+  // Without it no wave flies: those flying go with it
+  destroy(): void {
+    for (const entity of this.world.getEntitiesWithComponents([AirWaveComponent])) {
+      this.world.removeEntity(entity);
+    }
+    this.taken = undefined;
+  }
+
+  // The waves thrown since the last update, each laid as an entity of its own
+  private throwNew(out: WorldActionsComponent): void {
+    const taken = this.taken?.actions === out ? this.taken.serial : out.serial;
+    this.taken = { actions: out, serial: out.serial };
+    for (const action of dealtSince(out, taken)) {
+      if (action.kind !== 'airWave') continue;
+      createAirWaveEntity(this.world, { ...action.wave, anchor: action.anchor });
     }
   }
 

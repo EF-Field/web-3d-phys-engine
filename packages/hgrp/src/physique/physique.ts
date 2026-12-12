@@ -1,4 +1,8 @@
 import type { MotionSourceProps } from '@ecs/components/combat/MotionSourceComponent';
+import {
+  SIMPLE_PHYSICS,
+  type SimplePhysicsConfig,
+} from '@ecs/components/physics/SimplePhysicsComponent';
 import { type ParamSchema, type ParamValues, withParamDefaults } from '@renderer/params/schema';
 import { HGRP_BODY_TYPES, HGRP_CHARACTER_PHYSIQUE, HGRP_WEAPON_MASS } from './data';
 
@@ -33,6 +37,20 @@ export const HGRP_GAIN_PARAMS = {
 
 export type HGRPGain = ParamValues<typeof HGRP_GAIN_PARAMS>;
 
+/**
+ * The set's simple physics (SimplePhysicsComponent): a strike of any tier carries what it hits
+ * on at most of its blade's speed and throws it up 2.5 m/s, so a slash through litter looks like
+ * one; a body walking into a heap shoves it as the engine's does.
+ */
+export const HGRP_SIMPLE_PHYSICS: SimplePhysicsConfig = {
+  sweep: {
+    attack: { transfer: 0.7, lift: 2.5 },
+    skill: { transfer: 0.7, lift: 2.5 },
+    ultimate: { transfer: 0.7, lift: 2.5 },
+  },
+  shove: SIMPLE_PHYSICS.shove,
+};
+
 /** What a character's physique and gain are drawn from: who it is, its build and its weapon. */
 export interface HGRPPhysicsSource {
   // Its folder (HGRPCharacter.label)
@@ -63,8 +81,13 @@ export function hgrpGain(character: HGRPPhysicsSource): HGRPGain {
   return withParamDefaults(HGRP_GAIN_PARAMS, character.gainOverrides);
 }
 
-/** The character as what moves, by its physique and gain. */
-export function hgrpMotionSource(character: HGRPPhysicsSource): MotionSourceProps {
+/**
+ * The character as what moves, by its physique and gain; how high it jumps is its movement's
+ * (MotionSourceProps `jumpHeight`), not its physique's.
+ */
+export function hgrpMotionSource(
+  character: HGRPPhysicsSource,
+): Omit<MotionSourceProps, 'jumpHeight'> {
   const { mass, volume, height, weaponMass } = hgrpPhysique(character);
   const { strike, impact, attack, skill, ultimate, rebound } = hgrpGain(character);
   return {

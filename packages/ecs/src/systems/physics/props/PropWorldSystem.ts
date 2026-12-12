@@ -1,5 +1,11 @@
+import type { Physics } from '@physics';
 import { encodeInstanceEmission, MESH_INSTANCE, MESH_INSTANCE_FLOATS } from '@renderer/frame/types';
 import { AirFlowComponent, type AirFlowField } from '../../../components/physics/AirFlowComponent';
+import { PhysicsZoneComponent } from '../../../components/physics/PhysicsZoneComponent';
+import {
+  SIMPLE_PHYSICS,
+  SimplePhysicsComponent,
+} from '../../../components/physics/SimplePhysicsComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
 import { InstanceRenderComponent } from '../../../components/rendering/InstanceRenderComponent';
 import { SystemPriorities } from '../../../constants/systemPriorities';
@@ -21,6 +27,7 @@ import {
   type PropOutput,
   PropState,
   ROW_FLOATS,
+  type ZoneInput,
 } from './protocol';
 
 // A pile's highlight (PropPileSettings.highlight): a prop's tint by its state
@@ -38,7 +45,8 @@ const UNTINTED = encodeInstanceEmission(0, 0, 0);
  * The main thread's side of the loose props' simulation, which runs elsewhere (PropBackend: a
  * worker). Each frame it gathers what changed — the static colliders and character bodies
  * (CollisionWorldSystem), the prop fields, props placed and retired, and what acts on them
- * (PropActionSystem) — into the next input, and sends it once the simulation is free; it never
+ * (PropActionSystem) — into the next input, with the scene's simulated air and where each level
+ * of physics holds (PhysicsZoneComponent) as they are when it goes, and sends it once the simulation is free; it never
  * waits for it. The props are drawn from the latest result: each field's instance records take
  * its props' poses as the simulation last wrote them, a frame behind. The simulation writes the
  * output only during a call, and the result is taken before the next call is sent.
@@ -100,7 +108,7 @@ export class PropWorldSystem extends System {
       input.pushers = collision.pushers();
     }
     if (actions) {
-      input.air = actions.sources;
+      input.wakes = actions.sources;
       input.blasts.push(...actions.blasts);
       input.kicks.push(...actions.kicks);
       input.sweeps.push(...actions.sweeps);
@@ -224,7 +232,41 @@ export class PropWorldSystem extends System {
     const input = this.pending;
     this.pending = emptyInput();
     input.flow = this.writeFlow();
+    input.zones = this.zones(input.flow);
+    input.simple =
+      this.world
+        .getEntitiesWithComponents([SimplePhysicsComponent])[0]
+        ?.tryGetComponent(SimplePhysicsComponent)?.config ?? SIMPLE_PHYSICS;
     this.running = this.call(backend, input);
+  }
+
+  // The zones as they lie now, world units. A zone over the air's grid lies where the grid lies
+  // now; a simulated zone needs the simulated air, and without it holds nowhere
+  private zones(flow: FlowInput | undefined): ZoneInput[] {
+    const zones: ZoneInput[] = [];
+    for (const entity of this.world.getEntitiesWithComponents([PhysicsZoneComponent])) {
+      const zone = entity.getComponent<PhysicsZoneComponent>(PhysicsZoneComponent.componentName);
+      if (zone.level === 'simulated' && !flow) continue;
+      let region: ZoneInput['region'];
+      if (zone.region === 'airGrid') {
+        if (!flow) continue;
+        const side = flow.cellSize * flow.unit;
+        const size: Physics.Vec3 = [flow.nx * side, flow.ny * side, flow.nz * side];
+        region = {
+          kind: 'box',
+          center: [
+            flow.origin[0] + size[0] / 2,
+            flow.origin[1] + size[1] / 2,
+            flow.origin[2] + size[2] / 2,
+          ],
+          size,
+        };
+      } else {
+        region = zone.region;
+      }
+      zones.push({ level: zone.level, region, priority: zone.priority });
+    }
+    return zones;
   }
 
   // The air flow as it is now, written into its buffer: no call is out, so nothing reads it

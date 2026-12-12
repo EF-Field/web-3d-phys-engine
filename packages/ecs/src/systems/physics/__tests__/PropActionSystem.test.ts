@@ -33,7 +33,7 @@ describe('PropActionSystem wakes', () => {
     step(0.05);
     expect(system.actions.sources).toHaveLength(0);
     strikes.active.push({
-      effect: { kind: 'sweep', tier: 'attack', share: 0, transfer: 0.7, lift: 2.5 },
+      effect: { kind: 'sweep', tier: 'attack', share: 0 },
       seconds: Infinity,
       dealt: false,
     });

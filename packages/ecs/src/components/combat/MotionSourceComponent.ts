@@ -22,11 +22,13 @@ export function realMotionGain(): MotionGain {
 }
 
 export interface MotionSourceProps {
-  // kg, m³ and m (standing) of the character, kg of the weapon it wields
+  // kg, m³ and m (standing) of the character, kg of the weapon it wields, m it jumps (the fall
+  // of the plunging attack a slam is weighed against)
   mass: number;
   volume: number;
   height: number;
   weaponMass: number;
+  jumpHeight: number;
   gain: MotionGain;
 }
 
@@ -42,6 +44,7 @@ export class MotionSourceComponent extends Component {
   volume = 0;
   height = 0;
   weaponMass = 0;
+  jumpHeight = 0;
   gain: MotionGain = realMotionGain();
   // MotionEffectSystem's record of the body's motion, metres: where it was last frame (once
   // `placed`) and the height it last rose to
@@ -65,6 +68,7 @@ export class MotionSourceComponent extends Component {
     this.volume = 0;
     this.height = 0;
     this.weaponMass = 0;
+    this.jumpHeight = 0;
     this.gain = realMotionGain();
     this.previous.fill(0);
     this.placed = false;
@@ -76,6 +80,7 @@ export class MotionSourceComponent extends Component {
     this.volume = props.volume;
     this.height = props.height;
     this.weaponMass = props.weaponMass;
+    this.jumpHeight = props.jumpHeight;
     this.gain = { ...props.gain, tier: { ...props.gain.tier } };
   }
 }

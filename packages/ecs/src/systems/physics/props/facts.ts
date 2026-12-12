@@ -1,20 +1,12 @@
-import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, vec3 } from 'gl-matrix';
 import { createNoise4D } from 'simplex-noise';
+import type { MoveTier } from '../../../components/combat/CastEffectsComponent';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
-import { type AirFlowSample, airFlowDensity, airFlowVelocity, FlowPeaks } from '../airFlow';
 import { airWaveAt } from '../airWave';
-import { type AirSource, airAt, type BlastWave, FlowGusts, type Turbulence } from '../propAir';
-import {
-  type AirWaveInput,
-  flowViews,
-  type HoldInput,
-  type KickInput,
-  type PropInput,
-  type SweepInput,
-} from './protocol';
+import type { AirSource, BlastWave, Turbulence } from '../propAir';
+import type { AirWaveInput, HoldInput, KickInput, PropInput, SweepInput } from './protocol';
 
 // The size of the air's eddies (metres) and how fast they turn over (a second)
 const EDDY_SIZE = 0.3;
@@ -36,8 +28,9 @@ export interface PropSweep {
   // The strike's id, and the prop bodies it has hit
   strike: number;
   hits: Set<number>;
-  transfer: number;
-  lift: number;
+  // kg the blade strikes with
+  mass: number;
+  tier: MoveTier;
   shape: RAPIER.Shape;
   at: Vec3;
   rotation: { x: number; y: number; z: number; w: number };
@@ -48,27 +41,24 @@ export interface PropSweep {
   bound: number;
   /** Whether something about `point` reaching `reach` from it meets the swept volume. */
   meets(point: Vec3, reach: number): boolean;
-  /** Where along the blade `point` was met: its point there into `target`, velocity there into `velocity`. */
-  bladeAt(point: vec3, target: vec3, velocity: vec3): void;
+  /**
+   * Where along the blade `point` was met: its point there into `target`, velocity there into
+   * `velocity`, and the blade's direction there (unit, from its near end to its far end) into
+   * `along` when given.
+   */
+  bladeAt(point: vec3, target: vec3, velocity: vec3, along?: vec3): void;
 }
 
 /**
- * What acts on the loose props in a call, for PropPiles and PropBodies: the moving air — the
- * scene's air flow, every wake point at its velocity, and the blast waves running — the kicks
- * dealt, the force fields holding and the blades
- * sweeping. The waves run on in simulated time; what each sweep strike has hit is kept while
- * the strike goes on.
+ * What happens to the loose props in a call, whatever level of physics works it out (PropModels):
+ * the bodies moving through them — every wake point at its velocity — the blast waves running
+ * and the air waves flying, the kicks dealt, the force fields holding and the blades sweeping.
+ * The waves run on in simulated time; what each sweep strike has hit is kept while the strike
+ * goes on.
  */
-export class PropActions {
-  sources: AirSource[] = [];
-  // The wakes as the props feel them over a simulated air: each the part of its air the grid
-  // does not hold (subgridOf)
-  private subgrid: AirSource[] = [];
-  flow: AirFlowSample | undefined;
-  private readonly peaks = new FlowPeaks();
+export class PropFacts {
+  wakes: AirSource[] = [];
   waves: RunningWave[] = [];
-  // A kick and a hold are body forces: they act on the props themselves, simulated air
-  // or not, wherever its grid lies
   kicks: KickInput[] = [];
   holds: HoldInput[] = [];
   // Air waves are air of their own: within one, its air is all there is, whatever air lies about
@@ -78,24 +68,14 @@ export class PropActions {
   private readonly hits = new Map<number, Set<number>>();
   private readonly random = new ParticleRandom(0xa1e);
   private readonly noise = createNoise4D(() => this.random.next());
-  private readonly gusts = new FlowGusts();
-  private readonly local = vec3.create();
 
   constructor(private readonly rapier: typeof RAPIER) {}
 
-  /** Takes a call's input in: its air, new blasts, kicks, holds and sweeps, `dt` seconds on. */
+  /** Takes a call's input in: its wakes, new blasts, kicks, holds and sweeps, `dt` seconds on. */
   take(input: PropInput): void {
     const dt = input.dt;
     this.time += dt;
-    this.sources = input.air;
-    const flow = input.flow;
-    this.flow = flow && { ...flow, ...flowViews(flow.buffer, flow) };
-    if (this.flow) {
-      this.peaks.renew(this.flow);
-      this.gusts.renew(this.flow);
-    }
-    const cell = this.flow && (this.flow.cellSize * this.flow.unit) ** 3;
-    this.subgrid = cell ? this.sources.map((source) => subgridOf(source, cell)) : this.sources;
+    this.wakes = input.wakes;
     for (const wave of this.waves) {
       wave.front += wave.speed * dt;
       wave.peak = wave.start * Math.min(1, wave.width / wave.front);
@@ -125,53 +105,23 @@ export class PropActions {
     }
   }
 
-  /**
-   * The air's velocity at `point`. Without a simulated air it is the wakes' and the blast waves'
-   * (airAt). A scene whose air is simulated has it from the flow, which the moves push and which
-   * resolves its own eddies down to its cells, and with `turbulence` the gusts of the eddies
-   * smaller (flowGust) on the eddy field; on top of it what the grid cannot hold: the blast
-   * waves, whose outward rush is the air compressed, which the grid's projection takes out
-   * whole, and of each wake the part finer than its cells (subgridOf). The wakes still take up
-   * room (PropPiles.shove) and the blades still hit: those are contact, not air.
-   */
-  air(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Turbulence, swirl: vec3): vec3 {
-    if (inAirWave(out, this.airWaves, point)) return out;
-    if (!this.flow)
-      return airAt(out, point as Vec3, this.sources, this.waves, turbulence, eddies, swirl);
-    const local = airAt(
-      this.local,
-      point as Vec3,
-      this.subgrid,
-      this.waves,
-      turbulence,
-      eddies,
-      swirl,
-    );
-    airFlowVelocity(out, this.flow, point);
-    const gust = turbulence > 0 ? this.gusts.at(point, out) : 0;
-    vec3.add(out, out, local);
-    if (turbulence <= 0) return out;
-    // The gusts the grid does not resolve, the same eddy field the wakes swirl with
-    return vec3.scaleAndAdd(out, out, eddies(swirl, point), gust);
+  /** The air of the air wave `point` lies in, into `out`: whether it lies in one. */
+  airWaveAt(out: vec3, point: Vec3 | vec3): boolean {
+    for (const wave of this.airWaves) {
+      const velocity = airWaveAt(wave, wave.anchor, point);
+      if (velocity) {
+        vec3.set(out, velocity[0], velocity[1], velocity[2]);
+        return true;
+      }
+    }
+    return false;
   }
 
-  /**
-   * Whether the air may move at `speed` (world units a second) or faster anywhere, or about
-   * `point`: there the flow's only in the cell the point lies in (FlowPeaks), the wakes' and the
-   * waves' wherever they are.
-   */
-  mayReach(speed: number, point?: Vec3 | vec3): boolean {
-    if (this.airWaves.some((wave) => Math.hypot(...wave.velocity) >= speed)) return true;
-    if (this.waves.length > 0) return true;
-    let local = 0;
-    for (const source of this.subgrid) local = Math.max(local, vec3.length(source.velocity));
-    if (!this.flow) return local >= speed;
-    return !point || this.peaks.at(point) + local >= speed;
-  }
-
-  /** kg/m³ of the air at `point`. */
-  density(point: Vec3 | vec3): number {
-    return this.flow ? airFlowDensity(this.flow, point) : Physics.const.AIR_DENSITY;
+  /** The fastest air of the air waves, world units a second. */
+  airWaveSpeed(): number {
+    let fastest = 0;
+    for (const wave of this.airWaves) fastest = Math.max(fastest, Math.hypot(...wave.velocity));
+    return fastest;
   }
 
   /** The turbulent field of eddies EDDY_SIZE metres across, turning over at EDDY_RATE. */
@@ -187,26 +137,6 @@ export class PropActions {
         noise(p[0] / size, p[1] / size + 47.2, p[2] / size, s),
       );
   }
-}
-
-// A wake as the props feel it over a grid of cells `cell` world units³: the grid takes the wake's
-// momentum into the cells it lies in, so of its velocity the grid shows it a cell's worth
-// diluted by the cell's volume over the wake's own; the rest is too fine for the grid
-function subgridOf(source: AirSource, cell: number): AirSource {
-  const held = Math.min(1, ((4 / 3) * Math.PI * source.radius ** 3) / cell);
-  return { ...source, velocity: vec3.scale(vec3.create(), source.velocity, 1 - held) };
-}
-
-// The air of the air wave `point` lies in, into `out`: whether it lies in one
-function inAirWave(out: vec3, waves: AirWaveInput[], point: Vec3 | vec3): boolean {
-  for (const wave of waves) {
-    const velocity = airWaveAt(wave, wave.anchor, point);
-    if (velocity) {
-      vec3.set(out, velocity[0], velocity[1], velocity[2]);
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -297,8 +227,8 @@ function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): P
   return {
     strike: sweep.strike,
     hits,
-    transfer: sweep.transfer,
-    lift: sweep.lift,
+    mass: sweep.mass,
+    tier: sweep.tier,
     shape,
     at,
     rotation,
@@ -314,16 +244,17 @@ function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): P
       const q = projection.point;
       return Math.hypot(q.x - p[0], q.y - p[1], q.z - p[2]) <= reach;
     },
-    bladeAt: (point, target, velocity) => {
+    bladeAt: (point, target, velocity, along) => {
       vec3.subtract(offset, point, from);
-      const along =
+      const s =
         length > 0 ? Math.min(1, Math.max(0, vec3.dot(offset, axis) / (length * length))) : 0;
       for (let k = 0; k < 3; k++) {
-        const end = before[k] + (before[k + 3] - before[k]) * along;
-        const now = from[k] + (to[k] - from[k]) * along;
+        const end = before[k] + (before[k + 3] - before[k]) * s;
+        const now = from[k] + (to[k] - from[k]) * s;
         velocity[k] = (now - end) / dt;
         target[k] = now;
       }
+      if (along) vec3.normalize(along, axis);
     },
   };
 }

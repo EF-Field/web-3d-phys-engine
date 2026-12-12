@@ -1,6 +1,7 @@
 import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
 import { describe, expect, it } from 'vitest';
 import { AirFlowComponent, type AirFlowField } from '../../../components/physics/AirFlowComponent';
+import { PhysicsZoneComponent } from '../../../components/physics/PhysicsZoneComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
 import { createRigidProps } from '../../../entities/rigidProps';
 import { peel } from '../propAir';
@@ -41,6 +42,7 @@ async function heapUnder(flow: (field: AirFlowComponent) => void) {
   const air = t.world.createEntity('object');
   const component = new AirFlowComponent();
   air.addComponent(component);
+  air.addComponent(new PhysicsZoneComponent({ level: 'simulated', region: 'airGrid' }));
   t.world.addEntity(air);
   const entity = createRigidProps(t.world, {
     label: 'leaves',

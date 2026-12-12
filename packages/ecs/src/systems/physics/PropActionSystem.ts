@@ -129,12 +129,9 @@ export class PropActionSystem extends System {
           break;
         }
         case 'kick': {
-          const { base, radius, height } = action.shape;
           const v = action.velocity;
           kicks.push({
-            base: [...base],
-            radius,
-            height,
+            region: structuredClone(action.shape),
             velocity: [v[0] * unit, v[1] * unit, v[2] * unit],
             spread: action.spread,
             ballistic: action.ballistic,
@@ -144,8 +141,8 @@ export class PropActionSystem extends System {
         case 'sweep':
           sweeps.push({
             strike: action.strike,
-            transfer: action.transfer,
-            lift: action.lift,
+            mass: action.mass,
+            tier: action.tier,
             before: action.before,
             from: action.from,
             to: action.to,
@@ -154,6 +151,7 @@ export class PropActionSystem extends System {
           });
           break;
         case 'push':
+        case 'airWave':
           break;
       }
     }

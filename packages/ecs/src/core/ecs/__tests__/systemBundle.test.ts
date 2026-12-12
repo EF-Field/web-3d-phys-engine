@@ -92,7 +92,7 @@ describe('World system bundles', () => {
     const gate = new Promise<void>((resolve) => (release = resolve));
     class Slow extends Probe {
       async init(): Promise<void> {
-        events.push(`init ${this.name}`);
+        events.push(`init ${this.name}${this.world === world ? '' : ' without its world'}`);
         if (this.name === 'early') await gate;
       }
     }

@@ -11,8 +11,10 @@ import {
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { ballDrag, flightDrag, peel, quatOf } from '../propAir';
-import { type PropActions, type PropSweep, WAKE_TURBULENCE } from './actions';
+import type { AirSource } from '../propAir';
+import { type PropFacts, type PropSweep, WAKE_TURBULENCE } from './facts';
 import { kickVelocity } from './kick';
+import type { PropModels } from './models';
 import { type FieldKind, type HoldInput, type KickInput, PropState } from './protocol';
 import type { PropField, PropWorld } from './PropWorld';
 
@@ -27,16 +29,12 @@ const RELEASE_BUDGET = 200;
 // Litter's leaves differ: one wind lifts some and not others, and a heap thins out softly
 const EXPOSURE_LEAST = 0.6;
 const EXPOSURE_MOST = 1.6;
-// Metres a second: how fast up a prop a body walking into its heap knocks out leaves
-const LIFT_UP = 0.8;
 // The most of a field's props that are bodies of their own at once (dropped, or lifted out of a
 // pile and come back as bodies): of what anything lifts, only as many as are left under it come
 // back as bodies, for the detail of a few, and the rest fly without (PropPile.advance). The
 // bound is on the bodies there are, not on each lift: the fields and the air lift every step,
 // and a share of each would grow the bodies without end
 const MOST_BODIES = 64;
-// Metres a second: how hard a body walking into a heap shoves what it touches aside
-const SHOVE = 1.5;
 // Radians: the most a plate landing on a heap leans
 const LANDING_TILT = 0.3;
 // Metres a second: a plate slower than this, touching something, has come to rest — on the
@@ -50,8 +48,8 @@ const SLUMP = 0.6;
 
 /**
  * The aggregates of the prop fields that heap their plates (PropField.pile): a plate that comes
- * to rest goes into its pile's heaps, and what acts on the props (PropActions) lifts the heaps
- * and strips the clusters, the pile flying what it lifts without bodies or putting it back into
+ * to rest goes into its pile's heaps, and what happens to the props (PropFacts), as the level of
+ * physics where each lies answers it (PropModels), lifts the heaps and strips the clusters, the pile flying what it lifts without bodies or putting it back into
  * the world as bodies. Each cluster rolls as one ball in the world. The props' bodies themselves
  * are PropBodies'.
  */
@@ -76,25 +74,25 @@ export class PropPiles {
   constructor(private readonly world: PropWorld) {}
 
   /** Moves every heaping field's piles on by `deltaTime` under what acts on them. */
-  update(actions: PropActions, deltaTime: number): void {
+  update(facts: PropFacts, models: PropModels, deltaTime: number): void {
     this.clustersSeen.clear();
     for (const field of this.world.fields.values()) {
       const pile = field.pile;
       if (!pile) continue;
       const posed = (index: number) => field.write(index, pile.pose, index * 7);
       this.settleAll(field, pile, posed);
-      for (const kick of actions.kicks) this.kick(field, pile, kick);
-      for (const sweep of actions.sweeps) this.cut(field, pile, sweep);
+      for (const kick of facts.kicks) this.kick(field, pile, kick);
+      for (const sweep of facts.sweeps) this.cut(field, pile, sweep, models);
       if (deltaTime > 0) {
         for (const cluster of pile.clusters) cluster.pulls.length = 0;
-        for (const hold of actions.holds) this.hold(field, pile, hold, deltaTime);
-        this.stir(actions, pile, field, deltaTime);
-        this.shove(actions, pile, field);
+        for (const hold of facts.holds) this.hold(field, pile, hold, models, deltaTime);
+        this.stir(facts, models, pile, field, deltaTime);
+        for (const wake of facts.wakes) this.shove(wake, models, pile, field);
         this.release(pile, field);
         pile.advance(
           deltaTime,
           Physics.const.GRAVITY * field.unit,
-          this.flight(actions, field),
+          this.flight(facts, models, field),
           posed,
         );
         this.clump(field, posed, deltaTime);
@@ -111,14 +109,15 @@ export class PropPiles {
   // A field's flying props in the air that moves the bodies (PropBodies): the same air, the
   // same drag law (flightDrag, aeroForce at full drag), so a prop flies alike with or without
   // a body of its own
-  private flight(actions: PropActions, field: PropField): Flight {
+  private flight(facts: PropFacts, models: PropModels, field: PropField): Flight {
     const unit = field.unit;
     const gravity = Physics.const.GRAVITY * unit;
-    const eddies = actions.eddies(unit);
+    const eddies = facts.eddies(unit);
     return (index, position, velocity, dt) => {
       const prop = field.props[index];
-      actions.air(this.air, position, WAKE_TURBULENCE, eddies, this.swirl);
-      const rate = flightDrag(field.kinds[prop.kind], prop.scale, unit, actions.density(position));
+      const air = models.at(position).air;
+      air.velocity(this.air, position, WAKE_TURBULENCE, eddies, this.swirl);
+      const rate = flightDrag(field.kinds[prop.kind], prop.scale, unit, air.density(position));
       Physics.Fluid.flyThroughAir(position, velocity, this.air, rate, gravity, dt);
     };
   }
@@ -352,19 +351,13 @@ export class PropPiles {
     return 2 * kind.halfExtents[1] * field.unit * field.props[index].scale * bulk;
   }
 
-  // A kick on a field that heaps its plates moves all of it within its column at once: every
+  // A kick on a field that heaps its plates moves all of it within its region at once: every
   // heap there lifts whole, the clusters there break up and what flies there flies on, each
   // gaining the kick's velocity, scattered its own way. What a ballistic kick lifts flies
   // without bodies, all of it clear of the air. What flies is kicked before the heaps lift, or
   // what they lift would be kicked twice
   private kick(field: PropField, pile: PropPile, kick: KickInput): void {
-    const { base, radius, height, ballistic } = kick;
-    const region: Physics.Volume.Shape = {
-      kind: 'cylinder',
-      base: [base[0], base[1], base[2]],
-      radius,
-      height,
-    };
+    const { region, ballistic } = kick;
     const given = (out: Float32Array, offset: number) =>
       kickVelocity(out, offset, kick, this.random);
     pile.kickFlying(region, given, ballistic, Physics.const.GRAVITY * field.unit);
@@ -375,20 +368,26 @@ export class PropPiles {
   }
 
   // A force field on a field that heaps its plates: what flies in its region it holds, and where
-  // it pushes what rests there up harder than gravity holds it down the heaps there lift whole (a
-  // body force reaches the bottom of a heap as much as its top), to be held from then on. The
+  // it frees what rests there (PropModel.frees) the heaps there lift whole (a body force reaches
+  // the bottom of a heap as much as its top), to be held from then on. The
   // clusters' balls it holds as it does any body. One whose law does not converge breaks up a
   // cluster it lifts; one that converges keeps gathering the clusters in its region while it is
   // sent — one at its source if there is none — each taking in what it draws within reach: the
   // gathering is renewed step by step, so it ends the step the field is no longer there, however
   // it went (its time up, or taken away).
-  private hold(field: PropField, pile: PropPile, hold: HoldInput, deltaTime: number): void {
+  private hold(
+    field: PropField,
+    pile: PropPile,
+    hold: HoldInput,
+    models: PropModels,
+    deltaTime: number,
+  ): void {
     const { region, law, source, rate } = hold;
     const gravity = Physics.const.GRAVITY * field.unit;
     const gained = this.gained;
     const lifts = (position: Vec3 | vec3) => {
       Physics.Field.accelerationAt(gained, 0, law, source, position);
-      return gained[1] > gravity;
+      return models.at(position).frees(gained, gravity);
     };
     const kept = this.heldClusters(field, pile, hold);
     this.liftColumn(
@@ -484,20 +483,23 @@ export class PropPiles {
 
   // A sweep through the pile: the clusters it reaches lose what it passes through, the heaps
   // under it each column's props above the deepest it reaches, and the props flying out of the
-  // heaps that it passes through, each at the blade's velocity where it was
-  private cut(field: PropField, pile: PropPile, sweep: PropSweep): void {
-    const { transfer, lift, center } = sweep;
+  // heaps that it passes through, each struck by the blade where it was (PropModel.strike)
+  private cut(field: PropField, pile: PropPile, sweep: PropSweep, models: PropModels): void {
+    const { center } = sweep;
     // A prop is struck where any of it meets the blade, so anywhere within its reach of its center
     const reach = this.reachOf(field);
     const inside = (position: Vec3) => sweep.meets(position, reach);
     const bound = sweep.bound + reach;
     const radius = sweep.radius;
-    const struck = (out: Float32Array, offset: number, position: Vec3) => {
-      vec3.copy(this.point, position);
-      sweep.bladeAt(this.point, this.target, this.velocity);
-      out[offset] = this.velocity[0] * transfer;
-      out[offset + 1] = this.velocity[1] * transfer + lift * field.unit;
-      out[offset + 2] = this.velocity[2] * transfer;
+    // What flies is struck as it moves; what lies in a heap or a cluster, at rest
+    const flying = (out: Float32Array, offset: number, position: Vec3, index: number) => {
+      const prop = field.props[index];
+      const mass = field.kinds[prop.kind].mass * prop.scale ** 3;
+      models.at(position).strike(out, offset, sweep, position, mass, field.unit);
+    };
+    const struck = (out: Float32Array, offset: number, position: Vec3, index: number) => {
+      out.fill(0, offset, offset + 3);
+      flying(out, offset, position, index);
     };
     for (const cluster of [...pile.clusters]) {
       if (vec3.distance(cluster.position, center) >= cluster.radius + bound + radius) continue;
@@ -517,7 +519,7 @@ export class PropPiles {
       { individual: this.bodiesLeft(field) },
       field.unit,
     );
-    pile.strikeFlying(center, bound + radius, inside, struck, field.unit);
+    pile.strikeFlying(center, bound + radius, inside, flying, field.unit);
   }
 
   // The air over a pile's heaps peels their top props off (propAir.peel: its lift on a plate
@@ -526,16 +528,22 @@ export class PropPiles {
   // props one after another, each once the one above it is clear: over `deltaTime` as many as
   // their peel times fill, the last by its chance of fitting. What leaves flies in that air
   // (flyThroughAir) from the speed up the peel gave it.
-  private stir(actions: PropActions, pile: PropPile, field: PropField, deltaTime: number): void {
+  private stir(
+    facts: PropFacts,
+    models: PropModels,
+    pile: PropPile,
+    field: PropField,
+    deltaTime: number,
+  ): void {
     const unit = field.unit;
     const least = field.leastLift;
     // A probe: the best-exposed leaf in a gust at the eddies' full size
     const gusty = 1 + Math.sqrt(3) * WAKE_TURBULENCE;
     const lifting = (least * unit) / (Math.sqrt(EXPOSURE_MOST) * gusty);
-    if (!actions.mayReach(lifting)) return;
-    const eddies = actions.eddies(unit);
+    if (!models.mayReach(lifting)) return;
+    const eddies = facts.eddies(unit);
     const windAt = (position: Vec3 | vec3) => {
-      actions.air(this.air, position, WAKE_TURBULENCE, eddies, this.swirl);
+      models.at(position).air.velocity(this.air, position, WAKE_TURBULENCE, eddies, this.swirl);
       return vec3.scale(this.wind, this.air, 1 / unit);
     };
     // How many props leave from the top, each peeled in `timeOf(k)` seconds (k from the top,
@@ -559,7 +567,7 @@ export class PropPiles {
         field.props[index].scale,
         windAt(position),
         this.layerOf(kind, field, index) / unit,
-        actions.density(position),
+        models.at(position).air.density(position),
         exposure,
       );
     };
@@ -584,7 +592,7 @@ export class PropPiles {
           this.air,
           unit,
           deltaTime,
-          actions.density(cluster.position),
+          models.at(cluster.position).air.density(cluster.position),
         );
         ball.applyImpulse({ x: this.offset[0], y: this.offset[1], z: this.offset[2] }, true);
       }
@@ -610,7 +618,7 @@ export class PropPiles {
       [0, 0, 0],
       Infinity,
       (top, below, propAt) =>
-        actions.mayReach(lifting, top)
+        models.at(top).air.mayReach(lifting, top)
           ? peeled((k) => {
               const position = k === 0 ? top : below(k);
               return position && peelOf(propAt(k), position).time;
@@ -623,46 +631,35 @@ export class PropPiles {
   }
 
   // What moves the air also takes up room: a heap's props inside a wake's sphere (a foot, the
-  // body about the hips) are knocked out of it, with everything above them in their column, at
-  // the wake's velocity and shoved aside from its center
-  private shove(actions: PropActions, pile: PropPile, field: PropField): void {
+  // body about the hips) that it moves (PropModel.pushes) are knocked out of it, with everything
+  // above them in their column, as the level where each lies answers it (PropModel.shove)
+  private shove(wake: AirSource, models: PropModels, pile: PropPile, field: PropField): void {
     const unit = field.unit;
-    for (const source of actions.sources) {
-      const center = source.center;
-      const radius = source.radius;
-      const shoved = (out: Float32Array, offset: number, position: Vec3) => {
-        const dx = position[0] - center[0];
-        const dz = position[2] - center[2];
-        const across = Math.hypot(dx, dz) || 1;
-        out[offset] = source.velocity[0] + (dx / across) * SHOVE * unit;
-        out[offset + 1] = Math.max(0, source.velocity[1]) + LIFT_UP * unit;
-        out[offset + 2] = source.velocity[2] + (dz / across) * SHOVE * unit;
-      };
-      for (const cluster of [...pile.clusters]) {
-        if (vec3.distance(cluster.position, center) >= cluster.radius + radius) continue;
-        pile.strip(
-          cluster,
-          (position) => vec3.distance(position, center) < radius,
-          shoved,
-          { individual: this.bodiesLeft(field) },
-          unit,
-        );
-      }
-      pile.lift(
-        [center[0], center[1], center[2]],
-        radius,
-        (_, below) => {
-          let deepest = -1;
-          for (let k = 0, p = below(0); p; p = below(++k)) {
-            if (vec3.distance(p, center) < radius) deepest = k;
-          }
-          return deepest + 1;
-        },
-        shoved,
-        { individual: this.bodiesLeft(field) },
-        unit,
-      );
+    const { center, radius } = wake;
+    const moved = (position: Vec3 | vec3) =>
+      vec3.distance(position, center) < radius && models.at(position).pushes(wake, position);
+    const shoved = (out: Float32Array, offset: number, position: Vec3) => {
+      out.fill(0, offset, offset + 3);
+      models.at(position).shove(out, offset, wake, position, unit);
+    };
+    for (const cluster of [...pile.clusters]) {
+      if (vec3.distance(cluster.position, center) >= cluster.radius + radius) continue;
+      pile.strip(cluster, moved, shoved, { individual: this.bodiesLeft(field) }, unit);
     }
+    pile.lift(
+      [center[0], center[1], center[2]],
+      radius,
+      (_, below) => {
+        let deepest = -1;
+        for (let k = 0, p = below(0); p; p = below(++k)) {
+          if (moved(p)) deepest = k;
+        }
+        return deepest + 1;
+      },
+      shoved,
+      { individual: this.bodiesLeft(field) },
+      unit,
+    );
   }
 
   // Whether a plate at `t` lies on the static ground or on the heap there (`top`): within its own

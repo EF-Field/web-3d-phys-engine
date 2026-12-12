@@ -12,16 +12,18 @@ import type { HGRPBattle } from '../formats/battle';
 // character's entry says, by template id and key. What a move does by its momentum (a sweep, an impact) is aerodynamic; what a skill does by magic (a pull, a
 // lift, a damping) is a body force on what lies in its area.
 
-// A blade leaves the air it sweeps C_d / 2 of a flat plate's share of its speed, and carries
-// what it hits on at most of its speed (a share), throwing it up (m/s). A character's gain
-// makes its strikes stronger than real ones (HGRP_GAIN_PARAMS)
+// A blade leaves the air it sweeps C_d / 2 of a flat plate's share of its speed. A character's
+// gain makes its strikes stronger than real ones (HGRP_GAIN_PARAMS); what a strike does to what
+// it hits at the simple level is HGRP_SIMPLE_PHYSICS'
 export const HGRP_SWEEP: Extract<CastEffect, { kind: 'sweep' }> = {
   kind: 'sweep',
   tier: 'attack',
   share: Physics.Fluid.Plate.NORMAL / 2,
-  transfer: 0.7,
-  lift: 2.5,
 };
+
+// How far apart what a launch throws flies, a share of the throw's speed (ours: the data
+// launches one target, not a heap of leaves)
+export const HGRP_LAUNCH_SPREAD = 0.3;
 
 /** A plunging attack's landing: the caster's body hits the ground with what speed it falls at. */
 export const HGRP_LANDING: CastEffect = { kind: 'impact', center: 'caster' };

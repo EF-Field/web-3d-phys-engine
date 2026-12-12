@@ -397,8 +397,9 @@ const en = {
     snow: 'Snow',
   },
   physics: {
-    air: 'Air momentum',
-    airMomentum: 'Moves stir the air',
+    air: 'Physics level',
+    airMomentum: 'Simulated (air grid)',
+    airWaves: 'Air waves',
     showAirWaves: 'Show air waves',
     airCell: 'Cell size (m)',
     airExtent: 'Extent (m)',
@@ -897,8 +898,9 @@ const zh: Messages = {
     snow: '积雪',
   },
   physics: {
-    air: '空气动量',
-    airMomentum: '动作搅动空气',
+    air: '物理级别',
+    airMomentum: '仿真级（空气气格）',
+    airWaves: '剑气',
     showAirWaves: '显示剑气',
     airCell: '气格边长（米）',
     airExtent: '范围（米）',

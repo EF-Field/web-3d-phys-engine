@@ -15,7 +15,7 @@ import { MeshRenderComponent } from '../../components/rendering/render/MeshRende
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
-import { airWaveOf, createAirWaveEntity } from '../../entities/areaEffects/airWave';
+import { airWaveOf } from '../../entities/areaEffects/airWave';
 import { airFlowVelocity } from '../physics/airFlow';
 import { CollisionWorldSystem } from '../physics/CollisionWorldSystem';
 import { castCenterOf } from './castCenter';
@@ -36,7 +36,8 @@ const WAVE_END_SPEED = 1;
  * both through what it hits and as the momentum it gives the air; each impact of a cast once, of its caster's
  * body's kinetic energy as it fell; and the air each character's body moves through. An impact whose center has not been found
  * goes off nowhere yet. A sweep with an aim throws off an air wave as it ends
- * (CastEffectsComponent.ended): the air its blade swept, the way it aims, at the blade's fastest. Where the blades and the bodies were for that is kept on
+ * (CastEffectsComponent.ended), dealt for AirWaveSystem to fly: the air its blade swept, the way
+ * it aims, at the blade's fastest. Where the blades and the bodies were for that is kept on
  * their components (WeaponBladeComponent, MotionSourceComponent), so a component used again
  * starts afresh, and what each sweep has done so far on its move (CastMove). The body forces of
  * a cast are ForceFieldSystem's.
@@ -107,7 +108,7 @@ export class MotionEffectSystem extends System {
       const ground = collision?.castGround(above, DOWN, SLAM_REACH * unit)?.point ?? center;
       const metres: Physics.Vec3 = [ground[0] / unit, ground[1] / unit, ground[2] / unit];
       const energy =
-        effect.slam * mass * Physics.const.GRAVITY * source.height * source.gain.impact;
+        effect.slam * mass * Physics.const.GRAVITY * source.jumpHeight * source.gain.impact;
       this.dealBlast(out, impactBlast(metres, energy));
       return;
     }
@@ -197,8 +198,10 @@ export class MotionEffectSystem extends System {
           dealAction(out, {
             kind: 'sweep',
             strike: this.strikeOf(move),
-            transfer: effect.transfer,
-            lift: effect.lift,
+            mass: wielder
+              ? wielder.weaponMass * wielder.gain.strike * wielder.gain.tier[effect.tier]
+              : 0,
+            tier: effect.tier,
             before,
             from: [from[0], from[1], from[2]],
             to: [to[0], to[1], to[2]],
@@ -338,9 +341,10 @@ export class MotionEffectSystem extends System {
     );
     if (!props) return;
     const { unit } = out;
-    createAirWaveEntity(this.world, {
-      ...props,
+    dealAction(out, {
+      kind: 'airWave',
       anchor: [anchor[0] * unit, anchor[1] * unit, anchor[2] * unit],
+      wave: props,
     });
   }
 

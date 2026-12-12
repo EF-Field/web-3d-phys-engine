@@ -6,9 +6,9 @@ import { LEAF_PALETTES } from '../../../stages/hgrp/proceduralLooks';
 import { Button } from '@radix-ui/themes';
 import {
   AIR_PARAMS,
-  AIR_VIEW_PARAMS,
+  AIR_WAVE_PARAMS,
   type AirSettings,
-  type AirViewSettings,
+  type AirWaveSettings,
 } from '../../../stages/hgrp/air';
 import { CUBE_PARAMS, type CubeSettings } from '../../../stages/hgrp/props';
 import { ATTRACTOR_PARAMS, type AttractorSettings } from '../../../stages/hgrp/attractors';
@@ -26,9 +26,9 @@ import {
   removeCubes,
   setCube,
   setStageAir,
-  setStageAirView,
+  setStageAirWaves,
   stageAir,
-  stageAirView,
+  stageAirWaves,
   setLeafFall,
   setStrikeView,
   stageWeather,
@@ -81,11 +81,11 @@ export function PhysicsTab() {
             }}
           />
           <ParamFields
-            schema={AIR_VIEW_PARAMS}
-            values={stageAirView()}
+            schema={AIR_WAVE_PARAMS}
+            values={stageAirWaves()}
             labels={t}
             onChange={(name, value) => {
-              setStageAirView(name as keyof AirViewSettings, value as never);
+              setStageAirWaves(name as keyof AirWaveSettings, value as never);
               bump();
             }}
           />

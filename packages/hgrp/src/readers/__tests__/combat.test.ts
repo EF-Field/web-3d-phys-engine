@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { SkillSlotChange } from '@ecs/components/combat/SkillSlotsComponent';
 import type { HGRPBattle, HGRPMontage, HGRPSkill, HGRPSkillAction } from '../../formats/battle';
 import { hgrpClipCasts, hgrpCombat, hgrpCombatCasts, hgrpCombatPlan } from '../combat';
-import { HGRP_LANDING, HGRP_SWEEP } from '../castEffects';
+import { Physics } from '@physics';
+import { HGRP_LANDING, HGRP_LAUNCH_SPREAD, HGRP_SWEEP } from '../castEffects';
 
 const montage = (clip: string, length: number, loop = false): HGRPMontage => ({
   kind: 'clip',
@@ -1020,7 +1021,7 @@ describe('cast effects', () => {
     ]);
   });
 
-  it('slams the ground where a hit lands about a center on the ground, by the skill’s coefficient', () => {
+  it('slams the ground where a hit lands about a center on the ground, by its coefficient over the plunge landing’s', () => {
     const search = (key: string, center: unknown, centerToGround: boolean, start: number) =>
       ({
         kind: 'findTarget',
@@ -1035,8 +1036,14 @@ describe('cast effects', () => {
     const aim = { kind: 'context', key: 'aim' };
     const slamming = {
       ...battle,
+      bundle: { ...battle.bundle, plunge: { start: 'pl', end: 'pl_end', speed: null } },
       skills: {
         ...battle.skills,
+        pl: skill(30, 30, [animation(0, 30, 'Attack01')]),
+        pl_end: {
+          ...skill(30, 10, [animation(0, 30, 'Attack02'), hit(3)]),
+          blackboard: { atk_scale: { value: 0.5, dynamic: false } },
+        },
         a1: {
           ...skill(60, 10, [
             animation(0, 60, 'Attack01'),
@@ -1067,7 +1074,7 @@ describe('cast effects', () => {
         },
         a1_bolt: {
           ...skill(30, 10, [hit(3), hit(9)]),
-          blackboard: { atk_scale: { value: 0.5, dynamic: false } },
+          blackboard: { atk_scale: { value: 0.25, dynamic: false } },
         },
       },
     } as unknown as HGRPBattle;
@@ -1079,10 +1086,97 @@ describe('cast effects', () => {
           : [],
       );
     expect(slams).toEqual([
-      { at: 0.4, effect: { kind: 'impact', center: 'caster', slam: 2.5 } },
-      { at: 1, effect: { kind: 'impact', center: { context: 'aim' }, slam: 2.5 } },
+      { at: 0.4, effect: { kind: 'impact', center: 'caster', slam: 5 } },
+      { at: 1, effect: { kind: 'impact', center: { context: 'aim' }, slam: 5 } },
       { at: 1.7, effect: { kind: 'impact', center: { context: 'aim' }, slam: 0.5 } },
     ]);
+    // Without a plunging attack to weigh them against, no slam
+    const unweighed = hgrpCombatPlan({ ...slamming, bundle: battle.bundle }, {}).hooks.filter(
+      ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
+    );
+    expect(unweighed).toEqual([]);
+  });
+
+  it('launches what lies in the hit volumes its targets were found in, up to the data’s height', () => {
+    const box = {
+      kind: 'box',
+      positionRef: 0,
+      positionMount: 'None',
+      offset: [0, 1, 2],
+      rotation: [0, 0, 0, 1],
+      size: [3, 2, 3],
+    };
+    const found = (center: unknown, shapes: unknown[], start: number) =>
+      ({
+        kind: 'findTarget',
+        key: 'tar',
+        search: { center, finder: { kind: 'hitBox', faction: 'anti', shapes } },
+        start,
+        end: start + 1,
+      }) as unknown as HGRPSkillAction;
+    const airborne = (height: unknown, start: number) =>
+      ({
+        kind: 'airborne',
+        target: { kind: 'context', key: 'tar' },
+        forced: false,
+        height,
+        duration: 1,
+        speedFactor: 3,
+        start,
+        end: start + 3,
+      }) as unknown as HGRPSkillAction;
+    const elsewhere = { ...box, positionRef: 1 };
+    const launching = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        a1: {
+          ...skill(90, 10, [
+            animation(0, 90, 'Attack01'),
+            found({ kind: 'owner' }, [box], 12),
+            airborne({ key: 'h' }, 12),
+            // No throw up: no launch
+            airborne(0, 13),
+            // Volumes on a center that is not the caster
+            found({ kind: 'context', key: 'aim' }, [elsewhere], 40),
+            airborne(2, 41),
+          ]),
+          blackboard: { h: { value: 2.1, dynamic: false } },
+        },
+      },
+    } as unknown as HGRPBattle;
+    const plan = hgrpCombatPlan(launching, {});
+    const kicks = plan.hooks
+      .filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
+      .flatMap(({ on, action }) =>
+        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'kick'
+          ? [{ at: on.at, effect: action.effect }]
+          : [],
+      );
+    expect(kicks).toEqual([
+      {
+        at: 0.4,
+        effect: {
+          kind: 'kick',
+          area: {
+            center: 'caster',
+            shapes: [
+              {
+                known: true,
+                offset: [0, 1, 2],
+                rotation: [0, 0, 0, 1],
+                shape: 'box',
+                size: [3, 2, 3],
+              },
+            ],
+          },
+          velocity: [0, Math.sqrt(2 * Physics.const.GRAVITY * 2.1), 0],
+          spread: HGRP_LAUNCH_SPREAD,
+          ballistic: true,
+        },
+      },
+    ]);
+    expect(plan.notes.some((note) => note.includes('a1 launches at frame 41'))).toBe(true);
   });
 
   it('sweeps with the blade at each hit of a skill on a key, as heavy as its key', () => {

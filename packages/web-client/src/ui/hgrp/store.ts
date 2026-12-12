@@ -1,11 +1,11 @@
 import {
-  AIR_VIEW_PARAMS,
+  AIR_WAVE_PARAMS,
   type AirSettings,
-  type AirViewSettings,
+  type AirWaveSettings,
   hgrpAir,
-  hgrpAirView,
+  hgrpAirWaves,
   setHGRPAir,
-  setHGRPAirView,
+  setHGRPAirWaves,
 } from '../../stages/hgrp/air';
 import { paramDefaults } from '@renderer/params/schema';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
@@ -1018,16 +1018,16 @@ export function setStageAir<K extends keyof AirSettings>(name: K, value: AirSett
   if (connectedWorld) setHGRPAir(connectedWorld, name, value);
 }
 
-/** What of the air the stage shows (AIR_VIEW_PARAMS). */
-export function stageAirView(): AirViewSettings {
-  return connectedWorld ? hgrpAirView(connectedWorld) : paramDefaults(AIR_VIEW_PARAMS);
+/** Whether the stage's strikes throw air waves, and whether they are drawn (AIR_WAVE_PARAMS). */
+export function stageAirWaves(): AirWaveSettings {
+  return connectedWorld ? hgrpAirWaves(connectedWorld) : paramDefaults(AIR_WAVE_PARAMS);
 }
 
-export function setStageAirView<K extends keyof AirViewSettings>(
+export function setStageAirWaves<K extends keyof AirWaveSettings>(
   name: K,
-  value: AirViewSettings[K],
+  value: AirWaveSettings[K],
 ): void {
-  if (connectedWorld) setHGRPAirView(connectedWorld, name, value);
+  if (connectedWorld) setHGRPAirWaves(connectedWorld, name, value);
 }
 
 /** The cubes' settings (CUBE_PARAMS) and how many are out. */
