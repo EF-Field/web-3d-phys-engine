@@ -1,6 +1,6 @@
 import type { Physics } from '@physics';
 import type { MoveTier } from '../../../components/combat/CastEffectsComponent';
-import type { PhysicsLevel } from '../../../components/physics/PhysicsZoneComponent';
+import type { KickJolt } from '../../../components/physics/WorldActionsComponent';
 import type { RigidPropAir } from '../../../components/physics/RigidPropsComponent';
 import {
   SIMPLE_PHYSICS,
@@ -8,6 +8,7 @@ import {
 } from '../../../components/physics/SimplePhysicsComponent';
 import type { Vec3 } from '../../../types/types';
 import type { AirFlowGrid } from '../airFlow';
+import type { PlacedZone } from '../physicsZones';
 import type { AirSource } from '../propAir';
 
 /**
@@ -94,13 +95,15 @@ export type PropCommand =
  * A kick: every prop within `region` (world units) gains `velocity` at once, whatever holds it,
  * scattered about it by up to `spread` of its speed, each prop its own way. A `ballistic` kick
  * carries what it lifts clear of the air: each flies on its velocity and gravity alone until it
- * lands or a field takes it.
+ * lands or a field takes it. A `jolt` (KickJolt) reaches only what rests on the ground.
  */
 export interface KickInput {
   region: Physics.Volume.Shape;
   velocity: Vec3;
   spread: number;
   ballistic: boolean;
+  // The ground's: only what rests in the region, at a velocity falling off from its axis
+  jolt?: KickJolt;
 }
 
 /**
@@ -193,16 +196,6 @@ export function flowViews(buffer: SharedArrayBuffer, grid: AirFlowGrid): FlowVie
   };
 }
 
-/**
- * A place worked out at `level` (PhysicsZoneComponent), world units: a volume or everywhere. The
- * highest of the zones a point lies in holds.
- */
-export interface ZoneInput {
-  level: PhysicsLevel;
-  region: Physics.Volume.Shape | 'everywhere';
-  priority: number;
-}
-
 export interface PropInput {
   // Seconds since the last call
   dt: number;
@@ -216,7 +209,7 @@ export interface PropInput {
   // The scene's simulated air, when it has one
   flow: FlowInput | undefined;
   // The places worked out at a level of their own (PhysicsZoneComponent)
-  zones: ZoneInput[];
+  zones: PlacedZone[];
   // The simple level's coefficients
   simple: SimplePhysicsConfig;
   blasts: BlastInput[];

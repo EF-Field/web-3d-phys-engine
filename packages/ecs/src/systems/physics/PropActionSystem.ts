@@ -135,6 +135,7 @@ export class PropActionSystem extends System {
             velocity: [v[0] * unit, v[1] * unit, v[2] * unit],
             spread: action.spread,
             ballistic: action.ballistic,
+            ...(action.jolt && { jolt: { ...action.jolt } }),
           });
           break;
         }

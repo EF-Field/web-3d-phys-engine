@@ -15,7 +15,7 @@ const KEPT = 256;
  *   ground: the air there set moving at `speed` m/s;
  * - `kick`: every mass within the shape, the air and the props alike, gains `velocity`,
  *   scattered about it by up to `spread` of its speed; a `ballistic` one carries what it lifts
- *   clear of the air, on its velocity and gravity alone;
+ *   clear of the air, on its velocity and gravity alone; a `jolt` is the ground's (KickJolt);
  * - `sweep`: a blade's sweep of the strike `strike`, from its two ends a frame ago (`before`:
  *   from, then to) to `from`–`to`, `radius` thick, over `dt` seconds, of a move of `tier`: what
  *   it hits it strikes as the level of physics there has it; `mass` kg is how heavy the blade
@@ -35,6 +35,7 @@ export type DealtAction = { serial: number } & (
       velocity: Physics.Vec3;
       spread: number;
       ballistic: boolean;
+      jolt?: KickJolt;
     }
   | {
       kind: 'sweep';
@@ -49,6 +50,15 @@ export type DealtAction = { serial: number } & (
     }
   | { kind: 'airWave'; anchor: Physics.Vec3; wave: AirWaveProps }
 );
+
+/**
+ * A kick the ground gives what lies on it (an impact jolting it), its shape a cylinder over the
+ * ground: what rests there gains `velocity` at the cylinder's axis, falling linearly to none at
+ * its rim, turned away from the axis by `outward` of it; what flies over it and the air take none.
+ */
+export interface KickJolt {
+  outward: number;
+}
 
 /**
  * What the characters' casts and moves do to the world at once, on the scene's entity (one per

@@ -17,13 +17,16 @@ import { paramDefaults } from '@renderer/params/schema';
 import {
   addAttractor,
   addCubes,
+  addLeafPile,
   attractorCount,
   cubes,
   removeAttractors,
   leafFall,
   leafFallStats,
   leafLook,
+  leafPiles,
   removeCubes,
+  removeLeafPiles,
   setCube,
   setStageAir,
   setStageAirWaves,
@@ -59,6 +62,9 @@ export function PhysicsTab() {
   const cube = cubes();
   // How many cubes one press adds or removes
   const [count, setCount] = useState(20);
+  const piles = leafPiles();
+  // How many leaves one press lets down in a heap
+  const [pileCount, setPileCount] = useState(300);
   const laid = attractorCount();
   // What the next attractor is laid with: one laid is its entity's to change
   const [attractor, setAttractor] = useState<AttractorSettings>(() =>
@@ -171,6 +177,57 @@ export function PhysicsTab() {
                     }}
                   >
                     {t.removeAllCubes}
+                  </Button>
+                </div>
+              </div>
+            ),
+          },
+        ]
+      : []),
+    ...(piles
+      ? [
+          {
+            id: 'leafPiles',
+            title: t.leafPiles,
+            defaultOpen: true,
+            render: () => (
+              <div className="hgrp-field-list">
+                <SliderField
+                  label={t.leafPileCount}
+                  value={pileCount}
+                  min={20}
+                  max={1000}
+                  step={10}
+                  onChange={setPileCount}
+                />
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">
+                    {t.leafPilesOut(piles.count, piles.capacity)}
+                  </span>
+                </div>
+                <div className="hgrp-field-row">
+                  <Button
+                    size="1"
+                    variant="soft"
+                    disabled={piles.count >= piles.capacity}
+                    onClick={() => {
+                      addLeafPile(pileCount);
+                      bump();
+                    }}
+                  >
+                    {t.addLeafPile}
+                  </Button>
+                  <Button
+                    size="1"
+                    variant="soft"
+                    color="red"
+                    disabled={piles.count === 0}
+                    onClick={() => {
+                      removeLeafPiles();
+                      bump();
+                    }}
+                  >
+                    {t.removeLeafPiles}
                   </Button>
                 </div>
               </div>

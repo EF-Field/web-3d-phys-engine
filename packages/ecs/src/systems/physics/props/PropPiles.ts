@@ -358,9 +358,10 @@ export class PropPiles {
   // what they lift would be kicked twice
   private kick(field: PropField, pile: PropPile, kick: KickInput): void {
     const { region, ballistic } = kick;
-    const given = (out: Float32Array, offset: number) =>
-      kickVelocity(out, offset, kick, this.random);
-    pile.kickFlying(region, given, ballistic, Physics.const.GRAVITY * field.unit);
+    const given = (out: Float32Array, offset: number, position: Vec3) =>
+      kickVelocity(out, offset, kick, this.random, position);
+    // The ground throws what rests on it, not what flies over it
+    if (!kick.jolt) pile.kickFlying(region, given, ballistic, Physics.const.GRAVITY * field.unit);
     this.liftColumn(field, pile, region, given, () => true, true, {
       individual: ballistic ? 0 : this.bodiesLeft(field),
       ballistic,
@@ -453,7 +454,7 @@ export class PropPiles {
     field: PropField,
     pile: PropPile,
     region: Physics.Volume.Shape,
-    given: (out: Float32Array, offset: number) => void,
+    given: (out: Float32Array, offset: number, position: Vec3, index: number) => void,
     lifts: (top: Vec3) => boolean,
     strip: boolean,
     flight: LiftFlight,

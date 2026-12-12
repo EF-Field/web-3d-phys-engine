@@ -10,6 +10,8 @@ import type { PropModels } from './models';
 import type { FieldKind, HoldInput } from './protocol';
 import type { PropWorld } from './PropWorld';
 
+// m/s: a body slower than this rests where it is, for the ground to throw it
+const RESTING = 0.5;
 // Air slower than this (world units a second) leaves a resting prop asleep
 const STILL_AIR = 1e-3;
 const DOWN: Vec3 = [0, -1, 0];
@@ -76,7 +78,11 @@ export class PropBodies {
         at[2] = t.z;
         if (!Physics.Volume.contains(kick.region, at)) continue;
         const v = body.linvel();
-        kickVelocity(added, 0, kick, this.random);
+        // The ground throws what rests on it, not what goes by over it
+        const resting =
+          body.isSleeping() || Math.hypot(v.x, v.y, v.z) < RESTING * body.gravityScale();
+        if (kick.jolt && !resting) continue;
+        kickVelocity(added, 0, kick, this.random, at);
         body.setLinvel({ x: v.x + added[0], y: v.y + added[1], z: v.z + added[2] }, true);
       }
     }

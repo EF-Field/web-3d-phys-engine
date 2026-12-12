@@ -25,14 +25,14 @@ import { type PropTestWorld, propTestWorld } from './propTestWorld';
 import { aeroForce, airAt, flightDrag, liftSpeed, peel } from '../propAir';
 
 // A caster of 10 kg, 1 m tall, landing from IMPACT_DROP m: the energy that sets the air within
-// 1 m going at 14 m/s
+// 1 m going at 14 m/s, all of it the air's
 const IMPACTOR = {
   mass: 10,
   volume: 0.01,
   height: 1,
   weaponMass: 0,
   jumpHeight: 1,
-  gain: realMotionGain(),
+  gain: { ...realMotionGain(), ground: 0 },
 };
 const IMPACT_DROP =
   (Physics.const.AIR_DENSITY * Math.PI * 0.5 * 0.5 * 14 ** 2) / (10 * Physics.const.GRAVITY);
@@ -323,6 +323,40 @@ describe('prop air', () => {
     expect(leaf.x - start[0].x).toBeGreaterThan(0.2 * UNIT);
     expect(highest).toBeGreaterThan(0.05 * UNIT);
     expect(Math.hypot(box.x - start[1].x, box.z - start[1].z)).toBeLessThan(0.05 * UNIT);
+  });
+
+  it('throws a box resting near an impact up and away with the ground, however heavy', async () => {
+    const bodies = bodiesOf([BOX], [[0.4 * UNIT, 0.24, 0]]);
+    for (let i = 0; i < 60; i++) await world.updateRender(1 / 60);
+    const start = { ...bodies()[0].translation() };
+    const caster = world.createEntity('object');
+    caster.addComponent(
+      world.createComponent(Transform3DComponent, {
+        position: [0, 0, 0],
+        scale: [UNIT, UNIT, UNIT],
+      }),
+    );
+    const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
+    caster.addComponent(strikes);
+    // The whole impact into the ground
+    caster.addComponent(
+      new MotionSourceComponent({ ...IMPACTOR, gain: { ...realMotionGain(), ground: 1 } }),
+    );
+    world.addEntity(caster);
+    await land(caster, [0, 0, 0]);
+    strikes.active.push({
+      effect: { kind: 'impact', center: 'caster' },
+      seconds: Infinity,
+      dealt: false,
+    });
+    let highest = start.y;
+    for (let i = 0; i < 60; i++) {
+      await world.updateRender(1 / 60);
+      highest = Math.max(highest, bodies()[0].translation().y);
+    }
+    // About 1.7 m/s up: a hop of some 15 cm
+    expect(highest - start.y).toBeGreaterThan(0.08 * UNIT);
+    expect(bodies()[0].translation().x - start.x).toBeGreaterThan(0);
   });
 
   // The caster comes down onto `at` from IMPACT_DROP over its last frames

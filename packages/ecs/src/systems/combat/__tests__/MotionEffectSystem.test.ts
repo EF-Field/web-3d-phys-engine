@@ -174,7 +174,12 @@ describe('MotionEffectSystem', () => {
   });
 
   it('sets off an impact around the caster once, as heavy as its fall and the impact gain', () => {
-    source.gain = { ...realMotionGain(), impact: 2, tier: { attack: 1, skill: 1, ultimate: 4 } };
+    source.gain = {
+      ...realMotionGain(),
+      impact: 2,
+      tier: { attack: 1, skill: 1, ultimate: 4 },
+      ground: 0,
+    };
     // Up to 1.5 m, then a dive far faster than a fall (held a frame on the way down)
     body.setPosition([0, 1, 0]);
     world.updateRender(dt);
@@ -224,8 +229,17 @@ describe('MotionEffectSystem', () => {
     const { base, radius, height } = blasts[0].shape;
     expect(base).toEqual([1, 0, 0]);
     const energy = 3 * 66 * Physics.const.GRAVITY * 2.1;
+    // Half into the air, half into the ground (the real gain's share)
     const air = Physics.const.AIR_DENSITY * Math.PI * radius * radius * height;
-    expect(0.5 * air * blasts[0].speed ** 2).toBeCloseTo(energy, 2);
+    expect(0.5 * air * blasts[0].speed ** 2).toBeCloseTo(energy / 2, 2);
+    const jolts = of('kick');
+    expect(jolts).toHaveLength(1);
+    const jolt = jolts[0];
+    expect(jolt.jolt).toEqual({ outward: 0.3 });
+    expect(jolt.shape).toMatchObject({ kind: 'cylinder', radius });
+    // A 2 cm layer of 1500 kg/m³ over the disc, its speed falling off linearly from the middle
+    const layer = 1500 * Math.PI * radius * radius * 0.02;
+    expect((layer * jolt.velocity[1] ** 2) / 12).toBeCloseTo(energy / 2, 2);
   });
 
   it('sets off no impact where a blade comes down onto the ground: only a cast’s impact does', async () => {

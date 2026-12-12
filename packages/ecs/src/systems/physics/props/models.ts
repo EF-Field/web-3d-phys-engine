@@ -1,4 +1,3 @@
-import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
 import type { PhysicsLevel } from '../../../components/physics/PhysicsZoneComponent';
 import {
@@ -6,10 +5,11 @@ import {
   type SimplePhysicsConfig,
 } from '../../../components/physics/SimplePhysicsComponent';
 import type { Vec3 } from '../../../types/types';
+import { levelAt, type PlacedZone } from '../physicsZones';
 import type { AirSource } from '../propAir';
 import { type PropAir, SimpleAir, SimulatedAir } from './air';
 import type { PropFacts, PropSweep } from './facts';
-import type { PropInput, ZoneInput } from './protocol';
+import type { PropInput } from './protocol';
 
 // What of their relative speed along the contact a leaf keeps off a blade or a limb: a leaf is
 // limp and soaks up a blow
@@ -212,7 +212,7 @@ function collide(
 export class PropModels {
   readonly simple: SimplePropModel;
   simulated: SimulatedPropModel | undefined;
-  private zones: ZoneInput[] = [];
+  private zones: PlacedZone[] = [];
 
   constructor(private readonly facts: PropFacts) {
     this.simple = new SimplePropModel(facts);
@@ -227,18 +227,12 @@ export class PropModels {
     } else {
       this.simulated = undefined;
     }
-    this.zones = input.zones
-      .filter((zone) => zone.level === 'simple' || this.simulated)
-      .sort((a, b) => b.priority - a.priority);
+    this.zones = input.zones.filter((zone) => zone.level === 'simple' || this.simulated);
   }
 
   /** The model that works out what happens at `point`. */
   at(point: Vec3 | vec3): PropModel {
-    for (const zone of this.zones) {
-      if (zone.region !== 'everywhere' && !Physics.Volume.contains(zone.region, point)) continue;
-      return zone.level === 'simulated' ? this.simulated! : this.simple;
-    }
-    return this.simple;
+    return levelAt(this.zones, point) === 'simulated' ? this.simulated! : this.simple;
   }
 
   /** Whether the air of any level may move at `speed` (world units a second) anywhere. */

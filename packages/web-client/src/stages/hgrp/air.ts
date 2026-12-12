@@ -32,7 +32,7 @@ export type AirSettings = ParamValues<typeof AIR_PARAMS>;
 // The air waves the strikes throw: whether they are thrown and flown (airWaveSystems), and
 // whether they are drawn
 export const AIR_WAVE_PARAMS = {
-  airWaves: { type: 'bool', default: true },
+  airWaves: { type: 'bool', default: false },
   showAirWaves: { type: 'bool', default: false },
 } as const satisfies ParamSchema;
 

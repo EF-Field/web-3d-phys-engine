@@ -1,7 +1,5 @@
-import type { Physics } from '@physics';
 import { encodeInstanceEmission, MESH_INSTANCE, MESH_INSTANCE_FLOATS } from '@renderer/frame/types';
 import { AirFlowComponent, type AirFlowField } from '../../../components/physics/AirFlowComponent';
-import { PhysicsZoneComponent } from '../../../components/physics/PhysicsZoneComponent';
 import {
   SIMPLE_PHYSICS,
   SimplePhysicsComponent,
@@ -12,6 +10,7 @@ import { SystemPriorities } from '../../../constants/systemPriorities';
 import { System } from '../../../core/ecs/System';
 import type { Vec3 } from '../../../types/types';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
+import { placedZones } from '../physicsZones';
 import { PropActionSystem } from '../PropActionSystem';
 import type { PropBackend } from './backend';
 import type { RegisteredField } from './registeredField';
@@ -27,7 +26,6 @@ import {
   type PropOutput,
   PropState,
   ROW_FLOATS,
-  type ZoneInput,
 } from './protocol';
 
 // A pile's highlight (PropPileSettings.highlight): a prop's tint by its state
@@ -232,41 +230,12 @@ export class PropWorldSystem extends System {
     const input = this.pending;
     this.pending = emptyInput();
     input.flow = this.writeFlow();
-    input.zones = this.zones(input.flow);
+    input.zones = placedZones(this.world, input.flow);
     input.simple =
       this.world
         .getEntitiesWithComponents([SimplePhysicsComponent])[0]
         ?.tryGetComponent(SimplePhysicsComponent)?.config ?? SIMPLE_PHYSICS;
     this.running = this.call(backend, input);
-  }
-
-  // The zones as they lie now, world units. A zone over the air's grid lies where the grid lies
-  // now; a simulated zone needs the simulated air, and without it holds nowhere
-  private zones(flow: FlowInput | undefined): ZoneInput[] {
-    const zones: ZoneInput[] = [];
-    for (const entity of this.world.getEntitiesWithComponents([PhysicsZoneComponent])) {
-      const zone = entity.getComponent<PhysicsZoneComponent>(PhysicsZoneComponent.componentName);
-      if (zone.level === 'simulated' && !flow) continue;
-      let region: ZoneInput['region'];
-      if (zone.region === 'airGrid') {
-        if (!flow) continue;
-        const side = flow.cellSize * flow.unit;
-        const size: Physics.Vec3 = [flow.nx * side, flow.ny * side, flow.nz * side];
-        region = {
-          kind: 'box',
-          center: [
-            flow.origin[0] + size[0] / 2,
-            flow.origin[1] + size[1] / 2,
-            flow.origin[2] + size[2] / 2,
-          ],
-          size,
-        };
-      } else {
-        region = zone.region;
-      }
-      zones.push({ level: zone.level, region, priority: zone.priority });
-    }
-    return zones;
   }
 
   // The air flow as it is now, written into its buffer: no call is out, so nothing reads it

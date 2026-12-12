@@ -66,9 +66,12 @@ import type { WeatherComponent } from '@ecs/components/environment/WeatherCompon
 import { HGRP_SCENERY, type HGRPSceneryId, selectHGRPScenery } from '../../stages/hgrp/scenery';
 import {
   addHGRPCubes,
+  addHGRPLeafPile,
   type CubeSettings,
   hgrpCubes,
+  hgrpLeafPiles,
   removeHGRPCubes,
+  removeHGRPLeafPiles,
   setHGRPCube,
 } from '../../stages/hgrp/props';
 import {
@@ -1042,6 +1045,21 @@ export function setCube<K extends keyof CubeSettings>(name: K, value: CubeSettin
 /** Drops cubes over the controlled character (the camera's target without one). */
 export function addCubes(count: number): void {
   if (connectedWorld) addHGRPCubes(connectedWorld, count);
+}
+
+/** How many leaves of the heaps dropped by hand are out, of how many they can hold. */
+export function leafPiles(): { count: number; capacity: number } | undefined {
+  return connectedWorld ? hgrpLeafPiles(connectedWorld) : undefined;
+}
+
+/** Lets a heap of `count` leaves down at the controlled character (the camera's target without one). */
+export function addLeafPile(count: number): void {
+  if (connectedWorld) addHGRPLeafPile(connectedWorld, count);
+}
+
+/** Takes every leaf of the heaps dropped by hand away. */
+export function removeLeafPiles(): void {
+  if (connectedWorld) removeHGRPLeafPiles(connectedWorld);
 }
 
 /** Takes cubes away at random: `count` of them, or every one. */

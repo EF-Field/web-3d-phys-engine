@@ -22,8 +22,9 @@ export type HGRPPhysique = ParamValues<typeof HGRP_PHYSIQUE_PARAMS>;
 /**
  * How many times harder than real ones a character's moves push, dimensionless: its blade's
  * strikes, with the factor of its move's tier on top; its impacts (a body landing, a blade
- * striking the ground) give the air their kinetic energy times `impact`; how much of its speed
- * into the ground the air wave a strike throws off turns back with.
+ * striking the ground) give the world their kinetic energy times `impact`, `ground` of it to the
+ * ground (jolting what lies on it) and the rest to the air; how much of its speed into the
+ * ground the air wave a strike throws off turns back with.
  * Its own walk is its drag and takes none.
  */
 export const HGRP_GAIN_PARAMS = {
@@ -33,6 +34,7 @@ export const HGRP_GAIN_PARAMS = {
   skill: { type: 'f32', default: 2, min: 0, max: 10, step: 0.25 },
   ultimate: { type: 'f32', default: 4, min: 0, max: 20, step: 0.25 },
   rebound: { type: 'f32', default: 0.6, min: 0, max: 1, step: 0.05 },
+  ground: { type: 'f32', default: 0.5, min: 0, max: 1, step: 0.05 },
 } as const satisfies ParamSchema;
 
 export type HGRPGain = ParamValues<typeof HGRP_GAIN_PARAMS>;
@@ -89,12 +91,12 @@ export function hgrpMotionSource(
   character: HGRPPhysicsSource,
 ): Omit<MotionSourceProps, 'jumpHeight'> {
   const { mass, volume, height, weaponMass } = hgrpPhysique(character);
-  const { strike, impact, attack, skill, ultimate, rebound } = hgrpGain(character);
+  const { strike, impact, attack, skill, ultimate, rebound, ground } = hgrpGain(character);
   return {
     mass,
     volume,
     height,
     weaponMass,
-    gain: { strike, impact, tier: { attack, skill, ultimate }, rebound },
+    gain: { strike, impact, tier: { attack, skill, ultimate }, rebound, ground },
   };
 }

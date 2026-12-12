@@ -4,7 +4,8 @@ import type { MoveTier } from './CastEffectsComponent';
 /**
  * How many times harder than real ones a character's moves push, dimensionless factors: a
  * sweep's momentum (its share and the weapon momentum that bounds it) takes `strike` and its
- * move's `tier` factor on top, an impact gives the air its kinetic energy times `impact`;
+ * move's `tier` factor on top, an impact gives the world its kinetic energy times `impact`, the
+ * ground `ground` of it and the air the rest;
  * the air wave a sweep throws off carries the air its blade swept times the same factors, and
  * turns back off the ground at `rebound` of its speed into it (an air wave has no restitution of its
  * own to measure). Its own motion through the air is its drag and takes none.
@@ -14,11 +15,18 @@ export interface MotionGain {
   impact: number;
   tier: Record<MoveTier, number>;
   rebound: number;
+  ground: number;
 }
 
 /** The gain that leaves every move as real as its model. */
 export function realMotionGain(): MotionGain {
-  return { strike: 1, impact: 1, tier: { attack: 1, skill: 1, ultimate: 1 }, rebound: 0 };
+  return {
+    strike: 1,
+    impact: 1,
+    tier: { attack: 1, skill: 1, ultimate: 1 },
+    rebound: 0,
+    ground: 0.5,
+  };
 }
 
 export interface MotionSourceProps {

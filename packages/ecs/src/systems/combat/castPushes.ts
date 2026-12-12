@@ -89,6 +89,49 @@ export function impactBlast(center: ArrayLike<number>, energy: number): Blast | 
   return { shape, impulse: air * speed, speed };
 }
 
+// The ground's loose top layer, which an impact sets moving: m deep, kg/m³ (dry soil, litter)
+const GROUND_LAYER = 0.02;
+const GROUND_DENSITY = 1500;
+// Of the ground's speed at a point, the part it moves outward from the impact with, the rest up
+const JOLT_OUTWARD = 0.3;
+// m: how high over the ground what lies on it reaches, for a jolt to throw it
+const JOLT_REACH = 0.3;
+
+/** The ground jolted at once about an impact: what lies on it is thrown with it. */
+export interface Jolt {
+  // The ground's disc, up to what rests on it
+  shape: Physics.Volume.Cylinder;
+  // m/s up at the impact, falling to none at the disc's rim; turned `outward` from it
+  speed: number;
+  outward: number;
+}
+
+/**
+ * What an impact on the ground at `center` gives the ground around it: `energy` J sets its loose
+ * top layer within `radius` jumping, at a speed falling linearly from the impact out to the rim,
+ * whose kinetic energy is that energy (½·M·u² over the disc, weighted by the falloff squared, is
+ * 1/6 of the layer's ½·M·u₀²). What lies on that ground goes up with it, however heavy: unlike
+ * the air's drag, a jolt through what holds a thing up does not care for its mass.
+ */
+export function impactJolt(
+  center: ArrayLike<number>,
+  energy: number,
+  radius: number,
+): Jolt | undefined {
+  if (!(energy > 0) || !(radius > 0)) return undefined;
+  const layer = GROUND_DENSITY * Math.PI * radius * radius * GROUND_LAYER;
+  return {
+    shape: {
+      kind: 'cylinder',
+      base: [center[0], center[1] - JOLT_REACH / 2, center[2]],
+      radius,
+      height: JOLT_REACH * 1.5,
+    },
+    speed: Math.sqrt((12 * energy) / layer),
+    outward: JOLT_OUTWARD,
+  };
+}
+
 // m/s: faster than this an entity was placed, not moved
 const PLACED = 50;
 

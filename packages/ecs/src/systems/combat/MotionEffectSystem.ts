@@ -19,7 +19,7 @@ import { airWaveOf } from '../../entities/areaEffects/airWave';
 import { airFlowVelocity } from '../physics/airFlow';
 import { CollisionWorldSystem } from '../physics/CollisionWorldSystem';
 import { castCenterOf } from './castCenter';
-import { impactBlast, type Push, sweepPush, wakePush } from './castPushes';
+import { impactBlast, impactJolt, type Push, sweepPush, wakePush } from './castPushes';
 
 const DOWN: [number, number, number] = [0, -1, 0];
 // Metres: how near the ground an impact's center lies for its wave to run along it
@@ -109,7 +109,7 @@ export class MotionEffectSystem extends System {
       const metres: Physics.Vec3 = [ground[0] / unit, ground[1] / unit, ground[2] / unit];
       const energy =
         effect.slam * mass * Physics.const.GRAVITY * source.jumpHeight * source.gain.impact;
-      this.dealBlast(out, impactBlast(metres, energy));
+      this.dealImpact(out, metres, energy, source.gain.ground);
       return;
     }
     // The wave runs along the ground: an impact in the air sets none off
@@ -119,7 +119,32 @@ export class MotionEffectSystem extends System {
     const metres: Physics.Vec3 = [center[0] / unit, center[1] / unit, center[2] / unit];
     const drop = Math.max(0, source.fallFrom - metres[1]);
     const energy = mass * Physics.const.GRAVITY * drop * source.gain.impact;
-    this.dealBlast(out, impactBlast(metres, energy));
+    this.dealImpact(out, metres, energy, source.gain.ground);
+  }
+
+  // An impact's energy, `ground` of it into the ground, jolting what lies on it, the rest into
+  // the air, running out along the ground; both as far as the air's wave reaches
+  private dealImpact(
+    out: WorldActionsComponent,
+    center: Physics.Vec3,
+    energy: number,
+    ground: number,
+  ): void {
+    const { unit } = out;
+    const share = Math.min(1, Math.max(0, ground));
+    const blast = impactBlast(center, energy * (1 - share));
+    this.dealBlast(out, blast);
+    const radius = blast?.shape.radius ?? impactBlast(center, energy)?.shape.radius ?? 0;
+    const jolt = impactJolt(center, energy * share, radius);
+    if (!jolt) return;
+    dealAction(out, {
+      kind: 'kick',
+      shape: inWorld(jolt.shape, unit),
+      velocity: [0, jolt.speed, 0],
+      spread: 0,
+      ballistic: false,
+      jolt: { outward: jolt.outward },
+    });
   }
 
   // The characters' own motion: the air each walks through
