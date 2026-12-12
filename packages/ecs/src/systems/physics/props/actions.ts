@@ -11,7 +11,6 @@ import {
   type HoldInput,
   type KickInput,
   type PropInput,
-  type PullInput,
   type SweepInput,
 } from './protocol';
 
@@ -25,14 +24,6 @@ const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 
 /** A blast wave running: its air speed at the start, how fast its front runs and how far. */
 export type RunningWave = BlastWave & { start: number; speed: number; reach: number };
-
-/** A pull dealt this call: the props within `radius` of `center` are thrown toward it. */
-export interface PropPull {
-  center: vec3;
-  radius: number;
-  share: number;
-  flight: number;
-}
 
 /**
  * A blade's sweep under one of its wielder's sweep strikes: the shape it swept between its ends
@@ -59,8 +50,8 @@ export interface PropSweep {
 
 /**
  * What acts on the loose props in a call, for PropPiles and PropBodies: the moving air — the
- * scene's air flow, every wake point at its velocity, and the blast waves running — the pulls
- * dealt and the blades
+ * scene's air flow, every wake point at its velocity, and the blast waves running — the kicks
+ * dealt, the force fields holding and the blades
  * sweeping. The waves run on in simulated time; what each sweep strike has hit is kept while
  * the strike goes on.
  */
@@ -70,9 +61,8 @@ export class PropActions {
   // World units a second no point of the flow's grid exceeds
   flowPeak = 0;
   waves: RunningWave[] = [];
-  // A pull, a kick and a hold are body forces: they act on the props themselves, simulated air
+  // A kick and a hold are body forces: they act on the props themselves, simulated air
   // or not, wherever its grid lies
-  readonly pulls: PropPull[] = [];
   kicks: KickInput[] = [];
   holds: HoldInput[] = [];
   readonly sweeps: PropSweep[] = [];
@@ -84,7 +74,7 @@ export class PropActions {
 
   constructor(private readonly rapier: typeof RAPIER) {}
 
-  /** Takes a call's input in: its air, new blasts, pulls and sweeps, `dt` seconds on. */
+  /** Takes a call's input in: its air, new blasts, kicks, holds and sweeps, `dt` seconds on. */
   take(input: PropInput): void {
     const dt = input.dt;
     this.time += dt;
@@ -111,8 +101,6 @@ export class PropActions {
     }
     this.kicks = input.kicks;
     this.holds = input.holds;
-    this.pulls.length = 0;
-    for (const pull of input.pulls) this.pulls.push(pullOf(pull));
     const live = new Set(input.strikes);
     for (const id of this.hits.keys()) if (!live.has(id)) this.hits.delete(id);
     this.sweeps.length = 0;
@@ -163,10 +151,6 @@ export class PropActions {
         noise(p[0] / size, p[1] / size + 47.2, p[2] / size, s),
       );
   }
-}
-
-function pullOf(pull: PullInput): PropPull {
-  return { ...pull, center: vec3.clone(pull.center) };
 }
 
 // The shape a blade swept from its ends a frame ago to now: the quad between them rounded by the

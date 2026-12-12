@@ -42,9 +42,9 @@ function metresOf<S extends Physics.Volume.Shape>(shape: S, placement: WorldPlac
 /**
  * The pushes the air takes for what the scene's casts and moves dealt it by their momentum
  * (WorldActionsComponent, world units): a push as it is, a blast outward from its axis. A body
- * force (a kick, a pull) is not the air's: a force all but uniform over a body of still air is
+ * force (a kick) is not the air's: a force all but uniform over a body of still air is
  * held by the pressure it raises, and what of it would move the air is its edges — a ring of
- * air turning over at the rim of a kick, a jet where the grid holds only part of a pull — not
+ * air turning over at the rim of a kick, a jet where the grid holds only part of it — not
  * what the force means. It reaches the props in its area (PropActionSystem). A blade's sweep
  * through what it hits is not the air's either.
  */
@@ -62,7 +62,6 @@ export function pushesOf(dealt: readonly DealtAction[], placement: WorldPlacemen
         pushes.push({ shape: metresOf(action.shape, placement), outward: action.impulse });
         break;
       case 'kick':
-      case 'pull':
       case 'sweep':
         break;
     }

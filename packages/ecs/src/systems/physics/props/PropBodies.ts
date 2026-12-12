@@ -3,8 +3,8 @@ import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
-import { aeroForce, quatOf, throwVelocity, type Turbulence } from '../propAir';
-import { type PropActions, type PropPull, type PropSweep, WAKE_TURBULENCE } from './actions';
+import { aeroForce, quatOf, type Turbulence } from '../propAir';
+import { type PropActions, type PropSweep, WAKE_TURBULENCE } from './actions';
 import { holdAcceleration } from './hold';
 import { kickVelocity } from './kick';
 import type { FieldKind, HoldInput } from './protocol';
@@ -18,10 +18,9 @@ const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 /**
  * The loose props' bodies against what acts on them (PropActions): every body takes the force of
  * the air at it (propAir: still air is drag too, which is what makes a leaf flutter down), left
- * on its body for the world's next steps; a pull throws the bodies within its reach toward its
- * center, a sweeping blade carries each body it passes through along, and a hold accelerates and
- * damps the bodies in its column. A field that heaps its
- * plates is pulled by PropPiles, which also holds the props of its heaps and clusters.
+ * on its body for the world's next steps; a sweeping blade carries each body it passes through
+ * along, and a hold accelerates and damps the bodies in its column. The heaps and clusters of a
+ * field that heaps its plates are PropPiles'.
  */
 export class PropBodies {
   private readonly reached: RAPIER.RigidBody[] = [];
@@ -47,7 +46,6 @@ export class PropBodies {
   constructor(private readonly world: PropWorld) {}
 
   update(actions: PropActions, deltaTime: number): void {
-    for (const pull of actions.pulls) this.pull(pull);
     for (const sweep of actions.sweeps) this.cut(sweep, deltaTime);
     if (deltaTime <= 0) return;
     for (const hold of actions.holds) this.hold(hold, deltaTime);
@@ -101,29 +99,6 @@ export class PropBodies {
         },
         true,
       );
-    }
-  }
-
-  // A pull throws the bodies within its reach `share` of the way toward its center, landing after
-  // its flight
-  private pull(pull: PropPull): void {
-    const { center, radius, share, flight } = pull;
-    const ball = new this.world.rapier.Ball(radius);
-    for (const body of this.world.propsIn(center, IDENTITY, ball, this.reached)) {
-      const owner = this.world.propOf(body);
-      if (!owner || owner.field.pile) continue;
-      const t = body.translation();
-      vec3.set(this.point, t.x, t.y, t.z);
-      vec3.lerp(this.target, this.point, center, share);
-      this.target[1] = this.point[1];
-      throwVelocity(
-        this.velocity,
-        this.point,
-        this.target,
-        flight,
-        Physics.const.GRAVITY * body.gravityScale(),
-      );
-      body.setLinvel({ x: this.velocity[0], y: this.velocity[1], z: this.velocity[2] }, true);
     }
   }
 

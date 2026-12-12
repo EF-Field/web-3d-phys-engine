@@ -271,23 +271,6 @@ export function flowGust(field: AirFlowSample, point: ArrayLike<number>, scratch
   return KARMAN * (h / 2) * rate;
 }
 
-/**
- * The velocity that carries a body from `from` to `to` in `time` seconds under `gravity`
- * (world units a second², pulling down): a ballistic throw.
- */
-export function throwVelocity(
-  out: vec3,
-  from: ReadonlyVec3,
-  to: ReadonlyVec3,
-  time: number,
-  gravity: number,
-): vec3 {
-  vec3.subtract(out, to, from);
-  vec3.scale(out, out, 1 / time);
-  out[1] += (gravity * time) / 2;
-  return out;
-}
-
 /** The rotation of a rapier body as gl-matrix's. */
 export function quatOf(out: quat, r: { x: number; y: number; z: number; w: number }): quat {
   return quat.set(out, r.x, r.y, r.z, r.w);

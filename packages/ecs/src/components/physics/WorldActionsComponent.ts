@@ -14,12 +14,10 @@ const KEPT = 256;
  * - `kick`: every mass within the cylinder, the air and the props alike, gains `velocity`,
  *   scattered about it by up to `spread` of its speed; a `ballistic` one carries what it lifts
  *   clear of the air, on its velocity and gravity alone;
- * - `pull`: every mass within the cylinder, the air and the props alike, is sent in toward its
- *   axis at `speed` m/s for `seconds`;
  * - `sweep`: a blade's sweep of the strike `strike`, from its two ends a frame ago (`before`:
  *   from, then to) to `from`–`to`, `radius` thick, over `dt` seconds: what it hits it carries on
  *   at `transfer` of its speed there and lifts at `lift` m/s.
- * A kick and a pull are body forces given at once: like gravity's, they reach every mass within,
+ * A kick is a body force given at once: like gravity's, they reach every mass within,
  * whatever lies around it. What a cast holds on a place for a while is a force field entity
  * (ForceFieldComponent), not an action.
  */
@@ -33,7 +31,6 @@ export type DealtAction = { serial: number } & (
       spread: number;
       ballistic: boolean;
     }
-  | { kind: 'pull'; shape: Physics.Volume.Cylinder; speed: number; seconds: number }
   | {
       kind: 'sweep';
       strike: number;

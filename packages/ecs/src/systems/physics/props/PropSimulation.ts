@@ -7,7 +7,7 @@ import type { PropInput, PropOutput } from './protocol';
 /**
  * The loose props' simulation, off the main thread: one call (`run`) takes in everything that
  * happened since the last — colliders, character bodies, fields, props placed and retired, the
- * air, pulls, blasts and sweeps — acts on the heaps, clusters and bodies, steps the world on, and
+ * air, blasts, kicks, force fields and sweeps — acts on the heaps, clusters and bodies, steps the world on, and
  * writes every prop's pose into its field's output.
  */
 export class PropSimulation {

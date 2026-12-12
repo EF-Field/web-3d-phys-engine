@@ -42,13 +42,6 @@ describe('what the scene’s casts do to the air', () => {
           spread: 0,
           ballistic: false,
         },
-        {
-          serial: 3,
-          kind: 'pull',
-          shape: { ...cylinder, radius: 30, height: 10 },
-          speed: 6,
-          seconds: 0.4,
-        },
       ],
       placement,
     );

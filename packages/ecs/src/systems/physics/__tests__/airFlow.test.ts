@@ -228,7 +228,7 @@ describe('the air flow as the props read it', () => {
     expect(t.bodies(field).every((body) => body.linvel().y < 6)).toBe(true);
   });
 
-  it('gathers by a pull whether the air is simulated or not: a body force needs no air', async () => {
+  it('gathers by an attractor whether the air is simulated or not: a body force needs no air', async () => {
     const gathered: number[] = [];
     for (const simulated of [false, true]) {
       const t = await propTestWorld();
@@ -272,14 +272,16 @@ describe('the air flow as the props read it', () => {
       t.world.addEntity(caster);
       strikes.active.push({
         effect: {
-          kind: 'pull',
+          kind: 'field',
           area: { center: 'caster', radius: 1, height: 1, above: 0 },
-          speed: 2.5,
+          acceleration: [0, 0, 0],
+          rate: 2,
+          attraction: { above: 0.5, acceleration: 4 * 9.81 },
         },
-        seconds: 0.4,
+        seconds: 3,
         dealt: false,
       });
-      await t.run(0.2);
+      await t.run(0.5);
       gathered.push(field.stats!.clusters);
     }
     expect(gathered).toEqual([1, 1]);

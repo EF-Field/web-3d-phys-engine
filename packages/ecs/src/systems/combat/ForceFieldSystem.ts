@@ -13,9 +13,9 @@ import { createForceFieldEntity } from '../../entities/areaEffects/forceField';
 import { castCenterOf } from './castCenter';
 
 /**
- * Lays the body forces the characters' casts open (CastEffectsComponent: kick, pull, field) in
+ * Lays the body forces the characters' casts open (CastEffectsComponent: kick, field) in
  * the world, an upright cylinder about where their cast centers when that is first found: a kick
- * and a pull are dealt once into the scene's WorldActionsComponent; a field becomes a force field
+ * is dealt once into the scene's WorldActionsComponent; a field becomes a force field
  * entity (createForceFieldEntity) that lasts the effect's seconds
  * on its own, removed by LifecycleSystem. An effect whose center has not been found acts nowhere
  * yet.
@@ -42,7 +42,7 @@ export class ForceFieldSystem extends System {
 
   private lay(out: WorldActionsComponent, caster: Entity, move: CastMove): void {
     const { effect } = move;
-    if (effect.kind !== 'kick' && effect.kind !== 'pull' && effect.kind !== 'field') return;
+    if (effect.kind !== 'kick' && effect.kind !== 'field') return;
     const shape = this.areaOf(caster, effect.area, out.unit);
     if (!shape) return;
     move.dealt = true;
@@ -55,9 +55,6 @@ export class ForceFieldSystem extends System {
           spread: effect.spread ?? 0,
           ballistic: effect.ballistic ?? false,
         });
-        break;
-      case 'pull':
-        dealAction(out, { kind: 'pull', shape, speed: effect.speed, seconds: move.seconds });
         break;
       case 'field':
         createForceFieldEntity(this.world, {

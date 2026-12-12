@@ -83,14 +83,6 @@ export type PropCommand =
     }
   | { kind: 'retire'; field: number; index: number };
 
-/** A pull: the props within `radius` of `center` thrown `share` of the way to it. */
-export interface PullInput {
-  center: Vec3;
-  radius: number;
-  share: number;
-  flight: number;
-}
-
 /**
  * A kick: every prop within the upright column standing on `base`, `radius` around its axis and
  * `height` tall, gains `velocity` at once, whatever holds it (world units), scattered about it by
@@ -200,7 +192,6 @@ export interface PropInput {
   air: AirSource[];
   flow: FlowInput | undefined;
   blasts: BlastInput[];
-  pulls: PullInput[];
   kicks: KickInput[];
   sweeps: SweepInput[];
   // What the casts hold on the props now
@@ -271,7 +262,6 @@ export function emptyInput(): PropInput {
     air: [],
     flow: undefined,
     blasts: [],
-    pulls: [],
     kicks: [],
     sweeps: [],
     holds: [],

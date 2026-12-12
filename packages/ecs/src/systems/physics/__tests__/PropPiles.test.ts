@@ -98,37 +98,6 @@ describe('prop piles', () => {
     expect(pileOf(field).holds(7)).toBe(true);
   });
 
-  it('gathers a pull’s leaves into a cluster at its center', async () => {
-    const { field } = leaves(16, 0.5);
-    await run(4);
-    const caster = world.createEntity('object');
-    caster.addComponent(
-      world.createComponent(Transform3DComponent, {
-        position: [0.75, 0, 0.75],
-        scale: [UNIT, UNIT, UNIT],
-      }),
-    );
-    const strikes = world.createComponent(CastEffectsComponent, undefined) as CastEffectsComponent;
-    caster.addComponent(strikes);
-    world.addEntity(caster);
-    strikes.active.push({
-      effect: {
-        kind: 'pull',
-        area: { center: 'caster', radius: 1, height: 1, above: 0 },
-        speed: 2.5,
-      },
-      seconds: 0.4,
-      dealt: false,
-    });
-    // Mid-flight the leaves are on their way into the one cluster
-    await run(0.2);
-    expect(pileOf(field).clusters).toHaveLength(1);
-    await run(0.3);
-    expect(
-      pileOf(field).clustered + pileOf(field).airborne + pileOf(field).settling,
-    ).toBeGreaterThan(0);
-  });
-
   it('gathers the leaves a core in the air lifts into a ball about it, which falls into heaps when the field ends', async () => {
     t = await propTestWorld([new LifecycleSystem()], UNIT);
     world = t.world;

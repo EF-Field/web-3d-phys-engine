@@ -47,19 +47,17 @@ describe('ForceFieldSystem', () => {
   };
   const fields = () => world.getEntitiesWithComponents([ForceFieldComponent]);
 
-  it('deals a kick and a pull once, where the cast is', () => {
+  it('deals a kick once, where the cast is', () => {
     out.unit = 2;
     body.setPosition([4, 0, -2]);
     const area = { center: 'caster' as const, radius: 3, height: 2, above: 1 };
-    cast({ kind: 'pull', area, speed: 6 }, 0.4);
     cast({ kind: 'kick', area, velocity: [0, -12, 0] }, 0.1);
     world.updateRender(dt);
     body.setPosition([10, 0, -2]);
     world.updateRender(dt);
     const shape = { kind: 'cylinder', base: [4, 2, -2], radius: 6, height: 4 };
     expect(out.dealt).toEqual([
-      { kind: 'pull', shape, speed: 6, seconds: 0.4, serial: 1 },
-      { kind: 'kick', shape, velocity: [0, -12, 0], spread: 0, ballistic: false, serial: 2 },
+      { kind: 'kick', shape, velocity: [0, -12, 0], spread: 0, ballistic: false, serial: 1 },
     ]);
     expect(fields()).toHaveLength(0);
   });

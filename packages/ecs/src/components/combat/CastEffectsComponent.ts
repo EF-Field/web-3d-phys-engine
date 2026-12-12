@@ -25,7 +25,7 @@ export interface CastArea {
 /**
  * What a cast does to the world around it (SI units, metres). What the bodies and blades do by
  * their momentum — sweep, impact — MotionEffectSystem deals, to the air and the props alike; the
- * body forces — kick, pull, field — ForceFieldSystem: a kick and a pull at once, a field as a
+ * body forces — kick, field — ForceFieldSystem: a kick at once, a field as a
  * force field of its own (ForceFieldComponent) that lasts the effect's seconds, however the cast
  * goes on. A body force reaches every prop in its area, characters excepted:
  * - `sweep`: the caster's weapon blade sweeps: it leaves the air it goes through `share` of its
@@ -37,8 +37,6 @@ export interface CastArea {
  * - `kick`: once, everything within the area gains `velocity`, scattered about it by up to
  *   `spread` of its speed, each its own way; a `ballistic` kick carries what it lifts clear of
  *   the air, on its velocity and gravity alone, until it lands or a field takes it;
- * - `pull`: once, everything within the area is sent in toward its axis at `speed` m/s for the
- *   effect's seconds;
  * - `field`: from `delay` seconds on, for the effect's seconds, everything within the area gains
  *   `acceleration` m/s², and its motion dies away at `rate` per second; with an `attraction`,
  *   every prop within is drawn at its `acceleration` m/s² toward a core `above` metres over the
@@ -62,8 +60,7 @@ export type CastEffect =
       rate: number;
       delay?: number;
       attraction?: { above: number; acceleration: number };
-    }
-  | { kind: 'pull'; area: CastArea; speed: number };
+    };
 
 /**
  * An effect of a cast going on: for how long it was opened (seconds; Infinity for one its cast

@@ -5,8 +5,8 @@ import { type PropCluster, radiusOf } from '../../../components/physics/PropClus
 import type { Flight, LiftFlight, PropPile } from '../../../components/physics/PropPile';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
-import { ballDrag, flightDrag, liftSpeed, peel, quatOf, throwVelocity } from '../propAir';
-import { type PropActions, type PropPull, type PropSweep, WAKE_TURBULENCE } from './actions';
+import { ballDrag, flightDrag, liftSpeed, peel, quatOf } from '../propAir';
+import { type PropActions, type PropSweep, WAKE_TURBULENCE } from './actions';
 import { holdAcceleration } from './hold';
 import { kickVelocity } from './kick';
 import { type FieldKind, type HoldInput, type KickInput, PropState, ROW_FLOATS } from './protocol';
@@ -38,12 +38,9 @@ const LANDING_TILT = 0.3;
 // (a crowd of plates lying on each other keeps waking each other, and would never sleep)
 const SETTLED = 0.05;
 // A cluster is held together only by what gathers it: it falls apart into the heaps the moment
-// the last throw into it lands, its members sliding down the heap's slope at this many metres a
+// its gathering ends, its members sliding down the heap's slope at this many metres a
 // second
 const SLUMP = 0.6;
-// A cluster caught by another's pull streams into it from its near side: the share of the pull's
-// flight its nearest members take; its farthest take all of it
-const STREAM_LEAD = 0.5;
 
 /**
  * The aggregates of the prop fields that heap their plates (PropField.pile): a plate that comes
@@ -90,7 +87,6 @@ export class PropPiles {
           this.rotation,
         );
       this.settleAll(field, pile, bodies, posed);
-      for (const pull of actions.pulls) this.pull(field, pile, pull);
       for (const kick of actions.kicks) this.kick(field, pile, kick);
       for (const sweep of actions.sweeps) this.cut(field, pile, sweep);
       if (deltaTime > 0) {
@@ -454,148 +450,6 @@ export class PropPiles {
     );
   }
 
-  // A pull in a field that heaps its plates gathers them into a cluster at its center: the
-  // field's bodies within reach are thrown at it, another cluster within reach streams into it
-  // and the heaps within reach lift into it
-  private pull(field: PropField, pile: PropPile, pull: PropPull): void {
-    const rapier = this.world.rapier;
-    const { center, radius, flight } = pull;
-    const bodies = this.world
-      .propsIn(center, IDENTITY, new rapier.Ball(radius), this.reached)
-      .filter((body) => this.world.propOf(body)?.field === field);
-    const gathering = this.gather(field, center, radius, bodies.length, flight);
-    for (const body of bodies) {
-      const t = body.translation();
-      vec3.set(this.point, t.x, t.y, t.z);
-      gathering.aim(this.target, this.point);
-      throwVelocity(
-        this.velocity,
-        this.point,
-        this.target,
-        flight,
-        Physics.const.GRAVITY * body.gravityScale(),
-      );
-      body.setLinvel({ x: this.velocity[0], y: this.velocity[1], z: this.velocity[2] }, true);
-    }
-    // Another cluster within reach flows in from its surface: every member leaves this frame,
-    // aimed like the heaps' props, but those facing the center arrive first and the far side
-    // last, so the ball draws out into a stream rather than flying as one
-    for (const cluster of [...pile.clusters]) {
-      if (cluster === gathering.cluster) continue;
-      const c = cluster.position;
-      const size = cluster.radius;
-      const toward = vec3.normalize(this.offset, [center[0] - c[0], 0, center[2] - c[2]]);
-      if (Math.hypot(center[0] - c[0], center[2] - c[2]) > radius + size) continue;
-      const arrive = (position: Vec3) => {
-        const ahead = (position[0] - c[0]) * toward[0] + (position[2] - c[2]) * toward[2];
-        const behind = size > 0 ? (size - ahead) / (2 * size) : 1;
-        return flight * (STREAM_LEAD + (1 - STREAM_LEAD) * behind);
-      };
-      pile.strip(
-        cluster,
-        () => true,
-        (out, offset, position) => {
-          vec3.set(this.point, position[0], position[1], position[2]);
-          gathering.aim(this.target, this.point);
-          throwVelocity(
-            this.velocity,
-            this.point,
-            this.target,
-            arrive(position),
-            Physics.const.GRAVITY * field.unit,
-          );
-          out.set(this.velocity, offset);
-        },
-        { individual: 0, into: gathering.cluster, arrive },
-        field.unit,
-      );
-    }
-    pile.lift(
-      center,
-      radius,
-      (top) => (Math.hypot(top[0] - center[0], top[2] - center[2]) <= radius ? Infinity : 0),
-      (out, offset, position) => {
-        vec3.copy(this.point, position);
-        gathering.aim(this.target, this.point);
-        throwVelocity(
-          this.velocity,
-          this.point,
-          this.target,
-          flight,
-          Physics.const.GRAVITY * field.unit,
-        );
-        out.set(this.velocity, offset);
-      },
-      { individual: 0, into: gathering.cluster, arrive: flight },
-      field.unit,
-    );
-  }
-
-  /**
-   * A pull's gathering: the cluster nearest the center within reach, or a new one on the ground
-   * under it, kept gathering until the throw lands; and where each prop thrown at it is aimed:
-   * its surface, as big as it will be with everything the pull brings in (`thrown` of the
-   * field's bodies among it), on the side the prop comes from.
-   */
-  private gather(
-    field: PropField,
-    center: vec3,
-    radius: number,
-    thrown: number,
-    flight: number,
-  ): Gathering {
-    const pile = field.pile!;
-    let cluster: PropCluster | undefined;
-    let nearest = radius;
-    for (const one of pile.clusters) {
-      const d = Math.hypot(one.position[0] - center[0], one.position[2] - center[2]);
-      if (d <= nearest) {
-        nearest = d;
-        cluster = one;
-      }
-    }
-    if (!cluster) {
-      const up: Vec3 = [center[0], center[1] + radius, center[2]];
-      const floor = this.world.castGround(up, DOWN, 4 * radius)?.point[1] ?? center[1];
-      cluster = pile.gather([center[0], floor, center[2]], floor, 0);
-    }
-    cluster.gathering = pile.now + flight;
-    let coming = pile.countIn(center as unknown as Vec3, radius) + thrown;
-    for (const other of pile.clusters) {
-      const d = Math.hypot(other.position[0] - center[0], other.position[2] - center[2]);
-      if (other !== cluster && d <= radius + other.radius) coming += other.members.length;
-    }
-    const size = radiusOf(cluster.volume + coming * pile.volumeOf(this.typicalLayer(field)));
-    // A cluster still to be filled stands where its ball will, on the ground
-    if (cluster.members.length === 0) cluster.position[1] = cluster.floor + size;
-    const at = cluster;
-    const random = this.random;
-    return {
-      cluster,
-      // A point of the ball it will be, on the prop's side of it: uniformly through its volume
-      // (a share of the radius the cube root of a uniform draw), so what arrives fills it
-      aim: (out, from) => {
-        const dx = from[0] - at.position[0];
-        const dz = from[2] - at.position[2];
-        const across = Math.hypot(dx, dz) || 1;
-        const rise = 2 * random.next() - 1;
-        const flat = Math.sqrt(1 - rise * rise);
-        const turn = (random.next() - 0.5) * Math.PI;
-        const cos = Math.cos(turn);
-        const sin = Math.sin(turn);
-        const hx = (dx * cos - dz * sin) / across;
-        const hz = (dx * sin + dz * cos) / across;
-        const r = size * Math.cbrt(random.next());
-        vec3.set(
-          out,
-          at.position[0] + hx * flat * r,
-          at.floor + size + rise * r,
-          at.position[2] + hz * flat * r,
-        );
-      },
-    };
-  }
-
   // A sweep through the pile: the clusters it reaches lose what it passes through, the heaps
   // under it each column's props above the deepest it reaches, at the blade's velocity where each
   // was
@@ -833,12 +687,6 @@ function inColumn(column: KickInput | HoldInput, p: Vec3 | vec3, r: number): boo
     p[1] + r >= base[1] &&
     p[1] - r <= base[1] + height
   );
-}
-
-// A pull's cluster in one field, and where a prop thrown at it is aimed
-interface Gathering {
-  cluster: PropCluster;
-  aim(out: vec3, from: vec3): void;
 }
 
 // A leaf's exposure (EXPOSURE_LEAST..EXPOSURE_MOST), fixed by its index: an integer hash to [0, 1)

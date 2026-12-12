@@ -18,24 +18,21 @@ import {
 } from '../../entities/areaEffects/forceField';
 import { resolveGLTFModel } from '../animation/skeletonModel';
 import type { AirSource } from './propAir';
-import type { BlastInput, HoldInput, KickInput, PullInput, SweepInput } from './props/protocol';
+import type { BlastInput, HoldInput, KickInput, SweepInput } from './props/protocol';
 
 // m/s: how fast a blast's front runs out along the ground, and the air speed its wave ends at
 const BLAST_FRONT = 12;
 const BLAST_STILL = 1;
-// The most of the way to its axis a pull throws what it reaches
-const PULL_SHARE = 0.85;
 
 /**
  * What acts on the loose props this frame, for the prop simulation (PropWorldSystem): the moving
- * air — every wake point at its velocity since the last frame — the blasts set off, the pulls
- * and the kicks dealt, the blades sweeping, the force fields they lie in, and the sweep strikes
+ * air — every wake point at its velocity since the last frame — the blasts set off, the kicks
+ * dealt, the blades sweeping, the force fields they lie in, and the sweep strikes
  * going on.
  */
 export interface PropFrameActions {
   sources: AirSource[];
   blasts: BlastInput[];
-  pulls: PullInput[];
   kicks: KickInput[];
   sweeps: SweepInput[];
   holds: HoldInput[];
@@ -45,7 +42,7 @@ export interface PropFrameActions {
 /**
  * Gathers what acts on the loose props this frame (PropFrameActions) from the frame's final
  * poses, what the casts and moves did to the world (WorldActionsComponent: the wakes' air, each
- * blast, kick, pull and blade sweep dealt since the last frame) and the force fields laid in it
+ * blast, kick and blade sweep dealt since the last frame) and the force fields laid in it
  * (ForceFieldComponent).
  */
 export class PropActionSystem extends System {
@@ -54,7 +51,6 @@ export class PropActionSystem extends System {
   readonly actions: PropFrameActions = {
     sources: [],
     blasts: [],
-    pulls: [],
     kicks: [],
     sweeps: [],
     holds: [],
@@ -77,9 +73,8 @@ export class PropActionSystem extends System {
 
   // What the casts and moves did to the world since the last frame
   private gatherCasts(): void {
-    const { blasts, pulls, kicks, sweeps, strikes } = this.actions;
+    const { blasts, kicks, sweeps, strikes } = this.actions;
     blasts.length = 0;
-    pulls.length = 0;
     kicks.length = 0;
     sweeps.length = 0;
     strikes.length = 0;
@@ -113,17 +108,6 @@ export class PropActionSystem extends System {
             velocity: [v[0] * unit, v[1] * unit, v[2] * unit],
             spread: action.spread,
             ballistic: action.ballistic,
-          });
-          break;
-        }
-        case 'pull': {
-          const { base, radius } = action.shape;
-          // What the pull would carry in over its time, thrown at once
-          pulls.push({
-            center: [...base],
-            radius,
-            share: Math.min(PULL_SHARE, (action.speed * unit * action.seconds) / radius),
-            flight: action.seconds,
           });
           break;
         }

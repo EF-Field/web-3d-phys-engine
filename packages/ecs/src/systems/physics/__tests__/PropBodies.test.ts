@@ -100,7 +100,7 @@ describe('prop bodies', () => {
     expect(simulation.colliderCount).toBe(1);
   });
 
-  it('throws the props within a pull’s reach toward its center, once', async () => {
+  it('draws the props within an attractor’s reach to its core in the air, and none beyond', async () => {
     const entity = field([
       [6, 0.1 * UNIT, 0],
       [-4, 0.1 * UNIT, 4],
@@ -123,18 +123,22 @@ describe('prop bodies', () => {
       Math.hypot(bodies[i].translation().x, bodies[i].translation().z);
     const before = bodies.map((_, i) => distance(i));
     // 3 m reach at the caster's scale: the fourth cube, 10 m out, stays
-    // 0.8 of the way over 0.4 s: 6 m/s across 3 m
     strikes.active.push({
       effect: {
-        kind: 'pull',
-        area: { center: 'caster', radius: 3, height: 1, above: 0 },
-        speed: 6,
+        kind: 'field',
+        area: { center: 'caster', radius: 3, height: 2, above: 0 },
+        acceleration: [0, 0, 0],
+        rate: 2,
+        attraction: { above: 1, acceleration: 3 * 9.81 },
       },
-      seconds: 0.4,
+      seconds: 3,
       dealt: false,
     });
     await run(1.5);
-    for (let i = 0; i < 3; i++) expect(distance(i)).toBeLessThan(before[i] * 0.5);
+    for (let i = 0; i < 3; i++) {
+      expect(distance(i)).toBeLessThan(before[i] * 0.5);
+      expect(bodies[i].translation().y).toBeGreaterThan(0.5 * UNIT);
+    }
     expect(distance(3)).toBeCloseTo(before[3], 3);
   });
 

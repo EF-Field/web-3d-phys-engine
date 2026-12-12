@@ -38,16 +38,11 @@ const DOWN: Vec3 = [0, -1, 0];
  * How a lift's props leave: the first `individual` back into the world, each a body of its own
  * (`release`), for the detail of a few; the rest fly together on what the lift gave them, drawn
  * but not simulated, and land in the heaps where they come down (`advance`). `ballistic` props
- * keep their velocity against no drag (a pull's throw, aimed for where it lands); the others
- * fly in the air (`Flight`).
+ * keep their velocity against no drag (a ballistic kick's); the others fly in the air (`Flight`).
  */
 export interface LiftFlight {
   individual: number;
   ballistic?: boolean;
-  // Every lifted prop flies ballistic, arriving after `arrive` seconds (or as many as it gives
-  // for where the prop leaves from), and joins `into` there
-  into?: PropCluster;
-  arrive?: number | ((position: Vec3) => number);
 }
 
 /**
@@ -55,12 +50,6 @@ export interface LiftFlight {
  * seconds through the air, in place: the air's law, which the pile does not know.
  */
 export type Flight = (index: number, position: Vec3, velocity: vec3, dt: number) => void;
-
-// Seconds a prop lifted from `position` takes to reach the cluster it is bound for
-function arrival(flight: LiftFlight, position: Vec3): number {
-  const arrive = flight.arrive ?? 0;
-  return typeof arrive === 'number' ? arrive : arrive(position);
-}
 
 // Cell coordinates are offset into 16 bits each, so a key is one exact number
 const CELL_OFFSET = 32768;
@@ -103,9 +92,6 @@ export class PropPile {
   private readonly rest: Float32Array;
   private readonly settle: Float32Array;
   private settlingList: number[] = [];
-  // Flying props bound for a cluster, and the pile time each arrives
-  private readonly bound: (PropCluster | undefined)[];
-  private readonly arrive: Float32Array;
   // Clustered props: the cluster, and the pose in its frame
   private readonly owner: (PropCluster | undefined)[];
   private readonly local: Float32Array;
@@ -139,8 +125,6 @@ export class PropPile {
     this.ballistic = new Uint8Array(count);
     this.rest = new Float32Array(count * 7);
     this.settle = new Float32Array(count).fill(-1);
-    this.bound = new Array(count).fill(undefined);
-    this.arrive = new Float32Array(count);
     this.owner = new Array(count).fill(undefined);
     this.local = new Float32Array(count * 7);
   }
@@ -304,7 +288,6 @@ export class PropPile {
       cluster.dirty = true;
       this.owner[index] = undefined;
     }
-    this.bound[index] = undefined;
     if (this.state[index] === PILED) {
       const key = this.cellOf[index];
       const cell = this.cells.get(key)!;
@@ -364,11 +347,7 @@ export class PropPile {
         at[1] = this.pose[index * 7 + 1];
         at[2] = this.pose[index * 7 + 2];
         velocityOf(this.velocity, index * 3, at, index);
-        if (flight.into) {
-          this.fly(index, ground, true, unit);
-          this.bound[index] = flight.into;
-          this.arrive[index] = this.time + arrival(flight, at);
-        } else if (individual-- > 0) {
+        if (individual-- > 0) {
           this.state[index] = QUEUED;
           this.queue.push(index);
         } else {
@@ -378,30 +357,13 @@ export class PropPile {
       if (cell.stack.length === 0) this.cells.delete(key);
     };
     this.cellsIn(center, reach, visit);
-    // A gather catches what is still in the air too (a cluster an earlier pull let fall), thrown
-    // on from where it is
-    const into = flight.into;
-    if (!into) return;
-    this.flyingIn(center, radius, (index) => {
-      if (this.bound[index] === into) return;
-      const s = index * 7;
-      at[0] = this.pose[s];
-      at[1] = this.pose[s + 1];
-      at[2] = this.pose[s + 2];
-      velocityOf(this.velocity, index * 3, at, index);
-      this.start.set(this.pose.subarray(s, s + 7), s);
-      this.born[index] = this.time;
-      this.ballistic[index] = 1;
-      this.bound[index] = into;
-      this.arrive[index] = this.time + arrival(flight, at);
-    });
   }
 
   /**
    * The flying props within `radius` (horizontal) of `center` and between heights `low` and
    * `high` gain the velocity `kick` adds (world units a second, into `out` at `offset`, for the
-   * prop `index` at `position`): each flies on from where it is, no longer aimed into a cluster,
-   * through the air or, `ballistic`, clear of it. `gravity` (world units a second², down) gives
+   * prop `index` at `position`): each flies on from where it is, through the air or,
+   * `ballistic`, clear of it. `gravity` (world units a second², down) gives
    * a ballistic prop's velocity now.
    */
   kickFlying(
@@ -459,8 +421,7 @@ export class PropPile {
     });
   }
 
-  // The flying props in a place, each turned from a ballistic or bound flight into a free one
-  // before `steer` changes its velocity (at `v` in `velocity`)
+  // The flying props in a place, each turned from a ballistic flight into a free one before `steer` changes its velocity (at `v` in `velocity`)
   private steerFlying(
     center: Vec3,
     radius: number,
@@ -478,7 +439,6 @@ export class PropPile {
         this.velocity[v + 1] -= gravity * (this.time - this.born[index]);
         this.ballistic[index] = 0;
       }
-      this.bound[index] = undefined;
       steer(v, index);
     });
   }
@@ -516,15 +476,14 @@ export class PropPile {
   }
 
   /**
-   * Takes into a cluster the flying props within `reach` of its ball, where each is, but for
-   * those thrown at a cluster. How many it took.
+   * Takes into a cluster the flying props within `reach` of its ball, where each is. How many it
+   * took.
    */
   catchFlying(cluster: PropCluster, reach: number): number {
     const c = cluster.position;
     const within = cluster.radius + reach;
     let caught = 0;
     this.flyingIn(c as unknown as Vec3, within, (index) => {
-      if (this.bound[index]) return;
       const s = index * 7;
       const p = this.pose;
       if (Math.hypot(p[s] - c[0], p[s + 1] - c[1], p[s + 2] - c[2]) > within) return;
@@ -536,8 +495,8 @@ export class PropPile {
 
   /**
    * Puts a prop into a cluster where it is, `position` / `rotation` (world), held there in the
-   * ball's frame: what fills the ball is where its props arrive, so those thrown at it are aimed
-   * through its volume. `layer` is the height it would add to a heap.
+   * ball's frame: what fills the ball is where its props arrive. `layer` is the height it would
+   * add to a heap.
    */
   join(
     cluster: PropCluster,
@@ -594,7 +553,7 @@ export class PropPile {
   /**
    * Strips a cluster of the members `leaves(position, depth)` picks (`depth` how far in from the
    * ball's surface it sits), each leaving with the velocity `velocityOf` gives at its position
-   * plus the ball's own (unless aimed into a cluster), as a lift's props do (`flight`); the rest are packed back into a ball.
+   * plus the ball's own, as a lift's props do (`flight`); the rest are packed back into a ball.
    * How many left.
    */
   strip(
@@ -628,13 +587,6 @@ export class PropPile {
       this.state[index] = NONE;
       this.owner[index] = undefined;
       cluster.volume -= this.volumeOf(this.layer[index]);
-      if (flight.into) {
-        // Aimed: the velocity given is the whole of it
-        this.fly(index, cluster.floor, true, unit);
-        this.bound[index] = flight.into;
-        this.arrive[index] = this.time + arrival(flight, position);
-        continue;
-      }
       for (let axis = 0; axis < 3; axis++) this.velocity[v + axis] += cluster.velocity[axis];
       if (individual-- > 0) {
         this.state[index] = QUEUED;
@@ -876,17 +828,6 @@ export class PropPile {
         turned,
       );
       quat.multiply(q, q, this.start.subarray(s + 3, s + 7) as unknown as quat);
-      const into = this.bound[index];
-      if (into && this.time >= this.arrive[index]) {
-        this.bound[index] = undefined;
-        if (into.alive) {
-          this.state[index] = NONE;
-          this.join(into, index, position, q, this.layer[index]);
-          this.place(into, index, normal, lean);
-          moved(index);
-          continue;
-        }
-      }
       const heap = this.topAt(position[0], position[2]);
       const ground = Math.max(this.floor[index], heap ?? -Infinity) + this.layer[index] / 2;
       if (vy < 0 && position[1] <= ground) {
@@ -911,7 +852,6 @@ export class PropPile {
   }
 
   private fly(index: number, ground: number, ballistic: boolean, unit: number): void {
-    this.bound[index] = undefined;
     const s = index * 7;
     this.start.set(this.pose.subarray(s, s + 7), s);
     this.born[index] = this.time;

@@ -21,7 +21,7 @@ import type { World } from '../../../core/ecs/World';
 import type { Vec3 } from '../../../types/types';
 import { createRigidProps, scatterProps } from '../../../entities/rigidProps';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
-import { aeroForce, airAt, flightDrag, liftSpeed, peel, throwVelocity } from '../propAir';
+import { aeroForce, airAt, flightDrag, liftSpeed, peel } from '../propAir';
 
 // A caster of 10 kg, 1 m tall, whose impact of IMPACT_SCALE sets free the energy that sets the air
 // within 1 m going at 14 m/s
@@ -182,16 +182,6 @@ describe('aeroForce', () => {
     };
     expect(lift([0, 0, 0], [3 * UNIT, 0, 0])).toBeGreaterThan(LEAF.mass * 9.81 * UNIT);
     expect(lift([3 * UNIT, 0, 0], [0, 0, 0])).toBe(0);
-  });
-});
-
-describe('throwVelocity', () => {
-  it('lands the throw where it aims, after the time asked', () => {
-    const g = 9.81 * UNIT;
-    const v = throwVelocity(vec3.create(), [3, 0, 1], [0, 0, 0], 0.5, g);
-    const t = 0.5;
-    expect(3 + v[0] * t).toBeCloseTo(0, 6);
-    expect(v[1] * t - (g * t * t) / 2).toBeCloseTo(0, 6);
   });
 });
 
