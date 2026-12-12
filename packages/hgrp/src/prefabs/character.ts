@@ -43,7 +43,7 @@ import {
   setHGRPPotentialEffects,
 } from './displayEffects';
 import { loadHGRPLightRig } from './lightRig';
-import type { HGRPPhysics } from '../readers/motion';
+import type { HGRPGain, HGRPPhysique } from '../physique/physique';
 import type { HGRPSkillVfx } from './skills';
 
 /** The formation / team screen's clips. */
@@ -103,7 +103,7 @@ export interface HGRPCharacterProps {
 
 /**
  * A character of the asset set as its prefabs build it: who it is (assetId, label, source),
- * what the user chose for it (weaponVisible, maxPotential), and what loading it built (the
+ * what the user chose for it (weaponVisible, maxPotential, its body type and physique), and what loading it built (the
  * rest), which the prefabs fill in as they load. reset() takes that last group back to before
  * loadHGRPCharacterModel, so a character reloads from scratch. Whoever shows it on a stage
  * extends it with where it stands.
@@ -119,8 +119,12 @@ export class HGRPCharacter {
   // Max potential unlocked: the CharacterNPR_VFX layer and the potential effects
   // are on
   maxPotential: boolean;
-  // The fields of its physics block the user set (hgrpPhysics), over its own
-  physics: Partial<HGRPPhysics> = {};
+  // The body type it moves with (its battle data's, or the one chosen for it); undefined until
+  // known
+  bodyType: string | undefined = undefined;
+  // The fields of its physique and its gain the user set (hgrpPhysique, hgrpGain), over its own
+  physiqueOverrides: Partial<HGRPPhysique> = {};
+  gainOverrides: Partial<HGRPGain> = {};
   // Undefined until the character is loaded (assets fetched, entity created)
   entity: Entity | undefined = undefined;
   // The props mounted on the character; known once the model is loaded

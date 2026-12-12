@@ -13,8 +13,8 @@ import type { HGRPBattle } from '../formats/battle';
 // skill on a key does what its character's entry says, by template id and key.
 
 // A blade leaves the air it sweeps C_d / 2 of a flat plate's share of its speed, and carries
-// what it hits on at most of its speed (a share), throwing it up (m/s). A character's physics
-// block makes its strikes stronger than real ones (strikeForce)
+// what it hits on at most of its speed (a share), throwing it up (m/s). A character's gain
+// makes its strikes stronger than real ones (HGRP_GAIN_PARAMS)
 export const HGRP_SWEEP: CastEffect = {
   kind: 'sweep',
   tier: 'attack',

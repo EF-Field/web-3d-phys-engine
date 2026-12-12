@@ -1,4 +1,4 @@
-import { Badge, Button, TextField } from '@radix-ui/themes';
+import { Badge, Button, Text, TextField } from '@radix-ui/themes';
 import { Download, RotateCcw, Save, Search, Upload } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -7,16 +7,23 @@ import {
   HGRPStageCharacter,
 } from '../../../stages/hgrp/characters';
 import {
-  characterPhysics,
   resetCharacterPhysics,
-  setCharacterPhysics,
+  setCharacterGain,
+  setCharacterPhysique,
 } from '../../../stages/hgrp/physics';
 import { EntityBlackboardComponent } from '@ecs/components/combat/EntityBlackboardComponent';
 import { ClothComponent } from '@ecs/components/rendering/ClothComponent';
 import { resolveGLTFModel } from '@ecs/systems/animation/skeletonModel';
 import { hgrpHasPotentialEffects } from '@hgrp/prefabs/displayEffects';
 import { hgrpWeaponsFor } from '@hgrp/prefabs/weapon';
-import { HGRP_PHYSICS_PARAMS, type HGRPPhysics } from '@hgrp/readers/motion';
+import {
+  HGRP_GAIN_PARAMS,
+  HGRP_PHYSIQUE_PARAMS,
+  type HGRPGain,
+  hgrpGain,
+  type HGRPPhysique,
+  hgrpPhysique,
+} from '@hgrp/physique/physique';
 import {
   applyHGRPPlacement,
   collectHGRPMaterials,
@@ -262,7 +269,12 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
     {
       id: `${character.assetId}:physics`,
       title: t.physics,
-      badge: Object.keys(character.physics).length > 0 ? t.overrides : undefined,
+      badge:
+        Object.keys(character.physiqueOverrides).length +
+          Object.keys(character.gainOverrides).length >
+        0
+          ? t.overrides
+          : undefined,
       render: () => (
         <div className="hgrp-section-stack">
           {(() => {
@@ -280,13 +292,30 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
               />
             );
           })()}
+          <Text size="1" color="gray">
+            {t.physique}
+          </Text>
           <div className="hgrp-field-list">
             <ParamFields
-              schema={HGRP_PHYSICS_PARAMS}
-              values={characterPhysics(character)}
-              labels={t.physicsFields}
+              schema={HGRP_PHYSIQUE_PARAMS}
+              values={hgrpPhysique(character)}
+              labels={t.physiqueFields}
               onChange={(name, value) => {
-                setCharacterPhysics(character, name as keyof HGRPPhysics, value as number);
+                setCharacterPhysique(character, name as keyof HGRPPhysique, value as number);
+                bump();
+              }}
+            />
+          </div>
+          <Text size="1" color="gray">
+            {t.gain}
+          </Text>
+          <div className="hgrp-field-list">
+            <ParamFields
+              schema={HGRP_GAIN_PARAMS}
+              values={hgrpGain(character)}
+              labels={t.gainFields}
+              onChange={(name, value) => {
+                setCharacterGain(character, name as keyof HGRPGain, value as number);
                 bump();
               }}
             />

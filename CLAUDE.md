@@ -102,8 +102,10 @@ Test infrastructure caveats:
 5. `pnpm --filter @web-3d-phys-engine/web-client exec vite build` — catches resolution/bundling
    errors that typecheck cannot
 6. Rendering behavior can only be confirmed in the browser — ask the user to check.
-   **A shading / rendering change is not committed until the user has confirmed it in the
-   browser** (user rule, 2026-09-03: “没修好禁止提交”). Leave it in the working tree, hand over
+   **A change the user could see in the HGRP stage — shading, rendering, animation, physics,
+   gameplay, tuned values — is not committed until the user has confirmed it in the browser**
+   (user rules, 2026-09-03: “没修好禁止提交”; 2026-12-12: “没目验不能提交，这是绝对规则”). No
+   agent commits one as "browser check pending" on its own; the details are the kb's. Leave it in the working tree, hand over
    the exact things to look at, commit after the OK. Contract/tooling changes that provably
    leave the picture identical (tests, dump) may commit as before.
 
@@ -240,8 +242,11 @@ Eight source packages plus an asset submodule:
   the battle and gameplay setting reads), the cooked files' types (`formats/`; the battle contract a
   set delivers is described in `packages/hgrp/docs/battle-contract.md`), the pure readers
   that translate them into engine vocabulary (`readers/`: combat, movement, squad, skill
-  timelines, effect actions, skill spawns and cameras, locomotion sets, Animator controllers),
-  the prefabs that assemble entities from that data (`prefabs/`: character, weapon, Animator
+  timelines, effect actions, skill spawns and cameras, locomotion sets, Animator controllers;
+  every number a reader yields comes from a cooked file), the numbers the data does not carry
+  and the set needs, ours (`physique/`: body type builds, weapon masses, a character's own build
+  — physical quantities in SI — and apart from them the gain, the factors by which moves push
+  harder than real ones), the prefabs that assemble entities from that data (`prefabs/`: character, weapon, Animator
   playback, clip / display / weapon effects, world weapons, light rig, skills — each takes the
   `HGRPContent` and an `HGRPCharacter`, never stage state; `lifecycle.ts` loads and unloads a
   character, and `HGRPCharacter.reset()` forgets what loading built) and the Unity → engine frame

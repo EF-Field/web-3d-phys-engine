@@ -36,8 +36,7 @@ import {
 import type { HGRPLocomotionSlot } from '@hgrp/formats/clips';
 import type { HGRPMontageClip } from '@hgrp/formats/battle';
 import { type HGRPCombat, hgrpCombat } from '@hgrp/readers/combat';
-import { hgrpMotionSource } from '@hgrp/readers/motion';
-import { characterPhysics } from './physics';
+import { hgrpMotionSource } from '@hgrp/physique/physique';
 import { hgrpBody, hgrpMovementTuning } from '@hgrp/readers/movement';
 import { attachHGRPModeModels } from '@hgrp/prefabs/modeModels';
 import { attachHGRPSkillVfx, hasHGRPSkillVfx, setHGRPSkillCamera } from '@hgrp/prefabs/skills';
@@ -103,8 +102,6 @@ let session: ControlSession | undefined;
 // What entering control mode waits for, member by member; undefined while it waits for nothing
 let loading: readonly HGRPControlLoad[] | undefined;
 const loadingListeners = new Set<() => void>();
-// The body type each character was last put under control with, by asset id
-const chosenBodyTypes = new Map<string, string>();
 const listeners = new Set<() => void>();
 
 export function onHGRPControlChange(listener: () => void): () => void {
@@ -323,7 +320,7 @@ async function controlOptions(
       hooks: combat.hooks,
       moves: combat.moves,
       dives: combat.plunge && new Map([[combat.plunge.skill, combat.plunge.dive]]),
-      body: hgrpMotionSource(characterPhysics(character)),
+      body: hgrpMotionSource(character),
     },
     clip: (name) => {
       const clip = byName.get(name);
@@ -352,7 +349,7 @@ async function bodyTypeOf(
   fallback?: string,
 ): Promise<string> {
   const own = (await hgrpContent().battle(character.source.battlePath))?.clipSet;
-  const chosen = chosenBodyTypes.get(character.assetId);
+  const chosen = character.bodyType;
   const available = hgrpBodyTypes(character);
   const bodyType =
     own ?? asked ?? (chosen && available.includes(chosen) ? chosen : undefined) ?? fallback;
@@ -427,7 +424,6 @@ export async function enterHGRPControl(
     member.entity!.removeComponent(RootFrameComponent.componentName);
     if (!hasHGRPSkillVfx(member)) attachHGRPSkillVfx(world, member, skills);
     setHGRPSkillCamera(world, member, skills);
-    chosenBodyTypes.set(member.assetId, bodyType);
     members.push({ character: member, bodyType, playback, lookAt });
   };
   // The leader first: the followers name it

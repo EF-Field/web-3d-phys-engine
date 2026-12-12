@@ -2,20 +2,20 @@ import { Component } from '../../core/ecs/Component';
 import type { MoveTier } from './CastEffectsComponent';
 
 /**
- * How much harder than real ones a character's moves push: a sweep's momentum (its share and
- * the weapon momentum that bounds it) takes `strike`, a landing's or an impact's energy takes
- * `impact`, and either takes its move's tier's power on top. Its own motion through the air is
- * its drag and takes none.
+ * How many times harder than real ones a character's moves push, dimensionless factors: a
+ * sweep's momentum (its share and the weapon momentum that bounds it) takes `strike`, a landing's
+ * or an impact's energy takes `impact`, and either takes its move's `tier` factor on top. Its own
+ * motion through the air is its drag and takes none.
  */
-export interface MotionForce {
+export interface MotionGain {
   strike: number;
   impact: number;
-  power: Record<MoveTier, number>;
+  tier: Record<MoveTier, number>;
 }
 
-/** A force that leaves every move as real as its model. */
-export function realMotionForce(): MotionForce {
-  return { strike: 1, impact: 1, power: { attack: 1, skill: 1, ultimate: 1 } };
+/** The gain that leaves every move as real as its model. */
+export function realMotionGain(): MotionGain {
+  return { strike: 1, impact: 1, tier: { attack: 1, skill: 1, ultimate: 1 } };
 }
 
 export interface MotionSourceProps {
@@ -24,12 +24,13 @@ export interface MotionSourceProps {
   volume: number;
   height: number;
   weaponMass: number;
-  force: MotionForce;
+  gain: MotionGain;
 }
 
 /**
  * A character as what moves: its mass, volume and height (the air it walks through it carries
- * along), its weapon's mass, and how hard its moves push (CastEffectSystem).
+ * along), its weapon's mass, and how many times harder than real ones its moves push
+ * (CastEffectSystem).
  */
 export class MotionSourceComponent extends Component {
   static componentName = 'MotionSource';
@@ -38,7 +39,7 @@ export class MotionSourceComponent extends Component {
   volume = 0;
   height = 0;
   weaponMass = 0;
-  force: MotionForce = realMotionForce();
+  gain: MotionGain = realMotionGain();
 
   constructor(props: MotionSourceProps) {
     super(MotionSourceComponent.componentName);
@@ -56,7 +57,7 @@ export class MotionSourceComponent extends Component {
     this.volume = 0;
     this.height = 0;
     this.weaponMass = 0;
-    this.force = realMotionForce();
+    this.gain = realMotionGain();
   }
 
   private assign(props: MotionSourceProps): void {
@@ -64,6 +65,6 @@ export class MotionSourceComponent extends Component {
     this.volume = props.volume;
     this.height = props.height;
     this.weaponMass = props.weaponMass;
-    this.force = { ...props.force, power: { ...props.force.power } };
+    this.gain = { ...props.gain, tier: { ...props.gain.tier } };
   }
 }

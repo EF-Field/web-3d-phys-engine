@@ -330,7 +330,7 @@ export class CastEffectSystem extends System {
       2 * blade.radius * scale * Math.abs(vec3.dot(moved, normal));
     for (const move of sweeps) {
       const effect = move.effect as Extract<CastEffect, { kind: 'sweep' }>;
-      const gain = source.force.strike * source.force.power[effect.tier];
+      const gain = source.gain.strike * source.gain.tier[effect.tier];
       const given = this.given.get(move) ?? 0;
       // The weapon gives the air no more than the momentum it has itself
       const left = gain * source.weaponMass * speed - given;
@@ -382,7 +382,7 @@ function impactGain(
   source: MotionSourceComponent | undefined,
   effect: Extract<CastEffect, { kind: 'blast' | 'landing' }>,
 ): number {
-  return source ? source.force.impact * source.force.power[effect.tier] : 1;
+  return source ? source.gain.impact * source.gain.tier[effect.tier] : 1;
 }
 
 function inWorld<S extends Physics.Volume.Shape>(shape: S, unit: number): S {

@@ -6,7 +6,7 @@ import {
 } from '../../../components/combat/CastEffectsComponent';
 import {
   MotionSourceComponent,
-  realMotionForce,
+  realMotionGain,
 } from '../../../components/combat/MotionSourceComponent';
 import { WeaponBladeComponent } from '../../../components/combat/WeaponBladeComponent';
 import { AirFlowComponent } from '../../../components/physics/AirFlowComponent';
@@ -39,7 +39,7 @@ describe('CastEffectSystem', () => {
       volume: 0.065,
       height: 1.65,
       weaponMass: 6,
-      force: realMotionForce(),
+      gain: realMotionGain(),
     });
     body = new Transform3DComponent({ position: [0, 0, 0] });
     host.addComponent(casts);
@@ -157,8 +157,8 @@ describe('CastEffectSystem', () => {
     expect(total()).toBeCloseTo(0, 9);
   });
 
-  it('scales a sweep by the character’s strike force and its tier’s power, never the walk', () => {
-    source.force = { ...realMotionForce(), strike: 2, power: { attack: 1, skill: 3, ultimate: 5 } };
+  it('scales a sweep by the character’s strike gain and its tier’s gain, never the walk', () => {
+    source.gain = { ...realMotionGain(), strike: 2, tier: { attack: 1, skill: 3, ultimate: 5 } };
     world.updateRender(dt);
     cast(sweep('skill', 0.6));
     weapon.setPosition([0.25, 1, 0]);
@@ -172,8 +172,8 @@ describe('CastEffectSystem', () => {
     expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
   });
 
-  it('sets off a blast around the caster once, its energy times the impact force', () => {
-    source.force = { ...realMotionForce(), impact: 2, power: { attack: 1, skill: 1, ultimate: 4 } };
+  it('sets off a blast around the caster once, its energy times the impact gain', () => {
+    source.gain = { ...realMotionGain(), impact: 2, tier: { attack: 1, skill: 1, ultimate: 4 } };
     world.updateRender(dt);
     cast({ kind: 'blast', tier: 'ultimate', center: 'caster', radius: 2, speed: 5 });
     world.updateRender(dt);
