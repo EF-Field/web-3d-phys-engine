@@ -2,7 +2,7 @@
 // worker's asset service. Inputs are transferred in, results transferred back.
 
 import { transfer, type Remote } from 'comlink';
-import type { ServicePool } from '../../workers/pool';
+import type { ServicePool } from '@workers/pool';
 import type { AssetJobKind, AssetJobs } from './protocol';
 import type { AssetService } from './service';
 import { transferablesOf } from './transfer';

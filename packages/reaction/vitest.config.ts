@@ -15,6 +15,7 @@ export default defineConfig({
     alias: [
       { find: /^@reaction\/(.*)/, replacement: resolve(import.meta.dirname, 'src/$1') },
       { find: /^@reaction$/, replacement: resolve(import.meta.dirname, 'src') },
+      { find: /^@workers\/(.*)/, replacement: resolve(import.meta.dirname, '../workers/src/$1') },
       { find: /^@physics\/(.*)/, replacement: resolve(import.meta.dirname, '../physics/src/$1') },
       { find: /^@physics$/, replacement: resolve(import.meta.dirname, '../physics/src') },
     ],

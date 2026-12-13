@@ -39,6 +39,7 @@ export default defineConfig({
       { find: /^@animation$/, replacement: resolve(import.meta.dirname, '../animation/src') },
       { find: /^@factory\/(.*)/, replacement: resolve(import.meta.dirname, '../factory/src/$1') },
       { find: /^@factory$/, replacement: resolve(import.meta.dirname, '../factory/src') },
+      { find: /^@workers\/(.*)/, replacement: resolve(import.meta.dirname, '../workers/src/$1') },
       { find: /^@physics\/(.*)/, replacement: resolve(import.meta.dirname, '../physics/src/$1') },
       { find: /^@physics$/, replacement: resolve(import.meta.dirname, '../physics/src') },
     ],

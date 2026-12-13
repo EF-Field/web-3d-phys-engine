@@ -150,7 +150,7 @@ went into carving one working tree into six per-problem commits.
 
 ### Monorepo layout and module resolution (read this first)
 
-Eight source packages plus an asset submodule:
+Nine source packages plus an asset submodule:
 
 - `packages/ecs` — ECS core plus all game components/systems (including the render *systems*).
 - `packages/animation` — animation data and evaluation, no GPU and no ECS: the clip model and
@@ -175,6 +175,11 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   units are converted at the caller. Callers import only the namespace, `import { Physics } from
   '@physics'`, so every call names the subset it comes from (`Physics.Fluid.Plate.force`,
   `Physics.Grid.Staggered.velocityAt`). Design: the kb's `design/physics/physics-package.md`.
+- `packages/workers` — the engine's worker pool, no GPU and no ECS: `WorkerPool` (`pool.ts`:
+  services shared by the least busy worker or leased to one caller) and what a worker runs to
+  offer them (`serve.ts`), over comlink. It imports no package; callers import `@workers/pool` /
+  `@workers/serve`. Which services there are is not its business: the table is ecs's (see the
+  renderer section).
 - `packages/factory` — the factory-building simulation, no GPU and no ECS: grid placement
   (`layout.ts`), the layout compiled into flat arrays (`graph.ts`: belt lines, building slots,
   recipes, port links), the running state (`state.ts`) and the deterministic fixed-step tick
@@ -271,7 +276,7 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   live there too.
 
 **Nothing is ever built as a package.** All cross-package imports go through the `@ecs/*` /
-`@renderer/*` / `@animation/*` / `@factory/*` / `@physics/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
+`@renderer/*` / `@animation/*` / `@factory/*` / `@physics/*` / `@workers/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
 across directories. Package-name imports (`@web-3d-phys-engine/*`) do not appear in source, and
 ecs/renderer deliberately declare no workspace dependency on each other (doing so created a pnpm
 cyclic-dependency warning). `packages/renderer`'s `main: dist` + `tsc -b` build script is
@@ -279,7 +284,7 @@ vestigial — nothing consumes `dist`.
 
 Aliases are declared in **places that must stay in sync**: root `tsconfig.json` `paths`,
 `packages/web-client/vite.config.ts` `resolve.alias`, and the vitest configs of ecs, renderer,
-animation, factory, physics, reaction, hgrp and web-client (a package's config lists the aliases of what it may import).
+animation, factory, physics, workers, reaction, hgrp and web-client (a package's config lists the aliases of what it may import).
 
 TypeScript uses `module: ESNext` + `moduleResolution: bundler`. Why (and why NodeNext doesn't
 work here, and how to handle a dependency whose `exports` map blocks deep type imports) is
@@ -290,7 +295,7 @@ documented in `docs/toolchain.md` — read it before touching module/resolution 
 Target rule: dependencies flow one way — `web-client → hgrp → ecs → renderer → animation →
 (third-party only)`; ecs, hgrp and web-client also import animation and factory directly
 (`packages/factory`, like animation, imports no other package; the renderer never imports it);
-`packages/physics` imports no other package and any package may import it; and an `@hgrp`
+`packages/physics` and `packages/workers` import no other package and any package may import them; and an `@hgrp`
 import below web-client is a layering violation. `packages/animation`
 imports no other package: a `@renderer` / `@ecs` import there is a layering violation.
 The renderer owns its input vocabulary (`geometry/`, `assets/`, `material/`, `frame/` — the
@@ -356,7 +361,7 @@ which extracts per-entity render data, assembles `FrameData`, and calls
   `assets/worker/` on the engine's worker pool — glb and clip parsing, KTX2 transcoding — so
   `@gltf-transform` stays off the main thread) vs `AssetRegistry` (CPU-side registry, deliberately
   separate from GPU resource creation).
-- **One worker pool for the engine** (`renderer/src/workers/`: `WorkerPool` + `serve`): every
+- **One worker pool for the engine** (`packages/workers`: `WorkerPool` + `serve`): every
   worker serves every service, each loaded on first open. Shared work (`use`: the asset jobs)
   goes to the least busy unleased worker; a stateful service that answers every frame (the prop
   simulation) `lease`s a worker for itself. The entry and the service table are ecs's

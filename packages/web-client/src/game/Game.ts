@@ -6,7 +6,7 @@ import { GameStore } from '@ecs/core/store/GameStore';
 import { PerformanceSystem } from '@ecs/systems/core/PerformanceSystem';
 import { AssetWorkers } from '@renderer/assets/worker/pool';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
-import type { WorkerPool } from '@renderer/workers/pool';
+import type { WorkerPool } from '@workers/pool';
 import { GameLoop } from './GameLoop';
 
 /**

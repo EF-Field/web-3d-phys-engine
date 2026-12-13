@@ -1,5 +1,5 @@
 import type { AssetService } from '@renderer/assets/worker/service';
-import { WorkerPool } from '@renderer/workers/pool';
+import { WorkerPool } from '@workers/pool';
 import type { LocalPropBackend } from '../../systems/physics/props/backend';
 import EngineWorker from './engine.worker.ts?worker';
 

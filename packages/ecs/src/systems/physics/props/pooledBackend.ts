@@ -1,4 +1,4 @@
-import type { ServicePool, WorkerLease } from '@renderer/workers/pool';
+import type { ServicePool, WorkerLease } from '@workers/pool';
 import type { LocalPropBackend, PropBackend } from './backend';
 import type { PropInput, PropOutput } from './protocol';
 
