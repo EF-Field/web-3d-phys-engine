@@ -7,6 +7,7 @@ import type { World } from '@ecs/core/ecs/World';
 import { createHeatFieldEntity } from '@ecs/entities/areaEffects/heatField';
 import { createRigidProps } from '@ecs/entities/rigidProps';
 import { fieldOutput, outputBytes, ROW_FLOATS } from '@ecs/systems/physics/props/protocol';
+import { registeredField } from '@ecs/systems/physics/props/registeredField';
 import { createAirGrid, settleAir } from '@reaction/air/air';
 import { airVelocityAt } from '@reaction/air/momentum';
 import { STANDARD_CONTENT } from '@reaction/content/standard';
@@ -134,7 +135,7 @@ function scene(side: number, spacing: number, withAir = true, length = side, sha
     output.rows[index * ROW_FLOATS + 7] = prop.position[1];
     output.rows[index * ROW_FLOATS + 11] = prop.position[2];
   });
-  rigid.field = { id: 0, output, bulk: undefined, tinted: undefined, moved: [], release: () => {} };
+  rigid.field = registeredField(0, output, props.length, undefined, () => {});
   const systems = [
     new ReactivePropsSystem(),
     new HeatFieldSystem(),

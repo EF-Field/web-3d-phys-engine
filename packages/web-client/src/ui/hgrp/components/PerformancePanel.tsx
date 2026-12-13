@@ -2,8 +2,9 @@ import { SegmentedControl, Tooltip } from '@radix-ui/themes';
 import { gpuTimingSettings } from '@renderer/frame/gpuTimings';
 import { useEffect } from 'react';
 import type { TickTime } from '../../../game/tickWindow';
-import { healthOf, PHYSICS_BUDGET_MS } from '../performance';
-import { FRAME_CAPS, type FrameCap, setFrameCap } from '../store';
+import { healthOf, LOGIC_BUDGET_MS } from '../performance';
+import { PROP_RATES, type PropRate } from '@ecs/systems/physics/props/protocol';
+import { FRAME_CAPS, type FrameCap, setFrameCap, setPhysicsRate } from '../store';
 import { usePerformance, useWorkbench } from './hooks';
 import { useMessages } from './messages';
 
@@ -79,7 +80,7 @@ function RenderRows() {
 function LogicRow() {
   const t = useMessages().performance;
   const logic = usePerformance((view) => view.logic);
-  return <TickRow label={t.logic} hint={t.logicHint} time={logic} budget={PHYSICS_BUDGET_MS} />;
+  return <TickRow label={t.logic} hint={t.logicHint} time={logic} budget={LOGIC_BUDGET_MS} />;
 }
 
 function PhysicsRow() {
@@ -87,23 +88,62 @@ function PhysicsRow() {
   const physics = usePerformance((view) => view.physics);
   if (!physics) return null;
   return (
-    <TickRow
-      label={t.physics}
-      hint={t.physicsHint(physics.piles, physics.bodies, physics.world)}
-      ms={physics.callMs}
-      budget={PHYSICS_BUDGET_MS}
-    />
+    <>
+      <PhysicsRateSwitch />
+      <TickRow
+        label={t.physics}
+        hint={t.physicsHint(physics.piles, physics.bodies, physics.world, physics.droppedMs)}
+        ms={physics.callMs}
+        budget={physics.budgetMs}
+        idle={physics.idle ? t.physicsIdle : undefined}
+      />
+    </>
   );
 }
 
-type TickRowProps = { label: string; hint: string; budget: number } & (
+function PhysicsRateSwitch() {
+  const t = useMessages().performance;
+  const rate = useWorkbench((state) => state.layout.physicsRate);
+  return (
+    <Tooltip content={t.physicsRateHint}>
+      <div className="hgrp-performance-row">
+        <span className="hgrp-performance-label">{t.physicsRate}</span>
+        <SegmentedControl.Root
+          size="1"
+          value={String(rate)}
+          onValueChange={(value) => setPhysicsRate(Number(value) as PropRate)}
+          aria-label={t.physicsRate}
+        >
+          {PROP_RATES.map((option) => (
+            <SegmentedControl.Item key={option} value={String(option)}>
+              {t.hz(option)}
+            </SegmentedControl.Item>
+          ))}
+        </SegmentedControl.Root>
+      </div>
+    </Tooltip>
+  );
+}
+
+type TickRowProps = { label: string; hint: string; budget: number; idle?: string } & (
   | { time: TickTime; ms?: never }
   | { ms: number; time?: never }
 );
 
-function TickRow({ label, hint, budget, time, ms }: TickRowProps) {
+function TickRow({ label, hint, budget, time, ms, idle }: TickRowProps) {
   const t = useMessages().performance;
   const mean = time ? time.mean : ms;
+  if (idle !== undefined) {
+    return (
+      <Tooltip content={hint}>
+        <div className="hgrp-performance-row">
+          <span className="hgrp-health hgrp-health--good" />
+          <span className="hgrp-performance-label">{label}</span>
+          <span className="hgrp-performance-ms">{idle}</span>
+        </div>
+      </Tooltip>
+    );
+  }
   return (
     <Tooltip content={`${hint}. ${t.budget(budget)}`}>
       <div className="hgrp-performance-row">

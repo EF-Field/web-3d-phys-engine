@@ -113,8 +113,14 @@ const en = {
     logic: 'Logic',
     logicHint: 'A logic tick on the main thread',
     physics: 'Physics',
-    physicsHint: (piles: number, bodies: number, world: number) =>
-      `Prop worker call: piles ${piles} · bodies ${bodies} · rapier ${world} ms`,
+    physicsHint: (piles: number, bodies: number, world: number, dropped: number) =>
+      `Prop worker call: piles ${piles} · bodies ${bodies} · rapier ${world} ms` +
+      (dropped > 0 ? `; behind, ${dropped} ms of simulated time dropped` : ''),
+    physicsIdle: 'idle',
+    physicsRate: 'Physics rate',
+    physicsRateHint:
+      'Ticks a simulated second the loose props are stepped at; drawn blended between ticks',
+    hz: (rate: number) => `${rate} Hz`,
     budget: (ms: number) =>
       `Budget ${ms.toFixed(1)} ms; the figure is mean / peak over half a second`,
   },
@@ -644,8 +650,13 @@ const zh: Messages = {
     logic: '逻辑',
     logicHint: '主线程上的一次逻辑 tick',
     physics: '物理',
-    physicsHint: (piles: number, bodies: number, world: number) =>
-      `道具 worker 一次调用：堆 ${piles} · 刚体 ${bodies} · rapier ${world} ms`,
+    physicsHint: (piles: number, bodies: number, world: number, dropped: number) =>
+      `道具 worker 一次调用：堆 ${piles} · 刚体 ${bodies} · rapier ${world} ms` +
+      (dropped > 0 ? `；追不上，丢弃了 ${dropped} ms 模拟时间` : ''),
+    physicsIdle: '空闲',
+    physicsRate: '物理频率',
+    physicsRateHint: '道具物理每模拟秒的 tick 数；两 tick 之间插值绘制',
+    hz: (rate: number) => `${rate} Hz`,
     budget: (ms: number) => `预算 ${ms.toFixed(1)} ms；数字为半秒内的平均 / 峰值`,
   },
   shortcuts: {

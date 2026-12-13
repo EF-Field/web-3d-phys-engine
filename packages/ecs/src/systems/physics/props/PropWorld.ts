@@ -10,7 +10,9 @@ import {
   fieldOutput,
   type Pose,
   type PusherState,
+  MAX_STEPS,
   ROW_FLOATS,
+  STEP,
   type StaticChange,
   type StaticShape,
 } from './protocol';
@@ -41,11 +43,6 @@ const PLATE_GROUPS = groups(PLATE, STATIC | CHARACTER | PROP);
 const PROP_QUERY = groups(0xffff, PROP | PLATE);
 const GROUND_QUERY = groups(0xffff, STATIC);
 
-// The longest step, and the most steps one call runs: a longer frame is cut into steps no longer
-// than STEP, and time beyond MAX_STEPS of them is dropped, so a slow frame slows the props down
-// rather than owing ever more steps to the next
-export const STEP = 1 / 60;
-export const MAX_STEPS = 4;
 // The air's resistance to a plate (a leaf) spinning, a second⁻¹; its drag along the flow is
 // PropBodies'
 const PLATE_SPIN_DAMPING = 2;

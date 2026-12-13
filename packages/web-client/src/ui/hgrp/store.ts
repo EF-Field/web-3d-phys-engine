@@ -15,6 +15,9 @@ import { Camera3DComponent } from '@ecs/components/rendering/camera/Camera3DComp
 import { CameraControlComponent } from '@ecs/components/rendering/camera/CameraControlComponent';
 import { Entity } from '@ecs/core/ecs/Entity';
 import { World } from '@ecs/core/ecs/World';
+import { PROP_RATES, type PropRate } from '@ecs/systems/physics/props/protocol';
+import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
+import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { Game } from '../../game/Game';
 import type { GameLoop } from '../../game/GameLoop';
 import { extractLights } from '@ecs/systems/rendering/lightExtraction';
@@ -261,6 +264,8 @@ export interface WorkbenchLayoutState {
   inspectorTab: InspectorTabId;
   fpsVisible: boolean;
   frameCap: FrameCap;
+  // Ticks a simulated second the loose props are stepped at
+  physicsRate: PropRate;
   stateMachineOpen: boolean;
 }
 
@@ -280,6 +285,7 @@ function readLayoutMemory(): WorkbenchLayoutState {
     inspectorTab: 'stage',
     fpsVisible: true,
     frameCap: 0,
+    physicsRate: 30,
     stateMachineOpen: true,
   };
   try {
@@ -300,6 +306,9 @@ function readLayoutMemory(): WorkbenchLayoutState {
       frameCap: FRAME_CAPS.includes(parsed.frameCap as FrameCap)
         ? (parsed.frameCap as FrameCap)
         : defaults.frameCap,
+      physicsRate: PROP_RATES.includes(parsed.physicsRate as PropRate)
+        ? (parsed.physicsRate as PropRate)
+        : defaults.physicsRate,
       stateMachineOpen:
         typeof parsed.stateMachineOpen === 'boolean'
           ? parsed.stateMachineOpen
@@ -557,6 +566,8 @@ export function connectHGRPWorkbench(world: World): () => void {
   connectedLoop = Game.getInstance().getGameLoop();
   const layout = readLayoutMemory();
   connectedLoop.setRenderFrameRate(layout.frameCap);
+  const props = propWorldOf(world);
+  if (props) props.rate = layout.physicsRate;
   patch({
     ...readStage(),
     looks: lookPresets(),
@@ -729,6 +740,19 @@ export function setFpsVisible(visible: boolean): void {
 export function setFrameCap(cap: FrameCap): void {
   connectedLoop?.setRenderFrameRate(cap);
   setLayout({ frameCap: cap });
+}
+
+function propWorldOf(world: World | undefined): PropWorldSystem | undefined {
+  return (
+    world?.getSystem<PropWorldSystem>(PropWorldSystem.systemName, SystemPriorities.RENDER) ??
+    undefined
+  );
+}
+
+export function setPhysicsRate(rate: PropRate): void {
+  const props = propWorldOf(connectedWorld);
+  if (props) props.rate = rate;
+  setLayout({ physicsRate: rate });
 }
 
 export function setInspectorOpen(open: boolean): void {

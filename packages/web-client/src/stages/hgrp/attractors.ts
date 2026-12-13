@@ -121,7 +121,7 @@ export function removeHGRPAttractors(world: World, all = false): void {
  * together accelerate next to nothing.
  */
 export const FIELD_VIEW_PARAMS = {
-  showForceFields: { type: 'bool', default: true },
+  showForceFields: { type: 'bool', default: false },
   showFieldWells: { type: 'bool', default: false },
 } as const satisfies ParamSchema;
 

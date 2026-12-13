@@ -6,8 +6,8 @@ import type { TickTime } from '../../game/tickWindow';
 import { frameSampleStore } from './frameSample';
 import { getWorkbenchLoop, getWorkbenchWorld } from './store';
 
-// The physics runs at a fixed 30 Hz: its budget does not follow the render cap
-export const PHYSICS_BUDGET_MS = 1000 / 30;
+// A logic tick is budgeted at 30 Hz: its budget does not follow the render cap
+export const LOGIC_BUDGET_MS = 1000 / 30;
 
 export type Health = 'good' | 'warn' | 'bad';
 
@@ -29,7 +29,20 @@ export interface PerformanceView {
   gpuMs: number | undefined;
   logic: TickTime;
   // The prop worker's last call, and its parts; undefined without the prop simulation
-  physics: { callMs: number; piles: number; bodies: number; world: number } | undefined;
+  physics:
+    | {
+        callMs: number;
+        // Wall ms the call's ticks take to come due: a longer call leaves the props behind
+        budgetMs: number;
+        // Simulated ms dropped at the last call, the simulation being behind
+        droppedMs: number;
+        // Time stopped: no call goes out
+        idle: boolean;
+        piles: number;
+        bodies: number;
+        world: number;
+      }
+    | undefined;
 }
 
 const NO_TIME: TickTime = { mean: 0, peak: 0 };
@@ -60,6 +73,9 @@ function read(): PerformanceView {
     physics: props
       ? {
           callMs: round(props.callMs),
+          budgetMs: round(props.budgetMs > 0 ? props.budgetMs : 1000 / props.rate),
+          droppedMs: round(props.dropped * 1000),
+          idle: world?.isTimeStopped() ?? false,
           piles: round(props.phases.piles),
           bodies: round(props.phases.bodies),
           world: round(props.phases.world),

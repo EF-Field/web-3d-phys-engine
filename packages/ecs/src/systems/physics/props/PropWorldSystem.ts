@@ -14,7 +14,7 @@ import { placedZones } from '../physicsZones';
 import { PropActionSystem } from '../PropActionSystem';
 import { PropAnomalyLog } from './anomalies';
 import type { PropBackend } from './backend';
-import type { RegisteredField } from './registeredField';
+import { type RegisteredField, registeredField } from './registeredField';
 import {
   emptyInput,
   fieldOutput,
@@ -22,13 +22,17 @@ import {
   flowBytes,
   type FlowViews,
   flowViews,
+  MAX_STEPS,
   outputBytes,
   type PropInput,
   type PropOutput,
   type PropPhases,
+  type PropRate,
   PropState,
   ROW_FLOATS,
+  STEP,
 } from './protocol';
+import { RowBlender } from './rows';
 
 // A pile's highlight (PropPileSettings.highlight): a prop's tint by its state
 const TINTS: Record<number, [number, number]> = {
@@ -46,10 +50,14 @@ const UNTINTED = encodeInstanceEmission(0, 0, 0);
  * worker). Each frame it gathers what changed — the static colliders and character bodies
  * (CollisionWorldSystem), the prop fields, props placed and retired, and what acts on them
  * (PropActionSystem) — into the next input, with the scene's simulated air and where each level
- * of physics holds (PhysicsZoneComponent) as they are when it goes, and sends it once the simulation is free; it never
- * waits for it. The props are drawn from the latest result: each field's instance records take
- * its props' poses as the simulation last wrote them, a frame behind. The simulation writes the
- * output only during a call, and the result is taken before the next call is sent.
+ * of physics holds (PhysicsZoneComponent) as they are when it goes; it never waits for the
+ * simulation. The props are stepped at a fixed rate of simulated time (`rate`): a call goes out
+ * once the simulation is free and a tick of the world's time has come due, and steps the ticks
+ * due, so slowing or stopping the world's time slows or stops the work. The ticks a call cannot
+ * step are dropped: a simulation that falls behind slows the props down, it never owes more.
+ * The props are drawn blended from the poses before the latest result to those it wrote, over the
+ * simulated time it stepped, so they move at the frame rate a tick behind. The simulation writes
+ * the output only during a call, and the result is taken before the next call is sent.
  *
  * The backend is made in init and disposed in destroy.
  */
@@ -69,8 +77,26 @@ export class PropWorldSystem extends System {
    * stepped only so far, so whatever feeds props in at a rate goes by it.
    */
   stepped = 0;
+  /** Ticks a simulated second the props are stepped at. */
+  rate: PropRate = 30;
   // Milliseconds the simulation's last call took, all of it: what acts on the props and the steps
   callMs = 0;
+  /**
+   * Wall milliseconds the last result's ticks take to come due at the time scale they were sent
+   * at: a call longer than that leaves the simulation behind, and the time it cannot step is
+   * dropped.
+   */
+  budgetMs = 0;
+  /** Simulated seconds dropped when the last call was sent, the simulation being behind. */
+  dropped = 0;
+  // Simulated seconds come due and not yet sent
+  private owed = 0;
+  private sentScale = 1;
+  // Simulated seconds since the latest result was taken, and the seconds it stepped: how far
+  // its props are blended
+  private since = 0;
+  private span = 0;
+  private readonly blender = new RowBlender();
   // Of it, by part: the piles, the forces on the bodies, the world's steps
   phases: PropPhases = { piles: 0, bodies: 0, world: 0, stages: {} };
   // What the simulation's self-checks found, reported on the console
@@ -96,7 +122,8 @@ export class PropWorldSystem extends System {
   }
 
   update(deltaTime: number): void {
-    this.take();
+    const fresh = this.take();
+    this.draw(deltaTime, fresh);
     const collision = this.world.getSystem<CollisionWorldSystem>(
       CollisionWorldSystem.systemName,
       this.priority,
@@ -109,7 +136,7 @@ export class PropWorldSystem extends System {
       .getEntitiesWithComponents([AirFlowComponent])[0]
       ?.getComponent<AirFlowComponent>(AirFlowComponent.componentName).field;
     const input = this.pending;
-    input.dt += deltaTime;
+    this.owed += deltaTime;
     this.syncFields();
     if (collision) {
       input.statics.push(...collision.staticChanges());
@@ -147,9 +174,11 @@ export class PropWorldSystem extends System {
     const prop = component.props[index];
     prop.scale = scale;
     prop.dormant = false;
+    const field = this.register(component);
+    field.placing.push(index);
     this.pending.commands.push({
       kind: 'place',
-      field: this.register(component).id,
+      field: field.id,
       index,
       position,
       rotation,
@@ -200,16 +229,16 @@ export class PropWorldSystem extends System {
     const count = component.props.length;
     const output = new SharedArrayBuffer(outputBytes(count));
     const unit = component.unit;
-    const field: RegisteredField = {
-      id: this.nextField++,
-      output: fieldOutput(output, count),
-      bulk: component.pile?.bulk,
-      tinted: undefined,
-      moved: [],
-      release: () => {
-        this.pending.fields.push({ kind: 'remove', id: field.id });
+    const id = this.nextField++;
+    const field = registeredField(
+      id,
+      fieldOutput(output, count),
+      count,
+      component.pile?.bulk,
+      () => {
+        this.pending.fields.push({ kind: 'remove', id });
       },
-    };
+    );
     this.pending.fields.push({
       kind: 'add',
       id: field.id,
@@ -234,13 +263,33 @@ export class PropWorldSystem extends System {
     return field;
   }
 
-  // Sends what has gathered when the simulation is free
+  // Sends what has gathered, with the ticks come due, when the simulation is free
   private send(): void {
     const backend = this.backend;
     if (!backend || this.running) return;
+    const tick = 1 / this.rate;
+    const due = Math.floor(this.owed / tick + 1e-6);
+    if (due === 0) return;
+    const ticks = Math.min(due, Math.floor((MAX_STEPS * STEP) / tick + 1e-6));
+    this.owed = Math.max(0, this.owed - ticks * tick);
+    this.dropped = 0;
+    if (this.owed >= tick) {
+      this.dropped = this.owed - (this.owed % tick);
+      this.owed %= tick;
+    }
+    this.sentScale = this.world.getTimeScale();
     const input = this.pending;
     this.pending = emptyInput();
+    input.dt = ticks * tick;
     input.checks = this.checks;
+    for (const entity of this.world.getEntitiesWithComponents([RigidPropsComponent])) {
+      const field = entity.getComponent<RigidPropsComponent>(
+        RigidPropsComponent.componentName,
+      ).field;
+      if (!field) continue;
+      field.placed = field.placing;
+      field.placing = [];
+    }
     input.flow = this.writeFlow();
     input.zones = placedZones(this.world, input.flow);
     input.simple =
@@ -290,53 +339,95 @@ export class PropWorldSystem extends System {
     }
   }
 
-  // Draws the props from the result that came in since the last frame: those the call wrote and
-  // those drawn at another slot since, or every one while their states tint them or the tint goes
-  private take(): void {
+  // Takes the result that came in since the last frame: each prop it wrote is blended from where
+  // it is drawn now to where it was written, but one placed by the call, drawn where it was put
+  private take(): boolean {
     const result = this.result;
     this.result = undefined;
     this.stepped = result?.stepped ?? 0;
-    if (!result) return;
+    if (!result) return false;
     this.callMs = result.callMs;
     this.phases = result.phases;
+    this.budgetMs = (result.stepped * 1000) / this.sentScale;
+    this.since = 0;
+    this.span = result.stepped;
     this.anomalies.take(result.anomalies);
     const stats = new Map(result.stats.map((entry) => [entry.id, entry.stats]));
+    for (const entity of this.world.getEntitiesWithComponents([RigidPropsComponent])) {
+      const component = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+      const field = component.field;
+      const fieldStats = field && stats.get(field.id);
+      if (!field || !fieldStats) continue;
+      component.stats = fieldStats;
+      const { rows, written } = field.output;
+      const { shown, from, to, blending, inBlend } = field;
+      for (const i of blending) {
+        from.set(shown.subarray(i * ROW_FLOATS, (i + 1) * ROW_FLOATS), i * ROW_FLOATS);
+      }
+      for (let n = 1; n <= written[0]; n++) {
+        const i = written[n];
+        const at = i * ROW_FLOATS;
+        from.set(shown.subarray(at, at + ROW_FLOATS), at);
+        to.set(rows.subarray(at, at + ROW_FLOATS), at);
+        if (inBlend[i]) continue;
+        inBlend[i] = 1;
+        blending.push(i);
+      }
+      for (const i of field.placed) {
+        const at = i * ROW_FLOATS;
+        from.set(to.subarray(at, at + ROW_FLOATS), at);
+      }
+      field.placed = [];
+    }
+    return true;
+  }
+
+  // Draws the props being blended where they are `deltaTime` simulated seconds on, and those drawn
+  // at another slot since; every one, on a frame a result came in, while their states tint them
+  // or the tint goes
+  private draw(deltaTime: number, fresh: boolean): void {
+    this.since += deltaTime;
+    const t = this.span > 0 ? Math.min(1, this.since / this.span) : 1;
     for (const entity of this.world.getEntitiesWithComponents([
       RigidPropsComponent,
       InstanceRenderComponent,
     ])) {
       const component = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
       const field = component.field;
-      const fieldStats = field && stats.get(field.id);
-      if (!field || !fieldStats) continue;
-      component.stats = fieldStats;
-      const { rows, written, states } = field.output;
+      if (!field) continue;
+      const { states } = field.output;
+      const { shown, from, to, blending, inBlend } = field;
       const batches = entity.getComponent<InstanceRenderComponent>(
         InstanceRenderComponent.componentName,
       ).batches;
       const pile = component.pile;
       const highlight = pile?.highlight ?? false;
-      const every = highlight || field.tinted !== highlight;
-      field.tinted = highlight;
-      const draw = (i: number) => {
+      const every = fresh && (highlight || field.tinted !== highlight);
+      if (fresh) field.tinted = highlight;
+      const show = (i: number) => {
         const prop = component.props[i];
         if (prop.dormant) return;
         const records = batches[prop.kind].records;
         if (records.kind !== 'upload') return;
         const at = component.slots[i] * MESH_INSTANCE_FLOATS;
         const data = records.data;
-        const from = i * ROW_FLOATS;
-        for (let k = 0; k < ROW_FLOATS; k++) data[at + MESH_INSTANCE.row0 + k] = rows[from + k];
+        const row = i * ROW_FLOATS;
+        for (let k = 0; k < ROW_FLOATS; k++) data[at + MESH_INSTANCE.row0 + k] = shown[row + k];
         if (pile && every)
           data.set(highlight ? TINTS[states[i]] : UNTINTED, at + MESH_INSTANCE.params + 2);
       };
+      for (const i of blending) this.blender.blend(shown, from, to, i * ROW_FLOATS, t);
       if (every) {
-        for (let i = 0; i < component.props.length; i++) draw(i);
+        for (let i = 0; i < component.props.length; i++) show(i);
       } else {
-        for (let n = 1; n <= written[0]; n++) draw(written[n]);
-        for (const i of field.moved) draw(i);
+        for (const i of blending) show(i);
+        for (const i of field.moved) show(i);
       }
       field.moved.length = 0;
+      if (t >= 1) {
+        for (const i of blending) inBlend[i] = 0;
+        blending.length = 0;
+      }
     }
   }
 }

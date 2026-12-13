@@ -204,8 +204,17 @@ export function flowViews(buffer: SharedArrayBuffer, grid: AirFlowGrid): FlowVie
   };
 }
 
+// The longest step, and the most steps one call runs: a longer call is cut into steps no longer
+// than STEP, and time beyond MAX_STEPS of them is not simulated
+export const STEP = 1 / 60;
+export const MAX_STEPS = 4;
+
+/** The rates, in ticks a simulated second, the props can be stepped at (PropWorldSystem.rate). */
+export const PROP_RATES = [30, 60] as const;
+export type PropRate = (typeof PROP_RATES)[number];
+
 export interface PropInput {
-  // Seconds since the last call
+  // Simulated seconds the call steps through: whole ticks of the props' rate
   dt: number;
   statics: StaticChange[];
   // Every character body there is now; one not listed is gone

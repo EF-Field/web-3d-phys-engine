@@ -36,6 +36,8 @@ export async function propTestWorld(before: System[] = [], unit = 1): Promise<Pr
   const collision = new CollisionWorldSystem();
   const backend = new LocalPropBackend();
   const props = new PropWorldSystem(() => backend);
+  // A tick a frame of the tests' 1/60 s frames
+  props.rate = 60;
   world.addSystem(collision);
   for (const system of before) world.addSystem(system);
   world.addSystem(new ForceFieldSystem());
