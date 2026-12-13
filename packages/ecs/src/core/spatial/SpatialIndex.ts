@@ -78,6 +78,11 @@ export class SpatialIndex {
     }
   }
 
+  /** Forgets every population. */
+  clear(): void {
+    this.populations.clear();
+  }
+
   /** Every population's things may have moved. */
   step(): void {
     for (const population of this.populations.values()) population.current = false;

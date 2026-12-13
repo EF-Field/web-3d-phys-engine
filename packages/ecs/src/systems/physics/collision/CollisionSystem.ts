@@ -1,13 +1,9 @@
-import {
-  ColliderComponent,
-  PhysicsComponent,
-  SpatialQueryType,
-  TransformComponent,
-} from '@ecs/components';
+import { ColliderComponent, PhysicsComponent, TransformComponent } from '@ecs/components';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { Entity } from '@ecs/core/ecs/Entity';
 import { System } from '@ecs/core/ecs/System';
 import { Point, RectArea } from '@ecs/types/types';
+import { idsNearOnScreen } from '../../screenPopulations';
 import { CollisionMatrix } from './CollisionMatrix';
 
 interface CollisionResult {
@@ -147,12 +143,12 @@ export class CollisionSystem extends System {
     // Performance profiling: spatial query phase
     const spatialStart = performance.now();
 
-    // Get nearby entities using spatial grid with tier-specific cache
-    this.tempNearbyEntities.length = 0;
-    this.tempNearbyEntities = this.gridComponent.getNearbyEntities(
+    // Nearby entities from the step's grid of collidable ones; the tier sets how far to look
+    this.tempNearbyEntities = idsNearOnScreen(
+      this.gridComponent,
+      'collision',
       position,
       searchRadius,
-      this.getCacheTypeForTier(tier),
     );
 
     // Performance profiling: spatial query end
@@ -218,20 +214,6 @@ export class CollisionSystem extends System {
         return baseRadius * 1.5; // Larger radius for distant tier
       default:
         return baseRadius;
-    }
-  }
-
-  private getCacheTypeForTier(tier: CollisionTier): SpatialQueryType {
-    // Map collision tiers to cache types
-    switch (tier) {
-      case CollisionTier.CRITICAL:
-        return 'collision'; // Use collision cache for critical tier
-      case CollisionTier.NORMAL:
-        return 'collision'; // Use collision cache for normal tier
-      case CollisionTier.DISTANT:
-        return 'collision-distant'; // Use collision-distant cache for distant tier
-      default:
-        return 'collision';
     }
   }
 

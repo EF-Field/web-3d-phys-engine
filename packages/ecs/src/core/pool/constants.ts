@@ -28,6 +28,7 @@ import { ForceFieldViewComponent } from '../../components/physics/ForceFieldView
 import { StrikeTraceComponent } from '../../components/physics/StrikeTraceComponent';
 import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
 import { HeatFieldComponent } from '../../components/physics/HeatFieldComponent';
+import { SpatialGridComponent } from '../../components/physics/SpatialGridComponent';
 import { StateSkillsComponent } from '../../components/combat/StateSkillsComponent';
 import { WeaponBladeComponent } from '../../components/combat/WeaponBladeComponent';
 import { MoveIntentComponent } from '../../components/movement/MoveIntentComponent';
@@ -124,6 +125,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   AIComponent,
   ColliderComponent,
   RigidPropsComponent,
+  SpatialGridComponent,
   PropEmitterComponent,
   WakeEmitterComponent,
   PhysicsComponent,

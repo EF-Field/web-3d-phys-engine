@@ -62,6 +62,7 @@ pnpm --filter @web-3d-phys-engine/factory test        # factory simulation: layo
 pnpm --filter @web-3d-phys-engine/reaction test       # reaction core: enthalpy, ledger, states, fire
 pnpm --filter @web-3d-phys-engine/physics test        # physics formulas: drag laws, grid sampling
 pnpm --filter @web-3d-phys-engine/ecs test:gpu        # the GPU factory tick against the CPU reference
+pnpm --filter @web-3d-phys-engine/ecs test:speed      # timed suites, alone (the spatial grid's 1 ms budget)
 pnpm --filter @web-3d-phys-engine/reaction test:gpu   # the surface kernels against the CPU step
 ```
 
@@ -324,6 +325,10 @@ any new renderer→ecs import as a layering violation, not a convenience.
   from finer ones), and `SpatialIndex`, the grids of a step by population, each laid out on its
   first query after its owner says it `moved`. Neither holds an ECS type, so the prop worker
   and reaction's `core/` use them too. No second hash grid is written anywhere.
+  The world's entities are searched through `SpatialGridComponent` (a system `track`s a
+  population: components, types, how an entity is placed; `near` / `grid` / `members` read the
+  step's grid) and `SpatialGridSystem` (SPATIAL_GRID: starts each step); the dormant 2D gameplay
+  systems search the screen-plane populations of `systems/screenPopulations.ts`.
 - `World` (`packages/ecs/src/core/ecs/World.ts`) is the coordinator — there is no separate
   SystemManager. Systems register with a `SystemPriorities` value (lower = earlier;
   per-group ranges `group * 1000`, step 10 inside a group, so a new system takes a free value

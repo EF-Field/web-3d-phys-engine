@@ -10,7 +10,17 @@ export default defineConfig({
     globals: true,
 
     include: ['src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
-    exclude: ['node_modules', 'dist', '.idea', '.git', '.cache', 'src/**/*.gpu.test.ts'],
+    // Timed suites (`*.speed.test.ts`) run alone, `test:speed`: beside the others they time the
+    // machine's load
+    exclude: [
+      'node_modules',
+      'dist',
+      '.idea',
+      '.git',
+      '.cache',
+      'src/**/*.gpu.test.ts',
+      ...(process.env.ECS_SPEED ? [] : ['src/**/*.speed.test.ts']),
+    ],
 
     coverage: {
       provider: 'v8',
@@ -35,7 +45,10 @@ export default defineConfig({
       { find: /^@ecs$/, replacement: resolve(import.meta.dirname, 'src') },
       { find: /^@renderer\/(.*)/, replacement: resolve(import.meta.dirname, '../renderer/src/$1') },
       { find: /^@renderer$/, replacement: resolve(import.meta.dirname, '../renderer/src') },
-      { find: /^@animation\/(.*)/, replacement: resolve(import.meta.dirname, '../animation/src/$1') },
+      {
+        find: /^@animation\/(.*)/,
+        replacement: resolve(import.meta.dirname, '../animation/src/$1'),
+      },
       { find: /^@animation$/, replacement: resolve(import.meta.dirname, '../animation/src') },
       { find: /^@factory\/(.*)/, replacement: resolve(import.meta.dirname, '../factory/src/$1') },
       { find: /^@factory$/, replacement: resolve(import.meta.dirname, '../factory/src') },

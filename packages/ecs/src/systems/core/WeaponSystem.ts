@@ -26,6 +26,7 @@ import { createAreaEffectEntity, createEffectEntity, createProjectileEntity } fr
 import { Point } from '@ecs/types/types';
 import { TimeUtil } from '@ecs/utils/timeUtil';
 import { getScreenViewport } from '../viewport';
+import { idsNearOnScreen } from '../screenPopulations';
 
 type WeaponParameters<T extends Weapon> = {
   weaponEntity: Entity;
@@ -176,7 +177,9 @@ export class WeaponSystem extends System {
     currentTime,
   }: WeaponParameters<RangedWeapon>): void {
     // Find nearest enemy
-    const enemyIds = this.gridComponent?.getNearbyEntities(position, currentWeapon.range, 'damage');
+    const enemyIds =
+      this.gridComponent &&
+      idsNearOnScreen(this.gridComponent, 'damage', position, currentWeapon.range);
     if (!enemyIds || enemyIds.length === 0) return;
 
     let nearestEnemy: Entity | null = null;
@@ -256,7 +259,9 @@ export class WeaponSystem extends System {
     currentTime,
   }: WeaponParameters<MeleeWeapon>): void {
     // Find enemies in melee range
-    const enemyIds = this.gridComponent?.getNearbyEntities(position, currentWeapon.range, 'damage');
+    const enemyIds =
+      this.gridComponent &&
+      idsNearOnScreen(this.gridComponent, 'damage', position, currentWeapon.range);
     if (!enemyIds || enemyIds.length === 0) return;
 
     for (const enemyId of enemyIds) {
@@ -504,7 +509,9 @@ export class WeaponSystem extends System {
     currentTime,
   }: WeaponParameters<BombWeapon>): void {
     // Find nearest enemies up to projectileCount using efficient single-pass algorithm
-    const enemyIds = this.gridComponent?.getNearbyEntities(position, currentWeapon.range, 'damage');
+    const enemyIds =
+      this.gridComponent &&
+      idsNearOnScreen(this.gridComponent, 'damage', position, currentWeapon.range);
     if (!enemyIds || enemyIds.length === 0) return;
 
     // Use a min-heap approach to find top N nearest enemies in single pass
@@ -609,7 +616,9 @@ export class WeaponSystem extends System {
     currentTime,
   }: WeaponParameters<LaserWeapon>): void {
     // Find nearest enemy
-    const enemyIds = this.gridComponent?.getNearbyEntities(position, currentWeapon.range, 'damage');
+    const enemyIds =
+      this.gridComponent &&
+      idsNearOnScreen(this.gridComponent, 'damage', position, currentWeapon.range);
     if (!enemyIds || enemyIds.length === 0) {
       return;
     }
