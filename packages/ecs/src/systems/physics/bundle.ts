@@ -10,15 +10,17 @@ import { Transform3DSystem } from './Transform3DSystem';
 export interface PhysicsSystemsOptions {
   // Called when the prop world initializes, once the game has its worker pool
   propBackend: () => PropBackend;
+  // Whether the prop simulation checks itself each call and warns of what it finds
+  propChecks?: boolean;
 }
 
-export function physicsSystems({ propBackend }: PhysicsSystemsOptions): SystemBundle {
+export function physicsSystems({ propBackend, propChecks }: PhysicsSystemsOptions): SystemBundle {
   return systemBundle('physics', [
     new Transform3DSystem(),
     new CollisionWorldSystem(),
     new PropEmitterSystem(),
     new PropActionSystem(),
-    new PropWorldSystem(propBackend),
+    new PropWorldSystem(propBackend, propChecks),
   ]);
 }
 

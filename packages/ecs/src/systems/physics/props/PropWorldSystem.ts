@@ -76,7 +76,11 @@ export class PropWorldSystem extends System {
   // What the simulation's self-checks found, reported on the console
   readonly anomalies = new PropAnomalyLog();
 
-  constructor(private readonly make: () => PropBackend) {
+  /** `checks`: whether each call runs the simulation's self-checks and reports what they find. */
+  constructor(
+    private readonly make: () => PropBackend,
+    private readonly checks = false,
+  ) {
     super(PropWorldSystem.systemName, SystemPriorities.PROP_WORLD, 'render');
   }
 
@@ -235,6 +239,7 @@ export class PropWorldSystem extends System {
     if (!backend || this.running) return;
     const input = this.pending;
     this.pending = emptyInput();
+    input.checks = this.checks;
     input.flow = this.writeFlow();
     input.zones = placedZones(this.world, input.flow);
     input.simple =

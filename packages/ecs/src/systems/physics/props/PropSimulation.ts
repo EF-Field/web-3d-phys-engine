@@ -84,7 +84,7 @@ export class PropSimulation {
         },
       });
     }
-    const anomalies = this.watch.check(input, world);
+    const anomalies = input.checks ? this.watch.check(input, world) : [];
     return { stepped, callMs: performance.now() - start, phases, stats, anomalies };
   }
 

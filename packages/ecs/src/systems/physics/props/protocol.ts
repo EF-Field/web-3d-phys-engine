@@ -217,6 +217,8 @@ export interface PropInput {
   airWaves: AirWaveInput[];
   // The moves going on: what a sweep has hit is forgotten once its move ends
   strikes: number[];
+  // Whether the call runs its self-checks (PropWatch), which cost a pass over every prop
+  checks: boolean;
 }
 
 /** Where a field's props are, for the inspector. */
@@ -316,5 +318,6 @@ export function emptyInput(): PropInput {
     holds: [],
     airWaves: [],
     strikes: [],
+    checks: false,
   };
 }
