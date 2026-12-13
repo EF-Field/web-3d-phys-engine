@@ -227,6 +227,23 @@ export interface FieldStats {
   clusters: number;
   moving: number;
   sleeping: number;
+  // Lifted out of the pile to come back as bodies, not yet handed out
+  queued: number;
+  // Of the flying: how many a blow still carries, how many lie packed among others, how many
+  // are slow enough to come to rest, and their mean speed, m/s
+  carried: number;
+  packed: number;
+  slow: number;
+  speed: number;
+}
+
+/** Milliseconds a call spent in each part of the simulation. */
+export interface PropPhases {
+  piles: number;
+  bodies: number;
+  world: number;
+  // The piles' part by stage (PropPiles.spent)
+  stages: Record<string, number>;
 }
 
 export interface PropOutput {
@@ -234,6 +251,7 @@ export interface PropOutput {
   stepped: number;
   // Milliseconds the call took
   callMs: number;
+  phases: PropPhases;
   stats: { id: number; stats: FieldStats }[];
   // What the call's self-checks found (PropWatch)
   anomalies: PropAnomaly[];

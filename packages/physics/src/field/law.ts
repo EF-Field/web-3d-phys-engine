@@ -73,28 +73,6 @@ export function reach(law: Law, floor: number): number {
   return strength > floor ? law.core * Math.sqrt(strength / floor) : 0;
 }
 
-/**
- * The part of its full strength `law`, sourced at `source`, has at `p`, 0 to 1: what else a
- * source does (its damping) thins out with its pull. All of it within the core, where the pull
- * itself goes to nothing.
- */
-export function fade(law: Law, source: Point, p: Point): number {
-  if (law.kind !== 'radial' || law.falloff !== 'inverseSquare') return 1;
-  const distance = Math.hypot(p[0] - source[0], p[1] - source[1], p[2] - source[2]);
-  return distance > law.core ? (law.core / distance) ** 2 : 1;
-}
-
-/**
- * The rate, 1/s, that stills what the core of `law` holds as fast as it can be stilled without
- * swinging through: within the core of a law that draws inward a mass is on a spring, the pull
- * growing with the distance, and this is its critical damping, twice the spring's angular
- * frequency. 0 for a law with no such core.
- */
-export function critical(law: Law): number {
-  if (law.kind !== 'radial' || law.strength >= 0 || !(law.core > 0)) return 0;
-  return 2 * Math.sqrt(-law.strength / law.core);
-}
-
 /** Whether `law` draws what it reaches together, toward one point. */
 export function converges(law: Law): boolean {
   return law.kind === 'radial' && law.strength < 0;

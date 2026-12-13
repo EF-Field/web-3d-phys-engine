@@ -58,6 +58,11 @@ export interface RigidPropsStats {
   clusters: number;
   moving: number;
   sleeping: number;
+  queued: number;
+  carried: number;
+  packed: number;
+  slow: number;
+  speed: number;
 }
 
 export interface RigidPropsProps {

@@ -13,7 +13,13 @@ import type { PropInput } from './protocol';
 
 // What of their relative speed along the contact a leaf keeps off a blade or a limb: a leaf is
 // limp and soaks up a blow
-const LEAF_RESTITUTION = 0.2;
+export const LEAF_RESTITUTION = 0.2;
+/**
+ * m/s: a plate slower than this through the air has turned broadside to it, which is how one
+ * flies without a body (flightDrag). A faster one, struck or thrown, is still tumbling: how it
+ * lies to the air decides how far it goes, and the blow that threw it is all that moves it.
+ */
+export const BROADSIDE = 2;
 // Kinetic friction of a leaf against a blade or a limb, and static friction of litter on litter
 const CONTACT_FRICTION = 0.4;
 const LITTER_FRICTION = 0.6;

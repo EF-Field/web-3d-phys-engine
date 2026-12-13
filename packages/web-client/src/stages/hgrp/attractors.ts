@@ -38,9 +38,8 @@ export const ATTRACTOR_PARAMS = {
   floor: { type: 'f32', label: 'attractorFloor', default: 0.01, min: 0.001, max: 1, step: 0.001 },
   // Metres over the ground
   height: { type: 'f32', label: 'attractorHeight', default: 2, min: 0.3, max: 6, step: 0.1 },
-  // Of the critical damping of its core: at 1 what it gathers comes to rest at the middle
   // without swinging through, below it swings, above it creeps in. It thins out with the pull
-  damping: { type: 'f32', label: 'attractorDamping', default: 1, min: 0, max: 4, step: 0.05 },
+  damping: { type: 'f32', label: 'attractorDamping', default: 0, min: 0, max: 10, step: 0.1 },
   // Seconds
   pulsePeriod: {
     type: 'f32',
@@ -104,7 +103,7 @@ export function addHGRPAttractor(world: World, settings: AttractorSettings): voi
       radius: Physics.Field.reach(law, settings.floor * Physics.const.GRAVITY) * unit,
     },
     law,
-    damping: settings.damping * Physics.Field.critical(law),
+    damping: settings.damping,
     pulse: { period: settings.pulsePeriod, on: settings.pulseOn },
   });
   entity.setLabel(ATTRACTOR);

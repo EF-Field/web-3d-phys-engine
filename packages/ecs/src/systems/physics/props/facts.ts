@@ -231,6 +231,22 @@ function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): P
   for (const corner of corners) bound = Math.max(bound, vec3.distance(middle, corner as vec3));
   const axis = vec3.subtract(vec3.create(), to, from);
   const offset = vec3.create();
+  // The swept quad lies in a slab: about its plane, as thick as its corners stand off it. What
+  // lies outside the slab or the sphere about the corners the volume cannot meet, which tells
+  // most points apart without asking the shape
+  const normal = vec3.cross(
+    vec3.create(),
+    axis,
+    vec3.subtract(vec3.create(), before.slice(0, 3) as vec3, from),
+  );
+  const flat = vec3.length(normal) > 1e-9;
+  let off = 0;
+  if (flat) {
+    vec3.normalize(normal, normal);
+    for (const corner of corners) {
+      off = Math.max(off, Math.abs(vec3.dot(vec3.subtract(offset, corner as vec3, from), normal)));
+    }
+  }
   return {
     strike: sweep.strike,
     hits,
@@ -243,6 +259,17 @@ function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): P
     center: [middle[0], middle[1], middle[2]],
     bound,
     meets: (p, reach) => {
+      const within = radius + reach;
+      if (Math.hypot(p[0] - middle[0], p[1] - middle[1], p[2] - middle[2]) > bound + within) {
+        return false;
+      }
+      if (flat) {
+        const out =
+          (p[0] - from[0]) * normal[0] +
+          (p[1] - from[1]) * normal[1] +
+          (p[2] - from[2]) * normal[2];
+        if (Math.abs(out) > off + within) return false;
+      }
       const point = { x: p[0], y: p[1], z: p[2] };
       const place = { x: at[0], y: at[1], z: at[2] };
       if (reach <= 0) return shape.containsPoint(place, rotation, point);

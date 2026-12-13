@@ -52,9 +52,18 @@ export class PropSimulation {
     const span = world.span(input.dt);
     // Before the piles: what a kick lifts out of them leaves with its velocity already
     this.bodies.kick(this.facts);
+    const before = performance.now();
     this.piles.update(this.facts, this.models, span);
+    const piled = performance.now();
     this.bodies.update(this.facts, this.models, span);
+    const forced = performance.now();
     const stepped = world.step(input.dt);
+    const phases = {
+      piles: piled - before,
+      bodies: forced - piled,
+      world: performance.now() - forced,
+      stages: { ...this.piles.spent },
+    };
     const stats: PropOutput['stats'] = [];
     for (const field of world.fields.values()) {
       world.writeBodies(field);
@@ -70,11 +79,13 @@ export class PropSimulation {
           clusters: pile?.clusters.length ?? 0,
           moving,
           sleeping,
+          queued: pile?.queued ?? 0,
+          ...this.piles.flightOf(field),
         },
       });
     }
     const anomalies = this.watch.check(input, world);
-    return { stepped, callMs: performance.now() - start, stats, anomalies };
+    return { stepped, callMs: performance.now() - start, phases, stats, anomalies };
   }
 
   free(): void {

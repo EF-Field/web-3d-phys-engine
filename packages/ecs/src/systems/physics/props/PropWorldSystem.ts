@@ -25,6 +25,7 @@ import {
   outputBytes,
   type PropInput,
   type PropOutput,
+  type PropPhases,
   PropState,
   ROW_FLOATS,
 } from './protocol';
@@ -70,6 +71,8 @@ export class PropWorldSystem extends System {
   stepped = 0;
   // Milliseconds the simulation's last call took, all of it: what acts on the props and the steps
   callMs = 0;
+  // Of it, by part: the piles, the forces on the bodies, the world's steps
+  phases: PropPhases = { piles: 0, bodies: 0, world: 0, stages: {} };
   // What the simulation's self-checks found, reported on the console
   readonly anomalies = new PropAnomalyLog();
 
@@ -289,6 +292,7 @@ export class PropWorldSystem extends System {
     this.stepped = result?.stepped ?? 0;
     if (!result) return;
     this.callMs = result.callMs;
+    this.phases = result.phases;
     this.anomalies.take(result.anomalies);
     const stats = new Map(result.stats.map((entry) => [entry.id, entry.stats]));
     for (const entity of this.world.getEntitiesWithComponents([

@@ -1,6 +1,6 @@
 import type { Point, Vec3 } from '../vec';
 import { bounds as boundsOf, contains, type Shape } from '../volume/shape';
-import { accelerationAt, fade, type Law, potentialOf } from './law';
+import { accelerationAt, type Law, potentialOf } from './law';
 
 /** A field laid in space: `law` within `region`, a radial one sourced at `at`. */
 export interface Source {
@@ -65,7 +65,7 @@ export function sample(
     x += one[0];
     y += one[1];
     z += one[2];
-    damping += source.damping * fade(source.law, source.at, p);
+    damping += source.damping;
   }
   out[offset] = x;
   out[offset + 1] = y;

@@ -2,9 +2,10 @@ import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, vec3 } from 'gl-matrix';
 import { type PropCluster, radiusOf } from '../../../components/physics/PropCluster';
+import { SpatialGrid } from '../../../core/spatial/SpatialGrid';
 import {
   type Flight,
-  keeps,
+  lands,
   type LiftFlight,
   type PropPile,
 } from '../../../components/physics/PropPile';
@@ -14,7 +15,7 @@ import { ballDrag, flightDrag, peel, quatOf } from '../propAir';
 import type { AirSource } from '../propAir';
 import { type PropFacts, type PropSweep, WAKE_TURBULENCE } from './facts';
 import { kickVelocity } from './kick';
-import type { PropModels } from './models';
+import { BROADSIDE, LEAF_RESTITUTION, type PropModels } from './models';
 import { type FieldKind, type KickInput, PropState } from './protocol';
 import type { PropField, PropWorld } from './PropWorld';
 
@@ -29,12 +30,6 @@ const RELEASE_BUDGET = 200;
 // Litter's leaves differ: one wind lifts some and not others, and a heap thins out softly
 const EXPOSURE_LEAST = 0.6;
 const EXPOSURE_MOST = 1.6;
-// The most of a field's props that are bodies of their own at once (dropped, or lifted out of a
-// pile and come back as bodies): of what anything lifts, only as many as are left under it come
-// back as bodies, for the detail of a few, and the rest fly without (PropPile.advance). The
-// bound is on the bodies there are, not on each lift: the fields and the air lift every step,
-// and a share of each would grow the bodies without end
-const MOST_BODIES = 64;
 // Radians: the most a plate landing on a heap leans
 const LANDING_TILT = 0.3;
 // Metres a second: a plate slower than this, touching something, has come to rest — on the
@@ -45,10 +40,19 @@ const SETTLED = 0.05;
 // its gathering ends, its members sliding down the heap's slope at this many metres a
 // second
 const SLUMP = 0.6;
-// m/s: a flying prop slower than this where a field brings things to rest has come to rest there
+// m/s: a prop slower than this, lying against a cluster's ball or held in the air by the fields,
+// has come to rest
 const RESTING = 0.1;
 // Of gravity: a prop the fields and gravity together accelerate less than this is in balance
 const BALANCED = 0.1;
+// Metres: a plate this near a thing it can run into (PropWorld.solids) is a body of its own, and
+// one twice as far from every one flies without. Between the two it stays what it is.
+const CONTACT_RANGE = 0.5;
+// Plate lengths: the cell over which a swarm of plates is taken to be evenly spread and to drift
+// as one
+const SWARM_CELL = 4;
+// How many plates within a plate's length of space lie on one another
+const PACKED = 4;
 
 /**
  * The aggregates of the prop fields that heap their plates (PropField.pile): a plate that comes
@@ -74,33 +78,62 @@ export class PropPiles {
   private readonly offset = vec3.create();
   private readonly lean = quat.create();
   private readonly gained = new Float32Array(3);
+  // The grids a step lays over what it works on, each filled anew where it is used: the cells
+  // near something a plate can run into and those about it (embody), the plates in the air by
+  // the cell they drift in and by the plate's length of space they share (swarm)
+  private readonly near = new SpatialGrid(1);
+  private readonly about = new SpatialGrid(1);
+  private readonly drift = new SpatialGrid(1);
+  private readonly close = new SpatialGrid(1);
+
+  /** Milliseconds the last update spent in each of its stages, over every field. */
+  readonly spent: Record<string, number> = {};
 
   constructor(private readonly world: PropWorld) {}
+
+  private timed(stage: string, run: () => void): void {
+    const start = performance.now();
+    run();
+    this.spent[stage] = (this.spent[stage] ?? 0) + performance.now() - start;
+  }
 
   /** Moves every heaping field's piles on by `deltaTime` under what acts on them. */
   update(facts: PropFacts, models: PropModels, deltaTime: number): void {
     this.clustersSeen.clear();
+    for (const stage in this.spent) this.spent[stage] = 0;
     for (const field of this.world.fields.values()) {
       const pile = field.pile;
       if (!pile) continue;
       const posed = (index: number) => field.write(index, pile.pose, index * 7);
-      this.settleAll(field, pile, posed);
+      this.timed('settle', () => this.settleAll(field, pile, facts, models, posed));
       for (const kick of facts.kicks) this.kick(field, pile, kick);
-      for (const sweep of facts.sweeps) this.cut(field, pile, sweep, models);
+      this.timed('cut', () => {
+        for (const sweep of facts.sweeps) this.cut(field, pile, sweep, models);
+      });
       if (deltaTime > 0) {
         for (const cluster of pile.clusters) cluster.pulls.length = 0;
-        this.hold(field, pile, facts, models, deltaTime);
-        this.holdBalls(pile, facts, deltaTime);
-        this.stir(facts, models, pile, field, deltaTime);
-        for (const wake of facts.wakes) this.shove(wake, models, pile, field);
-        this.release(pile, field);
-        pile.advance(
-          deltaTime,
-          Physics.const.GRAVITY * field.unit,
-          this.flight(facts, models, field),
-          posed,
+        this.timed('hold', () => {
+          this.hold(field, pile, facts, models, deltaTime);
+          this.holdBalls(pile, facts, deltaTime);
+        });
+        this.timed('stir', () => this.stir(facts, models, pile, field, deltaTime));
+        this.timed('shove', () => {
+          for (const wake of facts.wakes) this.shove(wake, models, pile, field);
+        });
+        this.timed('embody', () => {
+          this.release(pile, field);
+          this.embody(field, pile);
+        });
+        this.timed('advance', () =>
+          pile.advance(
+            deltaTime,
+            Physics.const.GRAVITY * field.unit,
+            this.flight(facts, models, field),
+            posed,
+          ),
         );
-        this.clump(field, posed, deltaTime);
+        this.timed('clump', () => this.clump(field, posed, deltaTime));
+        this.timed('swarm', () => this.swarm(field, pile, deltaTime));
       }
     }
     // A cluster that fell apart, or whose field went, takes its ball with it
@@ -122,9 +155,31 @@ export class PropPiles {
       const prop = field.props[index];
       const air = models.at(position).air;
       air.velocity(this.air, position, WAKE_TURBULENCE, eddies, this.swirl);
-      const rate = flightDrag(field.kinds[prop.kind], prop.scale, unit, air.density(position));
+      const rate = flightDrag(
+        field.kinds[prop.kind],
+        prop.scale,
+        unit,
+        air.density(position),
+        field.struck[index] !== 0,
+      );
       Physics.Fluid.flyThroughAir(position, velocity, this.air, rate, gravity, dt);
     };
+  }
+
+  /** How a field's plates flying without bodies fare (FieldStats). */
+  flightOf(field: PropField): { carried: number; packed: number; slow: number; speed: number } {
+    const flight = { carried: 0, packed: 0, slow: 0, speed: 0 };
+    let n = 0;
+    field.pile?.drifting((index, velocity, v) => {
+      const speed = Math.hypot(velocity[v], velocity[v + 1], velocity[v + 2]) / field.unit;
+      if (field.struck[index] !== 0) flight.carried++;
+      if (field.packed[index]) flight.packed++;
+      if (speed < RESTING) flight.slow++;
+      flight.speed += speed;
+      n++;
+    });
+    if (n > 0) flight.speed /= n;
+    return flight;
   }
 
   /** Writes each prop's state byte (PropField.states); how many of its bodies move and sleep. */
@@ -155,14 +210,28 @@ export class PropPiles {
     return { moving, sleeping };
   }
 
-  // The field's plates that have come to rest go into its pile
-  private settleAll(field: PropField, pile: PropPile, posed: (index: number) => void): void {
+  // The field's plates that have come to rest go into its pile, but where the force fields would
+  // lift them out of it again at once (PropModel.frees)
+  private settleAll(
+    field: PropField,
+    pile: PropPile,
+    facts: PropFacts,
+    models: PropModels,
+    posed: (index: number) => void,
+  ): void {
+    const sum = facts.field;
+    const gravity = Physics.const.GRAVITY * field.unit;
     for (const i of field.live) {
       const body = field.bodies[i]!;
       const kind = field.kinds[field.props[i].kind];
       if (kind.air !== 'plate') continue;
       if (!this.settle(pile, body, kind, field, i)) continue;
       const t = body.translation();
+      if (sum.sources.length > 0) {
+        const at: Vec3 = [t.x, t.y, t.z];
+        Physics.Field.sample(this.gained, 0, sum, at);
+        if (models.at(at).frees(this.gained, gravity)) continue;
+      }
       const r = body.rotation();
       pile.add(i, [t.x, t.y, t.z], [r.x, r.y, r.z, r.w], this.layerOf(kind, field, i));
       this.world.leave(field, i);
@@ -172,28 +241,230 @@ export class PropPiles {
 
   // The props the pile lifted to come back as bodies, at their poses and velocities
   private release(pile: PropPile, field: PropField): void {
-    pile.release(RELEASE_BUDGET, (index, velocity, offset) => {
-      const s = index * 7;
-      const body = this.world.enter(
-        field,
-        index,
-        pile.pose.subarray(s, s + 3),
-        pile.pose.subarray(s + 3, s + 7),
-      );
-      body.setLinvel(
-        { x: velocity[offset], y: velocity[offset + 1], z: velocity[offset + 2] },
-        true,
-      );
-      const spin = (4 * vec3.length(velocity.subarray(offset, offset + 3))) / field.unit;
-      body.setAngvel(
-        {
-          x: spin * (this.random.next() - 0.5),
-          y: spin * (this.random.next() - 0.5),
-          z: spin * (this.random.next() - 0.5),
-        },
-        true,
-      );
+    pile.release(RELEASE_BUDGET, (index, velocity, offset) =>
+      this.enter(field, pile, index, velocity, offset),
+    );
+  }
+
+  // A prop the pile holds comes into the world as a body, at its pose there and `velocity`
+  private enter(
+    field: PropField,
+    pile: PropPile,
+    index: number,
+    velocity: ArrayLike<number>,
+    offset: number,
+  ): void {
+    const s = index * 7;
+    const body = this.world.enter(
+      field,
+      index,
+      pile.pose.subarray(s, s + 3),
+      pile.pose.subarray(s + 3, s + 7),
+    );
+    const [x, y, z] = [velocity[offset], velocity[offset + 1], velocity[offset + 2]];
+    body.setLinvel({ x, y, z }, true);
+    const spin = (4 * Math.hypot(x, y, z)) / field.unit;
+    body.setAngvel(
+      {
+        x: spin * (this.random.next() - 0.5),
+        y: spin * (this.random.next() - 0.5),
+        z: spin * (this.random.next() - 0.5),
+      },
+      true,
+    );
+  }
+
+  // A plate in the air is a body of its own only where that tells: near a character or a prop
+  // that is no plate (PropWorld.solids), which it can run into, unless a blade's blow still
+  // carries it (PropWorld.carried: what it runs into then turns it little). One with a body
+  // keeps it while it tumbles faster than BROADSIDE. Anywhere else it meets the ground, a heap, a cluster and the other plates, all
+  // of which the pile answers for a plate that flies without a body, at a fraction of what a
+  // body costs. So how many bodies there are goes by how many plates are about the things in
+  // their way and how many were just struck, not by how many are in the air.
+  private embody(field: PropField, pile: PropPile): void {
+    const unit = field.unit;
+    const size = CONTACT_RANGE * unit;
+    const { near, about } = this;
+    near.begin(size);
+    about.begin(size);
+    this.world.solids((center, radius) => {
+      near.insertSphere(0, center.x, center.y, center.z, radius + size);
+      about.insertSphere(0, center.x, center.y, center.z, radius + 2 * size);
     });
+    near.end();
+    about.end();
+    for (const index of [...field.live]) {
+      const kind = field.kinds[field.props[index].kind];
+      if (kind.air !== 'plate') continue;
+      const body = field.bodies[index]!;
+      const t = body.translation();
+      if (about.occupied(t.x, t.y, t.z)) continue;
+      const v = body.linvel();
+      if (Math.hypot(v.x, v.y, v.z) > BROADSIDE * unit) continue;
+      const at: Vec3 = [t.x, t.y, t.z];
+      const ground = this.world.castGround(at, DOWN, 1e4 * unit);
+      if (!ground) continue;
+      const r = body.rotation();
+      pile.loft(
+        index,
+        at,
+        [r.x, r.y, r.z, r.w],
+        [v.x, v.y, v.z],
+        this.layerOf(kind, field, index),
+        ground.point[1],
+        unit,
+      );
+      this.world.leave(field, index);
+    }
+    if (near.cells === 0) return;
+    pile.embody(
+      (x, y, z, index) => field.struck[index] === 0 && near.occupied(x, y, z),
+      Physics.const.GRAVITY * unit,
+      (index, velocity) => this.enter(field, pile, index, velocity, 0),
+    );
+  }
+
+  // The plates of a field in the air collide where there are several together, with bodies of
+  // their own or without. Their collisions are taken as a whole, cell by cell, not one by one: a
+  // plate moving at u against n others per volume, each a face A across, hits one n·A·u times a
+  // second, and a hit of restitution e leaves (1 + e) / 2 less of what two plates move at against
+  // each other. So what the plates of a cell move at against their common motion, u, dies as
+  // du/dt = -k·u², k = n·A·(1 + e) / 2, which is u / (1 + k·u·dt) after a step. A plate moving
+  // away from the middle of its cell's plates hits none of them: that part of its motion it
+  // keeps, so what a blow scatters flies apart. The cell's momentum stays what it was. Nothing in
+  // this keeps a swarm from closing in on itself, so where a field draws it together it ends
+  // PACKED to a plate's length (PropField.packed): there it is a cluster's stuff once it is slow
+  // (hold).
+  private swarm(field: PropField, pile: PropPile, deltaTime: number): void {
+    let size = 0;
+    for (const kind of field.kinds) {
+      if (kind.air === 'plate') size = Math.max(size, 2 * Math.max(...kind.halfExtents));
+    }
+    if (size === 0) return;
+    size *= field.unit;
+    const wide = SWARM_CELL * size;
+    // Per plate in the air: which it is, its cell, its mass, where it is and its velocity, which
+    // becomes the part of it that meets the others
+    const plates: number[] = [];
+    const cellOf: number[] = [];
+    const masses: number[] = [];
+    const places: number[] = [];
+    const velocities: number[] = [];
+    // Per cell: its mass, momentum and mass-weighted place (then common velocity and middle), its
+    // plates' faces, what they meet each other at (mass-weighted, squared), how many they are,
+    // and the momentum the step takes from them
+    const CELL = 14;
+    const sums: number[] = [];
+    const { drift, close } = this;
+    drift.begin(wide);
+    close.begin(size);
+    const closeOf: number[] = [];
+    const take = (
+      index: number,
+      x: number,
+      y: number,
+      z: number,
+      v: ArrayLike<number>,
+      o: number,
+    ) => {
+      const prop = field.props[index];
+      const kind = field.kinds[prop.kind];
+      const slot = drift.insert(index, x, y, z) * CELL;
+      while (sums.length < drift.cells * CELL) sums.push(0);
+      const mass = kind.mass * prop.scale ** 3;
+      sums[slot] += mass;
+      sums[slot + 1] += mass * v[o];
+      sums[slot + 2] += mass * v[o + 1];
+      sums[slot + 3] += mass * v[o + 2];
+      sums[slot + 4] += mass * x;
+      sums[slot + 5] += mass * y;
+      sums[slot + 6] += mass * z;
+      sums[slot + 7] +=
+        4 * kind.halfExtents[0] * kind.halfExtents[2] * (field.unit * prop.scale) ** 2;
+      sums[slot + 9]++;
+      plates.push(index);
+      cellOf.push(slot);
+      masses.push(mass);
+      places.push(x, y, z);
+      velocities.push(v[o], v[o + 1], v[o + 2]);
+      closeOf.push(close.insert(index, x, y, z));
+      field.packed[index] = 0;
+    };
+    const p = pile.pose;
+    pile.drifting((index, velocity, v) => {
+      const s = index * 7;
+      take(index, p[s], p[s + 1], p[s + 2], velocity, v);
+    });
+    const flying = plates.length;
+    const read = [0, 0, 0];
+    for (const index of field.live) {
+      if (field.kinds[field.props[index].kind].air !== 'plate') continue;
+      const body = field.bodies[index]!;
+      const t = body.translation();
+      const v = body.linvel();
+      read[0] = v.x;
+      read[1] = v.y;
+      read[2] = v.z;
+      take(index, t.x, t.y, t.z, read, 0);
+    }
+    for (let slot = 0; slot < sums.length; slot += CELL) {
+      for (let k = 1; k <= 6; k++) sums[slot + k] /= sums[slot];
+    }
+    for (let n = 0; n < plates.length; n++) {
+      const slot = cellOf[n];
+      const a = n * 3;
+      let away = 0;
+      let out = 0;
+      for (let k = 0; k < 3; k++) {
+        velocities[a + k] -= sums[slot + 1 + k];
+        places[a + k] -= sums[slot + 4 + k];
+        away += places[a + k] ** 2;
+        out += velocities[a + k] * places[a + k];
+      }
+      // Its way out of the middle of the cell's plates it keeps
+      if (out > 0 && away > 0) {
+        for (let k = 0; k < 3; k++) velocities[a + k] -= (out / away) * places[a + k];
+      }
+      sums[slot + 8] +=
+        masses[n] * Math.hypot(velocities[a], velocities[a + 1], velocities[a + 2]) ** 2;
+    }
+    const share = (1 + LEAF_RESTITUTION) / 2 / wide ** 3;
+    for (let n = 0; n < plates.length; n++) {
+      const slot = cellOf[n];
+      if (sums[slot + 9] < 2) continue;
+      const meeting = Math.sqrt(sums[slot + 8] / sums[slot]);
+      const lost = 1 - 1 / (1 + sums[slot + 7] * share * meeting * deltaTime);
+      for (let k = 0; k < 3; k++) {
+        velocities[n * 3 + k] *= -lost;
+        sums[slot + 10 + k] += masses[n] * velocities[n * 3 + k];
+      }
+    }
+    drift.end();
+    close.end();
+    // What each plate's velocity changes by, the cell's momentum kept
+    const change = (n: number, k: number) => {
+      const slot = cellOf[n];
+      return velocities[n * 3 + k] - sums[slot + 10 + k] / sums[slot];
+    };
+    let n = 0;
+    pile.drifting((index, velocity, v) => {
+      if (close.countOf(closeOf[n]) >= PACKED) field.packed[index] = 1;
+      if (sums[cellOf[n] + 9] >= 2) {
+        for (let k = 0; k < 3; k++) velocity[v + k] += change(n, k);
+      }
+      n++;
+    });
+    for (n = flying; n < plates.length; n++) {
+      const index = plates[n];
+      if (close.countOf(closeOf[n]) >= PACKED) field.packed[index] = 1;
+      if (sums[cellOf[n] + 9] < 2) continue;
+      const body = field.bodies[index]!;
+      const v = body.linvel();
+      body.setLinvel(
+        { x: v.x + change(n, 0), y: v.y + change(n, 1), z: v.z + change(n, 2) },
+        false,
+      );
+    }
   }
 
   // A pile's clusters this frame: each ball made or resized to its volume and read back, taking
@@ -238,20 +509,24 @@ export class PropPiles {
       vec3.set(cluster.velocity, v.x, v.y, v.z);
       const ground = this.world.castGround([at.x, at.y, at.z], DOWN, radius + 4 * unit);
       if (ground) cluster.floor = ground.point[1];
-      this.meet(field, cluster);
+      this.land(field, cluster, false);
       pile.take(cluster);
       if (pile.now > cluster.gathering) {
         pile.collapse(cluster, SLUMP * unit, Physics.const.GRAVITY * unit);
         continue;
       }
     }
-    // Clusters that touch become one, the smaller going into the larger
+    // Clusters that touch become one, the smaller going into the larger. Touching is what it is
+    // for a plate on a ball (land): their balls keep each other a contact's width apart
+    const touch = this.reachOf(field);
     const clusters = pile.clusters;
     for (let a = 0; a < clusters.length; a++) {
       for (let b = a + 1; b < clusters.length; b++) {
         const one = clusters[a];
         const other = clusters[b];
-        if (vec3.distance(one.position, other.position) >= one.radius + other.radius) continue;
+        if (vec3.distance(one.position, other.position) >= one.radius + other.radius + touch) {
+          continue;
+        }
         if (one.volume >= other.volume) pile.merge(one, other);
         else pile.merge(other, one);
         a = -1;
@@ -287,23 +562,48 @@ export class PropPiles {
     return Math.max(gravity, Math.hypot(sum[0], sum[1], sum[2]));
   }
 
-  // The field's plate bodies a cluster's ball meets join it
-  private meet(field: PropField, cluster: PropCluster): void {
+  // What comes to rest on a cluster's ball goes into the cluster where it is (lands): the field's
+  // plates with bodies that touch it and, `flying`, those flying without, but those a blow still
+  // carries (PropWorld.carried), which fly on through. A packed ball stops what
+  // runs into it dead, so each brings the ball its momentum, and the ball goes on at the velocity
+  // the two share.
+  private land(field: PropField, cluster: PropCluster, flying: boolean): void {
     const pile = field.pile!;
     const at = cluster.position;
-    const within = cluster.radius + this.reachOf(field);
-    const gravity = Physics.const.GRAVITY * field.unit;
-    const reach = new this.world.rapier.Ball(within);
-    for (const body of this.world.propsIn([at[0], at[1], at[2]], IDENTITY, reach, this.reached)) {
+    const reach = this.reachOf(field);
+    const within = cluster.radius + reach;
+    const still = RESTING * field.unit;
+    const momentum = vec3.create();
+    let landed = 0;
+    const massOf = (index: number) => {
+      const prop = field.props[index];
+      return field.kinds[prop.kind].mass * prop.scale ** 3;
+    };
+    let held = 0;
+    for (const index of cluster.members) held += massOf(index);
+    const taken = (index: number, velocity: ArrayLike<number>) => {
+      const mass = massOf(index);
+      landed += mass;
+      for (let k = 0; k < 3; k++) momentum[k] += mass * velocity[k];
+    };
+    const touching = new this.world.rapier.Ball(within);
+    for (const body of this.world.propsIn(
+      [at[0], at[1], at[2]],
+      IDENTITY,
+      touching,
+      this.reached,
+    )) {
       const owner = this.world.propOf(body);
       if (owner?.field !== field) continue;
       const index = owner.index;
       const kind = field.kinds[field.props[index].kind];
-      if (kind.air !== 'plate') continue;
+      if (kind.air !== 'plate' || field.struck[index] !== 0) continue;
       const bt = body.translation();
       const bv = body.linvel();
-      if (!keeps(cluster, [bt.x, bt.y, bt.z], [bv.x, bv.y, bv.z], within, gravity)) continue;
+      const velocity = [bv.x, bv.y, bv.z];
+      if (!lands(cluster, [bt.x, bt.y, bt.z], velocity, within, still)) continue;
       const br = body.rotation();
+      taken(index, velocity);
       pile.join(
         cluster,
         index,
@@ -313,11 +613,20 @@ export class PropPiles {
       );
       this.world.leave(field, index);
     }
-  }
-
-  // How many more of a field's props may come back into the world as bodies (MOST_BODIES)
-  private bodiesLeft(field: PropField): number {
-    return Math.max(0, MOST_BODIES - field.live.size - (field.pile?.queued ?? 0));
+    if (flying) {
+      pile.catchFlying(
+        cluster,
+        reach,
+        Physics.const.GRAVITY * field.unit,
+        still,
+        (index) => field.struck[index] === 0,
+        taken,
+      );
+    }
+    if (landed === 0) return;
+    const v = cluster.velocity;
+    for (let k = 0; k < 3; k++) v[k] = (held * v[k] + momentum[k]) / (held + landed);
+    this.balls.get(cluster)?.setLinvel({ x: v[0], y: v[1], z: v[2] }, true);
   }
 
   // The thinnest a field's props are, half through: world units
@@ -369,7 +678,7 @@ export class PropPiles {
     // The ground throws what rests on it, not what flies over it
     if (!kick.jolt) pile.kickFlying(region, given, ballistic, Physics.const.GRAVITY * field.unit);
     this.liftColumn(field, pile, region, given, () => true, true, {
-      individual: ballistic ? 0 : this.bodiesLeft(field),
+      individual: 0,
       ballistic,
     });
   }
@@ -378,11 +687,11 @@ export class PropPiles {
   // (PropFacts.field): what flies it holds, and where it frees what rests (PropModel.frees) the
   // heaps lift whole (a body force reaches the bottom of a heap as much as its top), to be held
   // from then on. The clusters' balls it holds as it does any body. Where the field brings what it
-  // reaches to rest (its wells) it gathers a cluster — the one its converging sources reach, one
-  // started there if there is none — which takes in what comes within its reach and what has come
-  // to rest at the well. A cluster no converging source reaches breaks up where the field lifts
-  // it. The gathering is renewed step by step, so it ends the step the field is no longer there,
-  // however it went (its time up, or taken away).
+  // reaches to rest (its wells) the streams it draws in meet and stop one another: a cluster is
+  // there — the one its converging sources reach, one started there if there is none — and takes
+  // in what lands on its ball (land). What comes to rest elsewhere in the air is a cluster's stuff
+  // too (rests). A cluster no converging source reaches breaks up where the field lifts it. The gathering is renewed step by step, so it ends the step the field is no
+  // longer there, however it went (its time up, or taken away).
   private hold(
     field: PropField,
     pile: PropPile,
@@ -402,8 +711,13 @@ export class PropPiles {
     };
     const still = (out: Float32Array, offset: number) => out.fill(0, offset, offset + 3);
     const held: PropCluster[] = [];
+    const reach = this.reachOf(field);
     for (const cluster of pile.clusters) {
       if (!cluster.alive) continue;
+      // A ball lying on the ground where the fields do not lift it is held by nothing: it is a
+      // heap to be, as any ball no field reaches
+      const p = cluster.position;
+      if (p[1] - cluster.radius <= cluster.floor + reach && !lifts(p)) continue;
       for (const source of sources) {
         if (!Physics.Field.converges(source.law)) continue;
         if (reaches(source.region, cluster.position, cluster.radius)) cluster.pulls.push(source);
@@ -425,7 +739,6 @@ export class PropPiles {
         }
       }
     }
-    const gathered: [PropCluster, Physics.Field.Well][] = [];
     for (const well of wells) {
       let cluster: PropCluster | undefined;
       let nearest = Infinity;
@@ -448,49 +761,81 @@ export class PropPiles {
         }
         held.push(cluster);
       }
-      gathered.push([cluster, well]);
     }
     for (const cluster of [...pile.clusters]) {
       if (!cluster.alive || cluster.pulls.length > 0) continue;
       const p = cluster.position;
       if (!sources.some((source) => reaches(source.region, p, cluster.radius))) continue;
       if (!lifts(p)) continue;
-      pile.strip(cluster, () => true, still, { individual: this.bodiesLeft(field) }, unit);
+      pile.strip(cluster, () => true, still, { individual: 0 }, unit);
     }
     for (const source of sources) {
       this.liftColumn(field, pile, source.region, still, lifts, false, {
-        individual: this.bodiesLeft(field),
+        individual: 0,
       });
     }
-    // What has come to rest in the field where the sources of a well reach it is bound to that
-    // well: it goes into the well's cluster where it is, however far the last of the way is
+    // What has come to rest in the air is the stuff of a cluster — a plate the fields hold there
+    // against gravity, or one of those a field has drawn together until they lie `packed` and
+    // hold one another (`propped`: it would be moving by now if nothing stood in its way; plates
+    // lifted off a heap lie packed too, and are slow only because they have just started): it
+    // goes into the cluster whose ball it lies against, or is the first of one there
     const balanced = BALANCED * gravity;
-    const rests = (position: Vec3, pulled: Float32Array) => {
-      if (Math.hypot(pulled[0], pulled[1] - gravity, pulled[2]) > balanced) return undefined;
-      let nearest = Infinity;
-      let bound: PropCluster | undefined;
-      for (const [cluster, well] of gathered) {
-        if (!well.sources.some((i) => Physics.Field.reaches(sum, i, position))) continue;
-        const away = vec3.distance(well.at, position);
-        if (away < nearest) {
-          nearest = away;
-          bound = cluster;
-        }
+    const rests = (position: Vec3, pulled: Float32Array, index: number, propped: boolean) => {
+      const pressed = propped && field.packed[index] === 1;
+      if (!pressed && Math.hypot(pulled[0], pulled[1] - gravity, pulled[2]) > balanced) {
+        return undefined;
       }
-      return bound;
+      for (const cluster of held) {
+        if (vec3.distance(cluster.position, position) <= cluster.radius + reach) return cluster;
+      }
+      const pulls = sources.filter(
+        (source, i) =>
+          Physics.Field.converges(source.law) && Physics.Field.reaches(sum, i, position),
+      );
+      if (pulls.length === 0) return undefined;
+      let low = Infinity;
+      for (const bounds of sum.bounds) low = Math.min(low, bounds[0][1]);
+      const floor =
+        this.world.castGround(position, DOWN, position[1] - low + 4 * unit)?.point[1] ?? low;
+      const cluster = pile.gather(position, floor, 0);
+      cluster.pulls.push(...pulls);
+      held.push(cluster);
+      return cluster;
     };
     pile.holdFlying(
-      (out, offset, position) => Physics.Field.sample(out, offset, sum, position),
+      (out, offset, position, index, speed) => {
+        if (this.world.carried(field, index, speed)) {
+          out.fill(0, offset, offset + 3);
+          return 0;
+        }
+        return Physics.Field.sample(out, offset, sum, position);
+      },
       deltaTime,
       gravity,
       RESTING * unit,
       rests,
     );
-    const reach = this.reachOf(field);
+    // The same of the plates with bodies
+    const slow = RESTING * unit;
+    for (const index of field.live) {
+      const kind = field.kinds[field.props[index].kind];
+      if (kind.air !== 'plate') continue;
+      const body = field.bodies[index]!;
+      const v = body.linvel();
+      if (Math.hypot(v.x, v.y, v.z) >= slow) continue;
+      const t = body.translation();
+      const at: Vec3 = [t.x, t.y, t.z];
+      Physics.Field.sample(gained, 0, sum, at);
+      // A body is slow where it lies on something, which is no rest in the air: only balance is
+      const cluster = rests(at, gained, index, false);
+      if (!cluster) continue;
+      const r = body.rotation();
+      pile.join(cluster, index, at, [r.x, r.y, r.z, r.w], this.layerOf(kind, field, index));
+      this.world.leave(field, index);
+    }
     for (const cluster of held) {
       cluster.gathering = Math.max(cluster.gathering, pile.now + deltaTime);
-      this.meet(field, cluster);
-      pile.catchFlying(cluster, reach, gravity);
+      this.land(field, cluster, true);
     }
   }
 
@@ -570,14 +915,18 @@ export class PropPiles {
       const prop = field.props[index];
       const mass = field.kinds[prop.kind].mass * prop.scale ** 3;
       models.at(position).strike(out, offset, sweep, position, mass, field.unit);
+      field.struck[index] = Infinity;
     };
     const struck = (out: Float32Array, offset: number, position: Vec3, index: number) => {
       out.fill(0, offset, offset + 3);
       flying(out, offset, position, index);
     };
+    // What a blade throws out of a ball flies through open air, where the blow and the air are
+    // all that move it: it needs no body. What it throws off a heap skims the ground it lay on,
+    // which a body answers
     for (const cluster of [...pile.clusters]) {
       if (vec3.distance(cluster.position, center) >= cluster.radius + bound + radius) continue;
-      pile.strip(cluster, inside, struck, { individual: this.bodiesLeft(field) }, field.unit);
+      pile.strip(cluster, inside, struck, { individual: 0 }, field.unit);
     }
     pile.lift(
       center,
@@ -590,7 +939,7 @@ export class PropPiles {
         return deepest + 1;
       },
       struck,
-      { individual: this.bodiesLeft(field) },
+      { individual: Infinity },
       field.unit,
     );
     pile.strikeFlying(center, bound + radius, inside, flying, field.unit);
@@ -684,7 +1033,7 @@ export class PropPiles {
           out[offset + 1] = shell.speed * unit;
           out[offset + 2] = 0;
         },
-        { individual: this.bodiesLeft(field) },
+        { individual: 0 },
         unit,
       );
     }
@@ -699,7 +1048,7 @@ export class PropPiles {
             })
           : 0,
       leaves,
-      { individual: this.bodiesLeft(field) },
+      { individual: 0 },
       unit,
     );
   }
@@ -712,13 +1061,16 @@ export class PropPiles {
     const { center, radius } = wake;
     const moved = (position: Vec3 | vec3) =>
       vec3.distance(position, center) < radius && models.at(position).pushes(wake, position);
-    const shoved = (out: Float32Array, offset: number, position: Vec3) => {
+    const shoved = (out: Float32Array, offset: number, position: Vec3, index: number) => {
       out.fill(0, offset, offset + 3);
       models.at(position).shove(out, offset, wake, position, unit);
+      field.struck[index] = Infinity;
     };
+    // As a blade's cut: what is knocked out of a ball needs no body, what is knocked off a heap
+    // skims the ground
     for (const cluster of [...pile.clusters]) {
       if (vec3.distance(cluster.position, center) >= cluster.radius + radius) continue;
-      pile.strip(cluster, moved, shoved, { individual: this.bodiesLeft(field) }, unit);
+      pile.strip(cluster, moved, shoved, { individual: 0 }, unit);
     }
     pile.lift(
       [center[0], center[1], center[2]],
@@ -731,7 +1083,7 @@ export class PropPiles {
         return deepest + 1;
       },
       shoved,
-      { individual: this.bodiesLeft(field) },
+      { individual: Infinity },
       unit,
     );
   }

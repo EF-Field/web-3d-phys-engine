@@ -44,7 +44,10 @@ export class PropCluster {
 
   /** How far a member at the ball's surface has moved since the members were last posed. */
   get drift(): number {
-    const turned = quat.getAngle(this.rotation, this.posedRotation);
+    // Two rotations as good as equal have a dot product that rounds to above one, where the
+    // angle between them (quat.getAngle) is no number
+    const dot = Math.min(1, Math.abs(quat.dot(this.rotation, this.posedRotation)));
+    const turned = 2 * Math.acos(dot);
     return vec3.distance(this.position, this.posedAt) + turned * this.radius;
   }
 }

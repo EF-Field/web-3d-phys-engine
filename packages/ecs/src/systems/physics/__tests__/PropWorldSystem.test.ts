@@ -22,7 +22,13 @@ class HeldBackend implements PropBackend {
   }
 
   release(): void {
-    this.answer?.({ stepped: 0, callMs: 0, stats: [], anomalies: [] });
+    this.answer?.({
+      stepped: 0,
+      callMs: 0,
+      phases: { piles: 0, bodies: 0, world: 0, stages: {} },
+      stats: [],
+      anomalies: [],
+    });
     this.answer = undefined;
   }
 

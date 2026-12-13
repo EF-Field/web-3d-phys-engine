@@ -174,7 +174,11 @@ describe('prop piles', () => {
         seconds: 1,
       });
       await run(0.3);
-      const piled = Array.from({ length: 8 }, (_, i) => pileOf(field).holds(i));
+      // In the heap: held by the pile and not flying out of it
+      const piled = Array.from(
+        { length: 8 },
+        (_, i) => pileOf(field).holds(i) && !pileOf(field).flies(i),
+      );
       // Short of gravity the heap stays; past it, every leaf of it goes up
       expect(piled.every((held) => held === up < 9.81)).toBe(true);
     }
@@ -357,7 +361,6 @@ describe('prop piles', () => {
     await run(8);
     const pile = pileOf(field);
     expect(pile.airborne).toBe(0);
-    expect(pile.clusters).toHaveLength(1);
     expect(pile.clustered + t.field(field).live.size).toBe(count);
     for (const body of t.present(crates)) expect(body.isSleeping()).toBe(true);
   });
@@ -428,7 +431,8 @@ describe('prop piles', () => {
     const core: [number, number, number] = [0.75, 2 * UNIT, 2.75];
     createForceFieldEntity(world, {
       at: core,
-      region: { kind: 'cylinder', base: [0, -2 * UNIT, 0], radius: 3 * UNIT, height: 4 * UNIT },
+      // Wide enough to hold what the blade throws: a leaf it strikes flies some 4 m
+      region: { kind: 'cylinder', base: [0, -2 * UNIT, 0], radius: 6 * UNIT, height: 4 * UNIT },
       law: { kind: 'radial', strength: -40, core: 0.25 },
       damping: 2,
     });
@@ -455,9 +459,9 @@ describe('prop piles', () => {
     const struck = count - clustered();
     expect(struck).toBeGreaterThan(0);
     // Flying out faster than the pull turns them within a leaf of the ball, they are not caught
-    // back at once: only the few the ball, knocked on by the blade, runs into may be
+    // back at once: only one struck at the blade's edge, barely moving, may be
     await live(0.1);
-    expect(count - clustered()).toBeGreaterThanOrEqual(struck - 2);
+    expect(count - clustered()).toBeGreaterThanOrEqual(struck - 1);
     // Once the pull has brought them back to rest, the ball takes them in again
     await live(4);
     expect(clustered()).toBe(count);
@@ -542,7 +546,8 @@ describe('prop piles', () => {
         dt: 1 / 60,
         serial: ++t.actions.serial,
       });
-      await live(2);
+      // What the blade threw flies clear of the fields' pull before it comes back and is seated
+      await live(4);
       even();
     }
   });

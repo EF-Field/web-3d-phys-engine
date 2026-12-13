@@ -15,20 +15,30 @@ import {
   type StaticShape,
 } from './protocol';
 import { liftSpeed } from '../propAir';
+import { BROADSIDE } from './models';
 import { writeRows } from './rows';
 
 type Rapier = typeof RAPIER;
 
 // Collision groups (rapier InteractionGroups: membership in the high 16 bits, filter in the low).
-// A character's pusher shoves the props it walks into; props never push back.
+// A character's pusher shoves the props it walks into; props never push back. Plates (leaves)
+// meet everything but one another: loose in the air they hardly touch, and where they lie on each
+// other they are a heap or a cluster. Where they crowd, what their many collisions come to is
+// worked out for the crowd as a whole (PropPiles.swarm), not contact by contact. A cluster's
+// ball no plate meets as a body: what lands on it goes into it, its momentum with it
+// (PropPiles.land), which a contact worked out besides would count twice.
 const STATIC = 1 << 0;
 const CHARACTER = 1 << 1;
 const PROP = 1 << 2;
+const PLATE = 1 << 3;
+const CLUSTER = 1 << 4;
 const groups = (membership: number, filter: number) => (membership << 16) | filter;
 const STATIC_GROUPS = groups(STATIC, 0xffff);
-const PUSHER_GROUPS = groups(CHARACTER, PROP);
-const PROP_GROUPS = groups(PROP, STATIC | CHARACTER | PROP);
-const PROP_QUERY = groups(0xffff, PROP);
+const PUSHER_GROUPS = groups(CHARACTER, PROP | PLATE | CLUSTER);
+const PROP_GROUPS = groups(PROP, STATIC | CHARACTER | PROP | PLATE | CLUSTER);
+const CLUSTER_GROUPS = groups(CLUSTER, STATIC | CHARACTER | PROP | CLUSTER);
+const PLATE_GROUPS = groups(PLATE, STATIC | CHARACTER | PROP);
+const PROP_QUERY = groups(0xffff, PROP | PLATE);
 const GROUND_QUERY = groups(0xffff, STATIC);
 
 // The longest step, and the most steps one call runs: a longer frame is cut into steps no longer
@@ -54,6 +64,11 @@ export class PropField {
   readonly live = new Set<number>();
   // Per prop: the acceleration the force fields last moved its body by, world units a second²
   readonly held: Float32Array;
+  // Per prop: whether it, a plate in the air, lies packed among others (PropPiles.swarm)
+  readonly packed: Uint8Array;
+  // Per prop a blade's blow still carries: how fast it last moved (world units a second), 0 for
+  // one no blow carries (carried)
+  readonly struck: Float32Array;
   readonly pile: PropPile | undefined;
   // The props' instance rows as last written, in the shared output: a call writes those of the
   // props that moved only (`write`), and lists them for the main thread
@@ -78,6 +93,8 @@ export class PropField {
     const count = props.length;
     this.bodies = new Array<RAPIER.RigidBody | undefined>(count).fill(undefined);
     this.held = new Float32Array(count * 3);
+    this.packed = new Uint8Array(count);
+    this.struck = new Float32Array(count);
     this.output = fieldOutput(output, count);
     this.rows = this.output.rows;
     this.states = this.output.states;
@@ -316,13 +333,53 @@ export class PropWorld {
       rapier.ColliderDesc.cuboid(hx * size, hy * size, hz * size)
         .setMass(kind.mass * prop.scale ** 3)
         .setFriction(0.8)
-        .setCollisionGroups(PROP_GROUPS),
+        .setCollisionGroups(kind.air === 'plate' ? PLATE_GROUPS : PROP_GROUPS),
       body,
     );
     this.owners.set(body.handle, { field, index });
     field.bodies[index] = body;
+    field.packed[index] = 0;
     field.live.add(index);
     return body;
+  }
+
+  /**
+   * Visits what a plate can run into besides the ground, a heap and a cluster: the characters'
+   * pushers and the props that are no plates, each as the sphere about it (world units).
+   */
+  solids(visit: (center: { x: number; y: number; z: number }, radius: number) => void): void {
+    for (const pusher of this.pushers.values()) {
+      if (!pusher.body.isEnabled()) continue;
+      visit(pusher.body.translation(), pusher.halfHeight + pusher.radius);
+    }
+    for (const field of this.fields.values()) {
+      for (const index of field.live) {
+        const prop = field.props[index];
+        const kind = field.kinds[prop.kind];
+        if (kind.air === 'plate') continue;
+        const [hx, hy, hz] = kind.halfExtents;
+        visit(field.bodies[index]!.translation(), Math.hypot(hx, hy, hz) * field.unit * prop.scale);
+      }
+    }
+  }
+
+  /**
+   * Whether the blow that struck a plate still carries it, moving at `speed` (world units a
+   * second). Of all that acts on a thing at once, what is far the strongest decides its motion
+   * and the rest only trims it: a blade throws a leaf many times harder than any field holds
+   * it, so the fields are left out of its motion for as long as the blow's speed is what the
+   * air is taking from it: until it has slowed to where it turns broadside (BROADSIDE), or no
+   * longer slows, something else moving it by then. From there the fields act on it again.
+   */
+  carried(field: PropField, index: number, speed: number): boolean {
+    const last = field.struck[index];
+    if (last === 0) return false;
+    if (speed > BROADSIDE * field.unit && speed < last) {
+      field.struck[index] = speed;
+      return true;
+    }
+    field.struck[index] = 0;
+    return false;
   }
 
   /** Takes a prop's body out of the world, if it has one. */
@@ -417,7 +474,7 @@ export class PropWorld {
       rapier.ColliderDesc.ball(radius)
         .setMass(mass)
         .setFriction(0.9)
-        .setCollisionGroups(PROP_GROUPS),
+        .setCollisionGroups(CLUSTER_GROUPS),
       body,
     );
     return body;

@@ -27,6 +27,16 @@ export function dragArea(halfWidth: number, halfLength: number): number {
 }
 
 /**
+ * C_d·A, m², of a plate tumbling through the flow, every way it can face as likely as another:
+ * the mean of `force`'s drag over them. Across its face the drag goes as |cos θ|³ of the angle
+ * from the flow to its normal, whose mean is a quarter; along it as sin² θ, whose mean is two
+ * thirds.
+ */
+export function tumblingDragArea(halfWidth: number, halfLength: number): number {
+  return (NORMAL / 4 + (2 * SKIN) / 3) * area(halfWidth, halfLength);
+}
+
+/**
  * N a fluid of `density` moving at `flow` (m/s, the fluid's velocity less the plate's) puts on
  * a plate turned by `rotation`, and where on it the force acts as an offset from its center (m):
  * the pressure of the flow across its face, along its normal, which lifts and tips it as much

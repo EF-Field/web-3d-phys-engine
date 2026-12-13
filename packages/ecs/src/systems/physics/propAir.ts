@@ -142,12 +142,14 @@ export function aeroForce(
  * the flow (where the pressure a quarter chord from its leading edge turns it, aeroForce), a
  * body by its mean cross-section.
  */
-function dragArea(kind: AirShape, scale: number): number {
+function dragArea(kind: AirShape, scale: number, tumbling = false): number {
   const [hx, hy, hz] = kind.halfExtents;
   const area =
-    kind.air === 'plate'
-      ? Physics.Fluid.Plate.dragArea(hx, hz)
-      : Physics.Fluid.Box.dragArea(hx, hy, hz);
+    kind.air !== 'plate'
+      ? Physics.Fluid.Box.dragArea(hx, hy, hz)
+      : tumbling
+        ? Physics.Fluid.Plate.tumblingDragArea(hx, hz)
+        : Physics.Fluid.Plate.dragArea(hx, hz);
   return area * scale * scale;
 }
 
@@ -156,15 +158,18 @@ function dragArea(kind: AirShape, scale: number): number {
  * per world unit: ½·ρ·C_d·A / m of aeroForce's law at full drag, for the prop drawn `scale`
  * times its kind's size (its area goes as scale², its mass as scale³). A flying plate is
  * broadside to its relative flow, which is also why its fall in still air is a leaf's, slow:
- * √(g / rate).
+ * √(g / rate). One a blow has thrown is `tumbling` until the air has slowed it: it meets the
+ * flow every way in turn, at a plate's mean drag over them.
  */
 export function flightDrag(
   kind: AirShape,
   scale: number,
   unit: number,
   density = Physics.const.AIR_DENSITY,
+  tumbling = false,
 ): number {
-  return Physics.Fluid.dragRate(density, dragArea(kind, scale), kind.mass * scale ** 3) / unit;
+  const area = dragArea(kind, scale, tumbling);
+  return Physics.Fluid.dragRate(density, area, kind.mass * scale ** 3) / unit;
 }
 
 /**

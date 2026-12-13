@@ -8,7 +8,7 @@ import { type PropFacts, type PropSweep, WAKE_TURBULENCE } from './facts';
 import { kickVelocity } from './kick';
 import type { PropModels } from './models';
 import type { FieldKind } from './protocol';
-import type { PropWorld } from './PropWorld';
+import type { PropField, PropWorld } from './PropWorld';
 
 // m/s: a body slower than this rests where it is, for the ground to throw it
 const RESTING = 0.5;
@@ -115,6 +115,11 @@ export class PropBodies {
         // No field now and none before: nothing to ask the body
         if (none && last[i * 3] === 0 && last[i * 3 + 1] === 0 && last[i * 3 + 2] === 0) continue;
         const body = field.bodies[i]!;
+        if (field.struck[i]) {
+          const moving = body.linvel();
+          const speed = Math.hypot(moving.x, moving.y, moving.z);
+          if (this.world.carried(field, i, speed)) continue;
+        }
         const t = body.translation();
         at[0] = t.x;
         at[1] = t.y;
@@ -147,8 +152,11 @@ export class PropBodies {
     const { hits, radius } = sweep;
     for (const body of this.world.propsIn(sweep.at, sweep.rotation, sweep.shape, this.reached)) {
       // Only a prop's own body: a blade cuts through a cluster rather than batting its ball away
-      if (hits.has(body.handle) || !this.world.propOf(body)) continue;
+      const owner = this.world.propOf(body);
+      if (hits.has(body.handle) || !owner) continue;
       hits.add(body.handle);
+      const { field, index } = owner;
+      if (field.kinds[field.props[index].kind].air === 'plate') field.struck[index] = Infinity;
       const t = body.translation();
       vec3.set(this.point, t.x, t.y, t.z);
       sweep.bladeAt(this.point, this.target, this.velocity);
