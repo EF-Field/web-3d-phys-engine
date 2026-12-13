@@ -7,7 +7,7 @@ import {
 } from '@renderer/frame/fields';
 import type { Box } from '../core/geometry';
 import type { Rules } from '../core/rules';
-import { settleAirCells, type Air } from '../air/air';
+import { fillWithAtmosphere, settleAirCells, type Air } from '../air/air';
 import { airStableStep } from '../air/step';
 import { type AirDraw, type AirDrawn, gatherDraws, gatherUses, shareDrawn } from '../air/draws';
 import { gatherPushes, type Push } from '../air/momentum';
@@ -164,6 +164,20 @@ export class AirField<K = unknown> {
     this.tieTiles.clear();
     this.owed = 0;
     this.epoch++;
+  }
+
+  /**
+   * The GPU's air holds a value that is no number: no step takes it out again, and it spreads
+   * over the grid in a few. The air starts over as the atmosphere, what that brought in booked
+   * as crossing the boundary, and goes up whole with the next frame.
+   */
+  private restart(frame: number): void {
+    const { air } = this;
+    console.error(`[air] the GPU's air went non-finite by frame ${frame}: it starts over`);
+    const net = fillWithAtmosphere(this.rules, air);
+    air.gases.forEach((s) => (air.ledger.boundary[s] += net.masses[s]));
+    air.ledger.boundaryEnthalpy += net.enthalpy;
+    this.release();
   }
 
   /**
@@ -337,7 +351,14 @@ export class AirField<K = unknown> {
       const gain =
         this.pushed.reduce((sum, push) => sum + push.gain, 0) +
         (this.forces ? forcedSpeed(air, this.forces, lead) : 0);
-      dt = evenStep(this.owed, airStableStep(air, lead, gain));
+      const stable = airStableStep(air, lead, gain);
+      // A face of the mirror that is no number, or past any, gives no step: the GPU's air the
+      // copy came from is lost
+      if (!(stable > 0)) {
+        this.restart(frame);
+        return undefined;
+      }
+      dt = evenStep(this.owed, stable);
       steps = dt > 0 ? Math.min(MAX_STEPS, Math.round(this.owed / dt)) : 0;
       this.owed = Math.max(0, this.owed - steps * dt);
       if (steps > 0) this.stepped.push({ frame, time: steps * dt });

@@ -215,17 +215,46 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
     changes: AirChanges.create(nx, ny, nz, gases, count),
     scratch,
   };
-  // The wind blows through the open grid from the start
-  if (air.open.sides) {
-    air.u.fill(air.wind[0]);
-    air.w.fill(air.wind[2]);
-  }
-  for (let c = 0; c < cells; c++) {
-    for (const s of gases) air.masses[s * cells + c] = reservoir.masses[s] * volume;
-    air.enthalpy[c] = reservoir.enthalpy * volume;
-  }
-  settleAir(rules, air);
+  fillWithAtmosphere(rules, air);
   return air;
+}
+
+/**
+ * Every cell of the air made the atmosphere's, still but for the wind through open sides, its
+ * droplets and pressure correction gone. Returns what that brought into the air net of what it
+ * held: kg by substance and J, of what it held only the finite (the ledger is the caller's).
+ */
+export function fillWithAtmosphere(
+  rules: Rules,
+  air: Air,
+): { masses: Float64Array; enthalpy: number } {
+  const { cells, gases, reservoir } = air;
+  const count = air.masses.length / cells;
+  const volume = air.cellSize ** 3 / reservoir.volume;
+  const net = { masses: new Float64Array(count), enthalpy: 0 };
+  const held = (value: number) => (Number.isFinite(value) ? value : 0);
+  for (let c = 0; c < cells; c++) {
+    for (let s = 0; s < count; s++) {
+      net.masses[s] -= held(air.masses[s * cells + c]) + held(air.condensed[s * cells + c]);
+      air.masses[s * cells + c] = 0;
+    }
+    net.enthalpy -= held(air.enthalpy[c]) + held(air.condensedEnthalpy[c]);
+    for (const s of gases) {
+      air.masses[s * cells + c] = reservoir.masses[s] * volume;
+      net.masses[s] += reservoir.masses[s] * volume;
+    }
+    air.enthalpy[c] = reservoir.enthalpy * volume;
+    net.enthalpy += reservoir.enthalpy * volume;
+  }
+  air.condensed.fill(0);
+  air.condensedEnthalpy.fill(0);
+  air.pressure.fill(0);
+  air.v.fill(0);
+  // The wind blows through the open grid
+  air.u.fill(air.open.sides ? air.wind[0] : 0);
+  air.w.fill(air.open.sides ? air.wind[2] : 0);
+  settleAir(rules, air);
+  return net;
 }
 
 /**
