@@ -383,7 +383,8 @@ export class PropAnomalyLog {
         if (this.recent.length > 64) this.recent.shift();
         if (!this.seen.has(anomaly.kind)) {
           this.seen.add(anomaly.kind);
-          console.warn(`[props] ${anomaly.kind}`, anomaly);
+          // As text, so a copy of the console holds its detail
+          console.warn(`[props] ${anomaly.kind} ${JSON.stringify(anomaly)}`);
         } else {
           this.since.set(anomaly.kind, (this.since.get(anomaly.kind) ?? 0) + 1);
         }
