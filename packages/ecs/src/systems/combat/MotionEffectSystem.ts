@@ -20,7 +20,15 @@ import { airWaveOf } from '../../entities/areaEffects/airWave';
 import { airFlowVelocity } from '../physics/airFlow';
 import { CollisionWorldSystem } from '../physics/CollisionWorldSystem';
 import { castCenterOf } from './castCenter';
-import { impactBlast, impactJolt, type Push, sweepPush, wakePush } from './castPushes';
+import {
+  impactBlast,
+  impactJolt,
+  type Push,
+  sweepPush,
+  sweepVortex,
+  type Vortex,
+  wakePush,
+} from './castPushes';
 
 const DOWN: [number, number, number] = [0, -1, 0];
 // Metres: how near the ground an impact's center lies for its wave to run along it
@@ -334,9 +342,20 @@ export class MotionEffectSystem extends System {
         effect.share * gain,
         left,
       );
-      if (!push) continue;
-      move.given = given + Math.hypot(...push.impulse);
+      const pushed = push ? Math.hypot(...push.impulse) : 0;
       this.dealPush(out, push);
+      const shed = sweepVortex(
+        before,
+        from,
+        to,
+        normal,
+        2 * blade.radius * scale,
+        deltaTime,
+        gain,
+        left - pushed,
+      );
+      move.given = given + pushed + (shed?.impulse ?? 0);
+      if (shed) this.dealVortex(out, shed.vortex);
     }
   }
 
@@ -389,6 +408,16 @@ export class MotionEffectSystem extends System {
   private dealPush(out: WorldActionsComponent, push: Push | undefined): void {
     if (!push) return;
     dealAction(out, { kind: 'push', shape: inWorld(push.shape, out.unit), impulse: push.impulse });
+  }
+
+  private dealVortex(out: WorldActionsComponent, vortex: Vortex): void {
+    const { unit } = out;
+    dealAction(out, {
+      kind: 'vortex',
+      loop: vortex.loop.map((p) => [p[0] * unit, p[1] * unit, p[2] * unit]) as Vortex['loop'],
+      circulation: vortex.circulation,
+      core: vortex.core,
+    });
   }
 
   private dealBlast(out: WorldActionsComponent, blast: ReturnType<typeof impactBlast>): void {

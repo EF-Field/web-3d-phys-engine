@@ -19,7 +19,14 @@ import {
 } from '../../entities/areaEffects/forceField';
 import { resolveGLTFModel } from '../animation/skeletonModel';
 import type { AirSource } from './propAir';
-import type { AirWaveInput, BlastInput, HoldInput, KickInput, SweepInput } from './props/protocol';
+import type {
+  AirWaveInput,
+  BlastInput,
+  HoldInput,
+  KickInput,
+  SweepInput,
+  VortexInput,
+} from './props/protocol';
 
 // m/s: how fast a blast's front runs out along the ground, and the air speed its wave ends at
 const BLAST_FRONT = 12;
@@ -28,8 +35,8 @@ const BLAST_STILL = 1;
 /**
  * What acts on the loose props this frame, for the prop simulation (PropWorldSystem): the moving
  * air — every wake point at its velocity since the last frame — the blasts set off, the kicks
- * dealt, the blades sweeping, the force fields they lie in, and the sweep strikes
- * going on.
+ * dealt, the blades sweeping and the vortices they shed, the force fields they lie in, and the
+ * sweep strikes going on.
  */
 export interface PropFrameActions {
   sources: AirSource[];
@@ -38,6 +45,7 @@ export interface PropFrameActions {
   sweeps: SweepInput[];
   holds: HoldInput[];
   airWaves: AirWaveInput[];
+  vortices: VortexInput[];
   strikes: number[];
 }
 
@@ -57,6 +65,7 @@ export class PropActionSystem extends System {
     sweeps: [],
     holds: [],
     airWaves: [],
+    vortices: [],
     strikes: [],
   };
   // The serial of the last action of each scene's actions dealt to the props
@@ -103,10 +112,11 @@ export class PropActionSystem extends System {
 
   // What the casts and moves did to the world since the last frame
   private gatherCasts(): void {
-    const { blasts, kicks, sweeps, strikes } = this.actions;
+    const { blasts, kicks, sweeps, vortices, strikes } = this.actions;
     blasts.length = 0;
     kicks.length = 0;
     sweeps.length = 0;
+    vortices.length = 0;
     strikes.length = 0;
     const world = this.world
       .getEntitiesWithComponents([WorldActionsComponent])[0]
@@ -149,6 +159,14 @@ export class PropActionSystem extends System {
             to: action.to,
             radius: action.radius,
             dt: action.dt,
+          });
+          break;
+        case 'vortex':
+          vortices.push({
+            loop: action.loop.map((p) => [p[0], p[1], p[2]]) as VortexInput['loop'],
+            circulation: action.circulation,
+            core: action.core,
+            unit,
           });
           break;
         case 'push':

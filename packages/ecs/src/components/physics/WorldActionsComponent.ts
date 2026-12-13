@@ -20,6 +20,9 @@ const KEPT = 256;
  *   from, then to) to `from`–`to`, `radius` thick, over `dt` seconds, of a move of `tier`: what
  *   it hits it strikes as the level of physics there has it; `mass` kg is how heavy the blade
  *   strikes: its weapon's mass times its wielder's gains for the move (none without a wielder);
+ * - `vortex`: a blade shed a vortex loop through `loop`'s corners in turn (world units), of
+ *   `circulation` m²/s right-handed about that way round and a core `core` m thick: the air's
+ *   rotation finer than any grid of it, for what moves in the air at that scale to take up;
  * - `airWave`: a sweep that ended threw off an air wave (`wave`), its arc about `anchor` (world
  *   units), for whatever flies air waves to take up (AirWaveSystem); none is thrown without it.
  * A kick is a body force given at once: like gravity's, they reach every mass within,
@@ -47,6 +50,12 @@ export type DealtAction = { serial: number } & (
       to: Physics.Vec3;
       radius: number;
       dt: number;
+    }
+  | {
+      kind: 'vortex';
+      loop: [Physics.Vec3, Physics.Vec3, Physics.Vec3, Physics.Vec3];
+      circulation: number;
+      core: number;
     }
   | { kind: 'airWave'; anchor: Physics.Vec3; wave: AirWaveProps }
 );

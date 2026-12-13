@@ -65,6 +65,70 @@ export function sweepPush(
   };
 }
 
+/** A vortex loop shed into the air, metres: its corners in turn, its circulation and core. */
+export interface Vortex {
+  loop: [Physics.Vec3, Physics.Vec3, Physics.Vec3, Physics.Vec3];
+  // m²/s, right-handed about the loop's way round
+  circulation: number;
+  core: number;
+}
+
+/**
+ * The vortex a blade sheds into the air over a step: it ran from the segment (`before`: its two
+ * ends) to (`from`, `to`) with its face's normal `normal`, `width` wide. Met at an angle to its
+ * face it is a lifting plate: it binds the circulation Kutta–Joukowski gives its lift
+ * (Physics.Fluid.Plate.circulation, `gain` times it), and the step sheds it as a vortex about
+ * its swept quad — its bound vortex, its tip and root trails, and the vortex the step before
+ * shed — turning so that the air it drives through the quad goes the way the lift pushes the
+ * air. The loop's impulse ρ·Γ·A is never more than `left` N·s. Its core is half the blade's
+ * width. Undefined for a blade that did not move or met the air flat on or edge on.
+ */
+export function sweepVortex(
+  before: ArrayLike<number>,
+  from: ArrayLike<number>,
+  to: ArrayLike<number>,
+  normal: ArrayLike<number>,
+  width: number,
+  dt: number,
+  gain: number,
+  left: number,
+): { vortex: Vortex; impulse: number } | undefined {
+  if (!(dt > 0) || !(width > 0) || !(left > 0)) return undefined;
+  const velocity: Physics.Vec3 = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    velocity[k] = (0.5 * (from[k] + to[k] - before[k] - before[3 + k])) / dt;
+  }
+  const speed = Math.hypot(...velocity);
+  if (!(speed > 0)) return undefined;
+  const sine =
+    (velocity[0] * normal[0] + velocity[1] * normal[1] + velocity[2] * normal[2]) / speed;
+  // The way the lift pushes the air: the face's normal, toward the way the blade goes, less its
+  // part along that way
+  const lift: Physics.Vec3 = [0, 0, 0];
+  for (let k = 0; k < 3; k++)
+    lift[k] = Math.sign(sine) * (normal[k] - (sine * velocity[k]) / speed);
+  const loop: Vortex['loop'] = [
+    [before[0], before[1], before[2]],
+    [from[0], from[1], from[2]],
+    [to[0], to[1], to[2]],
+    [before[3], before[4], before[5]],
+  ];
+  const d1 = [0, 1, 2].map((k) => loop[2][k] - loop[0][k]);
+  const d2 = [0, 1, 2].map((k) => loop[3][k] - loop[1][k]);
+  const area: Physics.Vec3 = [
+    0.5 * (d1[1] * d2[2] - d1[2] * d2[1]),
+    0.5 * (d1[2] * d2[0] - d1[0] * d2[2]),
+    0.5 * (d1[0] * d2[1] - d1[1] * d2[0]),
+  ];
+  const turn = lift[0] * area[0] + lift[1] * area[1] + lift[2] * area[2];
+  const bound = gain * Physics.Fluid.Plate.circulation(width, speed, sine);
+  if (!(bound > 0) || turn === 0) return undefined;
+  const impulse = Math.min(Physics.const.AIR_DENSITY * bound * Math.hypot(...area), left);
+  const circulation =
+    Math.sign(turn) * (impulse / (Physics.const.AIR_DENSITY * Math.hypot(...area)));
+  return { vortex: { loop, circulation, core: width / 2 }, impulse };
+}
+
 // s: how old a blast wave is when the air takes it on. A stronger impact's wave has run further
 // by then, and runs faster (Sedov–Taylor: R = (E·t²/ρ)^(1/5), both growing as E^(1/5))
 const BLAST_AGE = 0.19;

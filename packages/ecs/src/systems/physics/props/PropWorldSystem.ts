@@ -120,6 +120,7 @@ export class PropWorldSystem extends System {
       input.blasts.push(...actions.blasts);
       input.kicks.push(...actions.kicks);
       input.sweeps.push(...actions.sweeps);
+      input.vortices.push(...actions.vortices);
       input.holds = [...actions.holds];
       input.airWaves = [...actions.airWaves];
       input.strikes = [...actions.strikes];

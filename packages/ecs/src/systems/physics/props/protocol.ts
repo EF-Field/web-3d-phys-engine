@@ -138,6 +138,18 @@ export interface AirWaveInput {
 }
 
 /**
+ * A vortex loop a blade shed: its corners in turn (world units), its circulation (m²/s,
+ * right-handed about that way round) and its core when shed (m), in a world of `unit` world
+ * units a metre.
+ */
+export interface VortexInput {
+  loop: [Vec3, Vec3, Vec3, Vec3];
+  circulation: number;
+  core: number;
+  unit: number;
+}
+
+/**
  * A blade's sweep under one of its wielder's sweeps (`strike`: the move's number): its ends a
  * frame ago (`before`: from, then to) and now, `radius` thick, over `dt` seconds, striking with
  * `mass` kg.
@@ -215,6 +227,8 @@ export interface PropInput {
   holds: HoldInput[];
   // The air waves flying now
   airWaves: AirWaveInput[];
+  // The vortices shed since the last call
+  vortices: VortexInput[];
   // The moves going on: what a sweep has hit is forgotten once its move ends
   strikes: number[];
   // Whether the call runs its self-checks (PropWatch), which cost a pass over every prop
@@ -317,6 +331,7 @@ export function emptyInput(): PropInput {
     sweeps: [],
     holds: [],
     airWaves: [],
+    vortices: [],
     strikes: [],
     checks: false,
   };

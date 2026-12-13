@@ -63,6 +63,7 @@ export function pushesOf(dealt: readonly DealtAction[], placement: WorldPlacemen
         break;
       case 'kick':
       case 'sweep':
+      case 'vortex':
       case 'airWave':
         break;
     }

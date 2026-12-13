@@ -12,6 +12,29 @@ export const GROUND_SUCTION = 0.5;
 // Where a plate's pressure acts: a quarter of its chord from the edge the flow meets first
 export const CENTER_OF_PRESSURE = 0.25;
 
+// The angle (radians) of the flow to its face past which a thin plate's flow comes off its
+// leading edge: a sharp-edged plate stalls early, about 10°
+export const STALL = (10 * Math.PI) / 180;
+
+/**
+ * C_L of a thin plate met by the flow at an angle whose sine is `sine`: thin airfoil theory's
+ * 2π·sin α while the flow holds to it, past STALL a flat plate's separated sin 2α (Hoerner,
+ * Fluid-Dynamic Lift). force's pressure across the face goes as sin² α, which is the separated
+ * flow's and gives a plate met nearly edge on almost none of this.
+ */
+export function liftCoefficient(sine: number): number {
+  const angle = Math.asin(Math.min(1, Math.abs(sine)));
+  return angle <= STALL ? 2 * Math.PI * Math.sin(angle) : Math.sin(2 * angle);
+}
+
+/**
+ * m²/s, the circulation bound to a plate of `chord` m moving at `speed` m/s, the flow meeting
+ * its face at an angle of sine `sine`: Kutta–Joukowski's ρ·U·Γ = ½·ρ·U²·c·C_L.
+ */
+export function circulation(chord: number, speed: number, sine: number): number {
+  return 0.5 * chord * speed * liftCoefficient(sine);
+}
+
 const UP: ReadonlyVec3 = [0, 1, 0];
 const X: ReadonlyVec3 = [1, 0, 0];
 const Z: ReadonlyVec3 = [0, 0, 1];

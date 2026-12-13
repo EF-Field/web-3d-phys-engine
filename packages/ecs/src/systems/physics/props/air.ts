@@ -33,8 +33,8 @@ export interface PropAir {
 
 /**
  * The simple level's air: nothing but what the frame's actions stir, in still air of the
- * standard density — the wakes, each its velocity about its point (airAt), and the blast waves
- * running.
+ * standard density — the wakes, each its velocity about its point (airAt), the blast waves
+ * running and the vortices the blades shed.
  */
 export class SimpleAir implements PropAir {
   constructor(private readonly facts: PropFacts) {}
@@ -42,12 +42,14 @@ export class SimpleAir implements PropAir {
   velocity(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Turbulence, swirl: vec3) {
     const { facts } = this;
     if (facts.airWaveAt(out, point)) return out;
-    return airAt(out, point as Vec3, facts.wakes, facts.waves, turbulence, eddies, swirl);
+    airAt(out, point as Vec3, facts.wakes, facts.waves, turbulence, eddies, swirl);
+    return facts.addVortexVelocity(out, point);
   }
 
   mayReach(speed: number): boolean {
     const { facts } = this;
     if (facts.airWaveSpeed() >= speed || facts.waves.length > 0) return true;
+    if (facts.vortexSpeed() >= speed) return true;
     return facts.wakes.some((wake) => vec3.length(wake.velocity) >= speed);
   }
 
@@ -60,8 +62,9 @@ export class SimpleAir implements PropAir {
  * The simulated level's air: the scene's air flow (FlowInput), which the moves push and which
  * resolves its own eddies down to its cells, with the gusts of the eddies smaller (flowGust) on
  * the eddy field; on top of it what the grid cannot hold: the blast waves, whose outward rush is
- * the air compressed, which the grid's projection takes out whole, and of each wake the part
- * finer than its cells (subgridOf). The wakes still take up room and the blades still hit: those
+ * the air compressed, which the grid's projection takes out whole, of each wake the part finer
+ * than its cells (subgridOf), and the vortices the blades shed, their cores finer than any cell
+ * and carried on the flow. The wakes still take up room and the blades still hit: those
  * are contact, not air.
  */
 export class SimulatedAir implements PropAir {
@@ -80,6 +83,7 @@ export class SimulatedAir implements PropAir {
     this.gusts.renew(this.flow);
     const cell = (this.flow.cellSize * this.flow.unit) ** 3;
     this.subgrid = this.facts.wakes.map((wake) => subgridOf(wake, cell));
+    this.facts.driftVortices((out, point) => airFlowVelocity(out, this.flow, point));
   }
 
   velocity(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Turbulence, swirl: vec3) {
@@ -97,6 +101,7 @@ export class SimulatedAir implements PropAir {
     airFlowVelocity(out, this.flow, point);
     const gust = turbulence > 0 ? this.gusts.at(point, out) : 0;
     vec3.add(out, out, local);
+    facts.addVortexVelocity(out, point);
     if (turbulence <= 0) return out;
     // The gusts the grid does not resolve, the same eddy field the wakes swirl with
     return vec3.scaleAndAdd(out, out, eddies(swirl, point), gust);
@@ -107,6 +112,7 @@ export class SimulatedAir implements PropAir {
   mayReach(speed: number, point?: Vec3 | vec3): boolean {
     const { facts } = this;
     if (facts.airWaveSpeed() >= speed || facts.waves.length > 0) return true;
+    if (facts.vortexSpeed() >= speed) return true;
     if (!point) return true;
     let local = 0;
     for (const wake of this.subgrid) local = Math.max(local, vec3.length(wake.velocity));
