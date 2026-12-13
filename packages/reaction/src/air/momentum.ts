@@ -52,19 +52,16 @@ export function gatherPushes(air: Air, pushes: Iterable<Push>): Float64Array {
   const cellVolume = cellSize ** 3;
   for (const push of pushes) {
     const parts: { cell: number; volume: number; x: number; z: number }[] = [];
-    const { inside, outside } = Physics.Grid.Uniform.covered(
-      air,
-      push.shape,
-      (cell, volume, at) => {
-        parts.push({ cell, volume, x: at[0], z: at[2] });
-      },
-    );
-    const volume = inside + outside;
-    if (!(volume > 0)) continue;
+    const { outside } = Physics.Grid.Uniform.covered(air, push.shape, (cell, volume, at) => {
+      parts.push({ cell, volume, x: at[0], z: at[2] });
+    });
+    // A cell's part of the momentum is its air's part of the shape's mass, so every cell the
+    // shape covers whole gains the same velocity, however thin its air
+    let mass = outside * (air.reservoir.mass / air.reservoir.volume);
+    for (const part of parts) mass += Math.max(air.density[part.cell], 0) * part.volume;
+    if (!(mass > 0)) continue;
     for (const part of parts) {
-      const density = air.density[part.cell];
-      if (!(density > 0)) continue;
-      const share = part.volume / (volume * density * cellVolume);
+      const share = part.volume / (mass * cellVolume);
       const c = part.cell;
       if ('impulse' in push) {
         for (let a = 0; a < 3; a++) gained[a * cells + c] += push.impulse[a] * share;

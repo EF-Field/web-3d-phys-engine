@@ -426,6 +426,47 @@ describe('the air on the GPU', () => {
     expect(pressure).toBeGreaterThan(101325 + 50);
   });
 
+  it.each([
+    { name: 'the cells around it', open: false, at: [3, 3, 3] },
+    { name: 'the atmosphere at an open corner', open: true, at: [0, 7, 0] },
+  ])('fills a cell all but emptied from $name, as the reference does', async ({ open, at }) => {
+    const id = ++entity;
+    const sides = { open: { sides: open, top: open } };
+    const reference = room(sides);
+    const mirror = room(sides);
+    const field = new AirField(rules, mirror);
+    field.watchAll = true;
+    await frame(field, id, reference);
+    const cell = cellOf(mirror, at[0], at[1], at[2]);
+    for (const air of [mirror, reference]) {
+      for (const s of air.gases) {
+        const taken = 0.95 * air.masses[s * air.cells + cell];
+        addGas(air, cell, s, -taken);
+        air.ledger.deposited[s] -= taken;
+      }
+      const heat = 0.95 * air.enthalpy[cell];
+      addHeat(air, cell, -heat);
+      air.ledger.depositedEnthalpy -= heat;
+      settleAir(rules, air);
+    }
+    const start = books(mirror);
+    expect(mirror.cellPressure[cell]).toBeLessThan(0.1 * 101325);
+    field.owed = 0.02;
+    await frame(field, id, reference);
+    await bringBack(field, id);
+
+    expectSame(mirror, reference, 1e-4);
+    expect(mirror.cellPressure[cell]).toBeGreaterThan(0.45 * 101325);
+    expect(Math.abs(books(mirror).mass - start.mass)).toBeLessThan(1e-6);
+    // Filled from around it before the step, the cell's buoyancy is not a vacuum's (left empty,
+    // the flow it starts runs past 2 m/s)
+    let fastest = 0;
+    for (const axis of ['u', 'v', 'w'] as const) {
+      for (const value of mirror[axis]) fastest = Math.max(fastest, Math.abs(value));
+    }
+    expect(fastest).toBeLessThan(1.5);
+  });
+
   it('lets a fog fall to the floor as the reference does', async () => {
     const id = ++entity;
     const still = { open: { sides: false, top: false }, settlingSpeed: 0.5, diffusivity: 0 };

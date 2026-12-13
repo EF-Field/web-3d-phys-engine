@@ -9,6 +9,7 @@ import {
   AIR_DRAIN,
   AIR_PRESSURE_SWEEPS,
   AIR_SOR,
+  AIR_THIN,
   AIR_TRANSPORT_STEPS,
 } from '../air/step';
 import { float, PHYSICS_WGSL } from './wgslConstants';
@@ -189,6 +190,7 @@ function gasesWGSL(rules: Rules, air: Air): string {
     `const SOR: f32 = ${float(AIR_SOR)};`,
     `const TRANSPORT_STEPS: u32 = ${AIR_TRANSPORT_STEPS}u;`,
     `const DRAIN: f32 = ${float(AIR_DRAIN)};`,
+    `const THIN: f32 = ${float(AIR_THIN)};`,
     // kg/m³ of each gas in the atmosphere outside
     'fn reservoir(s: u32) -> f32 {',
     '    switch s {',
@@ -233,6 +235,9 @@ export function airProgram(rules: Rules, air: Air): FieldProgram {
       'settle',
       'sink',
       'settle',
+      'keep',
+      'fill',
+      'settle',
       'means',
       'buoy',
       'force',
@@ -242,7 +247,6 @@ export function airProgram(rules: Rules, air: Air): FieldProgram {
       'divergence',
       ...repeat(['relax_red', 'relax_black'], AIR_PRESSURE_SWEEPS),
       'gradient',
-      'bound',
       'limit',
       ...repeat(['keep', 'transport'], AIR_TRANSPORT_STEPS),
       'keep',

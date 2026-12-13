@@ -743,28 +743,98 @@ fn gradient(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-// No face of the air moves faster than sound: past it the incompressible model holds nothing,
-// and a cell all but emptied (buoyancy's g·Δρ/ρ grows without bound as ρ falls to 0) would
-// otherwise run its faces up to overflow. Edge-case bound, air/step.ts `boundFaces`.
-fn bounded(velocity: f32) -> f32 {
-    return clamp(velocity, -SPEED_OF_SOUND, SPEED_OF_SOUND);
+// ---- What keeps a cell from emptying (air/step.ts `fillVoids`) ----------------------------
+
+fn held_before(i: u32) -> f32 {
+    var mass = 0.0;
+    for (var s = 0u; s < GASES; s++) {
+        mass += field(F_OLD0 + s, i);
+    }
+    return mass;
 }
 
+// What a cell lacks below the floor pressure, kg, as air of the atmosphere's
+fn lacking(i: u32, atmosphere: f32) -> f32 {
+    let floor_pressure = THIN * p.reservoir_pressure;
+    let pressure = field(F_PRESSURE, i);
+    if (!(pressure < floor_pressure)) {
+        return 0.0;
+    }
+    return (floor_pressure - pressure) / p.reservoir_pressure * atmosphere * volume();
+}
+
+// What cell `i` gives one at a lower pressure, kg at its own temperature, before the two are
+// halfway to each other
+fn spare(i: u32, to: u32) -> f32 {
+    let pressure = field(F_PRESSURE, i);
+    let other = field(F_PRESSURE, to);
+    if (!(pressure > other)) {
+        return 0.0;
+    }
+    return held_before(i) * (pressure - other) / (2.0 * pressure);
+}
+
+// A cell whose pressure has fallen below THIN of the atmosphere's draws air in from the cells
+// around it at once, each at a higher pressure giving at its own content at most a sixth of what
+// would bring the two halfway to each other (the atmosphere through an open face, without
+// bound). Each cell books its own side of every face,
+// from the copy `keep` took and the pressures `settle` left, so the two sides agree.
 @compute @workgroup_size(64)
-fn bound(@builtin(global_invocation_id) id: vec3<u32>) {
+fn fill(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
     if (i >= u32(p.cells)) {
         return;
     }
-    let c = coords(i);
-    set_field(F_EAST, i, bounded(field(F_EAST, i)));
-    set_field(F_TOP, i, bounded(field(F_TOP, i)));
-    set_field(F_NORTH, i, bounded(field(F_NORTH, i)));
-    if (c.x == 0u) {
-        set_field(F_WEST, i, bounded(field(F_WEST, i)));
+    var atmosphere = 0.0;
+    for (var s = 0u; s < GASES; s++) {
+        atmosphere += reservoir(s);
     }
-    if (c.z == 0u) {
-        set_field(F_SOUTH, i, bounded(field(F_SOUTH, i)));
+    let own_lack = lacking(i, atmosphere);
+    for (var k = 0u; k < 6u; k++) {
+        let f = face(i, k);
+        if (f.across == NONE) {
+            continue;
+        }
+        if (f.across == OUTSIDE) {
+            if (own_lack > 0.0 && atmosphere > 0.0) {
+                let moved = own_lack / 6.0;
+                for (var s = 0u; s < GASES; s++) {
+                    let mass = reservoir(s) / atmosphere * moved;
+                    add_field(F_MASS0 + s, i, mass);
+                    add_field(F_EDGE0 + s, i, mass);
+                }
+                let heat = p.reservoir_heat / atmosphere * moved;
+                add_field(F_HEAT, i, heat);
+                add_field(F_EDGE_HEAT, i, heat);
+            }
+            continue;
+        }
+        let other = u32(f.across);
+        // Into this cell at the other's content, or out of it at its own
+        var donor = other;
+        var share = 0.0;
+        var sign = 1.0;
+        let given = spare(other, i);
+        if (own_lack > 0.0 && given > 0.0) {
+            share = min(own_lack, given) / 6.0 / held_before(other);
+        } else {
+            let asked = lacking(other, atmosphere);
+            let own_spare = spare(i, other);
+            if (asked > 0.0 && own_spare > 0.0) {
+                donor = i;
+                share = min(asked, own_spare) / 6.0 / held_before(i);
+                sign = -1.0;
+            }
+        }
+        if (!(share > 0.0)) {
+            continue;
+        }
+        for (var s = 0u; s < GASES; s++) {
+            add_field(F_MASS0 + s, i, sign * field(F_OLD0 + s, donor) * share);
+        }
+        add_field(F_HEAT, i, sign * field(F_OLD_HEAT, donor) * share);
+        add_field(F_DROPS, i, sign * field(F_OLD_DROPS, donor) * share);
+        add_field(F_DROP_HEAT, i, sign * field(F_OLD_DROP_HEAT, donor) * share);
     }
 }
 

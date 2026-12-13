@@ -286,7 +286,7 @@ export class PropWatch {
         detail: { ...context, first: firstBad },
       });
     }
-    if (peak >= Physics.const.SPEED_OF_SOUND) {
+    if (peak > Physics.const.SPEED_OF_SOUND) {
       found.push({
         kind: 'flowSupersonic',
         call,
