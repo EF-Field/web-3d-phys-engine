@@ -1095,6 +1095,36 @@ describe('cast effects', () => {
       ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
     );
     expect(unweighed).toEqual([]);
+    // A hit on the ground that throws its targets up is no slam
+    const a1 = slamming.skills.a1;
+    const thrown = {
+      ...slamming,
+      skills: {
+        ...slamming.skills,
+        a1: {
+          ...a1,
+          actions: [
+            ...a1.actions,
+            {
+              kind: 'airborne',
+              target: { kind: 'context', key: 'tar' },
+              height: 2,
+              start: 12,
+              end: 15,
+            },
+          ],
+        },
+      },
+    } as unknown as HGRPBattle;
+    const left = hgrpCombatPlan(thrown, {}).hooks.flatMap(({ on, action }) =>
+      on.kind === 'marker' &&
+      on.skill === 'a1' &&
+      action.kind === 'effect' &&
+      action.effect.kind === 'impact'
+        ? [on.at]
+        : [],
+    );
+    expect(left).toEqual([1, 1.7]);
   });
 
   it('launches what lies in the hit volumes its targets were found in, up to the data’s height', () => {

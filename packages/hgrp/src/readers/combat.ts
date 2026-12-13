@@ -688,8 +688,12 @@ function groundSlams(
   const grounded = new Set(searches.filter((s) => s.search.centerToGround).map((s) => s.key));
   const onGround = (center: HGRPSearch['center'], toGround = false) =>
     toGround || (center.kind === 'context' && grounded.has(center.key));
+  // A hit that throws its targets up (airborne at its frame) lifts them off the ground: no slam
+  const launching = new Set(
+    actions.flatMap((action) => (action.kind === 'airborne' ? [action.start] : [])),
+  );
   const own = actions.flatMap((hit) =>
-    hit.kind !== 'damage'
+    hit.kind !== 'damage' || launching.has(hit.start)
       ? []
       : searches.flatMap(({ search, start }) =>
           start === hit.start && onGround(search.center, search.centerToGround)
