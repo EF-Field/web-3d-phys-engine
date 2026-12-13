@@ -242,6 +242,7 @@ export function airProgram(rules: Rules, air: Air): FieldProgram {
       'divergence',
       ...repeat(['relax_red', 'relax_black'], AIR_PRESSURE_SWEEPS),
       'gradient',
+      'bound',
       'limit',
       ...repeat(['keep', 'transport'], AIR_TRANSPORT_STEPS),
       'keep',

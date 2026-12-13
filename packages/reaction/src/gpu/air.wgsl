@@ -743,6 +743,31 @@ fn gradient(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
+// No face of the air moves faster than sound: past it the incompressible model holds nothing,
+// and a cell all but emptied (buoyancy's g·Δρ/ρ grows without bound as ρ falls to 0) would
+// otherwise run its faces up to overflow. Edge-case bound, air/step.ts `boundFaces`.
+fn bounded(velocity: f32) -> f32 {
+    return clamp(velocity, -SPEED_OF_SOUND, SPEED_OF_SOUND);
+}
+
+@compute @workgroup_size(64)
+fn bound(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    let c = coords(i);
+    set_field(F_EAST, i, bounded(field(F_EAST, i)));
+    set_field(F_TOP, i, bounded(field(F_TOP, i)));
+    set_field(F_NORTH, i, bounded(field(F_NORTH, i)));
+    if (c.x == 0u) {
+        set_field(F_WEST, i, bounded(field(F_WEST, i)));
+    }
+    if (c.z == 0u) {
+        set_field(F_SOUTH, i, bounded(field(F_SOUTH, i)));
+    }
+}
+
 // ---- What the flow carries ----------------------------------------------------------------
 
 // The share of what each face of a cell would sweep out that it may take: no cell gives more

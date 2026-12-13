@@ -574,6 +574,18 @@ export function airStableStep(air: Air, lead = 0, gain = 0): number {
 }
 
 /**
+ * No face of the air moves faster than sound: past it the incompressible model holds nothing,
+ * and a cell all but emptied (buoyancy's g·Δρ/ρ grows without bound as ρ falls to 0) would
+ * otherwise run its faces up to overflow. Edge-case bound; the GPU's twin is `bound` in air.wgsl.
+ */
+function boundFaces(air: Air): void {
+  const most = Physics.const.SPEED_OF_SOUND;
+  for (const field of [air.u, air.v, air.w]) {
+    for (let i = 0; i < field.length; i++) field[i] = Math.max(-most, Math.min(most, field[i]));
+  }
+}
+
+/**
  * Advance the air by `dt` seconds: buoyancy, the velocity carried along, the projection that
  * makes it carry each cell's expansion, the gases and heat moved by the flow and by mixing,
  * and the gas laws (and condensation) on what results.
@@ -599,6 +611,7 @@ export function stepAir(
   absorb(air, dt);
   setWalls(air);
   project(air, dt);
+  boundFaces(air);
   transport(air, dt);
   rain(air, dt);
   settleAir(rules, air);
