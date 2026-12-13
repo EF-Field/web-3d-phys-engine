@@ -10,6 +10,7 @@ import type { Vec3 } from '../../../types/types';
 import type { AirFlowGrid } from '../airFlow';
 import type { PlacedZone } from '../physicsZones';
 import type { AirSource } from '../propAir';
+import type { PropAnomaly } from './anomalies';
 
 /**
  * What passes between the main thread and the prop simulation (PropSimulation, run in a worker):
@@ -234,6 +235,8 @@ export interface PropOutput {
   // Milliseconds the call took
   callMs: number;
   stats: { id: number; stats: FieldStats }[];
+  // What the call's self-checks found (PropWatch)
+  anomalies: PropAnomaly[];
 }
 
 /** Where a prop is (its state byte in the output). */

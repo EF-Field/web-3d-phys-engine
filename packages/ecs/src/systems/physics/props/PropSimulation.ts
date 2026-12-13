@@ -1,3 +1,4 @@
+import { PropWatch } from './anomalies';
 import { PropFacts } from './facts';
 import { PropModels } from './models';
 import { PropBodies } from './PropBodies';
@@ -17,6 +18,7 @@ export class PropSimulation {
   private readonly models: PropModels;
   private readonly piles: PropPiles;
   private readonly bodies: PropBodies;
+  private readonly watch = new PropWatch();
 
   private constructor(readonly world: PropWorld) {
     this.facts = new PropFacts(world.rapier);
@@ -71,7 +73,8 @@ export class PropSimulation {
         },
       });
     }
-    return { stepped, callMs: performance.now() - start, stats };
+    const anomalies = this.watch.check(input, world);
+    return { stepped, callMs: performance.now() - start, stats, anomalies };
   }
 
   free(): void {

@@ -12,6 +12,7 @@ import type { Vec3 } from '../../../types/types';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
 import { placedZones } from '../physicsZones';
 import { PropActionSystem } from '../PropActionSystem';
+import { PropAnomalyLog } from './anomalies';
 import type { PropBackend } from './backend';
 import type { RegisteredField } from './registeredField';
 import {
@@ -69,6 +70,8 @@ export class PropWorldSystem extends System {
   stepped = 0;
   // Milliseconds the simulation's last call took, all of it: what acts on the props and the steps
   callMs = 0;
+  // What the simulation's self-checks found, reported on the console
+  readonly anomalies = new PropAnomalyLog();
 
   constructor(private readonly make: () => PropBackend) {
     super(PropWorldSystem.systemName, SystemPriorities.PROP_WORLD, 'render');
@@ -286,6 +289,7 @@ export class PropWorldSystem extends System {
     this.stepped = result?.stepped ?? 0;
     if (!result) return;
     this.callMs = result.callMs;
+    this.anomalies.take(result.anomalies);
     const stats = new Map(result.stats.map((entry) => [entry.id, entry.stats]));
     for (const entity of this.world.getEntitiesWithComponents([
       RigidPropsComponent,
