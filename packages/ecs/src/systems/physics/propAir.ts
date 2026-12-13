@@ -8,8 +8,6 @@ export type AirShape = Pick<RigidPropKind, 'halfExtents' | 'mass' | 'air'>;
 
 // A clump of loose props is rough and porous: it takes a cube's drag, not a smooth ball's
 const CLUMP_DRAG = Physics.Fluid.Box.DRAG;
-// Von Kármán's constant: a mixing length is this share of the distance to the wall
-const KARMAN = 0.41;
 
 /** Moving air around a point: at `velocity` at the center, fading out to `radius`. */
 export interface AirSource {
@@ -289,7 +287,7 @@ function gustOf(
   if (point[1] - field.origin[1] < h) {
     rate = Math.max(rate, Math.hypot(velocity[0], velocity[2]) / (h / 2));
   }
-  return KARMAN * (h / 2) * rate;
+  return Physics.const.VON_KARMAN * (h / 2) * rate;
 }
 
 /**

@@ -28,6 +28,8 @@ describe('a vortex line', () => {
 
   it('spreads its core by the viscosity and its own turbulence', () => {
     expect(spreadCore(0.05, 0, 0, 10)).toBe(0.05);
+    // The mixing length's: 4·ν_t·t with ν_t = κ²·Γ/(4π)
+    expect(spreadCore(0, 2, 0, 3) ** 2).toBeCloseTo((0.41 ** 2 * 2 * 3) / Math.PI, 12);
     expect(spreadCore(0.05, 2, 1.5e-5, 1)).toBeGreaterThan(spreadCore(0.05, 1, 1.5e-5, 1));
   });
 });

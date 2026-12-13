@@ -7,7 +7,8 @@ import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { airWaveAt } from '../airWave';
 import type { AirSource, BlastWave, Turbulence } from '../propAir';
-import type { AirWaveInput, KickInput, PropInput, SweepInput, VortexInput } from './protocol';
+import type { AirWaveInput, KickInput, PropInput, SweepInput } from './protocol';
+import { ShedVortices } from './vortices';
 
 // The size of the air's eddies (metres) and how fast they turn over (a second)
 const EDDY_SIZE = 0.3;
@@ -20,27 +21,6 @@ const IDENTITY_QUAT = quat.create();
 
 /** A blast wave running: its air speed at the start, how fast its front runs and how far. */
 export type RunningWave = BlastWave & { start: number; speed: number; reach: number };
-
-// m/s: a vortex whose fastest air is slower than this has spread into the air around; and the
-// air speed at which what it moves is too slow to reckon
-const VORTEX_STILL = 0.5;
-const VORTEX_FAINT = 0.05;
-
-/**
- * A vortex loop a blade shed, spreading as it ages (Physics.Fluid.Vortex): its corners (world
- * units), its circulation (world units² a second) and core now (world units), and the box about
- * it beyond which its air is too slow to reckon.
- */
-export interface RunningVortex {
-  loop: Float64Array;
-  circulation: number;
-  core: number;
-  // As shed, SI
-  shed: VortexInput;
-  age: number;
-  low: vec3;
-  high: vec3;
-}
 
 /**
  * A blade's sweep under one of its wielder's sweep strikes: the shape it swept between its ends
@@ -86,7 +66,7 @@ export class PropFacts {
   field: Physics.Field.Sum = Physics.Field.sum([]);
   // Air waves are air of their own: within one, its air is all there is, whatever air lies about
   airWaves: AirWaveInput[] = [];
-  vortices: RunningVortex[] = [];
+  readonly vortices = new ShedVortices();
   readonly sweeps: PropSweep[] = [];
   time = 0;
   // Seconds the last call took the world on
@@ -103,7 +83,7 @@ export class PropFacts {
     this.time += dt;
     this.dt = dt;
     this.wakes = input.wakes;
-    this.spreadVortices(input.vortices, dt);
+    this.vortices.take(input.vortices, dt);
     for (const wave of this.waves) {
       wave.front += wave.speed * dt;
       wave.peak = wave.start * Math.min(1, wave.width / wave.front);
@@ -143,120 +123,6 @@ export class PropFacts {
       }
     }
     return false;
-  }
-
-  /** Adds to `out` the air velocity (world units a second) of the vortices at `point`. */
-  addVortexVelocity(out: vec3, point: Vec3 | vec3): vec3 {
-    for (const vortex of this.vortices) {
-      const { low, high, loop, circulation, core } = vortex;
-      if (
-        point[0] < low[0] ||
-        point[1] < low[1] ||
-        point[2] < low[2] ||
-        point[0] > high[0] ||
-        point[1] > high[1] ||
-        point[2] > high[2]
-      ) {
-        continue;
-      }
-      for (let i = 0; i < 4; i++) {
-        const j = (i + 1) % 4;
-        Physics.Fluid.Vortex.addSegmentVelocity(
-          out,
-          point,
-          loop.subarray(3 * i, 3 * i + 3),
-          loop.subarray(3 * j, 3 * j + 3),
-          circulation,
-          core,
-        );
-      }
-    }
-    return out;
-  }
-
-  /** The fastest air of the vortices, world units a second. */
-  vortexSpeed(): number {
-    let fastest = 0;
-    for (const { circulation, core } of this.vortices) {
-      fastest = Math.max(fastest, Physics.Fluid.Vortex.peakSpeed(circulation, core));
-    }
-    return fastest;
-  }
-
-  /** Carries every vortex over the last call at the air's velocity at its middle, `at(out, p)`. */
-  driftVortices(at: (out: vec3, point: vec3) => vec3): void {
-    const middle = vec3.create();
-    const flow = vec3.create();
-    for (const vortex of this.vortices) {
-      const { loop } = vortex;
-      vec3.set(
-        middle,
-        (loop[0] + loop[3] + loop[6] + loop[9]) / 4,
-        (loop[1] + loop[4] + loop[7] + loop[10]) / 4,
-        (loop[2] + loop[5] + loop[8] + loop[11]) / 4,
-      );
-      at(flow, middle);
-      for (let i = 0; i < 12; i++) loop[i] += flow[i % 3] * this.dt;
-      for (let k = 0; k < 3; k++) {
-        vortex.low[k] += flow[k] * this.dt;
-        vortex.high[k] += flow[k] * this.dt;
-      }
-    }
-  }
-
-  // The vortices spread `dt` on, those gone still dropped, those shed since added
-  private spreadVortices(shed: VortexInput[], dt: number): void {
-    const { Vortex } = Physics.Fluid;
-    for (const vortex of this.vortices) vortex.age += dt;
-    for (const input of shed) {
-      this.vortices.push({
-        loop: Float64Array.from(input.loop.flat()),
-        circulation: 0,
-        core: 0,
-        shed: input,
-        age: 0,
-        low: vec3.create(),
-        high: vec3.create(),
-      });
-    }
-    this.vortices = this.vortices.filter((vortex) => {
-      const { shed: input, loop } = vortex;
-      const core = Vortex.spreadCore(
-        input.core,
-        input.circulation,
-        Physics.const.AIR_VISCOSITY,
-        vortex.age,
-      );
-      if (Vortex.peakSpeed(input.circulation, core) < VORTEX_STILL) return false;
-      const { unit } = input;
-      vortex.circulation = input.circulation * unit * unit;
-      vortex.core = core * unit;
-      // Far from it a loop's air falls as its dipole's, Γ·A / (4π·r³)
-      const d1 = [0, 1, 2].map((k) => loop[6 + k] - loop[k]);
-      const d2 = [0, 1, 2].map((k) => loop[9 + k] - loop[3 + k]);
-      const area =
-        0.5 *
-        Math.hypot(
-          d1[1] * d2[2] - d1[2] * d2[1],
-          d1[2] * d2[0] - d1[0] * d2[2],
-          d1[0] * d2[1] - d1[1] * d2[0],
-        );
-      // and near it as its edges', Γ / (2π·d), as far as the loop is wide
-      const size = Math.max(Math.hypot(d1[0], d1[1], d1[2]), Math.hypot(d2[0], d2[1], d2[2]));
-      const faint = VORTEX_FAINT * unit;
-      const reach =
-        Math.max(
-          Math.cbrt((Math.abs(vortex.circulation) * area) / (4 * Math.PI * faint)),
-          Math.min(Vortex.reach(vortex.circulation, faint), size),
-        ) + vortex.core;
-      for (let k = 0; k < 3; k++) {
-        const a = Math.min(loop[k], loop[3 + k], loop[6 + k], loop[9 + k]);
-        const b = Math.max(loop[k], loop[3 + k], loop[6 + k], loop[9 + k]);
-        vortex.low[k] = a - reach;
-        vortex.high[k] = b + reach;
-      }
-      return true;
-    });
   }
 
   /** The fastest air of the air waves, world units a second. */

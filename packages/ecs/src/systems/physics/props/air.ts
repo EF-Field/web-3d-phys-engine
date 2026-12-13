@@ -43,14 +43,15 @@ export class SimpleAir implements PropAir {
     const { facts } = this;
     if (facts.airWaveAt(out, point)) return out;
     airAt(out, point as Vec3, facts.wakes, facts.waves, turbulence, eddies, swirl);
-    return facts.addVortexVelocity(out, point);
+    return facts.vortices.addVelocity(out, point);
   }
 
-  mayReach(speed: number): boolean {
+  mayReach(speed: number, point?: Vec3 | vec3): boolean {
     const { facts } = this;
     if (facts.airWaveSpeed() >= speed || facts.waves.length > 0) return true;
-    if (facts.vortexSpeed() >= speed) return true;
-    return facts.wakes.some((wake) => vec3.length(wake.velocity) >= speed);
+    let fastest = 0;
+    for (const wake of facts.wakes) fastest = Math.max(fastest, vec3.length(wake.velocity));
+    return fastest + facts.vortices.bound(point) >= speed;
   }
 
   density(): number {
@@ -83,7 +84,11 @@ export class SimulatedAir implements PropAir {
     this.gusts.renew(this.flow);
     const cell = (this.flow.cellSize * this.flow.unit) ** 3;
     this.subgrid = this.facts.wakes.map((wake) => subgridOf(wake, cell));
-    this.facts.driftVortices((out, point) => airFlowVelocity(out, this.flow, point));
+    this.facts.vortices.carried(this.flow.cellSize * this.flow.unit);
+    this.facts.vortices.drift(
+      (out, point) => airFlowVelocity(out, this.flow, point),
+      this.facts.dt,
+    );
   }
 
   velocity(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Turbulence, swirl: vec3) {
@@ -101,22 +106,21 @@ export class SimulatedAir implements PropAir {
     airFlowVelocity(out, this.flow, point);
     const gust = turbulence > 0 ? this.gusts.at(point, out) : 0;
     vec3.add(out, out, local);
-    facts.addVortexVelocity(out, point);
+    facts.vortices.addVelocity(out, point);
     if (turbulence <= 0) return out;
     // The gusts the grid does not resolve, the same eddy field the wakes swirl with
     return vec3.scaleAndAdd(out, out, eddies(swirl, point), gust);
   }
 
-  // The flow's only in the cell the point lies in (FlowPeaks), the wakes' and the waves'
-  // wherever they are
+  // The flow's only in the cell the point lies in (FlowPeaks), the vortices' only within their
+  // reach, the wakes' and the waves' wherever they are
   mayReach(speed: number, point?: Vec3 | vec3): boolean {
     const { facts } = this;
     if (facts.airWaveSpeed() >= speed || facts.waves.length > 0) return true;
-    if (facts.vortexSpeed() >= speed) return true;
     if (!point) return true;
     let local = 0;
     for (const wake of this.subgrid) local = Math.max(local, vec3.length(wake.velocity));
-    return this.peaks.at(point) + local >= speed;
+    return this.peaks.at(point) + local + facts.vortices.bound(point) >= speed;
   }
 
   density(point: Vec3 | vec3): number {

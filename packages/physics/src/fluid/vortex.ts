@@ -1,4 +1,5 @@
 import type { ReadonlyVec3, vec3 } from 'gl-matrix';
+import { VON_KARMAN } from '../constants';
 import type { Point } from '../vec';
 
 // Vortex lines: the air's rotation gathered on curves, each of a circulation Γ (m²/s) and a core
@@ -9,10 +10,11 @@ import type { Point } from '../vec';
 
 /**
  * ν_t / Γ, dimensionless: the eddy viscosity a turbulent line's core spreads by as a share of its
- * circulation (Squire's model, ν_t = a·Γ). Ours: a blade's vortex near the ground is gone within
- * a few seconds, which the ground's friction does and an unbounded line's turbulence does not.
+ * circulation. Prandtl's mixing length, ν_t = (κ·ℓ)²·|S|: the core's eddies have its radius `a`
+ * for room, and the core's own shear at its edge is Γ/(4π·a²), so ν_t = κ²·Γ/(4π) whatever the
+ * core's size (the form of Squire's model, ν_t ∝ Γ).
  */
-export const SPREAD = 0.005;
+export const SPREAD = VON_KARMAN ** 2 / (4 * Math.PI);
 
 /**
  * Adds to `out` the velocity (m/s) at `point` of a straight vortex line from `from` to `to` of
