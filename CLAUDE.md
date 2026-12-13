@@ -194,7 +194,7 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   its read-back mirror: ecs's `factoryJob` stops the GPU, reads back, syncs and re-uploads on an
   edit. Content comes in as `FactoryRules`; the package imports no other package.
 - `packages/reaction` — the reaction engine (heat, phase, burning; the design is the kb's
-  `design/reaction/reaction-engine.md`). `core/` is pure and imports no package but `@physics`: the substance
+  `design/reaction/reaction-engine.md`). `core/` is pure and imports no package but `@physics` and ecs's spatial grid (`@ecs/core/spatial`, which holds no ECS types): the substance
   table (`substance.ts`: bulk properties grouped thermo / surface / mechanics, compiled into an
   enthalpy curve per substance), a lumped carrier of conserved quantities (`body.ts`: a mass per
   substance and one enthalpy; temperature and the phase split are derived by `equilibrate`, so
@@ -318,6 +318,12 @@ any new renderer→ecs import as a layering violation, not a convenience.
 
 ### ECS package
 
+- **Neighbour searches go through one spatial grid** (`core/spatial/`): `SpatialGrid`, a sparse
+  uniform grid refilled each step and sorted by cell (CSR, typed arrays, no allocation once
+  grown; planar columns, volumes visited once per query, close pairs, coarser grids derived
+  from finer ones), and `SpatialIndex`, the grids of a step by population, each laid out on its
+  first query after its owner says it `moved`. Neither holds an ECS type, so the prop worker
+  and reaction's `core/` use them too. No second hash grid is written anywhere.
 - `World` (`packages/ecs/src/core/ecs/World.ts`) is the coordinator — there is no separate
   SystemManager. Systems register with a `SystemPriorities` value (lower = earlier;
   per-group ranges `group * 1000`, step 10 inside a group, so a new system takes a free value

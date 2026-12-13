@@ -1,4 +1,5 @@
 import { Physics } from '@physics';
+import { SpatialGrid } from '@ecs/core/spatial/SpatialGrid';
 import { nearPairs } from './nearPairs';
 import { phaseMassOf, type Body } from './body';
 import type { Flame, FlameExposure } from './flame';
@@ -440,6 +441,9 @@ export function findSights(placed: readonly Placed[], memo?: SightMemo): PlacedS
   return sights;
 }
 
+// Columns along a side of the ground a scene's bodies stand on, at least, in findCatches' grid
+const CATCH_COLUMNS = 64;
+
 export interface PlacedCatch {
   // Indices into the list of placed bodies: what drips, and what it lands on
   source: number;
@@ -453,17 +457,60 @@ export interface PlacedCatch {
  * highest thing below each part of its footprint. A body covered by another one higher up
  * catches only what that one leaves of the footprint (by area, not by where).
  */
-export function findCatches(placed: readonly Placed[]): PlacedCatch[] {
+export function findCatches(
+  placed: readonly Placed[],
+  grid = new SpatialGrid(1, { planar: true }),
+): PlacedCatch[] {
   const catches: PlacedCatch[] = [];
   const top = (box: Box) => box.center[1] + box.size[1] / 2;
+  // Columns about as wide as a body's footprint, never so narrow that one wide body (a floor)
+  // covers more than CATCH_COLUMNS of them along a side
+  let sides = 0;
+  let low = Infinity;
+  let high = -Infinity;
+  for (const { box } of placed) {
+    sides += Math.max(box.size[0], box.size[2]);
+    for (const k of [0, 2]) {
+      low = Math.min(low, box.center[k] - box.size[k] / 2);
+      high = Math.max(high, box.center[k] + box.size[k] / 2);
+    }
+  }
+  const column = Math.max(sides / Math.max(placed.length, 1), (high - low) / CATCH_COLUMNS, 1e-6);
+  grid.begin(column);
+  placed.forEach(({ box, body }, index) => {
+    if (!(body.mass > 0)) return;
+    const { center: c, size } = box;
+    grid.insertBox(
+      index,
+      c[0] - size[0] / 2,
+      0,
+      c[2] - size[2] / 2,
+      c[0] + size[0] / 2,
+      0,
+      c[2] + size[2] / 2,
+    );
+  });
+  grid.end();
+  const candidates: number[] = [];
   for (let source = 0; source < placed.length; source++) {
     const over = placed[source].box;
     const footprint = over.size[0] * over.size[2];
     if (!(placed[source].body.mass > 0) || !(footprint > 0)) continue;
+    candidates.length = 0;
+    grid.within(
+      over.center[0] - over.size[0] / 2,
+      0,
+      over.center[2] - over.size[2] / 2,
+      over.center[0] + over.size[0] / 2,
+      0,
+      over.center[2] + over.size[2] / 2,
+      (target) => candidates.push(target),
+    );
+    candidates.sort((a, b) => a - b);
     const below: { target: number; area: number }[] = [];
-    for (let target = 0; target < placed.length; target++) {
+    for (const target of candidates) {
       const under = placed[target].box;
-      if (target === source || !(placed[target].body.mass > 0)) continue;
+      if (target === source) continue;
       // Lower as a whole: two bodies side by side catch nothing of each other
       if (!(top(under) < top(over)) || !(under.center[1] < over.center[1])) continue;
       const span = (k: number) =>

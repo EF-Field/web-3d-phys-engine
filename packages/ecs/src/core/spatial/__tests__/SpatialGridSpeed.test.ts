@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { SpatialGrid } from '../SpatialGrid';
+
+// 20 000 leaves over 40 m, cells a leaf (0.04 m), four leaves (0.16 m) and half a metre across:
+// what a 60 Hz step lays out has to fit well within a millisecond
+const COUNT = 20000;
+const positions = new Float32Array(COUNT * 3);
+let seed = 5;
+for (let i = 0; i < positions.length; i++) {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  positions[i] = (seed / 2 ** 32 - 0.5) * (i % 3 === 1 ? 3 : 40);
+}
+
+function perRun(run: () => void): number {
+  for (let i = 0; i < 20; i++) run();
+  const runs = 200;
+  const start = performance.now();
+  for (let i = 0; i < runs; i++) run();
+  return (performance.now() - start) / runs;
+}
+
+describe('spatial grid speed', () => {
+  it('lays out 20k points within a millisecond', () => {
+    const fine = new SpatialGrid(0.04);
+    const middle = new SpatialGrid(0.16);
+    const wide = new SpatialGrid(0.5);
+    fine.build(COUNT, positions);
+    const times = {
+      'build 0.04 m': perRun(() => fine.build(COUNT, positions)),
+      'build 0.5 m': perRun(() => wide.build(COUNT, positions)),
+      'coarsen 0.04 → 0.16 m': perRun(() => middle.coarsen(fine, 4)),
+      'cell of every point, 0.5 m': perRun(() => {
+        for (let i = 0; i < COUNT; i++) {
+          wide.cellAt(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
+        }
+      }),
+      'close pairs, 0.5 m': perRun(() => {
+        let n = 0;
+        wide.pairs(() => n++);
+      }),
+    };
+    for (const [name, ms] of Object.entries(times)) {
+      console.log(`[spatial] ${name}: ${ms.toFixed(3)} ms`);
+    }
+    expect(times['build 0.04 m']).toBeLessThan(1);
+    expect(times['build 0.5 m']).toBeLessThan(1);
+  });
+});
