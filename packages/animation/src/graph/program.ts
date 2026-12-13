@@ -241,8 +241,8 @@ export function compileAnimGraph(def: AnimGraphDef): AnimProgram {
             fail(`${where}'s children are not in ascending order of 'at'`);
           }
         });
-        if (node.sync !== undefined && node.children.some((child) => child.node.kind !== 'clip')) {
-          fail(`${where} syncs children that are not clips`);
+        if (node.sync !== undefined && !node.children.every((child) => playsInPhase(child.node))) {
+          fail(`${where} syncs children that are not clips or unsynced blends of clips`);
         }
         return {
           kind: 'blend1d',
@@ -941,8 +941,7 @@ export class AnimGraphInstance {
         }
         const { phase, phaseFrom } = clock;
         if (Number.isNaN(phase)) return;
-        forBlend1d(node, this.params, (child, w) => {
-          const clipNode = child as CompiledClip;
+        forBlendedClips(node, this.params, weight, (clipNode, w) => {
           const clip = clips(clipNode.clip);
           if (!clip) return;
           const time = clipTimeAtPhase(clip, sync, phase, clipNode.loop);
@@ -950,7 +949,7 @@ export class AnimGraphInstance {
             ? time
             : clipTimeAtPhase(clip, sync, phaseFrom, clipNode.loop);
           const at = clock.elapsed;
-          this.emit(clipNode, clip, time, previous, weight * w, at, state, clips, out, pool);
+          this.emit(clipNode, clip, time, previous, w, at, state, clips, out, pool);
         });
         return;
       }
@@ -1119,6 +1118,30 @@ function forBlend1d(
   const t = (value - at[i]) / (at[i + 1] - at[i]);
   if (t < 1) visit(children[i], 1 - t);
   if (t > 0) visit(children[i + 1], t);
+}
+
+// What a synced blend may blend: a clip, or a blend of such that is not synced itself (its
+// clips then take the outer blend's phase)
+function playsInPhase(node: AnimNodeDef): boolean {
+  if (node.kind === 'clip') return true;
+  return (
+    node.kind === 'blend1d' &&
+    node.sync === undefined &&
+    node.children.every((child) => playsInPhase(child.node))
+  );
+}
+
+// The clips a blend of clips plays, each with its share of `weight`, through nested blends
+function forBlendedClips(
+  node: CompiledBlend1d,
+  params: Float64Array,
+  weight: number,
+  visit: (clip: CompiledClip, weight: number) => void,
+): void {
+  forBlend1d(node, params, (child, w) => {
+    if (child.kind === 'clip') visit(child, weight * w);
+    else if (child.kind === 'blend1d') forBlendedClips(child, params, weight * w, visit);
+  });
 }
 
 /**

@@ -386,6 +386,31 @@ describe('locomotionGraph', () => {
     expect(() => compileAnimGraph(graph)).not.toThrow();
   });
 
+  it('leans each gait’s cycle into a turn through the set’s leans, in step with the others', () => {
+    const { graph } = locomotionGraph(
+      'test',
+      { ...least, leans: { run: { l: 'run_l', r: 'run_r' }, sprint: { l: 'sprint_l' } } },
+      SPEEDS,
+    );
+    if (graph.root.kind !== 'stateMachine') throw new Error('not a state machine');
+    const move = graph.root.states.move;
+    if (move.kind !== 'blend1d') throw new Error('move is not a blend');
+    const [, walk, run, sprint] = move.children.map((child) => child.node);
+    expect(walk).toEqual({ kind: 'clip', clip: 'walk' });
+    expect(run).toEqual({
+      kind: 'blend1d',
+      param: 'lean',
+      children: [
+        { at: -1, node: { kind: 'clip', clip: 'run_r' } },
+        { at: 0, node: { kind: 'clip', clip: 'run' } },
+        { at: 1, node: { kind: 'clip', clip: 'run_l' } },
+      ],
+    });
+    // A gait leaning to one side only stays upright
+    expect(sprint).toEqual({ kind: 'clip', clip: 'sprint' });
+    expect(() => compileAnimGraph(graph)).not.toThrow();
+  });
+
   it('slows into a slower gait asked through the set’s slowdowns, in step', () => {
     const set: LocomotionSet = {
       ...full,

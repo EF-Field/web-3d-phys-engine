@@ -12,6 +12,7 @@ import { wrapAngle } from './angles';
 import { OVER_CAP } from './motion';
 import type { AnimGraphInstance } from '@animation/graph/program';
 import { animatorHash } from '@animation/clip/parameters';
+import { Physics } from '@physics';
 
 // The clips' own numbering of the gaits (their GaitMark curve)
 const GAIT_MARK: Record<Gait, number> = { walk: 1, run: 2, sprint: 3 };
@@ -78,6 +79,15 @@ export class LocomotionAnimSystem extends System {
         graph.set(params.slowing, moving && vx * vx + vz * vz > OVER_CAP * cap * cap);
       }
       if (params.moving) graph.set(params.moving, moving);
+      const lean = movement.tuning.lean;
+      if (params.lean && lean) {
+        // Into the turn the facing makes on the ground, upright again once it stops turning
+        const turning = moving && !movement.airborne ? movement.yawRate * lean.scale : 0;
+        const target = Math.max(-1, Math.min(1, turning));
+        const rate = lean.rate[intent.gait];
+        locomotion.lean += (target - locomotion.lean) * Physics.approach(deltaTime, 1 / rate);
+        graph.set(params.lean, locomotion.lean);
+      }
       if (params.turn) {
         graph.set(params.turn, moving ? wrapAngle(Math.atan2(dx, dz) - movement.yaw) : 0);
       }

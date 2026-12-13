@@ -114,6 +114,41 @@ describe('a synced blend', () => {
     expect(phases(instance)).toEqual([0.45]);
   });
 
+  it('plays the clips of a nested blend at its phase, weighted through both blends', () => {
+    const instance = new AnimGraphInstance(
+      compileAnimGraph({
+        name: 'lean',
+        params: { speed: { type: 'float' }, lean: { type: 'float' } },
+        root: {
+          kind: 'blend1d',
+          param: 'speed',
+          sync: 'SG_TimeRef',
+          children: [
+            { at: 1, node: { kind: 'clip', clip: 'walk' } },
+            {
+              at: 3,
+              node: {
+                kind: 'blend1d',
+                param: 'lean',
+                children: [
+                  { at: 0, node: { kind: 'clip', clip: 'run' } },
+                  { at: 1, node: { kind: 'clip', clip: 'walk' } },
+                ],
+              },
+            },
+          ],
+        },
+      }),
+    );
+    instance.set('speed', 3);
+    instance.set('lean', 0.5);
+    // Half run (0.5 s), half walk (1 s): a cycle is 0.75 s
+    instance.advance(0.3, clips);
+    const played = instance.evaluate(clips);
+    expect(played.map((c) => c.weight)).toEqual([0.5, 0.5]);
+    expect(phases(instance)).toEqual([0.4, 0.4]);
+  });
+
   it('rejects syncing anything but clips', () => {
     expect(() =>
       compileAnimGraph({
@@ -126,7 +161,7 @@ describe('a synced blend', () => {
           children: [{ at: 0, node: gait.root }],
         },
       }),
-    ).toThrow(/syncs children that are not clips/);
+    ).toThrow(/syncs children that are not clips or unsynced blends of clips/);
   });
 });
 

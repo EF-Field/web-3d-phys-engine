@@ -80,6 +80,14 @@ export function hgrpMovementTuning(
           setting._rotationSmoothMultiplierByMoveTime,
           '_rotationSmoothMultiplierByMoveTime',
         ),
+    lean: {
+      scale: setting._leanAmountScale,
+      rate: per(
+        '_leanAmountSmoothWalkSpeed',
+        '_leanAmountSmoothRunSpeed',
+        '_leanAmountSmoothSprintSpeed',
+      ),
+    },
     jumpHeight: setting._maxJumpHeight,
     gravity: setting._gravity,
     fallingGravity: setting._fallingGravity,

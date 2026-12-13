@@ -10,6 +10,9 @@ export interface LocomotionAnimParams {
   // Bool: moving faster than the asked gait (its speed, by the intent's speed scale): the code
   // is bringing the character down to a slower gait asked
   slowing?: string;
+  // Float: how far the character leans into the turn it is making, -1 fully to the right, 1 to
+  // the left (MovementTuning.lean); 0 without a lean of the tuning's
+  lean?: string;
   // Bool: whether the intent asks to move at all
   moving?: string;
   // Float: the asked direction's angle from the facing, radians in (-π, π], positive to the
@@ -91,6 +94,8 @@ export class LocomotionAnimComponent extends Component {
   turnWindow = 0;
   turnAngle = 0;
   faceYaw: number | undefined = undefined;
+  // The lean as it eases toward the turn's (LocomotionAnimParams.lean)
+  lean = 0;
   // The asks waiting for the graph, and the graph's state when last seen (the state an action
   // began in, while it plays on in another)
   attackAsked = false;
@@ -126,6 +131,7 @@ export class LocomotionAnimComponent extends Component {
     this.turnWindow = 0;
     this.turnAngle = 0;
     this.faceYaw = undefined;
+    this.lean = 0;
     this.attackAsked = false;
     this.skillAsked = false;
     this.ultimateAsked = false;

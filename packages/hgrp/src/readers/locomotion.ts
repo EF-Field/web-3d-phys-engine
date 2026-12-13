@@ -56,6 +56,8 @@ const PIVOTS: Record<'walk' | 'sprint', Record<LocomotionFoot, HGRPLocomotionSlo
   walk: { l: 'pivot.walk.l', r: 'pivot.walk.r' },
   sprint: { l: 'pivot.sprint.l', r: 'pivot.sprint.r' },
 };
+// The cycles leaning into a turn, toward the side the clip names
+const LEANS = byGait((gait) => FEET.map((side): HGRPLocomotionSlot => `lean.${gait}.${side}`));
 // The stops, one per foot it plants; a body type may lack one or both of a gait's
 const STOPS = byGait((gait) => FEET.map((foot): HGRPLocomotionSlot => `stop.${gait}.${foot}`));
 // The slowdowns into the next slower gait, by the gait they slow from, one per foot they step
@@ -77,6 +79,7 @@ const DODGES = { forward: 'dodge.forward', back: 'dodge.back' } as const;
 export const LOCOMOTION_SLOTS: readonly HGRPLocomotionSlot[] = [
   LOCOMOTION_STAND,
   ...Object.values(CYCLES),
+  ...Object.values(LEANS).flat(),
   ...TURNS.map((turn) => turn.clip),
   ...Object.values(PIVOTS).flatMap((sides) => Object.values(sides)),
   ...GAITS.flatMap((gait) => [...STARTS[gait].map((start) => start.clip), ...STOPS[gait]]),
@@ -128,6 +131,7 @@ export function hgrpLocomotionSet(
   return {
     idle: needed(LOCOMOTION_STAND),
     cycles: byGait((gait) => needed(CYCLES[gait])),
+    leans: byGait((gait) => byFoot((side) => ifHas(`lean.${gait}.${side}`))),
     starts: byGait((gait) =>
       STARTS[gait]
         .filter((start) => has(start.clip))
