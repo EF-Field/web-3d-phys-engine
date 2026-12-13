@@ -1,6 +1,6 @@
 import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
-import { quat, vec3 } from 'gl-matrix';
+import { quat, type ReadonlyVec3, vec3 } from 'gl-matrix';
 import { type PropCluster, radiusOf } from '../../../components/physics/PropCluster';
 import { SpatialGrid } from '../../../core/spatial/SpatialGrid';
 import {
@@ -85,6 +85,8 @@ export class PropPiles {
   private readonly about = new SpatialGrid(1);
   private readonly drift = new SpatialGrid(1);
   private readonly close = new SpatialGrid(1);
+  // The clusters by their centres, laid out anew for each merge (clump)
+  private readonly clusterGrid = new SpatialGrid(1);
 
   /** Milliseconds the last update spent in each of its stages, over every field. */
   readonly spent: Record<string, number> = {};
@@ -516,22 +518,16 @@ export class PropPiles {
         continue;
       }
     }
-    // Clusters that touch become one, the smaller going into the larger. Touching is what it is
-    // for a plate on a ball (land): their balls keep each other a contact's width apart
+    // Clusters that touch become one, the smaller going into the larger, a pair at a time.
+    // Touching is what it is for a plate on a ball (land): their balls keep each other a
+    // contact's width apart
     const touch = this.reachOf(field);
-    const clusters = pile.clusters;
-    for (let a = 0; a < clusters.length; a++) {
-      for (let b = a + 1; b < clusters.length; b++) {
-        const one = clusters[a];
-        const other = clusters[b];
-        if (vec3.distance(one.position, other.position) >= one.radius + other.radius + touch) {
-          continue;
-        }
-        if (one.volume >= other.volume) pile.merge(one, other);
-        else pile.merge(other, one);
-        a = -1;
-        break;
-      }
+    for (;;) {
+      const pair = firstTouching(pile.clusters, touch, this.clusterGrid);
+      if (!pair) break;
+      const [one, other] = pair;
+      if (one.volume >= other.volume) pile.merge(one, other);
+      else pile.merge(other, one);
     }
     // A ball comes to rest to within far less than can be seen before it sleeps: its members are
     // posed again once it is a prop's thickness from where they were drawn
@@ -1141,6 +1137,42 @@ export class PropPiles {
 }
 
 // Whether a ball `r` across at `p` reaches into a region
+/**
+ * The first pair of balls, in the order of `clusters`, whose surfaces are less than `touch`
+ * apart: the pair one finds going through every pair in turn, found through `grid`.
+ */
+export function firstTouching<T extends { position: ReadonlyVec3; radius: number }>(
+  clusters: readonly T[],
+  touch: number,
+  grid: SpatialGrid,
+): [T, T] | undefined {
+  const n = clusters.length;
+  if (n < 2) return undefined;
+  // Two balls that touch have centres no further apart along an axis than a cell
+  let widest = 0;
+  for (const cluster of clusters) widest = Math.max(widest, cluster.radius);
+  const cell = 2 * widest + touch;
+  if (!(cell > 0)) return undefined;
+  grid.begin(cell);
+  for (let i = 0; i < n; i++) {
+    const p = clusters[i].position;
+    grid.insert(i, p[0], p[1], p[2]);
+  }
+  grid.end();
+  let first = Infinity;
+  grid.pairs((a, b) => {
+    const key = a < b ? a * n + b : b * n + a;
+    if (key >= first) return;
+    const one = clusters[a];
+    const other = clusters[b];
+    if (vec3.distance(one.position, other.position) < one.radius + other.radius + touch) {
+      first = key;
+    }
+  });
+  if (first === Infinity) return undefined;
+  return [clusters[Math.floor(first / n)], clusters[first % n]];
+}
+
 function reaches(region: Physics.Volume.Shape, p: Vec3 | vec3, r: number): boolean {
   return Physics.Volume.contains(Physics.Volume.inflate(region, r), p);
 }
