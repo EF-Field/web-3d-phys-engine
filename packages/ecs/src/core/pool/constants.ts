@@ -27,6 +27,7 @@ import { FieldWellViewComponent } from '../../components/physics/FieldWellViewCo
 import { ForceFieldViewComponent } from '../../components/physics/ForceFieldViewComponent';
 import { StrikeTraceComponent } from '../../components/physics/StrikeTraceComponent';
 import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
+import { HeatFieldComponent } from '../../components/physics/HeatFieldComponent';
 import { StateSkillsComponent } from '../../components/combat/StateSkillsComponent';
 import { WeaponBladeComponent } from '../../components/combat/WeaponBladeComponent';
 import { MoveIntentComponent } from '../../components/movement/MoveIntentComponent';
@@ -201,6 +202,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   SkillWeaponComponent,
   SpawnedHostComponent,
   ForceFieldComponent,
+  HeatFieldComponent,
   AirFlowComponent,
   PhysicsZoneComponent,
   SimplePhysicsComponent,

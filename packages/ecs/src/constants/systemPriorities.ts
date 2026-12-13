@@ -64,6 +64,8 @@ export const SystemPriorities = {
   FACTORY: base(SystemGroup.SIMULATION) + 0, // Step the factory simulations by whole ticks
   REACTION_WINDOW: base(SystemGroup.SIMULATION) + 4, // Move the reaction air's window to whom it follows
   REACTION_MOMENTUM: base(SystemGroup.SIMULATION) + 5, // Give the reaction air the momentum the scene's moves gave; hand its flow out as the scene's wind
+  REACTION_PROPS: base(SystemGroup.SIMULATION) + 7, // Make the loose props heat reaches carriers of their own, and take back those that burnt away or cooled
+  REACTION_HEAT: base(SystemGroup.SIMULATION) + 8, // Give the reactive bodies the heat laid where they lie
   REACTION: base(SystemGroup.SIMULATION) + 10, // Step the reactive bodies: heat, phase, reactions, states
   REACTION_ELECTRIC: base(SystemGroup.SIMULATION) + 20, // Move charge between the stepped bodies
 
@@ -112,6 +114,7 @@ export const SystemPriorities = {
   ENTITY_VFX: base(SystemGroup.EFFECTS) + 20, // Evaluate entity render VFX on the frame's final transforms
   LIGHT_GROUPS: base(SystemGroup.EFFECTS) + 30, // Step light group cross-fades into the member lights' weights
   PRECIPITATION_FIELDS: base(SystemGroup.EFFECTS) + 40, // Show as much of the precipitation fields as the weather asks, on its wind
+  FLAME_VIEW: base(SystemGroup.EFFECTS) + 45, // Draw the flames standing over the burning props, a volume a fire
   SELECTION_MARKER: base(SystemGroup.EFFECTS) + 50, // Lay the bounds outlines over their targets' bounds as the frame left them
 
   CLOTH: base(SystemGroup.GPU_HANDOFF) + 0, // Hand the bone cloth the frame's final pose and transform (simulated on the GPU)

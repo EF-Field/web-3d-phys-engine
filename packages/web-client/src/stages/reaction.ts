@@ -15,7 +15,6 @@ import { type AirProps, createAirGrid, setAtmosphere } from '@reaction/air/air';
 import { createGasVolume } from '@reaction/core/gas';
 import { bodyBox, type Vec3 } from '@reaction/core/geometry';
 import { plumeReach } from '@reaction/core/plume';
-import { blackbodyRadiance } from '@reaction/core/radiance';
 import { createAir } from '@reaction/core/medium';
 import { compileRules, type Rules } from '@reaction/core/rules';
 import type { Source } from '@reaction/core/step';
@@ -33,6 +32,9 @@ import { ElectricSystem } from '@reaction/ecs/ElectricSystem';
 import { ReactionElectricComponent } from '@reaction/ecs/ReactionElectricComponent';
 import { STANDARD_ELECTRIC } from '@reaction/electric/content';
 import { ReactiveBodyComponent } from '@reaction/ecs/ReactiveBodyComponent';
+import { flameVolume } from '@reaction/render/flameVolume';
+import { incandescence, type Rgb } from '@reaction/render/glow';
+import { ASH_COLOR, compositionColor, LOOKS } from '@reaction/render/looks';
 import {
   CLEAR_MEDIUM_SHADER_ID,
   createReactionShaderLibrary,
@@ -78,8 +80,6 @@ export const REACTION_CAMERA: CameraConfig = {
   elevationDegrees: 16,
 };
 
-type Rgb = [number, number, number];
-
 // The floor: a grid of cells that hold the water shed on them, over a slab of stone. Meters;
 // the specimen stands a third of the way along it
 const FLOOR_CELL = 0.01;
@@ -103,16 +103,6 @@ const PUDDLE: BodyProps = { parts: [], temperature: 293.15, thickness: 3e-3, bas
 // The floor's height, and the size in world units of the specimen's longest side at its start
 const FLOOR = -0.4;
 const BLOCK_SIZE = 1.6;
-
-// Linear colors of the condensed phases, by substance and phase
-const ASH_COLOR: Rgb = [0.55, 0.55, 0.55];
-const LOOKS: Record<string, Partial<Record<'solid' | 'liquid', Rgb>>> = {
-  water: { solid: [0.75, 0.9, 1.0], liquid: [0.1, 0.3, 0.7] },
-  wood: { solid: [0.45, 0.28, 0.12] },
-  char: { solid: [0.02, 0.02, 0.02] },
-  ash: { solid: ASH_COLOR },
-  iron: { solid: [0.35, 0.36, 0.4], liquid: [0.5, 0.4, 0.35] },
-};
 
 // How the clear condensed phases treat light, per meter of path (linear RGB where by channel).
 // Water's absorption is that of pure water; the ice is a block frozen fast, clouded by
@@ -636,34 +626,10 @@ function showFlame(
     place(entity, [0, 0, 0], x, y);
     return;
   }
-  const unitsPerMeter = width / flame.diameter;
-  // The wind leans it: the gas rises at about sqrt(g L) and is carried along at the wind's speed
-  const rising = Math.sqrt(Physics.const.GRAVITY * flame.height);
-  const length = flame.height * unitsPerMeter;
-  const height = (length * rising) / Math.hypot(rising, wind);
-  const carried = (length * wind) / Math.hypot(rising, wind);
-  // The box holds the flame's base with room to sway, and is never a needle
-  const span = Math.max(1.5 * width, 0.4 * height);
-  const across = span + Math.abs(carried);
-  place(entity, [across, height, span], x + carried / 2, y + height / 2);
+  const volume = flameVolume(flame, width, width / flame.diameter, wind, seed);
+  place(entity, volume.size, x + volume.along, y + volume.up);
   const material = entity.getComponent<MaterialComponent>(MaterialComponent.componentName);
-  const detail = 3;
-  // The noise climbs at about half the speed a buoyant plume reaches over the flame's height
-  const speed = 0.5 * Math.sqrt(Physics.const.GRAVITY * flame.height);
-  material.material.shaderParams = {
-    core_color: incandescence(flame.temperature),
-    tip_color: incandescence(0.72 * flame.temperature),
-    base_color: [0.08, 0.2, 0.9],
-    level: 2.2,
-    opacity: 6 / span,
-    veil: Math.min(1, 0.25 + 4 * flame.emissivity),
-    premix: 0.6,
-    rise: (speed / flame.height) * (height / span) * detail,
-    detail,
-    lean: carried / across,
-    slim: across / span,
-    seed,
-  };
+  material.material.shaderParams = volume.params;
 }
 
 /**
@@ -917,47 +883,4 @@ function burntSurface(rules: Rules, body: Body): { char: number; depth: number; 
   }
   if (!(total > 0) || !(body.area > 0)) return { char: 0, depth: 0, ash: 0 };
   return { char: burnt / total, depth: burnt / body.area, ash: ash / body.area };
-}
-
-// Volume-weighted color of the condensed phases the body holds, but for the substances left out
-function compositionColor(rules: Rules, body: Body, leftOut: ReadonlySet<string> = new Set()): Rgb {
-  const color: Rgb = [0, 0, 0];
-  let volume = 0;
-  for (const substance of rules.substances) {
-    const looks = LOOKS[substance.id];
-    if (!looks || leftOut.has(substance.id)) continue;
-    for (let phase = 0; phase < substance.phases.length; phase++) {
-      const name = substance.phases[phase];
-      if (name === 'gas') continue;
-      const look = looks[name];
-      const density = substance.def.mechanics.density[name];
-      const mass = phaseMassOf(body, substance.index, phase);
-      if (!look || !density || mass === 0) continue;
-      const share = mass / density;
-      volume += share;
-      for (let i = 0; i < 3; i++) color[i] += look[i] * share;
-    }
-  }
-  if (volume === 0) return [0, 0, 0];
-  return [color[0] / volume, color[1] / volume, color[2] / volume];
-}
-
-// What the eye makes of thermal light spans many orders of magnitude between a dull red heat
-// and white heat; the glow keeps the black body's hue and puts its brightness on a log scale
-// between these two temperatures (K)
-const GLOW_FROM = 700;
-const GLOW_FULL = 2000;
-const GLOW_PEAK = 1.8;
-const luminance = (rgb: Rgb): number => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-const GLOW_FLOOR = Math.log(luminance(blackbodyRadiance(GLOW_FROM)));
-const GLOW_SPAN = Math.log(luminance(blackbodyRadiance(GLOW_FULL))) - GLOW_FLOOR;
-
-// A hot body's own light: black body radiation at its temperature
-function incandescence(temperature: number): Rgb {
-  if (!(temperature > GLOW_FROM)) return [0, 0, 0];
-  const light = blackbodyRadiance(temperature);
-  const level = Math.min(1, (Math.log(luminance(light)) - GLOW_FLOOR) / GLOW_SPAN);
-  const peak = Math.max(light[0], light[1], light[2]);
-  const gain = (GLOW_PEAK * level) / peak;
-  return [light[0] * gain, light[1] * gain, light[2] * gain];
 }

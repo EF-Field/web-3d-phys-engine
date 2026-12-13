@@ -178,8 +178,8 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
 - `packages/workers` — the engine's worker pool, no GPU and no ECS: `WorkerPool` (`pool.ts`:
   services shared by the least busy worker or leased to one caller) and what a worker runs to
   offer them (`serve.ts`), over comlink. It imports no package; callers import `@workers/pool` /
-  `@workers/serve`. Which services there are is not its business: the table is ecs's (see the
-  renderer section).
+  `@workers/serve`. Which services there are is not its business: the table is ecs's and the
+  app's (see the renderer section).
 - `packages/factory` — the factory-building simulation, no GPU and no ECS: grid placement
   (`layout.ts`), the layout compiled into flat arrays (`graph.ts`: belt lines, building slots,
   recipes, port links), the running state (`state.ts`) and the deterministic fixed-step tick
@@ -224,9 +224,21 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   (`ForceFieldComponent`, type `areaEffect`, laid by `ForceFieldSystem`, removed by `LifecycleSystem` when their
   time is up) — reach the loose props, through `PropActionSystem`, and of them only a field's damping the air,
   a force over a body of still air being held by the pressure it raises).
+  `world/` holds a scene's reactions with no ECS in them: the step over carriers (`step.ts`), the
+  loose props that react as a store its callers command and read reports of (`props.ts`: each a
+  carrier of its own in the box it takes where it lies), and where
+  the step runs (`reactions.ts`: `Reactions`, on `ReactionMediumComponent.reactions` — here, or
+  on a leased worker, `remote.ts` / `world.ts` over `protocol.ts`, the air's cells in shared
+  memory and the air itself still stepped by the GPU on the main thread).
   `ecs/` holds the components and the system (`ReactionSystem`, logic, `SystemPriorities.REACTION`;
   who touches whom and whose flame reaches whom it finds each update from where the bodies
-  rest, `core/geometry.ts`)
+  rest, `core/geometry.ts`; heat laid in the scene as an area effect, ecs's `HeatFieldComponent` — a
+  cast's `heat` effect or a stage's — reaches the bodies within it as a bath through
+  `HeatFieldSystem`; a field of loose props tagged with what they are made of,
+  `ReactivePropsComponent`, has the props heat reaches react, each a carrier of its own for as
+  long as it is hot — `ReactivePropsSystem` — the flames of the bodies burning within one cell of
+  the ground standing as one fire that washes and lights what is near (`core/fire.ts`), and
+  `FlameViewSystem` draws the fires over the burning ones)
   and imports `@ecs`; ecs never imports reaction. `render/` holds what reacting matter is drawn
   with: the package's own WGSL (`render/shaders/`, include paths `reaction/<file>`), the
   parameter schemas and the shader modules, handed to the renderer as a `ShaderLibrary`
@@ -319,7 +331,12 @@ any new renderer→ecs import as a layering violation, not a convenience.
   Pooled entity/component classes are registered in the hardcoded lists in
   `packages/ecs/src/core/pool/constants.ts` (`EntityPoolList`, `ComponentPoolList`). A new pooled
   component **must** be added there, or `world.createComponent` silently falls back to plain
-  construction.
+  construction. Those lists are ecs's own classes; another package's are pooled by the world
+  on request, `World.poolComponents(classes)`: a package lists its classes in one place
+  (reaction: `ecs/components.ts`, `REACTION_COMPONENTS`) and its system bundle names them
+  (`SystemBundle.components`), so they are pooled as the bundle is added; a stage that lays
+  such a component before any bundle calls `poolComponents` itself. A removed entity's
+  components all go back to their pools, so one of a class with no pool warns.
 - Workers: `WorkerPoolManager` + `general.worker.ts` (imported with `?worker`) handle collision
   and ray-tracing tasks.
 
@@ -364,8 +381,10 @@ which extracts per-entity render data, assembles `FrameData`, and calls
 - **One worker pool for the engine** (`packages/workers`: `WorkerPool` + `serve`): every
   worker serves every service, each loaded on first open. Shared work (`use`: the asset jobs)
   goes to the least busy unleased worker; a stateful service that answers every frame (the prop
-  simulation) `lease`s a worker for itself. The entry and the service table are ecs's
-  (`core/worker/engine.worker.ts`, `engineWorkers.ts`); `Game` creates the pool, hands it to
+  simulation, the reactions) `lease`s a worker for itself. The engine's service table is ecs's
+  (`core/worker/engineWorkers.ts`: `ENGINE_SERVICES`), the entry and the pool the app's
+  (web-client `game/engine.worker.ts`, `game/workers.ts`), which add the services of packages above
+  ecs (reaction's `world/service.ts`); `Game` creates the pool, hands it to
   `AssetLoader.useWorkers` and `PooledPropBackend`, and disposes it. A new off-thread service is a
   factory row there, never another `?worker`. The 2D-era `WorkerPoolManager` is separate (dormant).
 - **Pipelines are cached by a semantic key** (`generateSemanticPipelineKey`: renderPass,

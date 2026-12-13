@@ -1,7 +1,7 @@
 import { Physics } from '@physics';
 import { heldEnthalpy, phaseMassOf, type Body } from './body';
 import { settleDraws, settleLinks, type Carrier, type Draw } from './channel';
-import type { FlameExposure } from './flame';
+import { type Flame, type FlameExposure, flameSurface } from './flame';
 import type { Rules } from './rules';
 import { settle, type Burning } from './step';
 import { phaseEnthalpy } from './substance';
@@ -307,29 +307,55 @@ export function wick(rules: Rules, a: Body, b: Body, contact: Contact, dt: numbe
   return wickAmong(rules, [{ ...contact, a, b }], dt)[0];
 }
 
+/** A burning body as what its flame's heat is taken from. */
+export interface FlameSource {
+  body: Body;
+  burning?: Burning;
+}
+
 /**
- * Heat a body takes from another body's flame over `dt` seconds: from the flame's gases where
- * they wash over it, and from the flame's radiation where it falls on it. It is heat the flame
- * would otherwise have given the air, and no more than the flame has. Returns the J taken.
+ * Heat a body takes over `dt` seconds from the fire `flame` that the flames of `sources` stand
+ * in: from the fire's gases where they wash over it, and from its radiation where it falls on
+ * it. It is heat the flames would otherwise have given the air, and no more than they have,
+ * taken of each by what it has. A body that burns in the fire takes of the others' flames: its
+ * own feeds it where it burns. Returns the J taken.
  */
-export function exposeToFlame(
+export function exposeToFire(
   rules: Rules,
-  source: Body,
+  flame: Flame,
+  sources: readonly FlameSource[],
   target: Body,
   exposure: FlameExposure,
   dt: number,
-  burning?: Burning,
 ): number {
-  const { flame } = source;
   if (!(flame.power > 0) || !(target.mass > 0)) return 0;
+  let whole = 0;
+  let budget = 0;
+  for (const source of sources) {
+    const has = source.burning ? source.burning.flame : source.body.flame.power * dt;
+    whole += has;
+    if (source.body !== target) budget += has;
+  }
+  if (!(budget > 0)) return 0;
   const washed = rules.content.flame.convection * exposure.immersed * target.area;
   const difference = flame.temperature - target.temperature;
   // The body relaxes toward the flame's temperature; exact, so a thin leaf does not overshoot
   const convected = Number.isFinite(target.heatCapacity)
     ? target.heatCapacity * difference * -Math.expm1((-washed * dt) / target.heatCapacity)
     : washed * difference * dt;
-  const radiated = exposure.view * flame.radiated * target.emissivity * dt;
-  const heat = Math.min(convected + radiated, burning ? burning.flame : flame.power * dt);
+  // The share of the flame's radiation that falls on the body, as from the flame's axis. Close
+  // by that says more than a flame can give: no surface takes more per m² than the flame's own
+  // surface sends out, on the half of it that faces the flame. And the body sends its own
+  // radiation back into the flame: one as hot as the flame takes nothing from it
+  const surface = flameSurface(flame);
+  const facing = (target.outside ?? target.area) / 2;
+  const reaching = Math.min(
+    exposure.view * flame.radiated,
+    surface > 0 ? (flame.radiated / surface) * facing : 0,
+  );
+  const net = Math.max(0, 1 - (target.temperature / flame.temperature) ** 4);
+  const radiated = reaching * target.emissivity * net * dt;
+  const heat = Math.min(((convected + radiated) * budget) / whole, budget);
   target.enthalpy += heat;
   target.ledger.flame += heat;
   target.flows.flame += heat / dt;
@@ -339,10 +365,17 @@ export function exposeToFlame(
     pilot.power += heat / dt;
     pilot.share = Math.max(pilot.share, exposure.immersed);
   }
-  if (burning) {
-    burning.flame -= heat;
-    burning.fed += heat;
-  } else source.exchange.heat -= heat;
+  for (const source of sources) {
+    if (source.body === target) continue;
+    const { burning } = source;
+    if (burning) {
+      const taken = (heat * burning.flame) / budget;
+      burning.flame -= taken;
+      burning.fed += taken;
+    } else {
+      source.body.exchange.heat -= (heat * source.body.flame.power * dt) / budget;
+    }
+  }
   settle(rules, target);
   return heat;
 }

@@ -70,6 +70,10 @@ export type CastHitShape = {
  *   accelerated by `law`, and its motion dies away at `rate` per second; the field is laid `at`
  *   metres over the center (the area's foot unless given), where a radial law has its source.
  *   Fields add up: a cast that both draws and lifts lays two.
+ * - `heat`: for the effect's seconds, the area (or the hit volumes) is filled with matter held
+ *   at `temperature` K, which every carrier of heat in it exchanges heat with through its
+ *   surface, `conductance` W per m² per K: laid as heat of its own (HeatFieldComponent), however
+ *   the cast goes on.
  * - `hitArea`: the volumes the move's hits land in by its data (CastHitShape), which nothing
  *   deals: they are drawn when asked (StrikeViewSystem), beside what the blade really sweeps.
  * A sweep is as heavy as its `tier`, an impact as its caster (MotionSourceComponent's gains).
@@ -96,6 +100,13 @@ export type CastEffect =
       law: Physics.Field.Law;
       rate: number;
       delay?: number;
+    }
+  | {
+      kind: 'heat';
+      area: CastArea | CastVolumes;
+      temperature: number;
+      conductance: number;
+      seconds: number;
     }
   | { kind: 'hitArea'; shapes: CastHitShape[] };
 

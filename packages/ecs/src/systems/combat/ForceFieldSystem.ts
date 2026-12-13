@@ -13,16 +13,17 @@ import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import { createForceFieldEntity } from '../../entities/areaEffects/forceField';
+import { createHeatFieldEntity } from '../../entities/areaEffects/heatField';
 import { castCenterOf } from './castCenter';
 
 /**
- * Lays the body forces the characters' casts open (CastEffectsComponent: kick, field) in
- * the world, an upright cylinder about where their cast centers when that is first found (a
- * kick's hit volumes there, turned as the caster faces): a kick
+ * Lays the body forces and the heat the characters' casts open (CastEffectsComponent: kick,
+ * field, heat) in the world, an upright cylinder about where their cast centers when that is
+ * first found (a kick's or a heat's hit volumes there, turned as the caster faces): a kick
  * is dealt once into the scene's WorldActionsComponent; a field becomes a force field
- * entity (createForceFieldEntity) that lasts the effect's seconds
- * on its own, removed by LifecycleSystem. An effect whose center has not been found acts nowhere
- * yet.
+ * entity (createForceFieldEntity) and a heat a heat field entity (createHeatFieldEntity) that
+ * last the effect's seconds on their own, removed by LifecycleSystem. An effect whose center
+ * has not been found acts nowhere yet.
  */
 export class ForceFieldSystem extends System {
   static readonly systemName = 'ForceFieldSystem';
@@ -77,6 +78,25 @@ export class ForceFieldSystem extends System {
           damping: effect.rate,
           delay: effect.delay ?? 0,
           seconds: (effect.delay ?? 0) + move.seconds,
+        });
+        return;
+      }
+      case 'heat': {
+        const { area } = effect;
+        const shape =
+          'shapes' in area
+            ? this.volumesOf(caster, area, out.unit)
+            : this.areaOf(caster, area, out.unit);
+        if (!shape) return;
+        move.dealt = true;
+        const at: Physics.Vec3 = shape.kind === 'compound' ? shape.at : shape.base;
+        createHeatFieldEntity(this.world, {
+          at,
+          region:
+            shape.kind === 'compound' ? { ...shape, at: [0, 0, 0] } : { ...shape, base: [0, 0, 0] },
+          temperature: effect.temperature,
+          conductance: effect.conductance,
+          seconds: effect.seconds,
         });
         return;
       }

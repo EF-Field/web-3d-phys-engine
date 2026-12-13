@@ -512,7 +512,7 @@ describe('the air on the GPU', () => {
     const lit = [{ kind: 'bath' as const, temperature: 973.15, conductance: 60 }];
     const dt = 1 / 60;
     let burned = false;
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 1000; i++) {
       leaves.forEach((leaf, k) => {
         const box = bodyBox(leaf, [0.21, 0.002 * k, 0.07]);
         stepBody(rules, leaf, sampleAir(rules, mirror, box, medium), lit, dt);

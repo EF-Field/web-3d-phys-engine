@@ -23,6 +23,7 @@ import {
 import { ElectricSourceComponent } from './ElectricSourceComponent';
 import { ReactionElectricComponent } from './ReactionElectricComponent';
 import { ReactionMediumComponent } from './ReactionMediumComponent';
+import type { Carrier } from '../world/types';
 import { ReactiveBodyComponent } from './ReactiveBodyComponent';
 import { ReactionSurfaceComponent } from './ReactionSurfaceComponent';
 
@@ -92,7 +93,7 @@ export class ElectricSystem extends System {
     }
 
     // Nodes: the bodies, then the earth, then the sources, then the surface's cells
-    const node = new Map<ReactiveBodyComponent, number>();
+    const node = new Map<Carrier, number>();
     bodies.forEach((reactive, i) => node.set(reactive, i));
     const earth = bodies.length;
     const firstCell = earth + 1 + sources.length;

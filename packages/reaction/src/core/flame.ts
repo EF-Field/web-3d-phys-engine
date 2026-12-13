@@ -53,14 +53,33 @@ export interface FlameExposure {
 }
 
 /**
- * How wide and how high a fire of `power` W stands over the body: the room its fuel takes to
+ * m² of surface the fire over a body stands on: the body's, a heap's outside, and of a heap
+ * alight in part that part of it (its pieces lie apart, and the fire is where they burn).
+ */
+export function flameBase(body: Pick<Body, 'area' | 'outside' | 'lit'>): number {
+  if (body.outside === undefined) return body.area;
+  return body.outside * (body.lit > 0 ? body.lit : 1);
+}
+
+/**
+ * How wide and how high a fire of `power` W stands over `base` m² of surface: the room its fuel takes to
  * find the air that burns it. The height is zero for burning too weak to stand above its own
  * base, which stays at the surface.
  */
-export function flameReach(body: Body, power: number): { diameter: number; height: number } {
-  const diameter = Math.sqrt(body.area / Math.PI);
+export function flameReach(base: number, power: number): { diameter: number; height: number } {
+  const diameter = Math.sqrt(base / Math.PI);
   const height = power > 0 ? 0.235 * (power / 1000) ** 0.4 - 1.02 * diameter : 0;
   return { diameter, height: Math.max(0, height) };
+}
+
+/** How much of a black body's radiation a flame `diameter` m across gives off: its soot's. */
+export function flameEmissivity(rules: Rules, diameter: number): number {
+  return -Math.expm1(-rules.content.flame.absorption * diameter);
+}
+
+/** m² of a flame's outside: the side of its column and its top. */
+export function flameSurface(flame: Pick<Flame, 'diameter' | 'height'>): number {
+  return Math.PI * flame.diameter * flame.height + (Math.PI * flame.diameter ** 2) / 4;
 }
 
 /**
@@ -68,7 +87,7 @@ export function flameReach(body: Body, power: number): { diameter: number; heigh
  *
  * Height is Heskestad's correlation for a fire of base diameter D: L = 0.235 Q^(2/5) - 1.02 D
  * (Q in kW, lengths in m). The base is as wide as the body looks from the side: a convex body's
- * mean projected area is a quarter of its surface.
+ * mean projected area is a quarter of its surface, a heap's of its outside.
  *
  * The temperature is where the flame's energy balances: what the burning releases into the gas
  * leaves as the warming of the fuel and the air drawn in to burn it (the stoichiometric air
@@ -90,7 +109,7 @@ export function measureFlame(rules: Rules, body: Body, medium: Medium): void {
     oxygen += rate * reaction.oxygen;
   }
   const settings = rules.content.flame;
-  const { diameter, height } = flameReach(body, power);
+  const { diameter, height } = flameReach(flameBase(body), power);
   if (!(height > 0) || !(medium.oxygen > 0)) {
     flame.power = 0;
     flame.diameter = 0;
@@ -107,8 +126,8 @@ export function measureFlame(rules: Rules, body: Body, medium: Medium): void {
   const oxygenShare = (medium.oxygen * rules.oxygen.def.thermo.molarMass!) / mixMolarMass;
   const flow = fuel + (oxygen / oxygenShare) * settings.excessAir;
   const carry = flow * medium.heatCapacity;
-  const surface = Math.PI * diameter * height + (Math.PI * diameter * diameter) / 4;
-  const emissivity = -Math.expm1(-settings.absorption * diameter);
+  const surface = flameSurface({ diameter, height });
+  const emissivity = flameEmissivity(rules, diameter);
   const emission = emissivity * Physics.const.STEFAN_BOLTZMANN * surface;
   const ambient = medium.temperature;
   const cold = medium.surroundings ** 4;

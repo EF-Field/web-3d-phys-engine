@@ -18,9 +18,15 @@ export class ReactiveBodyComponent extends Component {
   // W/(m²·K) at the surface the layers were cut for
   layerExchange = 0;
   sources: Source[] = [];
+  // What the heat laid in the scene where it lies gives it now (HeatFieldSystem), set anew
+  // every update
+  laid: Source[] = [];
   // Where it rests, in meters: the middle of its underside. What it touches and whose flame
   // reaches it follow from this and its size
   base: Vec3 = [0, 0, 0];
+  // m: the room it takes over `base` where it is loose pieces lying apart and no one solid, a
+  // heap; its pieces then face each other, and only the heap's outside the world
+  room: Vec3 | undefined = undefined;
   // m its surface stays from what it lies against; the rules' joint gap when unset
   gap: number | undefined = undefined;
   // The carrier below it: where the liquid it sheds goes
@@ -38,6 +44,25 @@ export class ReactiveBodyComponent extends Component {
     this.layers = [props.body];
   }
 
+  recreate(props: ReactiveBodyProps): void {
+    this.reset();
+    this.layers = [props.body];
+  }
+
+  reset(): void {
+    super.reset();
+    this.layers = [];
+    this.layerExchange = 0;
+    this.sources = [];
+    this.laid = [];
+    this.base = [0, 0, 0];
+    this.room = undefined;
+    this.gap = undefined;
+    this.drain = undefined;
+    this.burning = undefined;
+    this.awaiting = [];
+  }
+
   get body(): Body {
     return this.layers[0];
   }
@@ -47,6 +72,11 @@ export class ReactiveBodyComponent extends Component {
     this.layerExchange = 0;
     this.burning = undefined;
     this.awaiting = [];
+  }
+
+  /** Everything that feeds or drains it from outside now: its own sources and the scene's heat. */
+  get acting(): readonly Source[] {
+    return this.laid.length > 0 ? [...this.sources, ...this.laid] : this.sources;
   }
 
   /** The room the whole of it takes, layers and all. */

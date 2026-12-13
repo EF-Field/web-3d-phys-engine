@@ -1,7 +1,9 @@
 import { Physics } from '@physics';
+import { nearPairs } from './nearPairs';
 import { phaseMassOf, type Body } from './body';
 import type { Flame, FlameExposure } from './flame';
 import type { Contact } from './contact';
+import type { Fire } from './fire';
 import type { Rules } from './rules';
 
 export type Vec3 = [number, number, number];
@@ -129,7 +131,11 @@ export function flameExposure(flame: Flame, source: Box, target: Box, wind: Vec3
   // The column stands on the whole of what burns: a disc of its footprint's area
   const radius = Math.sqrt((source.size[0] * source.size[2]) / Math.PI);
   let inside = 0;
-  for (let i = 0; i < SAMPLES; i++) {
+  // Coarse probe: a body whose every point lies further from the axis than the column is wide
+  // has none of its samples in it
+  const around = Math.hypot(target.size[0], target.size[1], target.size[2]) / 2;
+  const washed = distanceToSegment(target.center, base, tip) <= radius + around;
+  for (let i = 0; washed && i < SAMPLES; i++) {
     for (let j = 0; j < SAMPLES; j++) {
       for (let k = 0; k < SAMPLES; k++) {
         const p: Vec3 = [
@@ -181,6 +187,7 @@ export interface PlacedContact extends Contact {
 }
 
 export interface PlacedExposure extends FlameExposure {
+  // The fire's index, and the body's among the placed
   source: number;
   target: number;
 }
@@ -204,27 +211,26 @@ function liquidConductivity(rules: Rules, body: Body): number {
 export function findContacts(rules: Rules, placed: readonly Placed[]): PlacedContact[] {
   const settings = rules.content.contact;
   const contacts: PlacedContact[] = [];
-  for (let a = 0; a < placed.length; a++) {
-    for (let b = a + 1; b < placed.length; b++) {
-      const one = placed[a].body;
-      const other = placed[b].body;
-      if (!(one.mass > 0) || !(other.mass > 0)) continue;
-      const area = touchingArea(placed[a].box, placed[b].box, settings.reach);
-      if (!(area > 0)) continue;
-      const gap = Math.max(placed[a].gap ?? settings.gap, placed[b].gap ?? settings.gap);
-      const filling = Math.max(
-        liquidConductivity(rules, one),
-        liquidConductivity(rules, other),
-        settings.air,
-      );
-      contacts.push({
-        a,
-        b,
-        share: Math.min(1, area / Math.min(one.area, other.area)),
-        conductance: filling / gap,
-      });
-    }
-  }
+  const boxes = placed.map((item) => item.box);
+  nearPairs(boxes, settings.reach, settings.reach, (a, b) => {
+    const one = placed[a].body;
+    const other = placed[b].body;
+    if (!(one.mass > 0) || !(other.mass > 0)) return;
+    const area = touchingArea(placed[a].box, placed[b].box, settings.reach);
+    if (!(area > 0)) return;
+    const gap = Math.max(placed[a].gap ?? settings.gap, placed[b].gap ?? settings.gap);
+    const filling = Math.max(
+      liquidConductivity(rules, one),
+      liquidConductivity(rules, other),
+      settings.air,
+    );
+    contacts.push({
+      a,
+      b,
+      share: Math.min(1, area / Math.min(one.area, other.area)),
+      conductance: filling / gap,
+    });
+  });
   return contacts;
 }
 
@@ -239,8 +245,12 @@ export interface PlacedSight {
   gap: number;
 }
 
-// Points per axis a face is sampled at to find how much of what it sends falls on another
+// Points per axis a face is sampled at, at most, to find how much of what it sends falls on
+// another
 const FACE_SAMPLES = 4;
+// Two bodies see each other when what they exchange radiation over is at least this share of
+// the smaller one's surface: less is lost in what each gives its surroundings
+const SIGHT_FAINT = 1e-3;
 
 /**
  * Share of what a point of a surface sends out that falls on a rectangle parallel to the
@@ -257,12 +267,77 @@ function cornerView(u: number, v: number, distance: number): number {
 }
 
 /**
+ * The areas findSights worked out between pairs of boxes, kept from one search to the next:
+ * two bodies that have not moved or changed size see each other over the same area, and most
+ * of a search's work is that area. A pair is known by its two bodies.
+ */
+export class SightMemo {
+  private readonly ids = new WeakMap<Body, number>();
+  private made = 0;
+  // By pair: the two boxes the area was worked out for (12 numbers), the area, the search
+  // that last asked for it
+  private readonly pairs = new Map<number, Float64Array>();
+  private search = 0;
+
+  begin(): void {
+    this.search++;
+    // Pairs no search has asked for in a while are of bodies gone or moved apart
+    if (this.search % 256 !== 0) return;
+    for (const [key, entry] of this.pairs) {
+      if (entry[13] < this.search - 256) this.pairs.delete(key);
+    }
+  }
+
+  areaOf(a: Placed, b: Placed): number | undefined {
+    const entry = this.pairs.get(this.key(a, b));
+    if (!entry) return undefined;
+    for (let k = 0; k < 3; k++) {
+      if (
+        entry[k] !== a.box.center[k] ||
+        entry[3 + k] !== a.box.size[k] ||
+        entry[6 + k] !== b.box.center[k] ||
+        entry[9 + k] !== b.box.size[k]
+      ) {
+        return undefined;
+      }
+    }
+    entry[13] = this.search;
+    return entry[12];
+  }
+
+  keep(a: Placed, b: Placed, area: number): void {
+    const key = this.key(a, b);
+    let entry = this.pairs.get(key);
+    if (!entry) this.pairs.set(key, (entry = new Float64Array(14)));
+    for (let k = 0; k < 3; k++) {
+      entry[k] = a.box.center[k];
+      entry[3 + k] = a.box.size[k];
+      entry[6 + k] = b.box.center[k];
+      entry[9 + k] = b.box.size[k];
+    }
+    entry[12] = area;
+    entry[13] = this.search;
+  }
+
+  private key(a: Placed, b: Placed): number {
+    return this.id(a.body) * 0x4000000 + this.id(b.body);
+  }
+
+  private id(body: Body): number {
+    let id = this.ids.get(body);
+    if (id === undefined) this.ids.set(body, (id = ++this.made));
+    return id;
+  }
+}
+
+/**
  * Every pair of the bodies that see each other, with the area they exchange radiation over.
  * Two boxes see each other by the faces they turn to each other along the axis that separates
  * them most. A face has no more to give than its own area, and what is nearer takes it first:
  * a leaf in a heap sees the leaves next to it and not the ones behind them.
  */
-export function findSights(placed: readonly Placed[]): PlacedSight[] {
+export function findSights(placed: readonly Placed[], memo?: SightMemo): PlacedSight[] {
+  memo?.begin();
   const found: { sight: PlacedSight; gap: number; faces: [number, number] }[] = [];
   const left = new Float64Array(placed.length * 6);
   placed.forEach(({ box }, index) => {
@@ -272,9 +347,26 @@ export function findSights(placed: readonly Placed[]): PlacedSight[] {
       left[index * 6 + k * 2 + 1] = face;
     }
   });
-  for (let a = 0; a < placed.length; a++) {
-    for (let b = a + 1; b < placed.length; b++) {
-      if (!(placed[a].body.mass > 0) || !(placed[b].body.mass > 0)) continue;
+  // No pair further apart than this exchanges more than the faint share: by the coarse probe
+  // below, with the largest faces there are and the smallest surface
+  let sideFace = 0;
+  let topFace = 0;
+  let least = Infinity;
+  for (const { box, body } of placed) {
+    if (!(body.mass > 0)) continue;
+    const [x, y, z] = box.size;
+    sideFace = Math.max(sideFace, x * y, z * y);
+    topFace = Math.max(topFace, x * z);
+    least = Math.min(least, body.area);
+  }
+  const reach = (face: number): number =>
+    least > 0 ? face / Math.sqrt(Math.PI * SIGHT_FAINT * least) : Infinity;
+  nearPairs(
+    placed.map((item) => item.box),
+    reach(sideFace),
+    reach(topFace),
+    (a, b) => {
+      if (!(placed[a].body.mass > 0) || !(placed[b].body.mass > 0)) return;
       const one = placed[a].box;
       const other = placed[b].box;
       let axis = 0;
@@ -292,34 +384,50 @@ export function findSights(placed: readonly Placed[]): PlacedSight[] {
       const [from, to] =
         one.size[u] * one.size[v] <= other.size[u] * other.size[v] ? [one, other] : [other, one];
       const face = from.size[u] * from.size[v];
-      if (!(face > 0) || !(to.size[u] * to.size[v] > 0)) continue;
+      const facing = to.size[u] * to.size[v];
+      if (!(face > 0) || !(facing > 0)) return;
       const distance = Math.max(widest, 1e-9);
-      let share = 0;
-      for (let i = 0; i < FACE_SAMPLES; i++) {
-        for (let j = 0; j < FACE_SAMPLES; j++) {
-          const pu = from.center[u] + ((i + 0.5) / FACE_SAMPLES - 0.5) * from.size[u];
-          const pv = from.center[v] + ((j + 0.5) / FACE_SAMPLES - 0.5) * from.size[v];
-          const u0 = to.center[u] - to.size[u] / 2 - pu;
-          const u1 = u0 + to.size[u];
-          const v0 = to.center[v] - to.size[v] / 2 - pv;
-          const v1 = v0 + to.size[v];
-          share +=
-            cornerView(u1, v1, distance) -
-            cornerView(u0, v1, distance) -
-            cornerView(u1, v0, distance) +
-            cornerView(u0, v0, distance);
+      const faint = SIGHT_FAINT * Math.min(placed[a].body.area, placed[b].body.area);
+      // Coarse probe: no point of a face sends another face more than its area over π d²
+      if (Math.min(face, (face * facing) / (Math.PI * distance * distance)) < faint) return;
+      let area = memo?.areaOf(placed[a], placed[b]);
+      if (area === undefined) {
+        let share = 0;
+        // A face far away beside its own width sends the same from every point of it
+        const samples = Math.max(
+          1,
+          Math.min(
+            FACE_SAMPLES,
+            Math.ceil((FACE_SAMPLES * Math.max(from.size[u], from.size[v])) / distance),
+          ),
+        );
+        for (let i = 0; i < samples; i++) {
+          for (let j = 0; j < samples; j++) {
+            const pu = from.center[u] + ((i + 0.5) / samples - 0.5) * from.size[u];
+            const pv = from.center[v] + ((j + 0.5) / samples - 0.5) * from.size[v];
+            const u0 = to.center[u] - to.size[u] / 2 - pu;
+            const u1 = u0 + to.size[u];
+            const v0 = to.center[v] - to.size[v] / 2 - pv;
+            const v1 = v0 + to.size[v];
+            share +=
+              cornerView(u1, v1, distance) -
+              cornerView(u0, v1, distance) -
+              cornerView(u1, v0, distance) +
+              cornerView(u0, v0, distance);
+          }
         }
+        area = (face * share) / samples ** 2;
+        memo?.keep(placed[a], placed[b], area);
       }
-      const area = (face * share) / FACE_SAMPLES ** 2;
-      if (!(area > 0)) continue;
+      if (!(area > 0) || area < faint) return;
       const aSide = one.center[axis] < other.center[axis] ? 1 : 0;
       found.push({
         sight: { a, b, area, gap: Math.max(widest, placed[a].gap ?? 0, placed[b].gap ?? 0) },
         gap: widest,
         faces: [a * 6 + axis * 2 + aSide, b * 6 + axis * 2 + (1 - aSide)],
       });
-    }
-  }
+    },
+  );
   found.sort((x, y) => x.gap - y.gap);
   const sights: PlacedSight[] = [];
   for (const { sight, faces } of found) {
@@ -377,19 +485,48 @@ export function findCatches(placed: readonly Placed[]): PlacedCatch[] {
   return catches;
 }
 
-/** Every body another body's flame reaches, by gas or by radiation. */
-export function findExposures(placed: readonly Placed[], wind: Vec3): PlacedExposure[] {
+// A flame reaches a body by radiation when the body takes more than this share of it
+const FAINT_VIEW = 1e-4;
+
+/**
+ * Every body a fire reaches, by gas or by radiation: `source` is the fire's index. A fire of
+ * one flame does not reach the body it burns on, which its flame feeds where it burns; the
+ * bodies of a fire of several are reached by the fire they stand in.
+ */
+export function findExposures(
+  placed: readonly Placed[],
+  fires: readonly Fire[],
+  wind: Vec3,
+): PlacedExposure[] {
   const exposures: PlacedExposure[] = [];
-  for (let source = 0; source < placed.length; source++) {
-    const { flame } = placed[source].body;
-    if (!(flame.power > 0)) continue;
+  fires.forEach(({ flame, box: from, members }, source) => {
+    const alone = members.length === 1 ? members[0] : -1;
+    const { base, tip } = flameAxis(flame, from, wind);
+    const radius = Math.sqrt((from.size[0] * from.size[2]) / Math.PI);
     for (let target = 0; target < placed.length; target++) {
-      if (target === source || !(placed[target].body.mass > 0)) continue;
-      const exposure = flameExposure(flame, placed[source].box, placed[target].box, wind);
-      if (exposure.immersed > 0 || exposure.view > 1e-4) {
+      if (target === alone || !(placed[target].body.mass > 0)) continue;
+      // Coarse probe, by what flameExposure works out: no point of the axis is nearer than the
+      // body's middle is to the axis, and a box shows no more outline than its three faces
+      // squared and summed. A body too far for the gases whose bound falls short is not reached
+      const { center, size } = placed[target].box;
+      const away = distanceToSegment(center, base, tip);
+      if (away > radius + Math.hypot(size[0], size[1], size[2]) / 2) {
+        const outline = Math.hypot(size[1] * size[2], size[0] * size[2], size[0] * size[1]);
+        const nearest = Math.max(away, radius);
+        if (outline / (4 * Math.PI * nearest * nearest) <= FAINT_VIEW) continue;
+      }
+      const exposure = flameExposure(flame, from, placed[target].box, wind);
+      if (exposure.immersed > 0 || exposure.view > FAINT_VIEW) {
         exposures.push({ source, target, ...exposure });
       }
     }
+  });
+  // A surface stands in one gas at a time: where the columns of several flames take in the
+  // same body, each has its part of it, and the parts make up no more than the whole
+  const washed = new Float64Array(placed.length);
+  for (const exposure of exposures) washed[exposure.target] += exposure.immersed;
+  for (const exposure of exposures) {
+    if (washed[exposure.target] > 1) exposure.immersed /= washed[exposure.target];
   }
   return exposures;
 }

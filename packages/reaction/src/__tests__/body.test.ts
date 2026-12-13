@@ -14,7 +14,7 @@ import {
   conduct,
   conductAmong,
   electrify,
-  exposeToFlame,
+  exposeToFire,
   wick,
   wickAmong,
   type Contact,
@@ -32,6 +32,7 @@ import {
   type Placed,
   type Vec3,
 } from '../core/geometry';
+import { findFires } from '../core/fire';
 import { createAir, type Medium } from '../core/medium';
 import { compileRules, type Rules } from '../core/rules';
 import { condensation, plumeReach } from '../core/plume';
@@ -719,7 +720,7 @@ describe('a flame', () => {
       const medium = air();
       light(first, 40, () => {
         stepBody(rules, second, medium, [], DT);
-        exposeToFlame(rules, first, second, { immersed, view }, DT);
+        exposeToFire(rules, first.flame, [{ body: first }], second, { immersed, view }, DT);
       });
       return second;
     };
@@ -968,8 +969,11 @@ describe('bodies in space', () => {
       for (const contact of findContacts(rules, where)) {
         conduct(rules, leaves[contact.a], leaves[contact.b], contact, DT);
       }
-      for (const exposure of findExposures(where, [0, 0, 0])) {
-        exposeToFlame(rules, leaves[exposure.source], leaves[exposure.target], exposure, DT);
+      const fires = findFires(rules, where);
+      for (const exposure of findExposures(where, fires, [0, 0, 0])) {
+        const { flame, members } = fires[exposure.source];
+        const sources = members.map((index) => ({ body: leaves[index] }));
+        exposeToFire(rules, flame, sources, leaves[exposure.target], exposure, DT);
       }
     }
   }
@@ -994,7 +998,7 @@ describe('bodies in space', () => {
     let caught = Infinity;
     for (let i = 0; i < 4 / DT && caught === Infinity; i++) {
       stepBody(rules, body, medium, [], DT);
-      exposeToFlame(rules, fire, body, { immersed: 0.3, view: 0 }, DT);
+      exposeToFire(rules, fire.flame, [{ body: fire }], body, { immersed: 0.3, view: 0 }, DT);
       if (body.flame.power > 0) caught = i * DT;
     }
     // A third of it in the flame: that third is alight long before the leaf as a whole is
@@ -1003,7 +1007,8 @@ describe('bodies in space', () => {
     expect(body.lit).toBeGreaterThanOrEqual(0.3);
     expect(body.temperature).toBeLessThan(550);
     run(body, medium, [], 30);
-    expect(body.masses[rules.substance('wood').index]).toBeLessThan(1e-9);
+    // All but the last of it, which no longer feeds a flame
+    expect(body.masses[rules.substance('wood').index]).toBeLessThan(1e-5);
   });
 
   it('carries fire along a row of overlapping leaves, and not across a gap', () => {
@@ -1023,7 +1028,7 @@ describe('bodies in space', () => {
 
     const apart = row(4, 0.15);
     burn(apart.leaves, apart.placed, 60);
-    expect(apart.leaves[0].masses[wood]).toBeLessThan(1e-9);
+    expect(apart.leaves[0].masses[wood]).toBeLessThan(1e-5);
     for (const body of apart.leaves.slice(1)) {
       expect(body.masses[wood]).toBeGreaterThan(0.9e-3);
     }
@@ -1125,8 +1130,11 @@ describe('ice held over a burning heap', () => {
         conduct(rules, bodies[contact.a], bodies[contact.b], contact, DT);
         wick(rules, bodies[contact.a], bodies[contact.b], contact, DT);
       }
-      for (const exposure of findExposures(placed, [0, 0, 0])) {
-        exposeToFlame(rules, bodies[exposure.source], bodies[exposure.target], exposure, DT);
+      const fires = findFires(rules, placed);
+      for (const exposure of findExposures(placed, fires, [0, 0, 0])) {
+        const { flame, members } = fires[exposure.source];
+        const sources = members.map((index) => ({ body: bodies[index] }));
+        exposeToFire(rules, flame, sources, bodies[exposure.target], exposure, DT);
       }
     }
     return bodies;

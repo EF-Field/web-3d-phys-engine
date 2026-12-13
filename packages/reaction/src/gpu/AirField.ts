@@ -702,6 +702,8 @@ export class AirField<K = unknown> {
     for (const [key, perCell] of tied) {
       let into = got.get(key)!;
       for (const [c, { weight }] of perCell) {
+        // Ties that conduct nothing (a body wholly covered) moved nothing in the cell
+        if (!(weight > 0)) continue;
         into -= ((value('tieHeat', c) - given.get(c)!) * weight) / conductance.get(c)!;
       }
       this.exchanged.set(key, (this.exchanged.get(key) ?? 0) + into);

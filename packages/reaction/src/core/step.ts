@@ -237,7 +237,8 @@ export function stepBody(
     const { flame } = body;
     if (flame.power > 0) {
       const settings = rules.content.flame;
-      const washed = inFlame * body.area;
+      // A heap's flame stands over its outside, not around each of its pieces
+      const washed = inFlame * (body.outside ?? body.area);
       feedback =
         washed *
         (settings.convection * (flame.temperature - T) +
@@ -290,8 +291,6 @@ export function stepBody(
       body.lit = Math.min(dry, next);
     } else {
       body.kindling = 0;
-      // With nothing left that burns as a front, nothing is alight
-      if (!front) body.lit = 0;
     }
 
     // Sub-step length from the power the state implies now
