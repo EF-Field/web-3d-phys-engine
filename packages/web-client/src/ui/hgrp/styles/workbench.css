@@ -355,7 +355,8 @@
   z-index: 910;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  /* Every readout keeps the right edge the corner pills above it share */
+  align-items: flex-end;
   gap: 8px;
 }
 
@@ -365,11 +366,64 @@
   right: calc(var(--hgrp-edge) * 2 + min(380px, 100vw - 28px));
 }
 
-.hgrp-frame-rate {
+.hgrp-performance {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 196px;
+  padding: 8px 10px;
+  border-radius: var(--hgrp-radius);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hgrp-performance-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--hgrp-border);
+}
+
+.hgrp-performance-fps {
   font-size: 12px;
-  padding: 3px 10px;
-  min-width: 64px;
-  justify-content: center;
+  font-weight: 600;
+}
+
+.hgrp-performance-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hgrp-performance-label {
+  flex: 1;
+  color: var(--gray-11);
+}
+
+.hgrp-performance-peak {
+  color: var(--gray-10);
+}
+
+.hgrp-health {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.hgrp-health--good {
+  background: var(--green-9);
+}
+
+.hgrp-health--warn {
+  background: var(--amber-9);
+}
+
+.hgrp-health--bad {
+  background: var(--red-9);
 }
 
 /* ---- Right floating inspector drawer / corner pill ---- */

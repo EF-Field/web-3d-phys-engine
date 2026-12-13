@@ -15,8 +15,8 @@ import { Camera3DComponent } from '@ecs/components/rendering/camera/Camera3DComp
 import { CameraControlComponent } from '@ecs/components/rendering/camera/CameraControlComponent';
 import { Entity } from '@ecs/core/ecs/Entity';
 import { World } from '@ecs/core/ecs/World';
-import { SystemPriorities } from '@ecs/constants/systemPriorities';
-import type { PerformanceSystem } from '@ecs/systems/core/PerformanceSystem';
+import { Game } from '../../game/Game';
+import type { GameLoop } from '../../game/GameLoop';
 import { extractLights } from '@ecs/systems/rendering/lightExtraction';
 import { ultimateShowSettings } from '@ecs/systems/rendering/visibility';
 import { AnimationClip } from '@animation/clip/types';
@@ -256,8 +256,14 @@ export interface WorkbenchLayoutState {
   inspectorOpen: boolean;
   inspectorTab: InspectorTabId;
   fpsVisible: boolean;
+  frameCap: FrameCap;
   stateMachineOpen: boolean;
 }
+
+/** The render frame rate cap; 0 renders at the display's own rate. */
+export type FrameCap = 0 | 30 | 60;
+
+export const FRAME_CAPS: readonly FrameCap[] = [30, 60, 0];
 
 const LAYOUT_STORAGE_KEY = 'hgrp-workbench-layout-v2';
 
@@ -269,6 +275,7 @@ function readLayoutMemory(): WorkbenchLayoutState {
     inspectorOpen: false,
     inspectorTab: 'stage',
     fpsVisible: true,
+    frameCap: 0,
     stateMachineOpen: true,
   };
   try {
@@ -286,6 +293,9 @@ function readLayoutMemory(): WorkbenchLayoutState {
         ? parsed.inspectorTab
         : defaults.inspectorTab,
       fpsVisible: typeof parsed.fpsVisible === 'boolean' ? parsed.fpsVisible : defaults.fpsVisible,
+      frameCap: FRAME_CAPS.includes(parsed.frameCap as FrameCap)
+        ? (parsed.frameCap as FrameCap)
+        : defaults.frameCap,
       stateMachineOpen:
         typeof parsed.stateMachineOpen === 'boolean'
           ? parsed.stateMachineOpen
@@ -341,6 +351,7 @@ export interface WorkbenchLoad {
 const presetBaselines = new Map<string, HGRPShadingState>();
 
 let connectedWorld: World | undefined;
+let connectedLoop: GameLoop | undefined;
 // The store is connected to the world once, at boot: a copy of it swapped in by a hot update would
 // hold none, and every action of the panels on it would do nothing. An update reaching it
 // reloads the page instead
@@ -410,6 +421,10 @@ function patch(next: Partial<WorkbenchState>): void {
 
 export function getWorkbenchWorld(): World | undefined {
   return connectedWorld;
+}
+
+export function getWorkbenchLoop(): GameLoop | undefined {
+  return connectedLoop;
 }
 
 export function subjectHGRPCharacter(): HGRPStageCharacter | undefined {
@@ -535,12 +550,15 @@ function refreshLooks(): void {
 
 export function connectHGRPWorkbench(world: World): () => void {
   connectedWorld = world;
+  connectedLoop = Game.getInstance().getGameLoop();
+  const layout = readLayoutMemory();
+  connectedLoop.setRenderFrameRate(layout.frameCap);
   patch({
     ...readStage(),
     looks: lookPresets(),
     cameraLocked: cameraViews().isLocked(),
     hidden: isUIHidden(),
-    layout: readLayoutMemory(),
+    layout,
     aboutOpen: !noticeAcknowledged(),
     controlLoad: hgrpControlLoading(),
   });
@@ -568,6 +586,7 @@ export function connectHGRPWorkbench(world: World): () => void {
     loadFrame = 0;
     controlLoadFrame = 0;
     connectedWorld = undefined;
+    connectedLoop = undefined;
   };
 }
 
@@ -642,18 +661,6 @@ function sampleViewBasis(): ViewBasis {
 
 export const viewBasis = frameSampleStore(sampleViewBasis);
 
-// ---- Frame rate ----
-
-// The performance system counts presented frames per second; a sample twice a second shows each
-// count it makes
-export const frameRate = frameSampleStore(
-  () =>
-    connectedWorld
-      ?.getSystem<PerformanceSystem>('PerformanceSystem', SystemPriorities.PERFORMANCE)
-      ?.getFPS() ?? 0,
-  { intervalMs: 500 },
-);
-
 /** Looks at the subject from the end of a world axis: the camera moves out along it. */
 export function viewFromAxis(direction: [number, number, number]): void {
   const views = cameraViews();
@@ -713,6 +720,11 @@ export function toggleStateMachine(): void {
 
 export function setFpsVisible(visible: boolean): void {
   setLayout({ fpsVisible: visible });
+}
+
+export function setFrameCap(cap: FrameCap): void {
+  connectedLoop?.setRenderFrameRate(cap);
+  setLayout({ frameCap: cap });
 }
 
 export function setInspectorOpen(open: boolean): void {

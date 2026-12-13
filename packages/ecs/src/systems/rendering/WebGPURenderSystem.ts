@@ -102,6 +102,8 @@ export class WebGPURenderSystem extends System {
   private dpr: number = 1;
   // s of the ticks skipped while a frame was in flight
   private skippedTime = 0;
+  /** Milliseconds the last frame took from render() to its submit. */
+  submitMs = 0;
   private coarseMode: boolean = false;
   private resizeObserver?: ResizeObserver;
 
@@ -359,7 +361,10 @@ export class WebGPURenderSystem extends System {
     );
 
     // Resolved at submit; render() reports its own errors
-    void this.renderer.render(deltaTime, frameData);
+    const start = performance.now();
+    void this.renderer
+      .render(deltaTime, frameData)
+      .then(() => (this.submitMs = performance.now() - start));
   }
 
   /**
