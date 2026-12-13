@@ -46,6 +46,23 @@ function magnitude(law: Extract<Law, { kind: 'radial' }>, distance: number): num
   return law.falloff === 'inverseSquare' ? strength * (core / distance) ** 2 : strength;
 }
 
+/**
+ * The potential of `law`, sourced at `source`, at `p`, per unit mass: its acceleration is the
+ * potential's downward slope. A radial law's is 0 at its source and continuous across its core.
+ */
+export function potentialOf(law: Law, source: Point, p: Point): number {
+  if (law.kind === 'uniform') {
+    const [x, y, z] = law.acceleration;
+    return -(x * p[0] + y * p[1] + z * p[2]);
+  }
+  const { strength, core } = law;
+  const distance = Math.hypot(p[0] - source[0], p[1] - source[1], p[2] - source[2]);
+  if (distance < core) return (-strength * distance * distance) / (2 * core);
+  return law.falloff === 'inverseSquare'
+    ? (strength * core * core) / distance - 1.5 * strength * core
+    : -strength * distance + 0.5 * strength * core;
+}
+
 /** Whether `law` draws what it reaches together, toward one point. */
 export function converges(law: Law): boolean {
   return law.kind === 'radial' && law.strength < 0;
