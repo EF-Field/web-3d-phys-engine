@@ -150,7 +150,11 @@ import {
 } from '@hgrp/prefabs/animator';
 import type { HGRPPortrait } from '@hgrp/assets/roster';
 import { hgrpPlayingClip } from '@hgrp/prefabs/clipEffects';
-import type { HGRPMmdBakeSettings, HGRPMmdMotion } from '@hgrp/prefabs/mmdMotion';
+import {
+  attachHGRPMmdMotion,
+  type HGRPMmdBakeSettings,
+  type HGRPMmdMotion,
+} from '@hgrp/prefabs/mmdMotion';
 import {
   canControlHGRPCharacter,
   enterHGRPControl,
@@ -889,7 +893,6 @@ export async function playSubjectMmdMotion(
 ): Promise<HGRPMmdMotion> {
   const subject = subjectHGRPCharacter();
   if (!subject) throw new Error('no character selected');
-  const { attachHGRPMmdMotion } = await import('@hgrp/prefabs/mmdMotion');
   const buffer = await file.arrayBuffer();
   const motion = attachHGRPMmdMotion(subject, buffer, await motionFileId(buffer), settings);
   releaseControlOf(subject);
