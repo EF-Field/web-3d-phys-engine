@@ -1,4 +1,4 @@
-# The battle contract (`battle.json`, schema 9)
+# The battle contract (`battle.json`, schema 10)
 
 What a character does in the world: its skills and their timelines, what they spawn, where its
 effects mount, how it moves. The engine reads it from one file per character,
@@ -12,7 +12,7 @@ file and what each is for.
 
 ## Version
 
-`schemaVersion` must equal `HGRP_BATTLE_SCHEMA` (9). `HGRPAssetSet` refuses a file of any other
+`schemaVersion` must equal `HGRP_BATTLE_SCHEMA` (10). `HGRPAssetSet` refuses a file of any other
 version with an error naming the file, so a set built for an older engine fails at load instead
 of being half-read. A change to the contract that a reader would read differently bumps the
 number; producer and engine move together.
@@ -65,7 +65,8 @@ A skill's `actions` are sorted by start frame. Each has `start` and `end` frames
 - **flow of the cast**: `comboCache`, `allowNext`, `canInterrupt`, `changeSkill`, `branch`,
   `jump`, `listen`, `finishOwner`
 - **weapons**: `weaponVisible`, `weaponAnimation`, `weaponMount`
-- **effects and the world**: `effect`, `spawn`, `projectile`, `damage`, `createBuff`,
+- **effects and the world**: `effect`, `spawn`, `projectile`, `damage` (with the damage type of
+  each damage it deals), `createBuff`,
   `finishBuff`, `findTarget`, `convertTarget`, `setValue`
 - **what a hit does to its targets**: `airborne`, `crush`, `knockDown`, `takeDown`, `pushBack`,
   `pull` (who it reaches and how far, how high, how long)

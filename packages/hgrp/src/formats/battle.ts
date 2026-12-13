@@ -17,7 +17,7 @@
 import type { UnityCurveKeys } from './curve';
 
 /** The battle.json schema these types describe; the cook writes the same number. */
-export const HGRP_BATTLE_SCHEMA = 9;
+export const HGRP_BATTLE_SCHEMA = 10;
 
 /** A position or direction in the engine's frame. */
 export type HGRPVec3 = [number, number, number];
@@ -285,8 +285,10 @@ export type HGRPSkillAction = { start: number; end: number } & (
       fight: string | null;
     }
   | {
-      // The hit frames
+      // The hit frames, and the damage type of each damage the hit deals ('physical', 'fire',
+      // 'pulse', 'cryst', 'natural', ...)
       kind: 'damage';
+      types: string[];
     }
   | {
       // A camera shake an impact sets off (a Cinemachine impulse definition). `amplitude` is its

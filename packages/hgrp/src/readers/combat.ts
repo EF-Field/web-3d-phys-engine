@@ -40,6 +40,7 @@ import type {
 import { Physics } from '@physics';
 import { curveOf, keyOf, type Skip, SkillValues } from './context';
 import { HGRP_LANDING, HGRP_LAUNCH_SPREAD, HGRP_SWEEP, skillEffectHooks } from './castEffects';
+import { HGRP_FIRE_HEAT, type HGRPHitHeat } from '../physique/data';
 import { HGRP_ULTIMATE_STATES, type HGRPUltimateState } from './ultimateStates';
 
 // A character's attacks and skills as its skill data gives them (battle.json): every skill its
@@ -549,7 +550,8 @@ const KEY_TIERS: Readonly<Record<SkillKey, MoveTier>> = {
 // skill (bladeHits) is a sweep of the blade for as long as the hit lasts, as heavy as its move (a blade that
 // strikes the ground sets off an impact of its own, MotionEffectSystem), and the plunging
 // attack's landing is an impact of the caster's body. A hit that throws its targets up throws
-// what lies in its volumes (launches). Every search of a hit box of those skills
+// what lies in its volumes (launches), and a hit that burns lays heat in its (fireHits), as
+// hot as its move's tier. Every search of a hit box of those skills
 // opens its volumes as a hit area for its frames (hitAreas)
 function castHooks(
   battle: HGRPBattle,
@@ -608,7 +610,152 @@ function castHooks(
       );
     },
   );
-  return [...sweeps, ...keySweeps, ...landed, ...areas, ...slams, ...launched];
+  // A hit burns by its damage's type, whatever move it is of: an attack's as a skill's
+  const burns = damageTypeOf(battle) === FIRE;
+  const burning: [string, MoveTier][] = [
+    ...attacks.flat().map((id): [string, MoveTier] => [id, 'attack']),
+    ...(Object.keys(keys) as SkillKey[]).flatMap((key) =>
+      keys[key].map((id): [string, MoveTier] => [id, KEY_TIERS[key]]),
+    ),
+  ];
+  const heated = [...new Map(burning).entries()].flatMap(([id, tier]) => {
+    const skill = battle.skills[id];
+    if (!skill) return [];
+    return fireHits(battle, id, skill, HGRP_FIRE_HEAT[tier], burns, notes).map((heat) =>
+      hook(id, heat.effect, heat.start, heat.end),
+    );
+  });
+  return [...sweeps, ...keySweeps, ...landed, ...areas, ...slams, ...launched, ...heated];
+}
+
+// The volumes of a hit box search on the caster's root: all of them when every one is placed
+// there (or on the search's center where that is the caster), none otherwise
+function searchVolumes(search: TimelineAction<'findTarget'>): CastHitShape[] {
+  if (search.search.finder.kind !== 'hitBox') return [];
+  const onCaster = slamCenter(search.search.center) === 'caster';
+  const placed = search.search.finder.shapes.every(
+    (shape) => shape.positionMount === 'None' && (shape.positionRef === 0 || onCaster),
+  );
+  if (!placed) return [];
+  return search.search.finder.shapes.flatMap((shape) => {
+    const area = hitShapeOf(shape);
+    return area ? [{ ...area, known: true }] : [];
+  });
+}
+
+// The volumes a hit at `frame` lands in, on the caster's root: those of the last hit box search
+// to start by then (of the targets `key` when given)
+function placedVolumes(
+  actions: readonly HGRPSkillAction[],
+  frame: number,
+  key?: string,
+): CastHitShape[] {
+  const search = actions
+    .filter(
+      (found): found is TimelineAction<'findTarget'> =>
+        found.kind === 'findTarget' &&
+        (key === undefined || found.key === key) &&
+        found.search.finder.kind === 'hitBox' &&
+        found.start <= frame,
+    )
+    .at(-1);
+  return search ? searchVolumes(search) : [];
+}
+
+// The damage type that burns
+const FIRE = 'fire';
+
+// The damage type of a character: the one most of the damage its skills deal is of
+function damageTypeOf(battle: HGRPBattle): string | undefined {
+  const counts = new Map<string, number>();
+  for (const skill of Object.values(battle.skills)) {
+    for (const action of flatActions(skill.actions)) {
+      if (action.kind !== 'damage') continue;
+      for (const type of action.types) counts.set(type, (counts.get(type) ?? 0) + 1);
+    }
+  }
+  let most: string | undefined;
+  for (const [type, count] of counts) {
+    if (most === undefined || count > counts.get(most)!) most = type;
+  }
+  return most;
+}
+
+// The hits of a timeline that burn, each with the volumes it lands in: a hit is a run of damage
+// actions and hit box searches touching one another (as bladeHits'). It burns when a damage of
+// it is fire; a hit the timeline states no damage for (one the hit box deals) burns when its
+// character's damage does (`burns`). Its volumes are those its own searches place, or those
+// of the last search before it; a burning hit with none placed has `shapes` empty.
+function burningHits(
+  timeline: readonly HGRPSkillAction[],
+  burns: boolean,
+): { start: number; end: number; shapes: CastHitShape[] }[] {
+  const actions = flatActions(timeline);
+  const parts = actions
+    .filter(
+      (action): action is TimelineAction<'damage'> | TimelineAction<'findTarget'> =>
+        action.kind === 'damage' ||
+        (action.kind === 'findTarget' && action.search.finder.kind === 'hitBox'),
+    )
+    .sort((a, b) => a.start - b.start);
+  const hits: { start: number; end: number; parts: typeof parts }[] = [];
+  for (const part of parts) {
+    const last = hits[hits.length - 1];
+    if (last && part.start <= last.end) {
+      last.end = Math.max(last.end, part.end);
+      last.parts.push(part);
+    } else hits.push({ start: part.start, end: part.end, parts: [part] });
+  }
+  return hits.flatMap((hit) => {
+    const damages = hit.parts.filter((part) => part.kind === 'damage');
+    const fire = damages.length > 0 ? damages.some((damage) => damage.types.includes(FIRE)) : burns;
+    if (!fire) return [];
+    const searched = hit.parts.flatMap((part) =>
+      part.kind === 'findTarget' ? searchVolumes(part) : [],
+    );
+    const shapes = searched.length > 0 ? searched : placedVolumes(actions, hit.start);
+    // A hit searching the same volume frame after frame lands in it once
+    const distinct = new Map(shapes.map((shape) => [JSON.stringify(shape), shape]));
+    return [{ start: hit.start, end: hit.end, shapes: [...distinct.values()] }];
+  });
+}
+
+// A skill's fire: each hit of it that burns (burningHits) lays `heat` in the volumes it lands
+// in about the caster, and each of an ability entity it spawns in those about that entity. A
+// burning hit with no volume placed is noted, not dealt.
+function fireHits(
+  battle: HGRPBattle,
+  id: string,
+  skill: HGRPSkill,
+  heat: HGRPHitHeat,
+  burns: boolean,
+  notes: string[],
+): { effect: CastEffect; start: number; end: number }[] {
+  const own = burningHits(skill.actions, burns).map((hit) => ({
+    ...hit,
+    center: 'caster' as const,
+  }));
+  const spawned = flatActions(skill.actions).flatMap((spawn) => {
+    if (spawn.kind !== 'spawn' || !spawn.skill) return [];
+    const child = battle.skills[spawn.skill];
+    if (!child) return [];
+    const frame = (childFrame: number) =>
+      spawn.start + (childFrame / child.frameRate) * skill.frameRate;
+    return burningHits(child.actions, burns).map((hit) => ({
+      start: frame(hit.start),
+      end: frame(hit.end),
+      shapes: hit.shapes,
+      center: 'spawned' as const,
+    }));
+  });
+  return [...own, ...spawned].flatMap(({ start, end, shapes, center }) => {
+    if (shapes.length === 0) {
+      notes.push(`${id} burns at frame ${start} in volumes it cannot place`);
+      return [];
+    }
+    const effect: CastEffect = { kind: 'heat', area: { center, shapes }, ...heat };
+    return [{ effect, start, end }];
+  });
 }
 
 // A skill's launches: each hit that throws its targets up (`airborne`) throws what lies in the
@@ -627,26 +774,8 @@ function launches(
     if (action.kind !== 'airborne' || action.target.kind !== 'context') return [];
     const height = values.of(action.height);
     if (!(height !== undefined && height > 0)) return [];
-    const { key } = action.target;
-    const search = actions
-      .filter(
-        (found): found is TimelineAction<'findTarget'> =>
-          found.kind === 'findTarget' &&
-          found.key === key &&
-          found.search.finder.kind === 'hitBox' &&
-          found.start <= action.start,
-      )
-      .at(-1);
-    if (!search || search.search.finder.kind !== 'hitBox') return [];
-    const onCaster = slamCenter(search.search.center) === 'caster';
-    const placed = search.search.finder.shapes.every(
-      (shape) => shape.positionMount === 'None' && (shape.positionRef === 0 || onCaster),
-    );
-    const shapes = search.search.finder.shapes.flatMap((shape) => {
-      const area = hitShapeOf(shape);
-      return area ? [{ ...area, known: true }] : [];
-    });
-    if (!placed || shapes.length === 0) {
+    const shapes = placedVolumes(actions, action.start, action.target.key);
+    if (shapes.length === 0) {
       notes.push(`${id} launches at frame ${action.start} from volumes it cannot place`);
       return [];
     }
