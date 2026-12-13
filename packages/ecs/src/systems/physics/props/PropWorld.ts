@@ -344,14 +344,22 @@ export class PropWorld {
   }
 
   /**
-   * Visits what a plate can run into besides the ground, a heap and a cluster: the characters'
-   * pushers and the props that are no plates, each as the sphere about it (world units).
+   * Visits the characters' pushers, each an upright capsule (world units) carried from `from` to
+   * `to` over this call's steps.
    */
-  solids(visit: (center: { x: number; y: number; z: number }, radius: number) => void): void {
+  capsules(visit: (from: Vec3, to: Vec3, halfHeight: number, radius: number) => void): void {
     for (const pusher of this.pushers.values()) {
       if (!pusher.body.isEnabled()) continue;
-      visit(pusher.body.translation(), pusher.halfHeight + pusher.radius);
+      visit(pusher.from ?? pusher.to, pusher.to, pusher.halfHeight, pusher.radius);
     }
+  }
+
+  /**
+   * Visits what a plate can run into that only a body of its own answers: the props that are no
+   * plates, each as the sphere about it (world units). The ground, a heap, a cluster and a
+   * character's capsule a plate without a body meets too (PropPile).
+   */
+  solids(visit: (center: { x: number; y: number; z: number }, radius: number) => void): void {
     for (const field of this.fields.values()) {
       for (const index of field.live) {
         const prop = field.props[index];

@@ -287,6 +287,61 @@ export class PropPile {
   }
 
   /**
+   * The flying props among those `free(index)` holds that an upright capsule at `center`,
+   * `halfHeight` and `radius` (world units; `radius` with what a prop reaches from its own
+   * center), moving at `velocity`, has come to overlap are put out of it, and what each moves into
+   * it at is turned back by `restitution`: the contact of a point with a moving wall. A ballistic
+   * one flies on from there through the air. `gravity` and `unit` as in advance and lift.
+   */
+  meetCapsule(
+    center: Vec3,
+    velocity: ArrayLike<number>,
+    halfHeight: number,
+    radius: number,
+    restitution: number,
+    gravity: number,
+    unit: number,
+    free: (index: number) => boolean,
+  ): void {
+    const p = this.pose;
+    let met = false;
+    this.flyingIn(center, radius, (index) => {
+      if (!free(index)) return;
+      const s = index * 7;
+      const v = index * 3;
+      const dx = p[s] - center[0];
+      const dz = p[s + 2] - center[2];
+      const along = Math.max(-halfHeight, Math.min(halfHeight, p[s + 1] - center[1]));
+      const dy = p[s + 1] - center[1] - along;
+      const out = Math.hypot(dx, dy, dz);
+      if (out >= radius) return;
+      const nx = out > 1e-9 ? dx / out : 1;
+      const ny = out > 1e-9 ? dy / out : 0;
+      const nz = out > 1e-9 ? dz / out : 0;
+      if (this.ballistic[index]) {
+        this.velocity[v + 1] -= gravity * (this.time - this.born[index]);
+      }
+      const push = radius - out;
+      p[s] += nx * push;
+      p[s + 1] += ny * push;
+      p[s + 2] += nz * push;
+      const closing =
+        (this.velocity[v] - velocity[0]) * nx +
+        (this.velocity[v + 1] - velocity[1]) * ny +
+        (this.velocity[v + 2] - velocity[2]) * nz;
+      if (closing < 0) {
+        const turned = (1 + restitution) * closing;
+        this.velocity[v] -= turned * nx;
+        this.velocity[v + 1] -= turned * ny;
+        this.velocity[v + 2] -= turned * nz;
+      }
+      if (this.ballistic[index]) this.launch(index, this.floor[index], false, unit);
+      met = true;
+    });
+    if (met) this.columnsCurrent = false;
+  }
+
+  /**
    * Visits the props flying through the air (a ballistic one flies clear of it), each with where
    * its velocity is kept (`velocity` at `offset`), to read or change.
    */

@@ -134,6 +134,7 @@ export class PropPiles {
             posed,
           ),
         );
+        this.timed('meet', () => this.meet(field, pile, deltaTime));
         this.timed('clump', () => this.clump(field, posed, deltaTime));
         this.timed('swarm', () => this.swarm(field, pile, deltaTime));
       }
@@ -276,10 +277,10 @@ export class PropPiles {
     );
   }
 
-  // A plate in the air is a body of its own only where that tells: near a character or a prop
-  // that is no plate (PropWorld.solids), which it can run into, unless a blade's blow still
-  // carries it (PropWorld.carried: what it runs into then turns it little). One with a body
-  // keeps it while it tumbles faster than BROADSIDE. Anywhere else it meets the ground, a heap, a cluster and the other plates, all
+  // A plate in the air is a body of its own only where that tells: near a prop that is no plate
+  // (PropWorld.solids), which it can run into, unless a blade's blow still carries it
+  // (PropWorld.carried: what it runs into then turns it little). One with a body
+  // keeps it while it tumbles faster than BROADSIDE. Anywhere else it meets the ground, a heap, a cluster, a character (meet) and the other plates, all
   // of which the pile answers for a plate that flies without a body, at a fraction of what a
   // body costs. So how many bodies there are goes by how many plates are about the things in
   // their way and how many were just struck, not by how many are in the air.
@@ -324,6 +325,29 @@ export class PropPiles {
       Physics.const.GRAVITY * unit,
       (index, velocity) => this.enter(field, pile, index, velocity, 0),
     );
+  }
+
+  // A character stands in the way of the plates flying without bodies as its capsule: one it has
+  // come to overlap is put out of it and turned back (PropPile.meetCapsule), but one a blow
+  // still carries
+  private meet(field: PropField, pile: PropPile, deltaTime: number): void {
+    const reach = this.reachOf(field) / 2;
+    const gravity = Physics.const.GRAVITY * field.unit;
+    const velocity: Vec3 = [0, 0, 0];
+    const free = (index: number) => field.struck[index] === 0;
+    this.world.capsules((from, to, halfHeight, radius) => {
+      for (let k = 0; k < 3; k++) velocity[k] = (to[k] - from[k]) / deltaTime;
+      pile.meetCapsule(
+        to,
+        velocity,
+        halfHeight,
+        radius + reach,
+        LEAF_RESTITUTION,
+        gravity,
+        field.unit,
+        free,
+      );
+    });
   }
 
   // The plates of a field in the air collide where there are several together, with bodies of
