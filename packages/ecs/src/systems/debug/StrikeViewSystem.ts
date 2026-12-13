@@ -446,7 +446,7 @@ function cylinder(radius: number, inner: number, height: number, angle: number):
 }
 
 // A ball about the origin, `radius` round
-function ball(radius: number): Mesh {
+export function ball(radius: number): Mesh {
   const vertices: Vertex3D[] = [];
   const indices: number[] = [];
   for (let j = 0; j <= DOWN; j++) {

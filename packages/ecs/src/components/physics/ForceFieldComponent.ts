@@ -10,7 +10,8 @@ export interface ForceFieldProps {
   // SI (m/s², metres): how it accelerates what it reaches; a radial law's source is its
   // entity's position
   law: Physics.Field.Law;
-  // 1/s the motion of every mass within dies away at
+  // 1/s the motion of every mass within dies away at where the law has its full strength; less
+  // where a law that falls off has faded (Physics.Field.fade)
   damping: number;
   // Seconds after it is laid before it acts
   delay?: number;

@@ -176,8 +176,8 @@ export class PropActionSystem extends System {
       holds.push({
         region: forceFieldRegion(entity),
         law: Physics.Field.scaled(field.law, unit),
-        source: forceFieldSource(entity),
-        rate: field.damping,
+        at: forceFieldSource(entity),
+        damping: field.damping,
       });
     }
   }

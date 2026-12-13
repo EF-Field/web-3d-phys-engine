@@ -52,6 +52,8 @@ export class PropField {
   readonly bodies: (RAPIER.RigidBody | undefined)[];
   // The props that have a body
   readonly live = new Set<number>();
+  // Per prop: the acceleration the force fields last moved its body by, world units a second²
+  readonly held: Float32Array;
   readonly pile: PropPile | undefined;
   // The props' instance rows as last written, in the shared output: a call writes those of the
   // props that moved only (`write`), and lists them for the main thread
@@ -75,6 +77,7 @@ export class PropField {
   ) {
     const count = props.length;
     this.bodies = new Array<RAPIER.RigidBody | undefined>(count).fill(undefined);
+    this.held = new Float32Array(count * 3);
     this.output = fieldOutput(output, count);
     this.rows = this.output.rows;
     this.states = this.output.states;

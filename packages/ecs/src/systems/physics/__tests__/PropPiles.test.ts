@@ -305,6 +305,63 @@ describe('prop piles', () => {
     expect(Math.abs(pile.clusters[0].position[0])).toBeLessThan(UNIT / 2);
   });
 
+  it('brings every leaf several overlapping attractors lift into the ball at their well, loose boxes among them, and lets the boxes sleep there', async () => {
+    const count = 900;
+    const side = Math.sqrt(count);
+    const entity = createRigidProps(world, {
+      label: 'leaves',
+      unit: UNIT,
+      kinds: [LEAF],
+      props: Array.from({ length: count }, (_, i) => ({
+        kind: 0,
+        position: [((i % side) - side / 2) * 0.3, 0.2, (Math.floor(i / side) - side / 2) * 0.3] as [
+          number,
+          number,
+          number,
+        ],
+        rotation: [0, 0, 0, 1] as [number, number, number, number],
+      })),
+    });
+    const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+    field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+    const crate: RigidPropKind = {
+      id: 'crate',
+      halfExtents: [0.1, 0.1, 0.1],
+      mass: 4,
+      air: 'body',
+      material: GLTF_DEFAULT_MATERIAL,
+    };
+    const crates = createRigidProps(world, {
+      label: 'crates',
+      unit: UNIT,
+      kinds: [crate],
+      props: Array.from({ length: 64 }, (_, i) => ({
+        kind: 0,
+        position: [((i % 8) - 3.5) * 1.2, 0.6, (Math.floor(i / 8) - 3.5) * 1.2] as [
+          number,
+          number,
+          number,
+        ],
+        rotation: [0, 0, 0, 1] as [number, number, number, number],
+      })),
+    }).getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+    await run(3);
+    for (const x of [-2 * UNIT, 0, 2 * UNIT]) {
+      createForceFieldEntity(world, {
+        at: [x, 2 * UNIT, 0],
+        region: { kind: 'cylinder', base: [0, -2 * UNIT, 0], radius: 3 * UNIT, height: 5 * UNIT },
+        law: { kind: 'radial', strength: -40, core: 0.25 },
+        damping: 2,
+      });
+    }
+    await run(8);
+    const pile = pileOf(field);
+    expect(pile.airborne).toBe(0);
+    expect(pile.clusters).toHaveLength(1);
+    expect(pile.clustered + t.field(field).live.size).toBe(count);
+    for (const body of t.present(crates)) expect(body.isSleeping()).toBe(true);
+  });
+
   it('cuts through the ball a core in the air holds: a blade bats out the leaves it passes through', async () => {
     t = await propTestWorld([new LifecycleSystem()], UNIT);
     world = t.world;
@@ -398,9 +455,9 @@ describe('prop piles', () => {
     const struck = count - clustered();
     expect(struck).toBeGreaterThan(0);
     // Flying out faster than the pull turns them within a leaf of the ball, they are not caught
-    // back at once: only one struck at the blade's edge, barely moving, may be
+    // back at once: only the few the ball, knocked on by the blade, runs into may be
     await live(0.1);
-    expect(count - clustered()).toBeGreaterThanOrEqual(struck - 1);
+    expect(count - clustered()).toBeGreaterThanOrEqual(struck - 2);
     // Once the pull has brought them back to rest, the ball takes them in again
     await live(4);
     expect(clustered()).toBe(count);

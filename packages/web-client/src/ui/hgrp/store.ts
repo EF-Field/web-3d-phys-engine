@@ -53,8 +53,12 @@ import { hgrpWeather, hgrpWind } from '../../stages/hgrp/weather';
 import {
   addHGRPAttractor,
   type AttractorSettings,
+  FIELD_VIEW_PARAMS,
+  type FieldViewSettings,
   hgrpAttractorCount,
+  hgrpFieldViews,
   removeHGRPAttractors,
+  setHGRPFieldView,
 } from '../../stages/hgrp/attractors';
 import {
   hgrpStrikeView,
@@ -1092,6 +1096,15 @@ export function addAttractor(settings: AttractorSettings): void {
 /** Takes the newest attractor away, or every one. */
 export function removeAttractors(all?: boolean): void {
   if (connectedWorld) removeHGRPAttractors(connectedWorld, all);
+}
+
+/** Which of the force fields' debug views are drawn (FIELD_VIEW_PARAMS). */
+export function fieldViews(): FieldViewSettings {
+  return connectedWorld ? hgrpFieldViews(connectedWorld) : paramDefaults(FIELD_VIEW_PARAMS);
+}
+
+export function setFieldView(view: keyof FieldViewSettings, shown: boolean): void {
+  if (connectedWorld) setHGRPFieldView(connectedWorld, view, shown);
 }
 
 /** The scene's weather: what falls through the air with it (leaves) is the physics tab's. */

@@ -15,7 +15,7 @@ import type { AirSource } from '../propAir';
 import { type PropFacts, type PropSweep, WAKE_TURBULENCE } from './facts';
 import { kickVelocity } from './kick';
 import type { PropModels } from './models';
-import { type FieldKind, type HoldInput, type KickInput, PropState } from './protocol';
+import { type FieldKind, type KickInput, PropState } from './protocol';
 import type { PropField, PropWorld } from './PropWorld';
 
 const DOWN: Vec3 = [0, -1, 0];
@@ -45,6 +45,10 @@ const SETTLED = 0.05;
 // its gathering ends, its members sliding down the heap's slope at this many metres a
 // second
 const SLUMP = 0.6;
+// m/s: a flying prop slower than this where a field brings things to rest has come to rest there
+const RESTING = 0.1;
+// Of gravity: a prop the fields and gravity together accelerate less than this is in balance
+const BALANCED = 0.1;
 
 /**
  * The aggregates of the prop fields that heap their plates (PropField.pile): a plate that comes
@@ -85,7 +89,8 @@ export class PropPiles {
       for (const sweep of facts.sweeps) this.cut(field, pile, sweep, models);
       if (deltaTime > 0) {
         for (const cluster of pile.clusters) cluster.pulls.length = 0;
-        for (const hold of facts.holds) this.hold(field, pile, hold, models, deltaTime);
+        this.hold(field, pile, facts, models, deltaTime);
+        this.holdBalls(pile, facts, deltaTime);
         this.stir(facts, models, pile, field, deltaTime);
         for (const wake of facts.wakes) this.shove(wake, models, pile, field);
         this.release(pile, field);
@@ -216,7 +221,8 @@ export class PropPiles {
         const y = Math.max(p[1], cluster.floor + radius);
         ball = this.world.createBall([p[0], y, p[2]], radius, mass, unit);
         this.balls.set(cluster, ball);
-      } else if (ball.collider(0).radius() !== radius) {
+        // The collider holds its radius as a float32, and is compared as one: a resize wakes the ball
+      } else if (ball.collider(0).radius() !== Math.fround(radius)) {
         this.world.resizeBall(ball, radius, mass);
       }
       // A ball grown into the ground stands on it
@@ -252,8 +258,8 @@ export class PropPiles {
         break;
       }
     }
-    // A ball a field holds never sleeps, but comes to rest to within far less than can be seen:
-    // its members are posed again once it is a prop's thickness from where they were drawn
+    // A ball comes to rest to within far less than can be seen before it sleeps: its members are
+    // posed again once it is a prop's thickness from where they were drawn
     const still = this.thinnest(field);
     for (const cluster of pile.clusters) {
       const whole = cluster.drift > still;
@@ -275,7 +281,7 @@ export class PropPiles {
     const sum = this.gained.fill(0);
     const one = new Float32Array(3);
     for (const pull of cluster.pulls) {
-      Physics.Field.accelerationAt(one, 0, pull.law, pull.source, at);
+      Physics.Field.accelerationAt(one, 0, pull.law, pull.at, at);
       for (let k = 0; k < 3; k++) sum[k] += one[k];
     }
     return Math.max(gravity, Math.hypot(sum[0], sum[1], sum[2]));
@@ -368,83 +374,150 @@ export class PropPiles {
     });
   }
 
-  // A force field on a field that heaps its plates: what flies in its region it holds, and where
-  // it frees what rests there (PropModel.frees) the heaps there lift whole (a body force reaches
-  // the bottom of a heap as much as its top), to be held from then on. The
-  // clusters' balls it holds as it does any body. One whose law does not converge breaks up a
-  // cluster it lifts; one that converges keeps gathering the clusters in its region while it is
-  // sent — one at its source if there is none — each taking in what it draws within reach: the
-  // gathering is renewed step by step, so it ends the step the field is no longer there, however
-  // it went (its time up, or taken away).
+  // The force fields on a field that heaps its plates, as the one field they add up to
+  // (PropFacts.field): what flies it holds, and where it frees what rests (PropModel.frees) the
+  // heaps lift whole (a body force reaches the bottom of a heap as much as its top), to be held
+  // from then on. The clusters' balls it holds as it does any body. Where the field brings what it
+  // reaches to rest (its wells) it gathers a cluster — the one its converging sources reach, one
+  // started there if there is none — which takes in what comes within its reach and what has come
+  // to rest at the well. A cluster no converging source reaches breaks up where the field lifts
+  // it. The gathering is renewed step by step, so it ends the step the field is no longer there,
+  // however it went (its time up, or taken away).
   private hold(
     field: PropField,
     pile: PropPile,
-    hold: HoldInput,
+    facts: PropFacts,
     models: PropModels,
     deltaTime: number,
   ): void {
-    const { region, law, source, rate } = hold;
-    const gravity = Physics.const.GRAVITY * field.unit;
+    const sum = facts.field;
+    const { sources } = sum;
+    if (sources.length === 0) return;
+    const unit = field.unit;
+    const gravity = Physics.const.GRAVITY * unit;
     const gained = this.gained;
     const lifts = (position: Vec3 | vec3) => {
-      Physics.Field.accelerationAt(gained, 0, law, source, position);
+      Physics.Field.sample(gained, 0, sum, position);
       return models.at(position).frees(gained, gravity);
     };
-    const kept = this.heldClusters(field, pile, hold);
-    this.liftColumn(
-      field,
-      pile,
-      region,
-      (out, offset) => out.fill(0, offset, offset + 3),
-      lifts,
-      kept.length === 0,
-      { individual: this.bodiesLeft(field) },
-    );
+    const still = (out: Float32Array, offset: number) => out.fill(0, offset, offset + 3);
+    const held: PropCluster[] = [];
+    for (const cluster of pile.clusters) {
+      if (!cluster.alive) continue;
+      for (const source of sources) {
+        if (!Physics.Field.converges(source.law)) continue;
+        if (reaches(source.region, cluster.position, cluster.radius)) cluster.pulls.push(source);
+      }
+      if (cluster.pulls.length > 0) held.push(cluster);
+    }
+    // A cluster is at one well, the nearest of those its sources make; a well takes the nearest
+    // of the clusters at it, and one none is at gets a cluster of its own
+    const wells = facts.wells(gravity);
+    const at = new Map<PropCluster, Physics.Field.Well>();
+    for (const candidate of held) {
+      let nearest = Infinity;
+      for (const well of wells) {
+        if (!well.sources.some((i) => candidate.pulls.includes(sources[i]))) continue;
+        const away = vec3.distance(candidate.position, well.at);
+        if (away < nearest) {
+          nearest = away;
+          at.set(candidate, well);
+        }
+      }
+    }
+    const gathered: [PropCluster, Physics.Field.Well][] = [];
+    for (const well of wells) {
+      let cluster: PropCluster | undefined;
+      let nearest = Infinity;
+      for (const [candidate, its] of at) {
+        if (its !== well) continue;
+        const away = vec3.distance(candidate.position, well.at);
+        if (away < nearest) {
+          nearest = away;
+          cluster = candidate;
+        }
+      }
+      if (!cluster) {
+        let low = Infinity;
+        for (const i of well.sources) low = Math.min(low, sum.bounds[i][0][1]);
+        const floor =
+          this.world.castGround(well.at, DOWN, well.at[1] - low + 4 * unit)?.point[1] ?? low;
+        cluster = pile.gather(well.at, floor, 0);
+        for (const i of well.sources) {
+          if (Physics.Field.converges(sources[i].law)) cluster.pulls.push(sources[i]);
+        }
+        held.push(cluster);
+      }
+      gathered.push([cluster, well]);
+    }
+    for (const cluster of [...pile.clusters]) {
+      if (!cluster.alive || cluster.pulls.length > 0) continue;
+      const p = cluster.position;
+      if (!sources.some((source) => reaches(source.region, p, cluster.radius))) continue;
+      if (!lifts(p)) continue;
+      pile.strip(cluster, () => true, still, { individual: this.bodiesLeft(field) }, unit);
+    }
+    for (const source of sources) {
+      this.liftColumn(field, pile, source.region, still, lifts, false, {
+        individual: this.bodiesLeft(field),
+      });
+    }
+    // What has come to rest in the field where the sources of a well reach it is bound to that
+    // well: it goes into the well's cluster where it is, however far the last of the way is
+    const balanced = BALANCED * gravity;
+    const rests = (position: Vec3, pulled: Float32Array) => {
+      if (Math.hypot(pulled[0], pulled[1] - gravity, pulled[2]) > balanced) return undefined;
+      let nearest = Infinity;
+      let bound: PropCluster | undefined;
+      for (const [cluster, well] of gathered) {
+        if (!well.sources.some((i) => Physics.Field.reaches(sum, i, position))) continue;
+        const away = vec3.distance(well.at, position);
+        if (away < nearest) {
+          nearest = away;
+          bound = cluster;
+        }
+      }
+      return bound;
+    };
     pile.holdFlying(
-      region,
-      (out, offset, position) => Physics.Field.accelerationAt(out, offset, law, source, position),
-      rate,
+      (out, offset, position) => Physics.Field.sample(out, offset, sum, position),
       deltaTime,
       gravity,
+      RESTING * unit,
+      rests,
     );
     const reach = this.reachOf(field);
-    for (const cluster of kept) {
-      cluster.pulls.push({ law, source, rate });
+    for (const cluster of held) {
       cluster.gathering = Math.max(cluster.gathering, pile.now + deltaTime);
       this.meet(field, cluster);
       pile.catchFlying(cluster, reach, gravity);
     }
-    const damped = Math.exp(-rate * deltaTime);
-    for (const cluster of pile.clusters) {
-      const ball = this.balls.get(cluster);
-      if (!ball || !reaches(region, cluster.position, cluster.radius)) continue;
-      const at = ball.translation();
-      Physics.Field.accelerationAt(gained, 0, law, source, [at.x, at.y, at.z]);
-      const v = ball.linvel();
-      ball.setLinvel(
-        {
-          x: (v.x + gained[0] * deltaTime) * damped,
-          y: (v.y + gained[1] * deltaTime) * damped,
-          z: (v.z + gained[2] * deltaTime) * damped,
-        },
-        true,
-      );
-    }
   }
 
-  // The clusters a converging hold keeps gathering: those in its region, or one started at its
-  // source when there are none
-  private heldClusters(field: PropField, pile: PropPile, hold: HoldInput): PropCluster[] {
-    const { region, law, source } = hold;
-    if (!Physics.Field.converges(law)) return [];
-    const kept = pile.clusters.filter(
-      (cluster) => cluster.alive && reaches(region, cluster.position, cluster.radius),
-    );
-    if (kept.length > 0) return kept;
-    const low = Physics.Volume.bounds(region)[0][1];
-    const floor =
-      this.world.castGround(source, DOWN, source[1] - low + 4 * field.unit)?.point[1] ?? low;
-    return [pile.gather(source, floor, 0)];
+  // The force fields move the clusters' balls as they do any body (PropBodies.hold): by a force
+  // until the next frame, their motion dying away over `deltaTime`; a ball asleep stays so until
+  // the field where it lies is another
+  private holdBalls(pile: PropPile, facts: PropFacts, deltaTime: number): void {
+    const gained = this.gained;
+    for (const cluster of pile.clusters) {
+      const ball = this.balls.get(cluster);
+      if (!ball) continue;
+      ball.resetForces(false);
+      const at = ball.translation();
+      const rate = Physics.Field.sample(gained, 0, facts.field, [at.x, at.y, at.z]);
+      const last = cluster.held;
+      if (ball.isSleeping()) {
+        if (gained[0] === last[0] && gained[1] === last[1] && gained[2] === last[2]) continue;
+        ball.wakeUp();
+      }
+      vec3.copy(last, gained);
+      const mass = ball.mass();
+      ball.addForce({ x: gained[0] * mass, y: gained[1] * mass, z: gained[2] * mass }, false);
+      if (rate === 0) continue;
+      const damped = Math.exp(-rate * deltaTime);
+      const v = ball.linvel();
+      ball.setLinvel({ x: v.x * damped, y: v.y * damped, z: v.z * damped }, false);
+    }
   }
 
   // Every heap in a region whose top `lifts` lifts whole, from its top down to as deep as the

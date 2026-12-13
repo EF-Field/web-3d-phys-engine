@@ -17,6 +17,7 @@ import {
   WATER_MATERIAL_DEFAULT_PARAMS,
   WaterMaterialShaderModule,
   CHECKERBOARD_PARAMS,
+  STAR_PARAMS,
   TINT_PARAMS,
 } from './types/material';
 import { ShaderModule } from './types/shader';
@@ -294,6 +295,38 @@ export function createTintShaderModule(): ShaderModule {
     version: '1.0.0',
     author: 'WebGPU 3D Physics Engine',
     tags: ['tint', 'transparent', 'unlit', 'debug'],
+  };
+}
+
+export function createStarShaderModule(): ShaderModule {
+  return {
+    id: 'star_shader',
+    name: 'Star Shader',
+    description: 'Unlit ball of light: a white-hot core in a halo that fades at the silhouette',
+    type: 'render',
+    fileName: 'materials/Star.wgsl',
+    sourceCode: shaderFragmentRegistry.get('materials/Star.wgsl') || '',
+    includes: [
+      'core/constants.wgsl',
+      'core/uniforms.wgsl',
+      'core/vertex_types.wgsl',
+      'bindings/simple_bindings.wgsl',
+    ],
+    compilationOptions: {
+      vertexFormat: ['full'],
+    },
+    runtimeParams: STAR_PARAMS,
+    renderState: {
+      blendMode: 'alpha-blend',
+      depthTest: true,
+      depthWrite: false,
+      cullMode: 'back',
+      frontFace: 'ccw',
+      sampleCount: 1,
+    },
+    version: '1.0.0',
+    author: 'WebGPU 3D Physics Engine',
+    tags: ['star', 'transparent', 'unlit', 'emissive'],
   };
 }
 
@@ -695,6 +728,7 @@ export function createShaderModules(): ShaderModule[] {
     createCoordinateShaderModule(),
     createEmissiveShaderModule(),
     createTintShaderModule(),
+    createStarShaderModule(),
     createPulsewaveShaderModule(),
     createPMXMaterialShaderModule(),
     createWaterMaterialShaderModule(),

@@ -2,12 +2,6 @@ import type { Physics } from '@physics';
 import { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../types/types';
 
-export interface ClusterPull {
-  law: Physics.Field.Law;
-  source: Vec3;
-  rate: number;
-}
-
 /**
  * Props of a pile gathered into one clump: a ball as big as their loose volume, the volume they
  * would take up lying in a heap, so a clump and the heap it falls into hold the same leaves in the
@@ -27,8 +21,10 @@ export class PropCluster {
   floor: number;
   // Pile seconds until which a gather is still bringing props in
   gathering = 0;
-  // The fields holding it this step, world units: each's law about its source and its damping
-  readonly pulls: ClusterPull[] = [];
+  // The converging force fields that reach it this step, world units
+  readonly pulls: Physics.Field.Source[] = [];
+  // The acceleration the force fields last moved its ball by, world units a second²
+  readonly held = vec3.create();
   // Members making their way to their slots in its frame (PropPile.seat)
   readonly moving: number[] = [];
   // The ball's pose its members were last posed at

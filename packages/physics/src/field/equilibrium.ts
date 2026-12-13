@@ -1,6 +1,6 @@
 import type { Vec3 } from '../vec';
 import { accelerationAt, converges, potentialOf } from './law';
-import { reaches, type Source, type Sum } from './sum';
+import { reaches, sample, type Source, type Sum } from './sum';
 
 /**
  * A place where what a field reaches comes to rest: the sum of the sources and gravity is nothing
@@ -167,4 +167,83 @@ function solve(m: number[], b: number[]): number[] | undefined {
     (a * (y * i - f * z) - x * (d * i - f * g) + c * (d * z - y * g)) / det,
     (a * (e * z - y * h) - bb * (d * z - y * g) + x * (d * h - e * g)) / det,
   ];
+}
+
+/**
+ * The room about a place where a field holds things still, as far as the field is straight
+ * there: three directions at right angles, and how far along each the field and gravity together
+ * accelerate less than `within`. Wide where the field draws back weakly, a sliver where it draws
+ * back hard; without end (Infinity) along a way the field does not change at all.
+ */
+export interface Calm {
+  axes: [Vec3, Vec3, Vec3];
+  reach: Vec3;
+}
+
+/** The calm of `field` about `at`, a well of it: where it accelerates less than `within`. */
+export function calm(field: Sum, at: Vec3, within: number): Calm {
+  const h = lengthOf(field.sources, reaching(field, at)) * 1e-3;
+  const ahead = [0, 0, 0];
+  const behind = [0, 0, 0];
+  const q: Vec3 = [0, 0, 0];
+  // The slope of the acceleration, made symmetric: a field of potentials has no other part
+  const slope = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    q[0] = at[0];
+    q[1] = at[1];
+    q[2] = at[2];
+    q[k] += h;
+    sample(ahead, 0, field, q);
+    q[k] -= 2 * h;
+    sample(behind, 0, field, q);
+    for (let j = 0; j < 3; j++) slope[j * 3 + k] = (ahead[j] - behind[j]) / (2 * h);
+  }
+  for (let j = 0; j < 3; j++) {
+    for (let k = j + 1; k < 3; k++) {
+      const mean = (slope[j * 3 + k] + slope[k * 3 + j]) / 2;
+      slope[j * 3 + k] = mean;
+      slope[k * 3 + j] = mean;
+    }
+  }
+  const turn = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  // Jacobi: turn each pair of axes until the slope has no part across them
+  for (let sweep = 0; sweep < 16; sweep++) {
+    const across = Math.abs(slope[1]) + Math.abs(slope[2]) + Math.abs(slope[5]);
+    const along = Math.abs(slope[0]) + Math.abs(slope[4]) + Math.abs(slope[8]);
+    if (across <= along * 1e-12) break;
+    for (let j = 0; j < 2; j++) {
+      for (let k = j + 1; k < 3; k++) {
+        const off = slope[j * 3 + k];
+        if (off === 0) continue;
+        const theta = (slope[k * 3 + k] - slope[j * 3 + j]) / (2 * off);
+        const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.hypot(theta, 1));
+        const c = 1 / Math.hypot(t, 1);
+        const sn = t * c;
+        for (let i = 0; i < 3; i++) {
+          const a = slope[i * 3 + j];
+          const b = slope[i * 3 + k];
+          slope[i * 3 + j] = c * a - sn * b;
+          slope[i * 3 + k] = sn * a + c * b;
+        }
+        for (let i = 0; i < 3; i++) {
+          const a = slope[j * 3 + i];
+          const b = slope[k * 3 + i];
+          slope[j * 3 + i] = c * a - sn * b;
+          slope[k * 3 + i] = sn * a + c * b;
+        }
+        for (let i = 0; i < 3; i++) {
+          const a = turn[i * 3 + j];
+          const b = turn[i * 3 + k];
+          turn[i * 3 + j] = c * a - sn * b;
+          turn[i * 3 + k] = sn * a + c * b;
+        }
+      }
+    }
+  }
+  const axis = (k: number): Vec3 => [turn[k], turn[3 + k], turn[6 + k]];
+  const reach = (k: number) => {
+    const rate = Math.abs(slope[k * 3 + k]);
+    return rate > 0 ? within / rate : Infinity;
+  };
+  return { axes: [axis(0), axis(1), axis(2)], reach: [reach(0), reach(1), reach(2)] };
 }

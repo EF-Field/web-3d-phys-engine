@@ -23,6 +23,8 @@ import { PhysicsZoneComponent } from '../../components/physics/PhysicsZoneCompon
 import { SimplePhysicsComponent } from '../../components/physics/SimplePhysicsComponent';
 import { AirWaveComponent } from '../../components/physics/AirWaveComponent';
 import { AirWaveViewComponent } from '../../components/physics/AirWaveViewComponent';
+import { FieldWellViewComponent } from '../../components/physics/FieldWellViewComponent';
+import { ForceFieldViewComponent } from '../../components/physics/ForceFieldViewComponent';
 import { StrikeTraceComponent } from '../../components/physics/StrikeTraceComponent';
 import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
 import { StateSkillsComponent } from '../../components/combat/StateSkillsComponent';
@@ -205,6 +207,8 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   FieldSimulationComponent,
   AirWaveComponent,
   AirWaveViewComponent,
+  FieldWellViewComponent,
+  ForceFieldViewComponent,
   StrikeTraceComponent,
   StateSkillsComponent,
   WeaponBladeComponent,

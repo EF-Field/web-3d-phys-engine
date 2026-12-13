@@ -1,13 +1,14 @@
 import type { Point, Vec3 } from '../vec';
 import { bounds as boundsOf, contains, type Shape } from '../volume/shape';
-import { accelerationAt, type Law, potentialOf } from './law';
+import { accelerationAt, fade, type Law, potentialOf } from './law';
 
 /** A field laid in space: `law` within `region`, a radial one sourced at `at`. */
 export interface Source {
   region: Shape;
   law: Law;
   at: Vec3;
-  // 1/s the motion of what it reaches dies away at
+  // 1/s the motion of what it reaches dies away at where the law has its full strength, less
+  // as the law fades
   damping: number;
 }
 
@@ -44,7 +45,7 @@ const one = [0, 0, 0];
 /**
  * The acceleration `field` gives at `p`, into `out` at `offset`: the sum of the sources that
  * reach it, none where none does. Gravity is not part of it. Returns the rate, 1/s, motion
- * there dies away at (the sources' dampings add up).
+ * there dies away at (the sources' dampings add up, each as faded as its law is there).
  */
 export function sample(
   out: { [index: number]: number },
@@ -64,7 +65,7 @@ export function sample(
     x += one[0];
     y += one[1];
     z += one[2];
-    damping += source.damping;
+    damping += source.damping * fade(source.law, source.at, p);
   }
   out[offset] = x;
   out[offset + 1] = y;

@@ -107,16 +107,11 @@ export interface KickInput {
 }
 
 /**
- * A force field on the props within `region` (world units) for as long as it is sent: every prop
- * in it, a heap's bottom as much as its top, is accelerated by `law` (world units, a radial one
- * sourced at `source`), and its motion dies away at `rate` per second.
+ * A force field on the props for as long as it is sent, world units: one source of the field the
+ * props lie in (Physics.Field.Sum). Every prop its region reaches, a heap's bottom as much as its
+ * top, is accelerated by its law and its motion dies away at its damping.
  */
-export interface HoldInput {
-  region: Physics.Volume.Shape;
-  law: Physics.Field.Law;
-  source: Vec3;
-  rate: number;
-}
+export type HoldInput = Physics.Field.Source;
 
 /**
  * A blast's wave set off at `center` (world units): the air at its front `peak` fast, falling as

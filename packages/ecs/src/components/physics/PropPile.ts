@@ -415,30 +415,53 @@ export class PropPile {
   }
 
   /**
-   * The flying props within `region` (world units) are held for `dt` seconds: they gain the
-   * acceleration `acceleration` gives where each is (world units a second², into `out` at
-   * `offset`) and their motion dies away at `rate` per second.
+   * The flying props a force field reaches are held for `dt` seconds: each gains the acceleration
+   * `sample` gives where it is (world units a second², into `out` at `offset`) and its motion
+   * dies away at the rate `sample` returns, per second. One it gives neither flies on as it was.
+   * One slower than `still` goes into the cluster `rests` names for it, if any, where it is: it
+   * has come to rest in the field, and is where the cluster's props are going.
    */
   holdFlying(
-    region: Physics.Volume.Shape,
-    acceleration: (out: Float32Array, offset: number, position: Vec3) => void,
-    rate: number,
+    sample: (out: Float32Array, offset: number, position: Vec3) => number,
     dt: number,
     gravity: number,
+    still: number,
+    rests: (position: Vec3, gained: Float32Array) => PropCluster | undefined,
   ): void {
-    const kept = Math.exp(-rate * dt);
     const position: Vec3 = [0, 0, 0];
     const gained = new Float32Array(3);
-    this.steerFlying(region, gravity, (v, index) => {
+    const p = this.pose;
+    for (const index of this.flying) {
+      if (this.state[index] !== FLYING) continue;
       const s = index * 7;
-      position[0] = this.pose[s];
-      position[1] = this.pose[s + 1];
-      position[2] = this.pose[s + 2];
-      acceleration(gained, 0, position);
-      for (let k = 0; k < 3; k++) {
-        this.velocity[v + k] = (this.velocity[v + k] + gained[k] * dt) * kept;
+      position[0] = p[s];
+      position[1] = p[s + 1];
+      position[2] = p[s + 2];
+      const rate = sample(gained, 0, position);
+      if (rate === 0 && gained[0] === 0 && gained[1] === 0 && gained[2] === 0) continue;
+      const v = index * 3;
+      // A field takes a ballistic flight over: it flies freely from here
+      if (this.ballistic[index]) {
+        this.velocity[v + 1] -= gravity * (this.time - this.born[index]);
+        this.ballistic[index] = 0;
       }
-    });
+      const velocity = this.velocity;
+      if (Math.hypot(velocity[v], velocity[v + 1], velocity[v + 2]) < still) {
+        const cluster = rests(position, gained);
+        if (cluster) {
+          this.join(
+            cluster,
+            index,
+            p.subarray(s, s + 3),
+            p.subarray(s + 3, s + 7),
+            this.layer[index],
+          );
+          continue;
+        }
+      }
+      const kept = Math.exp(-rate * dt);
+      for (let k = 0; k < 3; k++) velocity[v + k] = (velocity[v + k] + gained[k] * dt) * kept;
+    }
   }
 
   /**
@@ -1046,9 +1069,9 @@ export function keeps(
   let back = (gravity * way[1]) / out;
   let rate = 0;
   for (const pull of cluster.pulls) {
-    Physics.Field.accelerationAt(pulled, 0, pull.law, pull.source, at);
+    Physics.Field.accelerationAt(pulled, 0, pull.law, pull.at, at);
     back -= (pulled[0] * way[0] + pulled[1] * way[1] + pulled[2] * way[2]) / out;
-    rate += pull.rate;
+    rate += pull.damping * Physics.Field.fade(pull.law, pull.at, at);
   }
   return stoppingDistance(leaving, back, rate) <= within - out;
 }

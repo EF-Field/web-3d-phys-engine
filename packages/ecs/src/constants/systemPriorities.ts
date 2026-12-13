@@ -104,6 +104,8 @@ export const SystemPriorities = {
   PROP_WORLD: base(SystemGroup.SKILLS) + 58, // Send the frame's prop changes and actions to the prop simulation; draw its latest result
   STRIKE_VIEW: base(SystemGroup.SKILLS) + 59, // Leave the volumes the strikes act on the props with drawn in the world, fading, when asked to
   PROP_EMITTERS: base(SystemGroup.SKILLS) + 60, // Let the weather's props fall (leaves) at the rate the prop simulation just moved on
+  FIELD_WELL_VIEW: base(SystemGroup.SKILLS) + 61, // Show where the force fields bring things to rest and how calm it is there, when asked to
+  FORCE_FIELD_VIEW: base(SystemGroup.SKILLS) + 62, // Show the sources of the force fields, when asked to
 
   PARTICLES: base(SystemGroup.EFFECTS) + 0, // Simulate particle effects on the frame's final transforms (sockets placed)
   EFFECT_MESH: base(SystemGroup.EFFECTS) + 10, // Place and show effect mesh renderers from the frame's simulated effects

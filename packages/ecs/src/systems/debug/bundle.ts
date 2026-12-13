@@ -2,6 +2,8 @@ import type { System } from '../../core/ecs/System';
 import { systemBundle } from '../../core/ecs/SystemBundle';
 import type { IWorld } from '../../core/ecs/types';
 import { AirWaveViewSystem } from './AirWaveViewSystem';
+import { FieldWellViewSystem } from './FieldWellViewSystem';
+import { ForceFieldViewSystem } from './ForceFieldViewSystem';
 import { SelectionMarkerSystem } from './SelectionMarkerSystem';
 import { StrikeViewSystem, type StrikeViewOptions } from './StrikeViewSystem';
 
@@ -19,6 +21,10 @@ export const DEBUG_VIEWS = {
   strikeView: (options: StrikeViewOptions) => [new StrikeViewSystem(options)],
   // The air waves the strikes throw, each a tube along its arc
   airWaves: () => [new AirWaveViewSystem()],
+  // Where the force fields bring things to rest, and the calm about each such place
+  fieldWells: () => [new FieldWellViewSystem()],
+  // The sources of the force fields, each a small star
+  forceFields: () => [new ForceFieldViewSystem()],
 } satisfies Record<string, (...args: never[]) => System[]>;
 
 export type DebugView = keyof typeof DEBUG_VIEWS;

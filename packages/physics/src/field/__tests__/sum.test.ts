@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { wells } from '../equilibrium';
+import { calm, wells } from '../equilibrium';
 import { accelerationAt } from '../law';
 import { potential, sample, type Source, sum } from '../sum';
 
@@ -112,5 +112,32 @@ describe('summed fields', () => {
       damping: 0,
     };
     expect(wells(sum([attractor(0, 40, 9), lift]), G)).toHaveLength(0);
+  });
+
+  it('finds the calm about the well of two attractors a needle along the line between them', () => {
+    const g = 9.81;
+    const pair = sum(
+      [-1, 1].map((x) => ({
+        region: {
+          kind: 'sphere' as const,
+          center: [x, 2, 0] as [number, number, number],
+          radius: 3,
+        },
+        law: { kind: 'radial' as const, strength: -40, core: 0.25 },
+        at: [x, 2, 0] as [number, number, number],
+        damping: 2,
+      })),
+    );
+    const [well] = wells(pair, g);
+    const { axes, reach } = calm(pair, well.at, 0.1 * g);
+    const along = [0, 1, 2].reduce((a, b) => (reach[a] > reach[b] ? a : b));
+    expect(Math.abs(axes[along][0])).toBeCloseTo(1, 6);
+    expect(reach[along]).toBeGreaterThan(0.5);
+    for (const k of [0, 1, 2]) if (k !== along) expect(reach[k]).toBeLessThan(0.05);
+    // A hundredth of the way out along it, a hundredth of what bounds it
+    const a = [0, 0, 0];
+    const out = 0.01 * reach[along];
+    sample(a, 0, pair, [well.at[0] + out * axes[along][0], well.at[1], well.at[2]]);
+    expect(Math.hypot(a[0], a[1] - g, a[2])).toBeCloseTo(0.001 * g, 4);
   });
 });

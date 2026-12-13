@@ -1,3 +1,4 @@
+import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, vec3 } from 'gl-matrix';
 import { createNoise4D } from 'simplex-noise';
@@ -6,7 +7,7 @@ import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { airWaveAt } from '../airWave';
 import type { AirSource, BlastWave, Turbulence } from '../propAir';
-import type { AirWaveInput, HoldInput, KickInput, PropInput, SweepInput } from './protocol';
+import type { AirWaveInput, KickInput, PropInput, SweepInput } from './protocol';
 
 // The size of the air's eddies (metres) and how fast they turn over (a second)
 const EDDY_SIZE = 0.3;
@@ -60,7 +61,8 @@ export class PropFacts {
   wakes: AirSource[] = [];
   waves: RunningWave[] = [];
   kicks: KickInput[] = [];
-  holds: HoldInput[] = [];
+  // The force fields holding, as the one field the props lie in
+  field: Physics.Field.Sum = Physics.Field.sum([]);
   // Air waves are air of their own: within one, its air is all there is, whatever air lies about
   airWaves: AirWaveInput[] = [];
   readonly sweeps: PropSweep[] = [];
@@ -93,7 +95,7 @@ export class PropFacts {
       });
     }
     this.kicks = input.kicks;
-    this.holds = input.holds;
+    this.field = Physics.Field.sum(input.holds);
     this.airWaves = input.airWaves;
     const live = new Set(input.strikes);
     for (const id of this.hits.keys()) if (!live.has(id)) this.hits.delete(id);
@@ -122,6 +124,11 @@ export class PropFacts {
     let fastest = 0;
     for (const wave of this.airWaves) fastest = Math.max(fastest, Math.hypot(...wave.velocity));
     return fastest;
+  }
+
+  /** Where what the force fields reach comes to rest, under a gravity of `gravity` world units a second². */
+  wells(gravity: number): Physics.Field.Well[] {
+    return Physics.Field.wells(this.field, gravity);
   }
 
   /** The turbulent field of eddies EDDY_SIZE metres across, turning over at EDDY_RATE. */

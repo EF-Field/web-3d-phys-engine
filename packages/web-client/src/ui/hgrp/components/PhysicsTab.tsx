@@ -11,7 +11,12 @@ import {
   type AirWaveSettings,
 } from '../../../stages/hgrp/air';
 import { CUBE_PARAMS, type CubeSettings } from '../../../stages/hgrp/props';
-import { ATTRACTOR_PARAMS, type AttractorSettings } from '../../../stages/hgrp/attractors';
+import {
+  ATTRACTOR_PARAMS,
+  type AttractorSettings,
+  FIELD_VIEW_PARAMS,
+  type FieldViewSettings,
+} from '../../../stages/hgrp/attractors';
 import { STRIKE_VIEW_PARAMS, type StrikeViewSettings } from '../../../stages/hgrp/strikeView';
 import { paramDefaults } from '@renderer/params/schema';
 import {
@@ -20,6 +25,8 @@ import {
   addLeafPile,
   attractorCount,
   cubes,
+  fieldViews,
+  setFieldView,
   removeAttractors,
   leafFall,
   leafFallStats,
@@ -242,6 +249,15 @@ export function PhysicsTab() {
             title: t.attractors,
             render: () => (
               <div className="hgrp-field-list">
+                <ParamFields
+                  schema={FIELD_VIEW_PARAMS}
+                  values={fieldViews()}
+                  labels={t}
+                  onChange={(name, value) => {
+                    setFieldView(name as keyof FieldViewSettings, value as boolean);
+                    bump();
+                  }}
+                />
                 <div className="hgrp-field-row">
                   <span className="hgrp-field-label">{t.attractorsNext}</span>
                 </div>
