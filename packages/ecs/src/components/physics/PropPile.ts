@@ -588,16 +588,20 @@ export class PropPile {
       position[1] = p[s + 1];
       position[2] = p[s + 2];
       const v = index * 3;
-      const speed = Math.hypot(this.velocity[v], this.velocity[v + 1], this.velocity[v + 2]);
+      const velocity = this.velocity;
+      // A ballistic prop's velocity now is its throw's less what gravity has taken since
+      const fall = this.ballistic[index] ? gravity * (this.time - this.born[index]) : 0;
+      const speed = Math.hypot(velocity[v], velocity[v + 1] - fall, velocity[v + 2]);
       const rate = sample(gained, 0, position, index, speed);
       if (rate === 0 && gained[0] === 0 && gained[1] === 0 && gained[2] === 0) continue;
-      // A field takes a ballistic flight over: it flies freely from here
-      if (this.ballistic[index]) {
-        this.velocity[v + 1] -= gravity * (this.time - this.born[index]);
+      // A throw rises against no drag to the height it was given, the fields' accelerations added
+      // to it; once it has risen, a field takes it over and it flies freely from there
+      const rising = this.ballistic[index] === 1 && velocity[v + 1] - fall > 0;
+      if (this.ballistic[index] && !rising) {
+        velocity[v + 1] -= fall;
         this.ballistic[index] = 0;
       }
-      const velocity = this.velocity;
-      if (Math.hypot(velocity[v], velocity[v + 1], velocity[v + 2]) < still) {
+      if (speed < still) {
         const net = Math.hypot(gained[0], gained[1] - gravity, gained[2]);
         const held = net * (this.time - this.born[index]) > 2 * still;
         const cluster = rests(position, gained, index, held);
@@ -613,6 +617,18 @@ export class PropPile {
         }
       }
       const kept = Math.exp(-rate * dt);
+      if (rising) {
+        // The throw changed by `dv` from here on: its line moves back by dv·t, so that where it
+        // is now it stays (start + v·t − g·t²/2)
+        const t = this.time - this.born[index];
+        for (let k = 0; k < 3; k++) {
+          const u = velocity[v + k] - (k === 1 ? fall : 0);
+          const dv = (u + gained[k] * dt) * kept - u;
+          velocity[v + k] += dv;
+          this.start[s + k] -= dv * t;
+        }
+        continue;
+      }
       for (let k = 0; k < 3; k++) velocity[v + k] = (velocity[v + k] + gained[k] * dt) * kept;
     }
   }
