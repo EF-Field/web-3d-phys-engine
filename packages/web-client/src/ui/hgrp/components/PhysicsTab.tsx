@@ -3,7 +3,12 @@ import { gpuTimingSettings, latestGPUTimings } from '@renderer/frame/gpuTimings'
 import { PROCEDURAL_SHAPE_PARAMS } from '@renderer/material/procedural';
 import { paramDefaults } from '@renderer/params/schema';
 import { useEffect, useState } from 'react';
-import { AIR_PARAMS, AIR_WAVE_PARAMS, type AirSettings, type AirWaveSettings } from '../../../stages/hgrp/air';
+import {
+  AIR_PARAMS,
+  AIR_WAVE_PARAMS,
+  type AirSettings,
+  type AirWaveSettings,
+} from '../../../stages/hgrp/air';
 import {
   ATTRACTOR_PARAMS,
   type AttractorSettings,
@@ -39,12 +44,20 @@ import {
   stageWeather,
   strikeView,
 } from '../store';
-import { LazyAccordion, PaletteStrip, type SectionDefinition, SliderField, SwitchField } from './ControlFields';
+import {
+  LazyAccordion,
+  PaletteStrip,
+  type SectionDefinition,
+  SliderField,
+  SwitchField,
+} from './ControlFields';
 import { ParamFields } from './ParamFields';
 import { useMessages } from './messages';
 
 // The leaf shape's parameters shown as its look: the palette is the leaf fall's choice
-const LEAF_LOOK_FIELDS = Object.keys(PROCEDURAL_SHAPE_PARAMS.leaf).filter((name) => name !== 'palette');
+const LEAF_LOOK_FIELDS = Object.keys(PROCEDURAL_SHAPE_PARAMS.leaf).filter(
+  (name) => name !== 'palette',
+);
 
 export function PhysicsTab() {
   const t = useMessages().physics;
@@ -61,14 +74,16 @@ export function PhysicsTab() {
   const [pileCount, setPileCount] = useState(300);
   const laid = attractorCount();
   // What the next attractor is laid with: one laid is its entity's to change
-  const [attractor, setAttractor] = useState<AttractorSettings>(() => paramDefaults(ATTRACTOR_PARAMS));
+  const [attractor, setAttractor] = useState<AttractorSettings>(() =>
+    paramDefaults(ATTRACTOR_PARAMS),
+  );
 
   const sections: SectionDefinition[] = [
     {
       id: 'air',
       title: t.air,
       render: () => (
-        <div className='hgrp-field-list'>
+        <div className="hgrp-field-list">
           <ParamFields
             schema={AIR_PARAMS}
             values={stageAir()}
@@ -94,7 +109,7 @@ export function PhysicsTab() {
       id: 'strikes',
       title: t.strikes,
       render: () => (
-        <div className='hgrp-field-list'>
+        <div className="hgrp-field-list">
           <ParamFields
             schema={STRIKE_VIEW_PARAMS}
             values={strikeView()}
@@ -113,7 +128,7 @@ export function PhysicsTab() {
             id: 'cubes',
             title: t.cubes,
             render: () => (
-              <div className='hgrp-field-list'>
+              <div className="hgrp-field-list">
                 <ParamFields
                   schema={CUBE_PARAMS}
                   values={cube}
@@ -123,14 +138,21 @@ export function PhysicsTab() {
                     bump();
                   }}
                 />
-                <SliderField label={t.cubeCount} value={count} min={1} max={200} step={1} onChange={setCount} />
-                <div className='hgrp-field-row'>
-                  <span className='hgrp-field-label'>{t.cubesOut(cube.count, cube.capacity)}</span>
+                <SliderField
+                  label={t.cubeCount}
+                  value={count}
+                  min={1}
+                  max={200}
+                  step={1}
+                  onChange={setCount}
+                />
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">{t.cubesOut(cube.count, cube.capacity)}</span>
                 </div>
-                <div className='hgrp-field-row'>
+                <div className="hgrp-field-row">
                   <Button
-                    size='1'
-                    variant='soft'
+                    size="1"
+                    variant="soft"
                     disabled={cube.count >= cube.capacity}
                     onClick={() => {
                       addCubes(count);
@@ -140,8 +162,8 @@ export function PhysicsTab() {
                     {t.addCubes}
                   </Button>
                   <Button
-                    size='1'
-                    variant='soft'
+                    size="1"
+                    variant="soft"
                     disabled={cube.count === 0}
                     onClick={() => {
                       removeCubes(count);
@@ -151,9 +173,9 @@ export function PhysicsTab() {
                     {t.removeCubes}
                   </Button>
                   <Button
-                    size='1'
-                    variant='soft'
-                    color='red'
+                    size="1"
+                    variant="soft"
+                    color="red"
                     disabled={cube.count === 0}
                     onClick={() => {
                       removeCubes();
@@ -174,7 +196,7 @@ export function PhysicsTab() {
             id: 'leafPiles',
             title: t.leafPiles,
             render: () => (
-              <div className='hgrp-field-list'>
+              <div className="hgrp-field-list">
                 <SliderField
                   label={t.leafPileCount}
                   value={pileCount}
@@ -183,13 +205,15 @@ export function PhysicsTab() {
                   step={10}
                   onChange={setPileCount}
                 />
-                <div className='hgrp-field-row'>
-                  <span className='hgrp-field-label'>{t.leafPilesOut(piles.count, piles.capacity)}</span>
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">
+                    {t.leafPilesOut(piles.count, piles.capacity)}
+                  </span>
                 </div>
-                <div className='hgrp-field-row'>
+                <div className="hgrp-field-row">
                   <Button
-                    size='1'
-                    variant='soft'
+                    size="1"
+                    variant="soft"
                     disabled={piles.count >= piles.capacity}
                     onClick={() => {
                       addLeafPile(pileCount);
@@ -199,9 +223,9 @@ export function PhysicsTab() {
                     {t.addLeafPile}
                   </Button>
                   <Button
-                    size='1'
-                    variant='soft'
-                    color='red'
+                    size="1"
+                    variant="soft"
+                    color="red"
                     disabled={piles.count === 0}
                     onClick={() => {
                       removeLeafPiles();
@@ -222,7 +246,7 @@ export function PhysicsTab() {
             id: 'attractors',
             title: t.attractors,
             render: () => (
-              <div className='hgrp-field-list'>
+              <div className="hgrp-field-list">
                 <ParamFields
                   schema={FIELD_VIEW_PARAMS}
                   values={fieldViews()}
@@ -232,22 +256,24 @@ export function PhysicsTab() {
                     bump();
                   }}
                 />
-                <div className='hgrp-field-row'>
-                  <span className='hgrp-field-label'>{t.attractorsNext}</span>
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">{t.attractorsNext}</span>
                 </div>
                 <ParamFields
                   schema={ATTRACTOR_PARAMS}
                   values={attractor}
                   labels={t}
-                  onChange={(name, value) => setAttractor((settings) => ({ ...settings, [name]: value }))}
+                  onChange={(name, value) =>
+                    setAttractor((settings) => ({ ...settings, [name]: value }))
+                  }
                 />
-                <div className='hgrp-field-row'>
-                  <span className='hgrp-field-label'>{t.attractorsOut(laid)}</span>
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">{t.attractorsOut(laid)}</span>
                 </div>
-                <div className='hgrp-field-row'>
+                <div className="hgrp-field-row">
                   <Button
-                    size='1'
-                    variant='soft'
+                    size="1"
+                    variant="soft"
                     onClick={() => {
                       addAttractor(attractor);
                       bump();
@@ -256,8 +282,8 @@ export function PhysicsTab() {
                     {t.addAttractor}
                   </Button>
                   <Button
-                    size='1'
-                    variant='soft'
+                    size="1"
+                    variant="soft"
                     disabled={laid === 0}
                     onClick={() => {
                       removeAttractors();
@@ -267,9 +293,9 @@ export function PhysicsTab() {
                     {t.removeAttractor}
                   </Button>
                   <Button
-                    size='1'
-                    variant='soft'
-                    color='red'
+                    size="1"
+                    variant="soft"
+                    color="red"
                     disabled={laid === 0}
                     onClick={() => {
                       removeAttractors(true);
@@ -291,7 +317,7 @@ export function PhysicsTab() {
             defaultOpen: true,
             title: t.leafFall,
             render: () => (
-              <div className='hgrp-field-list'>
+              <div className="hgrp-field-list">
                 <SwitchField
                   label={t.leavesFalling}
                   checked={weather.leavesFalling}
@@ -319,7 +345,7 @@ export function PhysicsTab() {
             id: 'leafLook',
             title: t.leafLook,
             render: () => (
-              <div className='hgrp-field-list'>
+              <div className="hgrp-field-list">
                 <ParamFields
                   schema={PROCEDURAL_SHAPE_PARAMS.leaf}
                   values={look}
@@ -338,7 +364,7 @@ export function PhysicsTab() {
   ];
 
   return (
-    <div className='hgrp-section-stack'>
+    <div className="hgrp-section-stack">
       <LazyAccordion sections={sections} />
     </div>
   );
@@ -363,12 +389,16 @@ function LeafFallReadout() {
     };
   }, []);
   if (!stats) return null;
-  const heaviest = gpu ? Object.entries(gpu.passes).reduce((a, b) => (b[1] > a[1] ? b : a), ['', 0]) : undefined;
+  const heaviest = gpu
+    ? Object.entries(gpu.passes).reduce((a, b) => (b[1] > a[1] ? b : a), ['', 0])
+    : undefined;
   return (
     <>
-      <span className='hgrp-field-label-muted'>{t.leafFallStats(stats)}</span>
+      <span className="hgrp-field-label-muted">{t.leafFallStats(stats)}</span>
       {gpu && heaviest && (
-        <span className='hgrp-field-label-muted'>{t.gpuStats(gpu.span, heaviest[0], heaviest[1])}</span>
+        <span className="hgrp-field-label-muted">
+          {t.gpuStats(gpu.span, heaviest[0], heaviest[1])}
+        </span>
       )}
     </>
   );
