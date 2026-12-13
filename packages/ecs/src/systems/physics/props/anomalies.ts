@@ -58,11 +58,27 @@ interface Track {
  * what hangs in the air. Their findings go back in the call's output for the main thread to
  * report (PropAnomalyLog).
  */
+// m/s: a face of the flow counted fast; and how many calls of the flow a report carries
+const FAST = 10;
+const HISTORY = 24;
+
+/** The flow at a call: its fastest face and where, its root mean square and faces past FAST. */
+interface FlowMoment {
+  call: number;
+  dt: number;
+  peak: number;
+  at: number[] | undefined;
+  rms: number;
+  fast: number;
+}
+
 export class PropWatch {
   private calls = 0;
   private hadFlow = false;
   private flowSize = '';
   private thin = false;
+  // The flow of the last calls, oldest first: whether a blow-up grew in one place or everywhere
+  private readonly history: FlowMoment[] = [];
   private readonly tracks = new Map<number, Track>();
 
   check(input: PropInput, world: PropWorld): PropAnomaly[] {
@@ -217,6 +233,7 @@ export class PropWatch {
               queued: pile.queued,
               live: field.live.size,
               retired: gone,
+              flow: this.history.slice(-6),
             },
           });
         }
@@ -260,6 +277,8 @@ export class PropWatch {
     let peakAt: { face: string; cell: number[] } | undefined;
     let thinnest = Infinity;
     let thinnestAt = 0;
+    let squares = 0;
+    let fast = 0;
     for (const name of ['u', 'v', 'w', 'density'] as const) {
       const values = views[name];
       for (let i = 0; i < values.length; i++) {
@@ -272,12 +291,26 @@ export class PropWatch {
             thinnest = value;
             thinnestAt = i;
           }
-        } else if (Math.abs(value) > peak) {
-          peak = Math.abs(value);
-          peakAt = { face: name, cell: faceCell(flow, name, i) };
+        } else {
+          squares += value * value;
+          if (Math.abs(value) > FAST) fast++;
+          if (Math.abs(value) > peak) {
+            peak = Math.abs(value);
+            peakAt = { face: name, cell: faceCell(flow, name, i) };
+          }
         }
       }
     }
+    const faces = views.u.length + views.v.length + views.w.length;
+    this.history.push({
+      call,
+      dt: input.dt,
+      peak,
+      at: peakAt?.cell,
+      rms: Math.sqrt(squares / faces),
+      fast,
+    });
+    if (this.history.length > HISTORY) this.history.shift();
     if (nonFinite > 0) {
       found.push({
         kind: 'flowNonFinite',
@@ -299,6 +332,7 @@ export class PropWatch {
           thinnest: { density: thinnest, cell: cellOf(flow, thinnestAt) },
           // The densities of the cells either side of the fastest face
           about: peakAt && aboutFace(flow, views.density, peakAt),
+          history: [...this.history],
         },
       });
     }
