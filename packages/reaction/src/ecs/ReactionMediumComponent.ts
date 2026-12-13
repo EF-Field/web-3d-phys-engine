@@ -62,6 +62,8 @@ export interface Enclosure {
  */
 export class ReactionMediumComponent extends Component {
   static componentName = 'ReactionMedium';
+  // One of a scene and holding its whole state: a removed one is not kept for another scene
+  static poolConfig = { initialSize: 0, maxSize: 0 };
 
   rules: Rules;
   medium: Medium;

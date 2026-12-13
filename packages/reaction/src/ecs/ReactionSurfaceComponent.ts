@@ -20,6 +20,8 @@ export interface ReactionSurfaceProps {
  */
 export class ReactionSurfaceComponent extends Component {
   static componentName = 'ReactionSurface';
+  // One of a scene and holding its whole state: a removed one is not kept for another scene
+  static poolConfig = { initialSize: 0, maxSize: 0 };
 
   surface: Surface;
   // Meters, in the bodies' frame: the corner of cell 0, y the ground's level

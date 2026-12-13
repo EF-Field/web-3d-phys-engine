@@ -1,4 +1,4 @@
-import type { ISystem, IWorld } from './types';
+import type { ComponentConstructor, IComponent, ISystem, IWorld } from './types';
 
 /**
  * Systems registered together under one name: a feature's or a domain's whole set, added with
@@ -11,6 +11,8 @@ import type { ISystem, IWorld } from './types';
 export interface SystemBundle {
   readonly name: string;
   readonly members: readonly SystemBundleMember[];
+  // The component classes of the bundle's package, given pools as the bundle is added
+  readonly components?: readonly ComponentConstructor<IComponent>[];
   attach?(world: IWorld): void;
   detach?(world: IWorld): void;
 }
@@ -20,9 +22,9 @@ export type SystemBundleMember = ISystem | SystemBundle;
 export function systemBundle(
   name: string,
   members: readonly SystemBundleMember[],
-  lifecycle: Pick<SystemBundle, 'attach' | 'detach'> = {},
+  rest: Pick<SystemBundle, 'attach' | 'detach' | 'components'> = {},
 ): SystemBundle {
-  return { name, members, ...lifecycle };
+  return { name, members, ...rest };
 }
 
 export function isSystemBundle(member: SystemBundleMember): member is SystemBundle {

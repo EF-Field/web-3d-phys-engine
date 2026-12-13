@@ -89,9 +89,17 @@ export class World implements IWorld {
 
   private initializeComponentPools(): void {
     // Create pools for all component classes
-    const componentClasses = ComponentPoolList;
+    this.poolComponents(ComponentPoolList);
+  }
 
+  /**
+   * Gives each of the component classes a pool, where it has none: how a package other than
+   * this one has its components pooled (ComponentPoolList lists this package's own). A system
+   * bundle names its package's (`SystemBundle.components`).
+   */
+  poolComponents(componentClasses: readonly ComponentConstructor<IComponent>[]): void {
     componentClasses.forEach((ComponentClass) => {
+      if (this.poolManager.poolsComponent(ComponentClass)) return;
       this.poolManager.createComponentPool(
         ComponentClass,
         (props: Any) => new ComponentClass(props),
@@ -262,6 +270,7 @@ export class World implements IWorld {
     if (added) return added.ready;
     const entry: AddedBundle = { bundle, ready: Promise.resolve(), removed: false };
     this.bundles.set(bundle.name, entry);
+    if (bundle.components) this.poolComponents(bundle.components);
     bundle.attach?.(this);
     const systems: ISystem[] = [];
     const nested: Promise<void>[] = [];

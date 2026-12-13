@@ -142,6 +142,7 @@ export interface IWorld {
     ComponentClass: C,
     props: ComponentProps<C>,
   ): T;
+  poolComponents(componentClasses: readonly ComponentConstructor<IComponent>[]): void;
   addSystem(system: ISystem): void;
   addSystems(bundle: SystemBundle): Promise<void>;
   removeSystem(systemName: string): void;

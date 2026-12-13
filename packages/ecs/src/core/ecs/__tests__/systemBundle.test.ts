@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SystemPriorities } from '../../../constants/systemPriorities';
+import { Component } from '../Component';
 import { System } from '../System';
 import { systemBundle } from '../SystemBundle';
 import { World } from '../World';
@@ -124,5 +125,30 @@ describe('World system bundles', () => {
     await added;
     expect(world.logicSystems).toHaveLength(0);
     expect(destroyed).toEqual(['a']);
+  });
+
+  it('pools the component classes a bundle names: one removed with its entity is the next made', () => {
+    class Foreign extends Component {
+      static componentName = 'Foreign';
+      value: number;
+
+      constructor(props: { value: number }) {
+        super(Foreign.componentName);
+        this.value = props.value;
+      }
+    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    world.addSystems(systemBundle('feature', [], { components: [Foreign] }));
+    const first = world.createComponent<Foreign, typeof Foreign>(Foreign, { value: 1 });
+    const entity = world.createEntity('object');
+    entity.addComponent(first);
+    world.addEntity(entity);
+    world.removeEntity(entity);
+    world.updateLogic(0);
+    const second = world.createComponent<Foreign, typeof Foreign>(Foreign, { value: 2 });
+    expect(second).toBe(first);
+    expect(second.value).toBe(2);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
