@@ -8,22 +8,22 @@ import { SKY_SHADER_ID } from '../../core/shaders/create';
 import { ShaderManager } from '../../core/shaders/ShaderManager';
 import { WebGPUContext } from '../../core/WebGPUContext';
 import {
+  ATMOSPHERE_FLOATS,
   effectiveEnvironmentSource,
-  packProceduralSky,
-  PROCEDURAL_SKY_FLOATS,
+  packAtmosphere,
   sceneEnvironment,
 } from '../sceneEnvironment';
 import { sceneSettings } from '../sceneSettings';
 import type { EnvironmentBakePass } from './EnvironmentBakePass';
 
-// struct SkyUniforms: the inverse view-projection, the mode, the procedural sky
-const SKY_UNIFORM_FLOATS = 16 + 4 + PROCEDURAL_SKY_FLOATS;
+// struct SkyUniforms: the inverse view-projection, the mode, the atmosphere
+const SKY_UNIFORM_FLOATS = 16 + 4 + ATMOSPHERE_FLOATS;
 
 /**
  * The environment behind the scene (sceneEnvironment.background): a fullscreen draw at the far
  * plane after the opaque walks, covering what they left at the clear depth. It shows what the
- * bake lit the scene with — the procedural sky evaluated per pixel from the same parameters, or
- * the bake's source cubemap of the HDRI — through the shading frame group's environment rotation
+ * bake lit the scene with — the atmosphere's sky-view table the bake filled, with the sun's
+ * disc added per pixel, or the bake's source cubemap of the HDRI — through the shading frame group's environment rotation
  * and level, so it holds no copy of the environment and follows every change of it.
  */
 export class SkyStage {
@@ -55,7 +55,7 @@ export class SkyStage {
     const procedural = effectiveEnvironmentSource() === 'procedural';
     this.uniforms[16] = procedural ? 1 : 0;
     if (procedural) {
-      packProceduralSky(sceneSettings.lightDirection, this.uniforms.subarray(20));
+      packAtmosphere(sceneSettings.lightDirection, this.uniforms.subarray(20));
     }
     this.device.queue.writeBuffer(this.ensureBindGroup(), 0, this.uniforms);
     renderPass.setPipeline(pipeline);
@@ -71,7 +71,8 @@ export class SkyStage {
     renderPass.draw(3);
   }
 
-  // The bake pass allocates its source cubemap once, so the group is built once
+  // The bake pass allocates its source cubemap and the atmosphere's tables once, so the group is
+  // built once
   private ensureBindGroup(): GPUBuffer {
     if (!this.uniformBuffer) {
       this.uniformBuffer = this.device.createBuffer({
@@ -85,6 +86,9 @@ export class SkyStage {
         entries: [
           { binding: 0, resource: { buffer: this.uniformBuffer } },
           { binding: 1, resource: this.environment.getSourceView() },
+          { binding: 2, resource: this.environment.atmosphere.getSkyView() },
+          { binding: 3, resource: this.environment.atmosphere.getTransmittance() },
+          { binding: 4, resource: this.environment.atmosphere.getSampler() },
         ],
       });
     }
@@ -101,6 +105,9 @@ export class SkyStage {
           visibility: GPUShaderStage.FRAGMENT,
           texture: { sampleType: 'float', viewDimension: 'cube' },
         },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
       ],
     });
     return this.layout;

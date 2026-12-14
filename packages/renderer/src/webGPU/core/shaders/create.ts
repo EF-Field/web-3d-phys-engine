@@ -715,7 +715,7 @@ export function createSkyShaderModule(): ShaderModule {
       'core/uniforms.wgsl',
       'bindings/shading_frame_bindings.wgsl',
       'lighting/scene_light.wgsl',
-      'lighting/procedural_sky.wgsl',
+      'lighting/atmosphere.wgsl',
     ],
     compilationOptions: { vertexFormat: [] },
   };

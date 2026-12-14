@@ -1,5 +1,5 @@
 // Environment bake (renderer/passes/EnvironmentBakePass.ts): turns the scene's environment
-// source — an equirectangular HDR image or the procedural sky — into the two things the HGRP
+// source — an equirectangular HDR image or the physical atmosphere's sky — into the two things the HGRP
 // shading reads in place of the authored `_CharMaxCubemap` and irradiance-volume probe
 // (hgrp-shading-model §1.4 / §1.10):
 //
@@ -10,7 +10,7 @@
 //      dot(SHA_c, float4(N, 1)) is the radiance a white Lambertian surface facing N reflects,
 //      plus the peak the shading normalizes the environment's level with (cs_sh).
 //
-// Imported by the pass with lighting/procedural_sky.wgsl prepended, otherwise standalone (same
+// Imported by the pass with lighting/atmosphere.wgsl prepended, otherwise standalone (same
 // rule as tonemap.wgsl). Every face/mip draw is
 // a fullscreen triangle; the instance index carries face + 6 x mip, so no per-draw uniform is
 // written (queue writes all land before the submit, which would make one buffer last-write-wins).
@@ -89,12 +89,16 @@ fn fs_equirect(in: BakeVertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(sample_equirect(face_direction(in.face, in.uv)), 1.0);
 }
 
-// The procedural sky (lighting/procedural_sky.wgsl, prepended by the pass), without its disc
-@group(0) @binding(1) var<uniform> procedural: ProceduralSky;
+// The atmosphere (lighting/atmosphere.wgsl, prepended by the pass) as its sky-view table holds
+// it, without the sun's disc
+@group(0) @binding(1) var<uniform> atmosphere: Atmosphere;
+@group(0) @binding(2) var sky_view_lut: texture_2d<f32>;
+@group(0) @binding(3) var lut_sampler: sampler;
 
 @fragment
 fn fs_procedural(in: BakeVertexOutput) -> @location(0) vec4<f32> {
-    return vec4<f32>(procedural_sky_radiance(face_direction(in.face, in.uv), procedural), 1.0);
+    let uv = sky_view_uv(atmosphere, face_direction(in.face, in.uv));
+    return vec4<f32>(textureSampleLevel(sky_view_lut, lut_sampler, uv, 0.0).rgb, 1.0);
 }
 
 // --- Mip chain of the source ------------------------------------------------------------------

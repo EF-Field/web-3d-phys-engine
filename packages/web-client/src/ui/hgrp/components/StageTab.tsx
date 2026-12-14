@@ -1,5 +1,8 @@
 import { Button, Dialog, Flex, TextField } from '@radix-ui/themes';
-import type { EnvironmentSource } from '@renderer/webGPU/renderer/sceneEnvironment';
+import {
+  ATMOSPHERE_PARAMS,
+  type EnvironmentSource,
+} from '@renderer/webGPU/renderer/sceneEnvironment';
 import { Download, Save, Trash2, Upload } from 'lucide-react';
 import { useState } from 'react';
 import {
@@ -328,6 +331,17 @@ export function StageTab() {
               bump();
             }}
           />
+          {sceneEnvironment.source === 'procedural' && (
+            <ParamFields
+              schema={ATMOSPHERE_PARAMS}
+              values={sceneEnvironment.atmosphere}
+              labels={t.atmosphereFields}
+              onChange={(name, value) => {
+                (sceneEnvironment.atmosphere as Record<string, unknown>)[name] = value;
+                bump();
+              }}
+            />
+          )}
           <SelectField
             label={t.hdri}
             value={hgrpEnvironment.hdri}

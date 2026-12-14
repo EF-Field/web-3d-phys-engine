@@ -1,23 +1,48 @@
 import type { EquirectImage } from '../../assets/hdr';
+import { paramDefaults, type ParamSchema, type ParamValues } from '../../params/schema';
 
 export type EnvironmentSource = 'hdri' | 'procedural';
 
 type Rgb = [number, number, number];
 
-// The procedural source's parameters (shaders/lighting/procedural_sky.wgsl), linear colours;
-// its sun is the key light (sceneSettings.lightDirection)
-export interface ProceduralSkyParams {
-  zenith: Rgb;
-  horizon: Rgb;
-  ground: Rgb;
-  // Degrees below the horizon over which the ground takes over
-  groundFade: number;
-  // The disc's radiance relative to the sky, and its angular diameter in degrees
-  sunColor: Rgb;
-  sunSize: number;
-  // How tight the glow around the sun is: the exponent of its cosine falloff
-  sunGlow: number;
-}
+/**
+ * The physical atmosphere's parameters a user sets (shaders/lighting/atmosphere.wgsl), SI; its
+ * sun is the key light (sceneSettings.lightDirection). The air's molecules are the planet's
+ * (EARTH below); the aerosols are given by the meteorological visibility they leave.
+ */
+export const ATMOSPHERE_PARAMS = {
+  // m: the distance at which a dark object fades into the horizon sky (Koschmieder: 3.912 / the
+  // ground's extinction); 20-60 km on a clear day, a few km in haze
+  visibility: { type: 'f32', default: 60000, min: 1000, max: 250000, step: 500 },
+  // The share of the aerosols' extinction that scatters rather than absorbs
+  aerosolAlbedo: { type: 'f32', default: 0.9, min: 0.5, max: 1, step: 0.01 },
+  // m: the aerosols' scale height
+  aerosolHeight: { type: 'f32', default: 1200, min: 200, max: 5000, step: 50 },
+  // The Henyey-Greenstein asymmetry of the aerosols' scattering: how forward their glow is
+  mieAnisotropy: { type: 'f32', default: 0.8, min: 0, max: 0.95, step: 0.01 },
+  ozone: { type: 'bool', default: true },
+  groundAlbedo: { type: 'color', default: [0.25, 0.24, 0.2] },
+  // Degrees: the sun's angular diameter
+  sunDiameter: { type: 'f32', default: 0.53, min: 0.2, max: 5, step: 0.01 },
+} as const satisfies ParamSchema;
+
+export type AtmosphereParams = ParamValues<typeof ATMOSPHERE_PARAMS>;
+
+// The planet: radii and the observer's height in m, coefficients in 1/m at the ground
+// (Bruneton 2017's Earth, the values Hillaire 2020 uses)
+const EARTH = {
+  groundRadius: 6_360_000,
+  topRadius: 6_460_000,
+  observerHeight: 20,
+  rayleighScattering: [5.802e-6, 13.558e-6, 33.1e-6] as Rgb,
+  rayleighHeight: 8000,
+  ozoneAbsorption: [0.65e-6, 1.881e-6, 0.085e-6] as Rgb,
+  ozonePeak: 25_000,
+  ozoneHalfWidth: 15_000,
+};
+
+// Koschmieder's constant: ln(1 / 0.02), the contrast threshold of the visibility's definition
+const KOSCHMIEDER = 3.912;
 
 /**
  * The environment the HGRP shading reflects and is ambient-lit by, in place of the authored
@@ -33,43 +58,60 @@ export interface ProceduralSkyParams {
  */
 export const sceneEnvironment = {
   source: 'hdri' as EnvironmentSource,
-  // The decoded HDRI; until one is set the procedural sky stands in
+  // The decoded HDRI; until one is set the atmosphere stands in
   hdri: undefined as EquirectImage | undefined,
   // Rotation of the environment about the world up axis, degrees
   yaw: 0,
-  procedural: {
-    zenith: [0.3, 0.45, 0.8],
-    horizon: [0.8, 0.84, 0.9],
-    ground: [0.22, 0.2, 0.18],
-    groundFade: 8.6,
-    sunColor: [40, 36.8, 32],
-    sunSize: 1,
-    sunGlow: 8,
-  } as ProceduralSkyParams,
+  atmosphere: paramDefaults(ATMOSPHERE_PARAMS),
   // Whether the environment is drawn behind the scene (passes/SkyStage.ts) in place of
   // sceneSettings.clearColor
   background: false,
 };
 
-/** The source the bake should hold now: the HDRI once one is loaded, else the procedural sky. */
+/** The source the bake should hold now: the HDRI once one is loaded, else the atmosphere. */
 export function effectiveEnvironmentSource(): EnvironmentSource {
   return sceneEnvironment.source === 'hdri' && sceneEnvironment.hdri ? 'hdri' : 'procedural';
 }
 
-// SkyStage's sky_uniforms and the bake's ProceduralSky are both this struct
-export const PROCEDURAL_SKY_FLOATS = 20;
+// struct Atmosphere: seven vec4s
+export const ATMOSPHERE_FLOATS = 28;
 
-/** The procedural sky's parameters as struct ProceduralSky lays them out. */
-export function packProceduralSky(
+/** The atmosphere as struct Atmosphere lays it out: kilometres and coefficients per km. */
+export function packAtmosphere(
   sunDirection: readonly [number, number, number],
-  out: Float32Array = new Float32Array(PROCEDURAL_SKY_FLOATS),
+  out: Float32Array = new Float32Array(ATMOSPHERE_FLOATS),
 ): Float32Array {
-  const p = sceneEnvironment.procedural;
-  const radius = ((p.sunSize / 2) * Math.PI) / 180;
-  out.set([...sunDirection, Math.cos(radius)], 0);
-  out.set([...p.sunColor, p.sunGlow], 4);
-  out.set([...p.zenith, 0], 8);
-  out.set([...p.horizon, 0], 12);
-  out.set([...p.ground, (p.groundFade * Math.PI) / 180], 16);
+  const p = sceneEnvironment.atmosphere;
+  const km = 1000;
+  const rayleigh = EARTH.rayleighScattering;
+  // The aerosols take what the visibility leaves of the extinction after the molecules' (at the
+  // middle of the visible band, green)
+  const mieExtinction = Math.max(KOSCHMIEDER / p.visibility - rayleigh[1], 0);
+  const ozone = p.ozone ? EARTH.ozoneAbsorption : ([0, 0, 0] as Rgb);
+  const length = Math.hypot(...sunDirection);
+  const radius = ((p.sunDiameter / 2) * Math.PI) / 180;
+  out.set(
+    [
+      EARTH.groundRadius / km,
+      EARTH.topRadius / km,
+      (EARTH.groundRadius + EARTH.observerHeight) / km,
+      p.mieAnisotropy,
+    ],
+    0,
+  );
+  out.set([rayleigh[0] * km, rayleigh[1] * km, rayleigh[2] * km, -km / EARTH.rayleighHeight], 4);
+  out.set([mieExtinction * p.aerosolAlbedo * km, mieExtinction * km, 0, -km / p.aerosolHeight], 8);
+  out.set([ozone[0] * km, ozone[1] * km, ozone[2] * km, 0], 12);
+  out.set([EARTH.ozonePeak / km, EARTH.ozoneHalfWidth / km, 0, 0], 16);
+  out.set([...p.groundAlbedo, 0], 20);
+  out.set(
+    [
+      sunDirection[0] / length,
+      sunDirection[1] / length,
+      sunDirection[2] / length,
+      Math.cos(radius),
+    ],
+    24,
+  );
   return out;
 }
