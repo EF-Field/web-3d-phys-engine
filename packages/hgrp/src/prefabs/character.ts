@@ -116,6 +116,10 @@ export class HGRPCharacter {
   // Whether the weapon mounts are drawn, as far as the user is concerned: a clip's WeaponHide
   // parameter hides them on top of this (ParameterToggleComponent), per clip; the photo mode's own rule has no counterpart here.
   weaponVisible = true;
+  // Whether the bone cloth simulates under a clip borrowed from another character or a motion
+  // file. A character's own clips carry their secondary motion baked, so under them it never
+  // runs (hgrpClipCloth)
+  borrowedClipCloth = true;
   // Max potential unlocked: the CharacterNPR_VFX layer and the potential effects
   // are on
   maxPotential: boolean;

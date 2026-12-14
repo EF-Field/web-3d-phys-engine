@@ -3,6 +3,7 @@ import {
   AnimatorStateComponent,
 } from '@ecs/components/rendering/AnimatorStateComponent';
 import { AnimGraphComponent } from '@ecs/components/rendering/AnimGraphComponent';
+import { ClothComponent } from '@ecs/components/rendering/ClothComponent';
 import { ClipEffectsComponent } from '@ecs/components/rendering/ClipEffectsComponent';
 import { World } from '@ecs/core/ecs/World';
 import { clipPickOf, playClip, playGraph } from '@ecs/entities/clipPlayback';
@@ -141,6 +142,22 @@ export function playHGRPClip(
     { clip, state: state?.path, loop },
     options.elapsed ?? 0,
   );
+  applyHGRPClipCloth(character);
+}
+
+/**
+ * Turns the bone cloth on or off for the clip the character plays: off under its own clips,
+ * whose secondary motion is baked, and under any other as `borrowedClipCloth` says.
+ */
+export function applyHGRPClipCloth(character: HGRPCharacter): void {
+  const entity = character.entity;
+  const cloth = entity?.tryGetComponent(ClothComponent);
+  if (!entity || !cloth) return;
+  const clip = clipPickOf(entity)?.clip;
+  const own =
+    clip !== undefined &&
+    character.source.clips.some((source) => source.own && source.name === clip);
+  cloth.enabled = !own && character.borrowedClipCloth;
 }
 
 /** Runs or pauses the character's playback clocks. */

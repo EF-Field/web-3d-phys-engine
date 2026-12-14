@@ -152,6 +152,7 @@ import {
   pickHGRPPlayingClip,
   playHGRPClip,
   setHGRPPlaying,
+  applyHGRPClipCloth,
 } from '@hgrp/prefabs/animator';
 import type { HGRPPortrait } from '@hgrp/assets/roster';
 import { hgrpPlayingClip } from '@hgrp/prefabs/clipEffects';
@@ -269,6 +270,8 @@ export interface WorkbenchLayoutState {
   // Ticks a simulated second the loose props are stepped at
   physicsRate: PropRate;
   pixelRatio: PixelRatio;
+  // The bone cloth under clips borrowed from another character (own clips never simulate it)
+  borrowedClipCloth: boolean;
   stateMachineOpen: boolean;
 }
 
@@ -296,6 +299,8 @@ function readLayoutMemory(): WorkbenchLayoutState {
     physicsRate: 30,
     // A phone's native ratio (3 on most) draws more pixels than a desktop 1080p screen
     pixelRatio: isMobileDevice() ? 2 : 0,
+    // The cloth is a GPU pass of its own a phone cannot spare by default
+    borrowedClipCloth: !isMobileDevice(),
     stateMachineOpen: true,
   };
   try {
@@ -322,6 +327,10 @@ function readLayoutMemory(): WorkbenchLayoutState {
       pixelRatio: PIXEL_RATIOS.includes(parsed.pixelRatio as PixelRatio)
         ? (parsed.pixelRatio as PixelRatio)
         : defaults.pixelRatio,
+      borrowedClipCloth:
+        typeof parsed.borrowedClipCloth === 'boolean'
+          ? parsed.borrowedClipCloth
+          : defaults.borrowedClipCloth,
       stateMachineOpen:
         typeof parsed.stateMachineOpen === 'boolean'
           ? parsed.stateMachineOpen
@@ -584,6 +593,9 @@ export function connectHGRPWorkbench(world: World): () => void {
   const props = propWorldOf(world);
   if (props) props.rate = layout.physicsRate;
   renderSystemOf(world)?.setPixelRatio(layout.pixelRatio || undefined);
+  for (const character of hgrpStage.characters) {
+    character.borrowedClipCloth = layout.borrowedClipCloth;
+  }
   patch({
     ...readStage(),
     looks: lookPresets(),
@@ -774,6 +786,14 @@ function renderSystemOf(world: World | undefined): WebGPURenderSystem | undefine
 export function setPixelRatio(ratio: PixelRatio): void {
   renderSystemOf(connectedWorld)?.setPixelRatio(ratio || undefined);
   setLayout({ pixelRatio: ratio });
+}
+
+export function setBorrowedClipCloth(on: boolean): void {
+  for (const character of hgrpStage.characters) {
+    character.borrowedClipCloth = on;
+    applyHGRPClipCloth(character);
+  }
+  setLayout({ borrowedClipCloth: on });
 }
 
 export function setPhysicsRate(rate: PropRate): void {

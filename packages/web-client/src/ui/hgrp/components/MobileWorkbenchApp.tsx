@@ -36,6 +36,7 @@ import {
   toggleCharacterOnStage,
 } from '../store';
 import { AboutDialog } from './AboutDialog';
+import { ClothSwitch } from './CharacterTab';
 import { ClipBrowser } from './ClipBrowser';
 import { LoadToast } from './LoadProgress';
 import { Portrait } from './Portrait';
@@ -459,6 +460,7 @@ function MobileClips({ onPicked }: { onPicked: () => void }) {
   if (!subjectId) return <div className="hgrp-readout-pill">{t.noSubject}</div>;
   return (
     <div className="hgrp-mobile-clips">
+      <ClothSwitch hint={false} />
       <ClipBrowser
         clips={clips}
         subjectName={subjectName ? tx(subjectName) : ''}

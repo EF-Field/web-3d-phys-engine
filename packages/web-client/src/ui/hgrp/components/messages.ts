@@ -339,7 +339,9 @@ const en = {
     signature: (name: string) => `${name} (signature)`,
     defaultWeapon: (name: string) => `${name} (default)`,
     maxRefinement: 'Max refinement',
-    cloth: 'Cloth simulation',
+    cloth: 'Cloth simulation under borrowed clips',
+    clothHint:
+      'A character’s own clips have their cloth motion baked; the simulation runs only under clips from other characters or motion files, as its own GPU pass.',
     wisdGreaterWill: 'Intellect over will (A type)',
     offset: 'Offset (m)',
     rotation: 'Rotation (deg)',
@@ -915,7 +917,9 @@ const zh: Messages = {
     signature: (name) => `${name}（专武）`,
     defaultWeapon: (name) => `${name}（默认）`,
     maxRefinement: '满精炼',
-    cloth: '布料模拟',
+    cloth: '跨角色动作启用布料模拟',
+    clothHint:
+      '角色自己的动作已经烘焙好布料运动；模拟只在播放其他角色的动作或动作文件时运行，单独占一个 GPU 计算步骤。',
     wisdGreaterWill: '智识高于意志（A 型）',
     offset: '偏移（米）',
     rotation: '旋转（度）',
