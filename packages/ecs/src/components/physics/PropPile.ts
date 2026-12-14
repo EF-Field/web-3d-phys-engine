@@ -952,26 +952,32 @@ export class PropPile {
       const dx = this.slot[t] - this.local[s];
       const dy = this.slot[t + 1] - this.local[s + 1];
       const dz = this.slot[t + 2] - this.local[s + 2];
-      const far = Math.hypot(dx, dy, dz);
+      const far = Math.sqrt(dx * dx + dy * dy + dz * dz);
       const step = Math.min(Math.sqrt(2 * pull * far), flow) * dt;
       if (step >= far) {
-        this.local.set(this.slot.subarray(t, t + 3), s);
+        this.local[s] = this.slot[t];
+        this.local[s + 1] = this.slot[t + 1];
+        this.local[s + 2] = this.slot[t + 2];
         this.movingIn[index] = undefined;
       } else {
         const f = step / far;
-        const from = Math.hypot(this.local[s], this.local[s + 1], this.local[s + 2]);
-        const to = Math.hypot(this.slot[t], this.slot[t + 1], this.slot[t + 2]);
-        this.local[s] += dx * f;
-        this.local[s + 1] += dy * f;
-        this.local[s + 2] += dz * f;
+        const lx = this.local[s];
+        const ly = this.local[s + 1];
+        const lz = this.local[s + 2];
+        const sx = this.slot[t];
+        const sy = this.slot[t + 1];
+        const sz = this.slot[t + 2];
+        const from = Math.sqrt(lx * lx + ly * ly + lz * lz);
+        const to = Math.sqrt(sx * sx + sy * sy + sz * sz);
+        const x = lx + dx * f;
+        const y = ly + dy * f;
+        const z = lz + dz * f;
         // Round the ball, not through it: at the radius that far between its own and its slot's
-        const straight = Math.hypot(this.local[s], this.local[s + 1], this.local[s + 2]);
-        if (straight > 0) {
-          const out = (from + (to - from) * f) / straight;
-          this.local[s] *= out;
-          this.local[s + 1] *= out;
-          this.local[s + 2] *= out;
-        }
+        const straight = Math.sqrt(x * x + y * y + z * z);
+        const out = straight > 0 ? (from + (to - from) * f) / straight : 1;
+        this.local[s] = x * out;
+        this.local[s + 1] = y * out;
+        this.local[s + 2] = z * out;
         moving[kept++] = index;
       }
       if (moved) {
@@ -1000,11 +1006,34 @@ export class PropPile {
   // A member's world pose from its pose in the cluster's frame, into `pose`
   private place(cluster: PropCluster, index: number, at: vec3, turn: quat): void {
     const s = index * 7;
-    vec3.transformQuat(at, this.local.subarray(s, s + 3) as vec3, cluster.rotation);
-    vec3.add(at, at, cluster.position);
-    quat.multiply(turn, cluster.rotation, this.local.subarray(s + 3, s + 7) as quat);
-    this.pose.set(at, s);
-    this.pose.set(turn, s + 3);
+    const local = this.local;
+    const pose = this.pose;
+    const [qx, qy, qz, qw] = cluster.rotation;
+    const x = local[s];
+    const y = local[s + 1];
+    const z = local[s + 2];
+    // v + 2w(q × v) + 2 q × (q × v)
+    const ux = qy * z - qz * y;
+    const uy = qz * x - qx * z;
+    const uz = qx * y - qy * x;
+    at[0] = x + 2 * (qw * ux + qy * uz - qz * uy) + cluster.position[0];
+    at[1] = y + 2 * (qw * uy + qz * ux - qx * uz) + cluster.position[1];
+    at[2] = z + 2 * (qw * uz + qx * uy - qy * ux) + cluster.position[2];
+    const lx = local[s + 3];
+    const ly = local[s + 4];
+    const lz = local[s + 5];
+    const lw = local[s + 6];
+    turn[0] = qx * lw + qw * lx + qy * lz - qz * ly;
+    turn[1] = qy * lw + qw * ly + qz * lx - qx * lz;
+    turn[2] = qz * lw + qw * lz + qx * ly - qy * lx;
+    turn[3] = qw * lw - qx * lx - qy * ly - qz * lz;
+    pose[s] = at[0];
+    pose[s + 1] = at[1];
+    pose[s + 2] = at[2];
+    pose[s + 3] = turn[0];
+    pose[s + 4] = turn[1];
+    pose[s + 5] = turn[2];
+    pose[s + 6] = turn[3];
   }
 
   /** Visits a cluster's members, each with where it is in the world. */

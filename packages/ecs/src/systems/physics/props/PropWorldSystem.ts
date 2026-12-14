@@ -32,7 +32,7 @@ import {
   ROW_FLOATS,
   STEP,
 } from './protocol';
-import { RowBlender } from './rows';
+import { blendPose, POSE_FLOATS, readPose, writeRows } from './rows';
 
 // A pile's highlight (PropPileSettings.highlight): a prop's tint by its state
 const TINTS: Record<number, [number, number]> = {
@@ -96,7 +96,6 @@ export class PropWorldSystem extends System {
   // its props are blended
   private since = 0;
   private span = 0;
-  private readonly blender = new RowBlender();
   // Of it, by part: the piles, the forces on the bodies, the world's steps
   phases: PropPhases = { piles: 0, bodies: 0, world: 0, stages: {} };
   // What the simulation's self-checks found, reported on the console
@@ -365,20 +364,21 @@ export class PropWorldSystem extends System {
       const { rows, written } = field.output;
       const { shown, from, to, blending, inBlend } = field;
       for (const i of blending) {
-        from.set(shown.subarray(i * ROW_FLOATS, (i + 1) * ROW_FLOATS), i * ROW_FLOATS);
+        const at = i * POSE_FLOATS;
+        for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = shown[at + k];
       }
       for (let n = 1; n <= written[0]; n++) {
         const i = written[n];
-        const at = i * ROW_FLOATS;
-        from.set(shown.subarray(at, at + ROW_FLOATS), at);
-        to.set(rows.subarray(at, at + ROW_FLOATS), at);
+        const at = i * POSE_FLOATS;
+        readPose(rows, i * ROW_FLOATS, to, at);
         if (inBlend[i]) continue;
+        for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = shown[at + k];
         inBlend[i] = 1;
         blending.push(i);
       }
       for (const i of field.placed) {
-        const at = i * ROW_FLOATS;
-        from.set(to.subarray(at, at + ROW_FLOATS), at);
+        const at = i * POSE_FLOATS;
+        for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = to[at + k];
       }
       field.placed = [];
     }
@@ -414,12 +414,12 @@ export class PropWorldSystem extends System {
         if (records.kind !== 'upload') return;
         const at = component.slots[i] * MESH_INSTANCE_FLOATS;
         const data = records.data;
-        const row = i * ROW_FLOATS;
-        for (let k = 0; k < ROW_FLOATS; k++) data[at + MESH_INSTANCE.row0 + k] = shown[row + k];
+        const pose = i * POSE_FLOATS;
+        writeRows(data, at + MESH_INSTANCE.row0, shown, pose, shown[pose + 7]);
         if (pile && every)
           data.set(highlight ? TINTS[states[i]] : UNTINTED, at + MESH_INSTANCE.params + 2);
       };
-      for (const i of blending) this.blender.blend(shown, from, to, i * ROW_FLOATS, t);
+      for (const i of blending) blendPose(shown, from, to, i * POSE_FLOATS, t);
       if (every) {
         for (let i = 0; i < component.props.length; i++) show(i);
       } else {
