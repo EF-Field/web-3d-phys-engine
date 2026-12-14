@@ -17,6 +17,8 @@ import { Entity } from '@ecs/core/ecs/Entity';
 import { World } from '@ecs/core/ecs/World';
 import { PROP_RATES, type PropRate } from '@ecs/systems/physics/props/protocol';
 import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
+import type { WebGPURenderSystem } from '@ecs/systems/rendering/WebGPURenderSystem';
+import { isMobileDevice } from '@ecs/utils/platform';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { Game } from '../../game/Game';
 import type { GameLoop } from '../../game/GameLoop';
@@ -266,6 +268,7 @@ export interface WorkbenchLayoutState {
   frameCap: FrameCap;
   // Ticks a simulated second the loose props are stepped at
   physicsRate: PropRate;
+  pixelRatio: PixelRatio;
   stateMachineOpen: boolean;
 }
 
@@ -273,6 +276,11 @@ export interface WorkbenchLayoutState {
 export type FrameCap = 0 | 30 | 60;
 
 export const FRAME_CAPS: readonly FrameCap[] = [30, 60, 0];
+
+/** Canvas pixels per CSS pixel; 0 is the device's own ratio. */
+export type PixelRatio = 0 | 0.5 | 0.75 | 1 | 1.5 | 2;
+
+export const PIXEL_RATIOS: readonly PixelRatio[] = [0.5, 0.75, 1, 1.5, 2, 0];
 
 const LAYOUT_STORAGE_KEY = 'hgrp-workbench-layout-v2';
 
@@ -286,6 +294,8 @@ function readLayoutMemory(): WorkbenchLayoutState {
     fpsVisible: true,
     frameCap: 0,
     physicsRate: 30,
+    // A phone's native ratio (3 on most) draws more pixels than a desktop 1080p screen
+    pixelRatio: isMobileDevice() ? 2 : 0,
     stateMachineOpen: true,
   };
   try {
@@ -309,6 +319,9 @@ function readLayoutMemory(): WorkbenchLayoutState {
       physicsRate: PROP_RATES.includes(parsed.physicsRate as PropRate)
         ? (parsed.physicsRate as PropRate)
         : defaults.physicsRate,
+      pixelRatio: PIXEL_RATIOS.includes(parsed.pixelRatio as PixelRatio)
+        ? (parsed.pixelRatio as PixelRatio)
+        : defaults.pixelRatio,
       stateMachineOpen:
         typeof parsed.stateMachineOpen === 'boolean'
           ? parsed.stateMachineOpen
@@ -568,6 +581,7 @@ export function connectHGRPWorkbench(world: World): () => void {
   connectedLoop.setRenderFrameRate(layout.frameCap);
   const props = propWorldOf(world);
   if (props) props.rate = layout.physicsRate;
+  renderSystemOf(world)?.setPixelRatio(layout.pixelRatio || undefined);
   patch({
     ...readStage(),
     looks: lookPresets(),
@@ -747,6 +761,17 @@ function propWorldOf(world: World | undefined): PropWorldSystem | undefined {
     world?.getSystem<PropWorldSystem>(PropWorldSystem.systemName, SystemPriorities.RENDER) ??
     undefined
   );
+}
+
+function renderSystemOf(world: World | undefined): WebGPURenderSystem | undefined {
+  return (
+    world?.getSystem<WebGPURenderSystem>('WebGPURenderSystem', SystemPriorities.RENDER) ?? undefined
+  );
+}
+
+export function setPixelRatio(ratio: PixelRatio): void {
+  renderSystemOf(connectedWorld)?.setPixelRatio(ratio || undefined);
+  setLayout({ pixelRatio: ratio });
 }
 
 export function setPhysicsRate(rate: PropRate): void {

@@ -104,7 +104,8 @@ export class WebGPURenderSystem extends System {
   private skippedTime = 0;
   /** Milliseconds the last frame took from render() to its submit. */
   submitMs = 0;
-  private coarseMode: boolean = false;
+  // Canvas pixels per CSS pixel; undefined follows the device's own ratio
+  private pixelRatio: number | undefined;
   private resizeObserver?: ResizeObserver;
 
   // New 3D camera system
@@ -222,7 +223,7 @@ export class WebGPURenderSystem extends System {
   }
 
   private getDPR(): number {
-    return this.coarseMode ? 1 : window.devicePixelRatio || 1;
+    return this.pixelRatio ?? (window.devicePixelRatio || 1);
   }
 
   setActiveCamera(entity: Entity): void {
@@ -289,14 +290,18 @@ export class WebGPURenderSystem extends System {
 
   private readonly onWindowResize = (): void => this.onResize();
 
-  setCoarseMode(coarse: boolean): void {
-    this.coarseMode = coarse;
-    this.dpr = this.getDPR();
-    this.renderer.updateContextConfig({
-      dpr: this.dpr,
-      width: this.rootElement.clientWidth,
-      height: this.rootElement.clientHeight,
-    });
+  /**
+   * The canvas's pixels per CSS pixel, undefined for the device's own. Fragment work scales with
+   * its square, so a high-density phone screen at its native ratio draws more pixels than a
+   * desktop 1080p one. Below 1 the browser upscales the canvas.
+   */
+  setPixelRatio(ratio: number | undefined): void {
+    this.pixelRatio = ratio;
+    this.onResize();
+  }
+
+  getPixelRatio(): number {
+    return this.dpr;
   }
 
   getViewport(): RectArea {

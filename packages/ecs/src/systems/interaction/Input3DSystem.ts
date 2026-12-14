@@ -61,6 +61,8 @@ export class Input3DSystem extends System {
   private mouseButtons: Set<number> = new Set();
   // Where the left button went down on the scene; undefined while it is up
   private pressedAt: [number, number] | undefined;
+  // The touch or pen pointer that holds the left button; undefined while none does
+  private touchPointer: number | undefined;
   private isPointerLocked: boolean = false;
   // Whether the active camera asked for the lock as of the last update
   private lockWanted = false;
@@ -80,6 +82,12 @@ export class Input3DSystem extends System {
     this.rootElement.addEventListener('mousedown', this.handleMouseDown);
     this.rootElement.addEventListener('mouseup', this.handleMouseUp);
     this.rootElement.addEventListener('contextmenu', this.handleContextMenu);
+
+    // touch and pen events
+    this.rootElement.addEventListener('pointerdown', this.handlePointerDown);
+    this.rootElement.addEventListener('pointermove', this.handlePointerMove);
+    this.rootElement.addEventListener('pointerup', this.handlePointerUp);
+    this.rootElement.addEventListener('pointercancel', this.handlePointerUp);
 
     // pointer lock events
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
@@ -102,6 +110,11 @@ export class Input3DSystem extends System {
     this.rootElement.removeEventListener('mousedown', this.handleMouseDown);
     this.rootElement.removeEventListener('mouseup', this.handleMouseUp);
     this.rootElement.removeEventListener('contextmenu', this.handleContextMenu);
+
+    this.rootElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.rootElement.removeEventListener('pointermove', this.handlePointerMove);
+    this.rootElement.removeEventListener('pointerup', this.handlePointerUp);
+    this.rootElement.removeEventListener('pointercancel', this.handlePointerUp);
 
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
     document.removeEventListener('pointerlockerror', this.handlePointerLockError);
@@ -223,13 +236,45 @@ export class Input3DSystem extends System {
   };
 
   private handleMouseUp = (event: MouseEvent) => {
-    if (event.button === 0 && this.pressedAt) {
+    this.release(event.button, event.clientX, event.clientY);
+  };
+
+  private release(button: number, clientX: number, clientY: number): void {
+    if (button === 0 && this.pressedAt) {
       const [x, y] = this.pressedAt;
       this.pressedAt = undefined;
-      if (Math.hypot(event.clientX - x, event.clientY - y) <= CLICK_SLOP) this.addPress('click');
+      if (Math.hypot(clientX - x, clientY - y) <= CLICK_SLOP) this.addPress('click');
     }
-    this.mouseButtons.delete(event.button);
+    this.mouseButtons.delete(button);
     this.updateMouseButtons();
+  }
+
+  // A touch or pen press is the left button: a drag turns the camera, a tap clicks. A second
+  // finger is ignored. The mouse keeps its own events, because a mouse button pressed while
+  // another is held arrives as a pointermove, not a pointerdown.
+  private handlePointerDown = (event: PointerEvent) => {
+    if (event.pointerType === 'mouse' || !event.isPrimary) return;
+    if (!isSceneSurfaceEvent(event)) return;
+    // Suppresses the compatibility mouse events, which would press the button a second time
+    event.preventDefault();
+    this.touchPointer = event.pointerId;
+    this.pressedAt = [event.clientX, event.clientY];
+    this.mouseButtons.add(0);
+    this.updateMouseButtons();
+    this.initializeMousePosition(event.clientX, event.clientY);
+  };
+
+  private handlePointerMove = (event: PointerEvent) => {
+    if (event.pointerId !== this.touchPointer) return;
+    this.updateMousePosition(event.clientX, event.clientY);
+  };
+
+  // A cancelled touch (the system took the gesture) releases without clicking
+  private handlePointerUp = (event: PointerEvent) => {
+    if (event.pointerId !== this.touchPointer) return;
+    this.touchPointer = undefined;
+    if (event.type === 'pointercancel') this.pressedAt = undefined;
+    this.release(0, event.clientX, event.clientY);
   };
 
   private handlePointerLockChange = () => {

@@ -117,6 +117,10 @@ const en = {
       `Prop worker call: piles ${piles} · bodies ${bodies} · rapier ${world} ms` +
       (dropped > 0 ? `; behind, ${dropped} ms of simulated time dropped` : ''),
     physicsIdle: 'idle',
+    pixelRatio: 'Pixel density',
+    pixelRatioHint:
+      'Canvas pixels per screen point; GPU fragment work scales with its square, below 1 the browser upscales',
+    pixelRatioDevice: (ratio: number) => `Device (${ratio}×)`,
     physicsRate: 'Physics rate',
     physicsRateHint:
       'Ticks a simulated second the loose props are stepped at; drawn blended between ticks',
@@ -654,6 +658,9 @@ const zh: Messages = {
       `道具 worker 一次调用：堆 ${piles} · 刚体 ${bodies} · rapier ${world} ms` +
       (dropped > 0 ? `；追不上，丢弃了 ${dropped} ms 模拟时间` : ''),
     physicsIdle: '空闲',
+    pixelRatio: '像素密度',
+    pixelRatioHint: '每个屏幕点的画布像素数；片元的 GPU 开销按它的平方变化，低于 1 时由浏览器放大',
+    pixelRatioDevice: (ratio: number) => `设备（${ratio}×）`,
     physicsRate: '物理频率',
     physicsRateHint: '道具物理每模拟秒的 tick 数；两 tick 之间插值绘制',
     hz: (rate: number) => `${rate} Hz`,

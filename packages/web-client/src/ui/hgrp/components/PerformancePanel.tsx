@@ -1,10 +1,18 @@
-import { SegmentedControl, Tooltip } from '@radix-ui/themes';
+import { SegmentedControl, Select, Tooltip } from '@radix-ui/themes';
 import { gpuTimingSettings } from '@renderer/frame/gpuTimings';
 import { useEffect } from 'react';
 import type { TickTime } from '../../../game/tickWindow';
 import { healthOf, LOGIC_BUDGET_MS } from '../performance';
 import { PROP_RATES, type PropRate } from '@ecs/systems/physics/props/protocol';
-import { FRAME_CAPS, type FrameCap, setFrameCap, setPhysicsRate } from '../store';
+import {
+  FRAME_CAPS,
+  type FrameCap,
+  PIXEL_RATIOS,
+  type PixelRatio,
+  setFrameCap,
+  setPhysicsRate,
+  setPixelRatio,
+} from '../store';
 import { usePerformance, useWorkbench } from './hooks';
 import { useMessages } from './messages';
 
@@ -24,6 +32,7 @@ export function PerformancePanel() {
         <FrameRate />
         <FrameCapSwitch />
       </div>
+      <PixelRatioSwitch />
       <RenderRows />
       <LogicRow />
       <PhysicsRow />
@@ -58,6 +67,34 @@ function FrameCapSwitch() {
           </SegmentedControl.Item>
         ))}
       </SegmentedControl.Root>
+    </Tooltip>
+  );
+}
+
+function PixelRatioSwitch() {
+  const t = useMessages().performance;
+  const ratio = useWorkbench((state) => state.layout.pixelRatio);
+  const label = (option: PixelRatio) =>
+    option === 0 ? t.pixelRatioDevice(window.devicePixelRatio || 1) : `${option}×`;
+  return (
+    <Tooltip content={t.pixelRatioHint}>
+      <div className="hgrp-performance-row">
+        <span className="hgrp-performance-label">{t.pixelRatio}</span>
+        <Select.Root
+          size="1"
+          value={String(ratio)}
+          onValueChange={(value) => setPixelRatio(Number(value) as PixelRatio)}
+        >
+          <Select.Trigger aria-label={t.pixelRatio} />
+          <Select.Content position="popper">
+            {PIXEL_RATIOS.map((option) => (
+              <Select.Item key={option} value={String(option)}>
+                {label(option)}
+              </Select.Item>
+            ))}
+          </Select.Content>
+        </Select.Root>
+      </div>
     </Tooltip>
   );
 }
