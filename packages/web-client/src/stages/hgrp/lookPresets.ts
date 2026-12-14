@@ -6,6 +6,8 @@ import { paramDefaults } from '@renderer/params/schema';
 import {
   ATMOSPHERE_PARAMS,
   type AtmosphereParams,
+  CLOUD_PARAMS,
+  type CloudParams,
   EnvironmentSource,
   sceneEnvironment,
 } from '@renderer/webGPU/renderer/sceneEnvironment';
@@ -41,6 +43,7 @@ export interface HGRPLook {
       yaw: number;
       hdri?: HGRPHdriId;
       atmosphere?: AtmosphereParams;
+      clouds?: CloudParams;
       sky?: boolean;
     };
     shadow: { enabled: boolean; strength: number; depthBias: number; normalBias: number };
@@ -99,6 +102,7 @@ export function currentLook(): HGRPLook {
         yaw: sceneEnvironment.yaw,
         hdri: hgrpEnvironment.hdri,
         atmosphere: structuredClone(sceneEnvironment.atmosphere),
+        clouds: structuredClone(sceneEnvironment.clouds),
         sky: hgrpEnvironment.sky,
       },
       shadow: { ...sceneSettings.shadow },
@@ -163,6 +167,9 @@ export function applyLook(look: Partial<HGRPLook>): void {
           structuredClone(lighting.environment.atmosphere),
         );
       }
+      if (lighting.environment.clouds) {
+        Object.assign(sceneEnvironment.clouds, structuredClone(lighting.environment.clouds));
+      }
       if (typeof lighting.environment.sky === 'boolean') {
         setHGRPSky({ sky: lighting.environment.sky });
       }
@@ -217,11 +224,16 @@ function variant(changes: (look: HGRPLook) => void): HGRPLook {
   return look;
 }
 
-function outdoor(look: HGRPLook, atmosphere: Partial<AtmosphereParams> = {}): void {
+function outdoor(
+  look: HGRPLook,
+  atmosphere: Partial<AtmosphereParams> = {},
+  clouds: Partial<CloudParams> = {},
+): void {
   look.lighting.environment = {
     ...look.lighting.environment,
     source: 'procedural',
     atmosphere: { ...paramDefaults(ATMOSPHERE_PARAMS), ...atmosphere },
+    clouds: { ...paramDefaults(CLOUD_PARAMS), ...clouds },
     sky: true,
   };
 }
@@ -249,7 +261,7 @@ function builtinPresets(): HGRPLookPreset[] {
         look.lighting.lightDirection = [0.3, 0.3, -0.9];
         look.lighting.clearColor = [0.1, 0.1, 0.115];
         // Late-afternoon haze
-        outdoor(look, { visibility: 30000 });
+        outdoor(look, { visibility: 30000 }, { coverage: 0.3, type: 0.75 });
       }),
     },
     {
@@ -261,7 +273,12 @@ function builtinPresets(): HGRPLookPreset[] {
         look.lighting.ambientIntensity = Math.min(1.5, ambientIntensity * 1.6);
         look.lighting.clearColor = [0.14, 0.14, 0.15];
         // Overcast as thick haze: the sun dimmed, the sky near even
-        outdoor(look, { visibility: 4000, aerosolAlbedo: 0.97, mieAnisotropy: 0.6 });
+        // and a low, closed layer of stratus
+        outdoor(
+          look,
+          { visibility: 4000, aerosolAlbedo: 0.97, mieAnisotropy: 0.6 },
+          { coverage: 0.9, type: 0.15, base: 900, thickness: 1200 },
+        );
       }),
     },
     {

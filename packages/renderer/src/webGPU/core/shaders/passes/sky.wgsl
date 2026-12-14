@@ -20,6 +20,10 @@ fn fs_main(input: FullscreenVertex) -> @location(0) vec4<f32> {
         let through = transmittance_uv(a, a.radii.z, env.y);
         radiance = textureSampleLevel(sky_view_lut, lut_sampler, view, 0.0).rgb +
             atmosphere_sun_disc(a, env, textureSampleLevel(transmittance_lut, lut_sampler, through, 0.0).rgb);
+        if sky.mode.y > 0.5 {
+            let cloud = textureSampleLevel(cloud_map, lut_sampler, ndc_to_uv(input.ndc), 0.0);
+            radiance = radiance * cloud.a + cloud.rgb;
+        }
     }
     return vec4<f32>(radiance * env_scale(), 1.0);
 }

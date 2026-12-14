@@ -14,6 +14,7 @@ import {
   sceneEnvironment,
 } from '../sceneEnvironment';
 import { sceneSettings } from '../sceneSettings';
+import type { CloudStage } from './CloudStage';
 import type { EnvironmentBakePass } from './EnvironmentBakePass';
 
 // struct SkyUniforms: the inverse view-projection, the mode, the atmosphere
@@ -41,7 +42,13 @@ export class SkyStage {
   @Inject(ServiceTokens.SHADER_MANAGER) private accessor shaderManager!: ShaderManager;
   @Inject(ServiceTokens.BIND_GROUP_MANAGER) private accessor bindGroupManager!: BindGroupManager;
 
-  constructor(private readonly environment: EnvironmentBakePass) {}
+  // The cloud map the bind group was built with: the cloud stage replaces it on a resize
+  private cloudView?: GPUTextureView;
+
+  constructor(
+    private readonly environment: EnvironmentBakePass,
+    private readonly clouds: CloudStage,
+  ) {}
 
   /** Encode the sky; the caller's encode-state cache is invalid afterwards. */
   encode(
@@ -54,6 +61,7 @@ export class SkyStage {
     mat4.invert(this.uniforms.subarray(0, 16), camera.viewProjectionMatrix);
     const procedural = effectiveEnvironmentSource() === 'procedural';
     this.uniforms[16] = procedural ? 1 : 0;
+    this.uniforms[17] = procedural && this.clouds.visible() ? 1 : 0;
     if (procedural) {
       packAtmosphere(
         sceneEnvironment.atmosphere,
@@ -76,14 +84,16 @@ export class SkyStage {
   }
 
   // The bake pass allocates its source cubemap and the atmosphere's tables once, so the group is
-  // built once
+  // rebuilt only for a new cloud map
   private ensureBindGroup(): GPUBuffer {
-    if (!this.uniformBuffer) {
-      this.uniformBuffer = this.device.createBuffer({
-        label: 'sky_uniforms',
-        size: SKY_UNIFORM_FLOATS * 4,
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      });
+    this.uniformBuffer ??= this.device.createBuffer({
+      label: 'sky_uniforms',
+      size: SKY_UNIFORM_FLOATS * 4,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const cloudView = this.clouds.getView();
+    if (cloudView !== this.cloudView) {
+      this.cloudView = cloudView;
       this.bindGroup = this.device.createBindGroup({
         label: 'sky_bind_group',
         layout: this.skyLayout(),
@@ -93,6 +103,7 @@ export class SkyStage {
           { binding: 2, resource: this.environment.atmosphere.getSkyView() },
           { binding: 3, resource: this.environment.atmosphere.getTransmittance() },
           { binding: 4, resource: this.environment.atmosphere.getSampler() },
+          { binding: 5, resource: cloudView },
         ],
       });
     }
@@ -112,6 +123,7 @@ export class SkyStage {
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
         { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
       ],
     });
     return this.layout;

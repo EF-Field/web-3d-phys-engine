@@ -73,6 +73,7 @@ import { AssetLoader } from '../core/AssetLoader';
 import { assetRegistry } from '../core/AssetRegistry';
 import { SceneColorAdjustmentStage } from './passes/SceneColorAdjustmentStage';
 import { AerialPerspectiveStage } from './passes/AerialPerspectiveStage';
+import { CloudStage } from './passes/CloudStage';
 import { SkyStage } from './passes/SkyStage';
 import { SceneDepthResolvePass } from './passes/SceneDepthResolvePass';
 import { ForwardPass } from './passes/ForwardPass';
@@ -96,6 +97,7 @@ interface FramePasses {
   computePass: ComputePass;
   environmentBakePass: EnvironmentBakePass;
   aerialPerspective: AerialPerspectiveStage;
+  clouds: CloudStage;
   sharpenPass: SharpenPass;
   upscalePass: UpscalePass;
   characterShadowPass: CharacterShadowPass;
@@ -184,6 +186,7 @@ export class WebGPURenderer implements IWebGPURenderer {
   private readonly computePass: ComputePass;
   private readonly environmentBakePass: EnvironmentBakePass;
   private readonly aerialPerspective: AerialPerspectiveStage;
+  private readonly clouds: CloudStage;
   private readonly sharpenPass: SharpenPass;
   private readonly upscalePass: UpscalePass;
   private readonly characterShadowPass: CharacterShadowPass;
@@ -335,6 +338,7 @@ export class WebGPURenderer implements IWebGPURenderer {
     this.computePass = passes.computePass;
     this.environmentBakePass = passes.environmentBakePass;
     this.aerialPerspective = passes.aerialPerspective;
+    this.clouds = passes.clouds;
     this.sharpenPass = passes.sharpenPass;
     this.upscalePass = passes.upscalePass;
     this.characterShadowPass = passes.characterShadowPass;
@@ -441,13 +445,14 @@ export class WebGPURenderer implements IWebGPURenderer {
 
     const environmentBakePass = new EnvironmentBakePass();
     const aerialPerspective = new AerialPerspectiveStage(environmentBakePass);
+    const clouds = new CloudStage(environmentBakePass, aerialPerspective);
     const forwardPass = new ForwardPass(
       {
         familyStages,
         particleStage: new ParticleStage(),
         instanceStage,
         sceneColorAdjustmentStage: new SceneColorAdjustmentStage(),
-        skyStage: new SkyStage(environmentBakePass),
+        skyStage: new SkyStage(environmentBakePass, clouds),
         aerialPerspective,
         sceneDepthResolve: new SceneDepthResolvePass({
           getForwardDepthTexture: () => this.sizedTextures.depth,
@@ -515,6 +520,7 @@ export class WebGPURenderer implements IWebGPURenderer {
       ]),
       environmentBakePass,
       aerialPerspective,
+      clouds,
       sharpenPass: new SharpenPass(),
       upscalePass: new UpscalePass(),
       characterShadowPass,
@@ -1143,6 +1149,14 @@ export class WebGPURenderer implements IWebGPURenderer {
     this.computePass.encode(commandEncoder);
     this.environmentBakePass.execute(commandEncoder);
     this.aerialPerspective.compute(commandEncoder, frameData.scene.camera);
+    const size = this.renderSize();
+    this.clouds.compute(
+      commandEncoder,
+      frameData.scene.camera,
+      size.width,
+      size.height,
+      sceneSettings.shaderClock ?? frameData.globalUniforms.time,
+    );
     this.characterShadowPass.execute(commandEncoder, frameData, casters);
     this.sceneShadowPass.execute(commandEncoder, frameData, casters);
     this.depthPrepass.execute(commandEncoder, frameData, prepassDraws);

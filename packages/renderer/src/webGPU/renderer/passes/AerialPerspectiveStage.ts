@@ -42,6 +42,7 @@ export class AerialPerspectiveStage {
   private readonly camera = vec3.create();
   private uniformBuffer?: GPUBuffer;
   private volume?: GPUTexture;
+  private volumeView?: GPUTextureView;
   private kernel?: { pipeline: GPUComputePipeline; group: GPUBindGroup };
   private bindGroup?: GPUBindGroup;
   private layout?: GPUBindGroupLayout;
@@ -60,6 +61,18 @@ export class AerialPerspectiveStage {
   /** Whether the frame has aerial perspective: the atmosphere is drawn behind the scene. */
   active(): boolean {
     return sceneEnvironment.background && effectiveEnvironmentSource() === 'procedural';
+  }
+
+  /** The volume: per froxel, the air's in-scattering (rgb) and mean transmittance (a). */
+  getVolumeView(): GPUTextureView {
+    this.ensureResources();
+    this.volumeView ??= this.volume!.createView();
+    return this.volumeView;
+  }
+
+  /** km: the distance the volume's last slice ends at. */
+  maxDistance(): number {
+    return MAX_DISTANCE_KM;
   }
 
   /** Fill the volume for the frame's camera, ahead of the forward pass. */
@@ -161,7 +174,7 @@ export class AerialPerspectiveStage {
       layout: this.applyLayout(),
       entries: [
         { binding: 0, resource: { buffer: this.uniformBuffer! } },
-        { binding: 1, resource: this.volume!.createView() },
+        { binding: 1, resource: this.getVolumeView() },
         { binding: 2, resource: this.environment.atmosphere.getSampler() },
       ],
     });

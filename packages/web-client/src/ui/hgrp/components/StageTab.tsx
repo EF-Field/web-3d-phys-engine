@@ -1,6 +1,7 @@
 import { Button, Dialog, Flex, TextField } from '@radix-ui/themes';
 import {
   ATMOSPHERE_PARAMS,
+  CLOUD_PARAMS,
   type EnvironmentSource,
 } from '@renderer/webGPU/renderer/sceneEnvironment';
 import { Download, Save, Trash2, Upload } from 'lucide-react';
@@ -338,6 +339,17 @@ export function StageTab() {
               labels={t.atmosphereFields}
               onChange={(name, value) => {
                 (sceneEnvironment.atmosphere as Record<string, unknown>)[name] = value;
+                bump();
+              }}
+            />
+          )}
+          {sceneEnvironment.source === 'procedural' && (
+            <ParamFields
+              schema={CLOUD_PARAMS}
+              values={sceneEnvironment.clouds}
+              labels={t.cloudFields}
+              onChange={(name, value) => {
+                (sceneEnvironment.clouds as Record<string, unknown>)[name] = value;
                 bump();
               }}
             />

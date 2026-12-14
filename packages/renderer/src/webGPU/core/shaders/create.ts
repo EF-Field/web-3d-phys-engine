@@ -761,6 +761,38 @@ export function createAerialPerspectiveVolumeShaderModule(): ShaderModule {
   );
 }
 
+export const CLOUD_NOISE_SHADER = 'cloud_noise';
+
+export function createCloudNoiseShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    CLOUD_NOISE_SHADER,
+    'compute/cloud_noise.wgsl',
+    ['math/tileable_noise.wgsl', 'math/scalar.wgsl', 'bindings/cloud_noise_bindings.wgsl'],
+    "The cloud layer's tiling noise textures, filled once",
+  );
+}
+
+export const CLOUDS_SHADER = 'clouds';
+
+export function createCloudsShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    CLOUDS_SHADER,
+    'compute/clouds.wgsl',
+    [
+      'core/constants.wgsl',
+      'core/atmosphere_types.wgsl',
+      'core/cloud_types.wgsl',
+      'math/scalar.wgsl',
+      'lighting/atmosphere.wgsl',
+      'bindings/cloud_bindings.wgsl',
+      'lighting/atmosphere_scattering.wgsl',
+      'lighting/clouds.wgsl',
+      'core/fullscreen.wgsl',
+    ],
+    'The cloud layer over the camera view, marched and accumulated over frames',
+  );
+}
+
 export const AERIAL_PERSPECTIVE_SHADER = 'aerial_perspective';
 
 export function createAerialPerspectiveShaderModule(): ShaderModule {
@@ -830,6 +862,8 @@ export function createShaderModules(): ShaderModule[] {
     createSkyShaderModule(),
     createAtmosphereLUTsShaderModule(),
     createAerialPerspectiveVolumeShaderModule(),
+    createCloudNoiseShaderModule(),
+    createCloudsShaderModule(),
     createAerialPerspectiveShaderModule(),
     createEnvironmentBakeShaderModule(),
   ];
