@@ -18,8 +18,8 @@ export interface CollisionBody {
   shape: Collider3DShape;
   collider: RAPIER.Collider;
   // A tube's colliders, one a segment (the first is `collider`), and each one's pose in the
-  // entity's frame: its middle, the turn that lays a capsule's y axis along it and half its length
-  parts?: { collider: RAPIER.Collider; middle: vec3; turn: quat; half: number }[];
+  // entity's frame: its middle and the turn that lays a capsule's y axis along it
+  parts?: { collider: RAPIER.Collider; middle: vec3; turn: quat }[];
   // What a static body is to the props' mirror, and whether the mirror has it
   mirror?: StaticShape;
   mirrored: boolean;

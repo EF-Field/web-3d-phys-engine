@@ -405,9 +405,10 @@ export class CollisionWorldSystem extends System {
   ): CollisionBody {
     const rapier = this.rapier!;
     const physics = this.physics!;
-    const { points, radius } = shape;
+    const { points, radii } = shape;
     const parts: NonNullable<CollisionBody['parts']> = [];
-    for (let i = 3; i + 2 < points.length; i += 3) {
+    for (let i = 3, n = 1; i + 2 < points.length; i += 3, n++) {
+      const radius = 0.5 * (radii[n - 1] + radii[n]);
       const from = vec3.fromValues(points[i - 3], points[i - 2], points[i - 1]);
       const to = vec3.fromValues(points[i], points[i + 1], points[i + 2]);
       const along = vec3.subtract(vec3.create(), to, from);
@@ -421,7 +422,6 @@ export class CollisionWorldSystem extends System {
         collider: physics.createCollider(desc),
         middle: vec3.lerp(vec3.create(), from, to, 0.5),
         turn,
-        half: length / 2,
       });
     }
     if (parts.length === 0) throw new Error('tube collider: a line of no segment');
@@ -434,15 +434,14 @@ export class CollisionWorldSystem extends System {
       parts,
       mirrored: false,
       center: undefined,
-      placed: new Float32Array(8).fill(NaN),
+      placed: new Float32Array(7).fill(NaN),
       release: () => this.release(body),
     };
     this.placeTube(body);
     return body;
   }
 
-  // Places a tube's colliders at its entity's transform, as thick as its shape now; whether it
-  // moved or changed
+  // Places a tube's colliders at its entity's transform; whether it moved
   private placeTube(body: CollisionBody): boolean {
     if (body.shape.kind !== 'tube' || !body.parts) return false;
     const transform = body.entity.tryGetComponent(Transform3DComponent);
@@ -456,7 +455,6 @@ export class CollisionWorldSystem extends System {
     }
     const t = this.translation;
     const r = this.rotation;
-    const { radius } = body.shape;
     const placed = body.placed;
     if (
       placed[0] === t[0] &&
@@ -465,23 +463,18 @@ export class CollisionWorldSystem extends System {
       placed[3] === r[0] &&
       placed[4] === r[1] &&
       placed[5] === r[2] &&
-      placed[6] === r[3] &&
-      placed[7] === radius
+      placed[6] === r[3]
     ) {
       return false;
     }
-    const widened = placed[7] !== radius;
-    placed.set([t[0], t[1], t[2], r[0], r[1], r[2], r[3], radius]);
+    placed.set([t[0], t[1], t[2], r[0], r[1], r[2], r[3]]);
     const at = vec3.create();
     const turned = quat.create();
-    for (const { collider, middle, turn, half } of body.parts) {
+    for (const { collider, middle, turn } of body.parts) {
       vec3.add(at, vec3.transformQuat(at, middle, r), t);
       quat.multiply(turned, r, turn);
       collider.setTranslation({ x: at[0], y: at[1], z: at[2] });
       collider.setRotation({ x: turned[0], y: turned[1], z: turned[2], w: turned[3] });
-      // A new shape rather than setRadius, which leaves the collider's cached shape (what a
-      // query casts) at the old radius (rapier3d-compat 0.21)
-      if (widened) collider.setShape(new this.rapier!.Capsule(half, radius));
     }
     return true;
   }

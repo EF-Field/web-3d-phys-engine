@@ -1145,7 +1145,7 @@ export function setStageAir<K extends keyof AirSettings>(name: K, value: AirSett
   if (connectedWorld) setHGRPAir(connectedWorld, name, value);
 }
 
-/** Whether the stage's strikes throw air waves, and whether they are drawn (AIR_WAVE_PARAMS). */
+/** What of the air the strikes stir is drawn (AIR_WAVE_PARAMS). */
 export function stageAirWaves(): AirWaveSettings {
   return connectedWorld ? hgrpAirWaves(connectedWorld) : paramDefaults(AIR_WAVE_PARAMS);
 }

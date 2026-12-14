@@ -111,13 +111,11 @@ export type CastEffect =
   | { kind: 'hitArea'; shapes: CastHitShape[] };
 
 /**
- * What a sweep has gathered for the air wave it throws off as it ends, metres: the points its
- * blade's middle went through, the blade's fastest speed (m/s) and its half width.
+ * What a sweep has gathered for the air blade it throws off as it ends, metres: the points its
+ * blade's middle went through.
  */
 export interface AirWaveCharge {
   path: number[];
-  speed: number;
-  radius: number;
 }
 
 /**

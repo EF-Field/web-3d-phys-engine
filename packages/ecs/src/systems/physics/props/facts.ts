@@ -5,7 +5,7 @@ import { createNoise4D } from 'simplex-noise';
 import type { MoveTier } from '../../../components/combat/CastEffectsComponent';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
-import { airWaveAt } from '../airWave';
+import { inAirWave } from '../airWave';
 import type { AirSource, BlastWave, Turbulence } from '../propAir';
 import type { AirWaveInput, KickInput, PropInput, SweepInput } from './protocol';
 import { ShedVortices } from './vortices';
@@ -100,11 +100,11 @@ export class PropFacts {
     }
   }
 
-  /** The air of the air wave `point` lies in, into `out`: whether it lies in one. */
+  /** The air of the air blade `point` lies in, into `out`: whether it lies in one. */
   airWaveAt(out: vec3, point: Vec3 | vec3): boolean {
     for (const wave of this.airWaves) {
-      const velocity = airWaveAt(wave, wave.anchor, point);
-      if (velocity) {
+      if (inAirWave(wave, wave.anchor, point)) {
+        const { velocity } = wave;
         vec3.set(out, velocity[0], velocity[1], velocity[2]);
         return true;
       }

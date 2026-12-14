@@ -139,7 +139,7 @@ export class PropActionSystem extends System {
     }
   }
 
-  // The air waves flying now: the air of their tubes
+  // The air blades flying now: the air of their crescents
   private gatherAirWaves(): void {
     const { airWaves } = this.actions;
     airWaves.length = 0;
@@ -155,12 +155,13 @@ export class PropActionSystem extends System {
       const { position } = entity.getComponent<Transform3DComponent>(
         Transform3DComponent.componentName,
       );
-      const v = wave.velocity;
+      const { velocity: v, moved } = wave;
       airWaves.push({
         anchor: [position[0], position[1], position[2]],
         arc: Array.from(wave.arc, (value) => value * unit),
-        radius: wave.radius * unit,
+        radii: Array.from(wave.radii, (value) => value * unit),
         velocity: [v[0] * unit, v[1] * unit, v[2] * unit],
+        moved: [moved[0] * unit, moved[1] * unit, moved[2] * unit],
       });
     }
   }

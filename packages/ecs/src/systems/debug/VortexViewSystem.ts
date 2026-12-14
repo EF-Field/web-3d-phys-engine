@@ -1,4 +1,3 @@
-import { Physics } from '@physics';
 import { AirFlowComponent } from '../../components/physics/AirFlowComponent';
 import { Mesh3DComponent } from '../../components/physics/mesh/Mesh3DComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
@@ -11,14 +10,16 @@ import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import { rgba } from '../../utils/color';
-import { sweptVortex, vortexTurning } from '../physics/vortex';
+import { sweptVortex, VORTEX_END, vortexEnergy, vortexTurning } from '../physics/vortex';
 import { tubeMesh } from './AirWaveViewSystem';
 
-// The ring's linear colour, and its opacity while its fastest air is at least FULL m/s: slower,
-// it fades with it, gone at the speed a vortex is taken to have spread into the air
+// The ring's linear colour, and its opacity while its energy is at least FULL J: under it the
+// ring fades as the log of it, gone as the vortex falls apart (VORTEX_END)
 const COLOR: [number, number, number] = [0.45, 1.0, 0.75];
-const OPACITY = 0.4;
-const FULL = 5;
+const OPACITY = 0.6;
+const FULL = 10;
+// m: the ring is drawn at least this thick, its core being far thinner as it is shed
+const THINNEST = 0.03;
 // What the view puts on a vortex to draw it, and takes off it again
 const DRAWN = [
   Mesh3DComponent.componentName,
@@ -30,8 +31,8 @@ const DRAWN = [
 /**
  * Shows the vortices the blades shed (VortexComponent), a debug view (DEBUG_VIEWS): each vortex
  * entity is drawn itself, as the ring its loops leave between them — along the rungs' near ends,
- * back along their far ends — as thick as its core has spread (tint_shader inflates a mesh laid
- * on the ring), fading as its air slows. Its rungs grow as the blade sheds and ride the air, so
+ * back along their far ends — as thick as its core has spread, and no thinner than THINNEST
+ * (tint_shader inflates a mesh laid on the ring), fading as its energy runs out. Its rungs grow as the blade sheds and ride the air, so
  * the ring is laid anew every frame (Mesh3DComponent.setMesh). What draws it is put on the vortex
  * and goes with it, and the view takes it off every vortex as it goes (destroy).
  */
@@ -59,19 +60,21 @@ export class VortexViewSystem extends System {
       const vortex = entity.getComponent<VortexComponent>(VortexComponent.componentName);
       const swept = sweptVortex(vortex);
       if (!swept) continue;
-      const { core, circulation } = vortexTurning(swept, cell);
+      const { core } = vortexTurning(swept, cell);
+      const energy = vortexEnergy(swept, cell, unit);
       if (!entity.hasComponent(VortexViewComponent.componentName)) this.draw(entity);
       const ring = ringOf(vortex);
       const { vertices, indices } = tubeMesh(ring);
       entity
         .getComponent<Mesh3DComponent>(Mesh3DComponent.componentName)
         .setMesh(vertices, indices);
-      const peak = Physics.Fluid.Vortex.peakSpeed(circulation, core);
       const { material } = entity.getComponent<MaterialComponent>(MaterialComponent.componentName);
       material.shaderParams = {
         color: COLOR,
-        opacity: OPACITY * Math.min(1, peak / FULL),
-        inflate: core * unit,
+        opacity:
+          OPACITY *
+          Math.min(1, Math.max(0, Math.log(energy / VORTEX_END) / Math.log(FULL / VORTEX_END))),
+        inflate: Math.max(core, THINNEST) * unit,
       };
     }
   }

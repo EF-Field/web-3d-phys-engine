@@ -2,8 +2,8 @@ import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
 import type { VortexComponent, VortexLoop } from '../../components/physics/VortexComponent';
 
-// m/s: a vortex whose fastest air is slower than this has spread into the air around
-export const VORTEX_STILL = 0.5;
+// J: a vortex whose air has less energy than this has fallen apart into the air around
+export const VORTEX_END = 0.1;
 
 /** A vortex's rungs and loops (VortexComponent), as the props' input carries them too. */
 export interface VortexRungs {
@@ -67,12 +67,23 @@ export function vortexTurning(
   return { core, circulation: vortex.circulation * fine };
 }
 
-/** Whether a vortex's air has gone still, in air carried by cells `cell` metres wide. */
-export function vortexStill(rungs: VortexRungs, cell: number): boolean {
-  const vortex = sweptVortex(rungs);
-  if (!vortex) return true;
+/**
+ * J, the energy of a swept vortex's turning finer than cells `cell` metres wide, as a ring of
+ * its area (in rungs of `unit` world units a metre): it runs out as its core spreads over it.
+ */
+export function vortexEnergy(vortex: SweptVortex, cell: number, unit: number): number {
   const { core, circulation } = vortexTurning(vortex, cell);
-  return Physics.Fluid.Vortex.peakSpeed(circulation, core) < VORTEX_STILL;
+  const radius = Math.sqrt(vortex.area / Math.PI) / unit;
+  return Physics.Fluid.Vortex.ringEnergy(Physics.const.AIR_DENSITY, circulation, radius, core);
+}
+
+/**
+ * Whether a vortex has fallen apart, its energy under VORTEX_END, in air carried by cells `cell`
+ * metres wide.
+ */
+export function vortexSpent(rungs: VortexRungs, cell: number, unit: number): boolean {
+  const vortex = sweptVortex(rungs);
+  return !vortex || vortexEnergy(vortex, cell, unit) < VORTEX_END;
 }
 
 /**

@@ -1,7 +1,7 @@
 import { vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
 import { circulation, liftCoefficient, STALL } from '../plate';
-import { addSegmentVelocity, loopCirculation, peakSpeed, spreadCore } from '../vortex';
+import { addSegmentVelocity, loopCirculation, peakSpeed, ringEnergy, spreadCore } from '../vortex';
 
 describe('a vortex line', () => {
   it('is a long straight line’s Γ/(2πd) away from its core, right-handed', () => {
@@ -24,6 +24,16 @@ describe('a vortex line', () => {
     const area: [number, number, number] = [0, 0, 0.25];
     const circulation = loopCirculation([0.3, 0, 0.06], area, 1.2);
     expect(1.2 * circulation * 0.25).toBeCloseTo(0.06, 12);
+  });
+
+  it('closed in a ring holds Kelvin’s energy, which runs out as its core spreads over it', () => {
+    expect(ringEnergy(1.2, 2, 0.5, 0.01)).toBeCloseTo(
+      0.5 * 1.2 * 4 * 0.5 * (Math.log(400) - 1.75),
+      12,
+    );
+    expect(ringEnergy(1.2, 2, 0.5, 0.1)).toBeLessThan(ringEnergy(1.2, 2, 0.5, 0.01));
+    expect(ringEnergy(1.2, 2, 0.5, 0.8)).toBe(0);
+    expect(ringEnergy(1.2, 2, 0.5, 0)).toBe(0);
   });
 
   it('spreads its core by the viscosity and its own turbulence', () => {

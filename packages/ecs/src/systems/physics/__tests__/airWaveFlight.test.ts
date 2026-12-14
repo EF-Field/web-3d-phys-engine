@@ -3,19 +3,24 @@ import { AirWaveComponent } from '../../../components/physics/AirWaveComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { WorldActionsComponent } from '../../../components/physics/WorldActionsComponent';
 import { World } from '../../../core/ecs/World';
-import { airWaveOf, createAirWaveEntity } from '../../../entities/areaEffects/airWave';
+import { airBladeOf, createAirWaveEntity } from '../../../entities/areaEffects/airWave';
+import { BlastWaveComponent } from '../../../components/physics/BlastWaveComponent';
+import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
+import { PropState, ROW_FLOATS } from '../props/protocol';
+import type { RegisteredField } from '../props/registeredField';
 import { ColliderComponent } from '../../../components/physics/ColliderComponent';
 import { AirWaveSystem } from '../AirWaveSystem';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
 
-describe('the air waves', () => {
+describe('the air blades', () => {
   let world: World;
   let flight: AirWaveSystem;
   const dt = 1 / 60;
-  const throwWave = () =>
+  const ARC = [-1, 0, 0, 0, 0, 0.3, 1, 0, 0];
+  const throwWave = (way: [number, number, number] = [0, 0, 1], height = 1) =>
     createAirWaveEntity(world, {
-      ...airWaveOf([0, 0, 0, 2, 0, 0], [0, 0, 6], 12, 1, 0.5)!,
-      anchor: [0, 1, 0],
+      ...airBladeOf(ARC, way, 'attack')!,
+      anchor: [0, height, 0],
       unit: 1,
     });
   const waves = () => world.getEntitiesWithComponents([AirWaveComponent]);
@@ -59,20 +64,65 @@ describe('the air waves', () => {
     expect(waves()).toHaveLength(0);
   });
 
-  it('meet the ground with their collider, and turn back off it on its surface', async () => {
-    const wave = createAirWaveEntity(world, {
-      ...airWaveOf([0, 0, 0, 2, 0, 0], [0, -6, 2], 12, 1, 0.5)!,
-      anchor: [0, 0.6, 0],
-      unit: 1,
-    });
+  it('meet the ground with their collider and become a blast there, all they had left', async () => {
+    const wave = throwWave([0, -1, 0], 0.6);
     const component = wave.getComponent<AirWaveComponent>(AirWaveComponent.componentName);
-    const { position } = wave.getComponent<Transform3DComponent>(
+    const thrown = component.energy;
+    for (let i = 0; i < 30 && waves().length > 0; i++) await world.updateRender(dt);
+    expect(waves()).toHaveLength(0);
+    const blasts = world.getEntitiesWithComponents([BlastWaveComponent]);
+    expect(blasts).toHaveLength(1);
+    const blast = blasts[0].getComponent<BlastWaveComponent>(BlastWaveComponent.componentName);
+    // ½·M·u² of the disc's air is the energy it was given: under what it was thrown with
+    expect(blast.peak).toBeGreaterThan(0);
+    const { position } = blasts[0].getComponent<Transform3DComponent>(
       Transform3DComponent.componentName,
     );
-    for (let i = 0; i < 30 && component.bounced === 0; i++) await world.updateRender(dt);
-    expect(component.bounced).toBe(1);
-    expect(component.velocity[1]).toBeGreaterThan(0);
-    // Its arc stands a radius above the ground it rests on
-    expect(position[1]).toBeGreaterThan(component.radius * 0.9);
+    expect(position[1]).toBeCloseTo(0, 1);
+    expect(thrown).toBeGreaterThan(0);
+  });
+
+  it('spend energy on each prop they sweep over, once', async () => {
+    const field = world.createEntity('object');
+    const count = 4;
+    const props = world.createComponent(RigidPropsComponent, {
+      unit: 1,
+      kinds: [
+        {
+          id: 'leaf',
+          halfExtents: [0.05, 0.001, 0.05],
+          mass: 0.01,
+          air: 'plate',
+          material: {} as never,
+        },
+      ],
+      props: Array.from({ length: count }, (_, i) => ({
+        kind: 0,
+        position: [-0.6 + 0.4 * i, 1, 1] as [number, number, number],
+        rotation: [0, 0, 0, 1] as [number, number, number, number],
+      })),
+    }) as RigidPropsComponent;
+    const to = new Float32Array(count * ROW_FLOATS);
+    props.props.forEach((prop, i) => {
+      to[i * ROW_FLOATS + 3] = prop.position[0];
+      to[i * ROW_FLOATS + 7] = prop.position[1];
+      to[i * ROW_FLOATS + 11] = prop.position[2];
+    });
+    props.field = {
+      id: 1,
+      to,
+      output: { states: new Uint8Array(count).fill(PropState.ASLEEP) },
+    } as unknown as RegisteredField;
+    field.addComponent(props);
+    world.addEntity(field);
+    const wave = throwWave();
+    const component = wave.getComponent<AirWaveComponent>(AirWaveComponent.componentName);
+    const alone = throwWave([0, 0, -1]);
+    const free = alone.getComponent<AirWaveComponent>(AirWaveComponent.componentName);
+    for (let i = 0; i < 10; i++) await world.updateRender(dt);
+    expect(component.hit.size).toBe(count);
+    expect(free.hit.size).toBe(0);
+    // Each m·v² at its speed: it has less left than the one that met none
+    expect(component.energy).toBeLessThan(free.energy);
   });
 });

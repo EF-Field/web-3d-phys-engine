@@ -34,12 +34,10 @@ export const AIR_PARAMS = {
 
 export type AirSettings = ParamValues<typeof AIR_PARAMS>;
 
-// The air waves the strikes throw: whether they are thrown (AirWaveSettingsComponent), and
-// whether they, the blast waves the impacts set off and the vortices the blades shed are drawn
-// (their debug views)
+// Whether the blast waves the impacts set off and the vortices the blades shed are drawn (their
+// debug views). The stage's strikes throw no air blades (AirWaveSettingsComponent): their sweeps
+// do not yet reach where the weapon is seen to strike, and a blade thrown off them flies wrong
 export const AIR_WAVE_PARAMS = {
-  airWaves: { type: 'bool', default: false },
-  showAirWaves: { type: 'bool', default: false },
   showBlastWaves: { type: 'bool', default: false },
   showVortices: { type: 'bool', default: false },
 } as const satisfies ParamSchema;
@@ -53,16 +51,13 @@ const settings: AirSettings = paramDefaults(AIR_PARAMS);
 
 // The debug view each switch shows
 const VIEWS = {
-  showAirWaves: 'airWaves',
   showBlastWaves: 'blastWaves',
   showVortices: 'vortices',
-} as const satisfies Record<Exclude<keyof AirWaveSettings, 'airWaves'>, DebugView>;
+} as const satisfies Record<keyof AirWaveSettings, DebugView>;
 
-/** Whether the stage's strikes throw air waves, and what of them is drawn. */
+/** What of the air the strikes stir is drawn. */
 export function hgrpAirWaves(world: World): AirWaveSettings {
   return {
-    airWaves: airWaveSettings(world)?.thrown ?? false,
-    showAirWaves: debugViewShown(world, VIEWS.showAirWaves),
     showBlastWaves: debugViewShown(world, VIEWS.showBlastWaves),
     showVortices: debugViewShown(world, VIEWS.showVortices),
   };
@@ -73,12 +68,7 @@ export function setHGRPAirWaves<K extends keyof AirWaveSettings>(
   name: K,
   value: AirWaveSettings[K],
 ): void {
-  if (name === 'airWaves') {
-    const settings = airWaveSettings(world);
-    if (settings) settings.thrown = value;
-    return;
-  }
-  const view: (typeof VIEWS)[keyof typeof VIEWS] = VIEWS[name as Exclude<K, 'airWaves'>];
+  const view: (typeof VIEWS)[keyof typeof VIEWS] = VIEWS[name];
   if (value) showDebugView(world, view);
   else hideDebugView(world, view);
 }
@@ -94,14 +84,8 @@ export function installHGRPWorldActions(world: World): void {
   entity.setLabel(WORLD_ACTIONS);
   entity.addComponent(actions);
   entity.addComponent(new SimplePhysicsComponent(HGRP_SIMPLE_PHYSICS));
-  entity.addComponent(new AirWaveSettingsComponent(AIR_WAVE_PARAMS.airWaves.default));
+  entity.addComponent(new AirWaveSettingsComponent(false));
   world.addEntity(entity);
-}
-
-function airWaveSettings(world: World): AirWaveSettingsComponent | undefined {
-  return world
-    .getEntitiesWithComponents([AirWaveSettingsComponent])[0]
-    ?.tryGetComponent(AirWaveSettingsComponent);
 }
 
 export function hgrpAir(): AirSettings {

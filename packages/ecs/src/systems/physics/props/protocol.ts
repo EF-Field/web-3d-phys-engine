@@ -129,14 +129,16 @@ export interface BlastInput {
 }
 
 /**
- * An air wave now (AirWaveComponent), world units: a tube `radius` thick about `arc` (points
- * relative to `anchor`) whose air moves at `velocity`.
+ * An air blade now (AirWaveComponent), world units: a crescent reaching `radii` about `arc`
+ * (points relative to `anchor`) whose air moves at `velocity`, and which came `moved` to where
+ * it is over the last step: its air is all it swept.
  */
 export interface AirWaveInput {
   anchor: Vec3;
   arc: number[];
-  radius: number;
+  radii: number[];
   velocity: Vec3;
+  moved: Vec3;
 }
 
 /**

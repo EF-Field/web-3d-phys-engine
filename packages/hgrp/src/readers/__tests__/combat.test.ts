@@ -767,6 +767,17 @@ describe('cast effects', () => {
     expect(() => hgrpCombatPlan(lacking, {})).toThrow(/cs: no blackboard value radius/);
   });
 
+  it('has the skills whose effects it writes sweep, slam and launch nothing besides', () => {
+    const besides = hgrpCombatPlan(battle, {}).hooks.filter(
+      ({ on, action }) =>
+        on.kind === 'marker' &&
+        ['sk', 'cs', 'ult'].includes(on.skill) &&
+        action.kind === 'effect' &&
+        ['sweep', 'impact'].includes(action.effect.kind),
+    );
+    expect(besides).toEqual([]);
+  });
+
   it('lays a core over the skill’s center for a moment at each pulse, lifting all its reach', () => {
     const cores = hgrpCombatPlan(battle, {}).hooks.filter(
       ({ on, action }) =>
@@ -1290,7 +1301,9 @@ describe('cast effects', () => {
   });
 
   it('sweeps with the blade at each hit of a skill on a key, as heavy as its key', () => {
-    const tiers = hgrpCombatPlan(battle, {})
+    // A character none of whose skills' effects are written
+    const unwritten = { ...battle, templateId: 'chr_test' } as HGRPBattle;
+    const tiers = hgrpCombatPlan(unwritten, {})
       .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'sk')
       .flatMap(({ action }) =>
         action.kind === 'effect' && action.effect.kind === 'sweep' ? [action.effect.tier] : [],

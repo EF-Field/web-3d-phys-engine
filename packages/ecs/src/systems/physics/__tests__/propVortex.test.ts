@@ -81,7 +81,7 @@ describe('the vortices a blade sheds, as the props feel them', () => {
     expect(Array.from(far)).toEqual([0, 0, 0]);
   });
 
-  it('spread as they age and are gone once their fastest air is slow', () => {
+  it('spread as they age and are gone once they have fallen apart, their energy spent', () => {
     const facts = new PropFacts(RAPIER);
     facts.take({ ...emptyInput(), dt: 1 / 60, vortices: [loop(1)] });
     const first = facts.vortices.speed();

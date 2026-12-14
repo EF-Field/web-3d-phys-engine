@@ -91,3 +91,27 @@ export function peakSpeed(circulation: number, core: number): number {
 export function reach(circulation: number, speed: number): number {
   return speed > 0 ? Math.abs(circulation) / (2 * Math.PI * speed) : Infinity;
 }
+
+/**
+ * J, the kinetic energy of the air about a vortex ring of `circulation` (m²/s), `radius` and a
+ * core `core` thick, in a fluid of `density`: Kelvin's ½·ρ·Γ²·R·(ln(8R/a) − 7/4) for a core
+ * turning as a solid body (Lamb, Hydrodynamics §163). It runs out as the core spreads over the
+ * ring, none once the core is as wide as 8·e^(−7/4) ≈ 1.4 of its radius: the ring has fallen
+ * apart into the air about it.
+ */
+export function ringEnergy(
+  density: number,
+  circulation: number,
+  radius: number,
+  core: number,
+): number {
+  if (!(radius > 0) || !(core > 0)) return 0;
+  return (
+    0.5 *
+    density *
+    circulation *
+    circulation *
+    radius *
+    Math.max(0, Math.log((8 * radius) / core) - 7 / 4)
+  );
+}

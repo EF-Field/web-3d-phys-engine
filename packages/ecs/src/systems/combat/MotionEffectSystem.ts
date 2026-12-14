@@ -9,7 +9,6 @@ import { MotionSourceComponent } from '../../components/combat/MotionSourceCompo
 import { WeaponBladeComponent } from '../../components/combat/WeaponBladeComponent';
 import { AirWaveSettingsComponent } from '../../components/physics/AirWaveSettingsComponent';
 import { AirFlowComponent, type AirFlowField } from '../../components/physics/AirFlowComponent';
-import { arcLength } from '../../components/physics/AirWaveComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { VortexComponent, type VortexLoop } from '../../components/physics/VortexComponent';
 import { dealAction, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
@@ -18,7 +17,7 @@ import { SkeletonComponent } from '../../components/rendering/SkeletonComponent'
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
-import { airWaveOf, createAirWaveEntity } from '../../entities/areaEffects/airWave';
+import { airBladeOf, createAirWaveEntity } from '../../entities/areaEffects/airWave';
 import { createBlastWaveEntity } from '../../entities/areaEffects/blastWave';
 import { createVortexEntity } from '../../entities/areaEffects/vortex';
 import { airFlowVelocity } from '../physics/airFlow';
@@ -40,9 +39,6 @@ const DOWN: [number, number, number] = [0, -1, 0];
 const GROUND_PROBE = 0.5;
 // Metres: how far under its center a slam finds the ground it hits
 const SLAM_REACH = 50;
-// m/s: an air wave slower than this through the air can move nothing (a leaf lying flat needs
-// about 1.5 m/s of air to rise) and has spread into it
-const WAVE_END_SPEED = 1;
 // m: how far apart two rungs of a swing's vortex shed as the same one may be
 const SAME_RUNG = 1e-6;
 
@@ -331,12 +327,8 @@ export class MotionEffectSystem extends System {
           0.5 * (before[1] + before[4]),
           0.5 * (before[2] + before[5]),
         ],
-        speed: 0,
-        radius: 0,
       });
       charge.path.push(0.5 * (from[0] + to[0]), 0.5 * (from[1] + to[1]), 0.5 * (from[2] + to[2]));
-      charge.speed = Math.max(charge.speed, speed);
-      charge.radius = blade.radius * scale;
       const gain = source.gain.strike * source.gain.tier[effect.tier];
       const given = move.given ?? 0;
       // The weapon gives the air no more than the momentum it has itself
@@ -371,10 +363,9 @@ export class MotionEffectSystem extends System {
     }
   }
 
-  // A sweep with an aim throws off an air wave as it ends, about the middle of the way its blade
-  // went: the way its hit volumes reach from where the caster stands now, at the blade's fastest.
-  // Its air is what the blade swept, a tube as thick as the blade about that way, carrying the
-  // sweep's gain: thickened, so it keeps the length of its arc
+  // A sweep with an aim throws off an air blade as it ends, along the way its blade's middle
+  // went: the way its hit volumes reach from where the caster stands now, as its move's tier
+  // throws it (AIR_BLADE)
   private throwWave(
     out: WorldActionsComponent,
     caster: Entity,
@@ -395,22 +386,11 @@ export class MotionEffectSystem extends System {
       vec3.create(),
       vec3.transformMat3(vec3.create(), effect.aim as unknown as vec3, facing),
     );
-    const gain = source.gain.strike * source.gain.tier[effect.tier];
-    const radius = charge.radius * Math.sqrt(gain);
-    const amount =
-      Physics.Fluid.Puff.mass(Physics.const.AIR_DENSITY, radius, arcLength(charge.path)) *
-      charge.speed;
     const { path } = charge;
     const middle = 3 * Math.floor(path.length / 6);
     const anchor = path.slice(middle, middle + 3);
     const arc = path.map((value, i) => value - anchor[i % 3]);
-    const props = airWaveOf(
-      arc,
-      [way[0] * amount, way[1] * amount, way[2] * amount],
-      charge.speed,
-      WAVE_END_SPEED,
-      source.gain.rebound,
-    );
+    const props = airBladeOf(arc, way, effect.tier);
     if (!props) return;
     const { unit } = out;
     createAirWaveEntity(this.world, {

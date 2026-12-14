@@ -12,11 +12,9 @@ import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import { rgba } from '../../utils/color';
 
-// Linear colours of a wave as thrown and once it has turned back off the ground, and its opacity
-// as thrown: it thins as its air spreads over a wider section, (r₀ / r)²
-const THROWN: [number, number, number] = [0.35, 0.65, 1.0];
-const BOUNCED: [number, number, number] = [1.0, 0.45, 0.1];
-const OPACITY = 0.35;
+// A blade's linear colour, and its opacity as thrown: it fades as its speed does
+const COLOR: [number, number, number] = [0.35, 0.65, 1.0];
+const OPACITY = 0.5;
 // Vertices around the tube, and on each end cap from its rim to its pole
 const AROUND = 16;
 const CAP = 4;
@@ -29,10 +27,8 @@ const DRAWN = [
 ];
 
 /**
- * Shows the air waves (AirWaveComponent), a debug view (DEBUG_VIEWS): each wave entity is drawn
- * itself, as a tube along its arc as thick as it is (tint_shader inflates a mesh laid on the arc by
- * its radius), blue as thrown and orange once it has turned back off the ground, fading as it
- * widens. What draws it is put on the wave and goes with it, and the view takes it off every wave
+ * Shows the air blades (AirWaveComponent), a debug view (DEBUG_VIEWS): each blade entity is drawn
+ * itself, as its crescent about its arc, blue, fading as its speed does. What draws it is put on the wave and goes with it, and the view takes it off every wave
  * as it goes (destroy). Nothing of a wave is drawn otherwise: it is air.
  */
 export class AirWaveViewSystem extends System {
@@ -52,13 +48,12 @@ export class AirWaveViewSystem extends System {
       Transform3DComponent,
     ])) {
       const wave = entity.getComponent<AirWaveComponent>(AirWaveComponent.componentName);
-      let view = entity.tryGetComponent(AirWaveViewComponent);
-      if (!view) view = this.draw(entity, wave, unit);
+      if (!entity.hasComponent(AirWaveViewComponent.componentName)) this.draw(entity, wave, unit);
       const { material } = entity.getComponent<MaterialComponent>(MaterialComponent.componentName);
       material.shaderParams = {
-        color: wave.bounced > 0 ? BOUNCED : THROWN,
-        opacity: OPACITY * (view.thrownRadius / wave.radius) ** 2,
-        inflate: wave.radius * unit,
+        color: COLOR,
+        opacity: OPACITY * Math.sqrt(wave.energy / wave.thrownEnergy),
+        inflate: 0,
       };
     }
   }
@@ -71,9 +66,12 @@ export class AirWaveViewSystem extends System {
 
   // Draws the wave itself: a mesh laid on its arc (world units, about its anchor, where the wave
   // stands) with outward normals, its own material, so its thickness and look are its alone
-  private draw(wave: Entity, component: AirWaveComponent, unit: number): AirWaveViewComponent {
+  private draw(wave: Entity, component: AirWaveComponent, unit: number): void {
     const world = this.world;
-    const { vertices, indices } = tubeMesh(Array.from(component.arc, (value) => value * unit));
+    const { vertices, indices } = tubeMesh(
+      Array.from(component.arc, (value) => value * unit),
+      Array.from(component.radii, (value) => value * unit),
+    );
     wave.addComponent(
       world.createComponent(Mesh3DComponent, { descriptor: { type: 'mesh', vertices, indices } }),
     );
@@ -96,27 +94,33 @@ export class AirWaveViewSystem extends System {
         },
       }),
     );
-    const view = world.createComponent<AirWaveViewComponent, typeof AirWaveViewComponent>(
-      AirWaveViewComponent,
-      undefined,
+    wave.addComponent(
+      world.createComponent<AirWaveViewComponent, typeof AirWaveViewComponent>(
+        AirWaveViewComponent,
+        undefined,
+      ),
     );
-    view.thrownRadius = component.radius;
-    wave.addComponent(view);
-    return view;
   }
 }
 
 /**
- * A tube of no thickness along the line through `line` (x y z per point): rings of vertices on
- * each point, with their normals pointing out from it, and a dome of them on each end. Moving
- * every vertex out along its normal by r makes it a tube of radius r with round ends.
+ * A tube along the line through `line` (x y z per point): rings of vertices about each point,
+ * with their normals pointing out from it, and a dome of them on each end. Without `radii` it
+ * has no thickness, its vertices on the line: moving every vertex out along its normal by r
+ * makes it a tube of radius r with round ends. With them (one a point) the rings stand that far
+ * out.
  */
-export function tubeMesh(line: ArrayLike<number>): { vertices: Vertex3D[]; indices: number[] } {
+export function tubeMesh(
+  line: ArrayLike<number>,
+  radii?: ArrayLike<number>,
+): { vertices: Vertex3D[]; indices: number[] } {
   const points: vec3[] = [];
+  const reach: number[] = [];
   for (let i = 0; i + 2 < line.length; i += 3) {
     const point = vec3.fromValues(line[i], line[i + 1], line[i + 2]);
     if (points.length === 0 || vec3.distance(point, points[points.length - 1]) > 0) {
       points.push(point);
+      reach.push(radii ? radii[i / 3] : 0);
     }
   }
   const vertices: Vertex3D[] = [];
@@ -134,7 +138,7 @@ export function tubeMesh(line: ArrayLike<number>): { vertices: Vertex3D[]; indic
   );
   // A frame carried along the line by parallel transport, so the rings do not twist
   const side = perpendicular(tangents[0]);
-  const ring = (center: vec3, tangent: vec3, normal: vec3): void => {
+  const ring = (center: vec3, tangent: vec3, normal: vec3, r: number): void => {
     const binormal = vec3.cross(vec3.create(), tangent, normal);
     for (let k = 0; k < AROUND; k++) {
       const angle = (2 * Math.PI * k) / AROUND;
@@ -145,7 +149,7 @@ export function tubeMesh(line: ArrayLike<number>): { vertices: Vertex3D[]; indic
         Math.sin(angle),
       );
       vertices.push({
-        position: [center[0], center[1], center[2]],
+        position: [center[0] + out[0] * r, center[1] + out[1] * r, center[2] + out[2] * r],
         normal: [out[0], out[1], out[2]],
       });
     }
@@ -157,7 +161,7 @@ export function tubeMesh(line: ArrayLike<number>): { vertices: Vertex3D[]; indic
     }
   };
   // A dome on an end, `toward` the way out of the tube, from the end's ring to its pole
-  const cap = (center: vec3, toward: vec3, normal: vec3, rim: number): void => {
+  const cap = (center: vec3, toward: vec3, normal: vec3, rim: number, r: number): void => {
     let previous = rim;
     for (let level = 1; level < CAP; level++) {
       const lean = (Math.PI / 2) * (level / CAP);
@@ -178,7 +182,7 @@ export function tubeMesh(line: ArrayLike<number>): { vertices: Vertex3D[]; indic
           Math.sin(lean),
         );
         vertices.push({
-          position: [center[0], center[1], center[2]],
+          position: [center[0] + out[0] * r, center[1] + out[1] * r, center[2] + out[2] * r],
           normal: [out[0], out[1], out[2]],
         });
       }
@@ -187,7 +191,7 @@ export function tubeMesh(line: ArrayLike<number>): { vertices: Vertex3D[]; indic
     }
     const pole = vertices.length;
     vertices.push({
-      position: [center[0], center[1], center[2]],
+      position: [center[0] + toward[0] * r, center[1] + toward[1] * r, center[2] + toward[2] * r],
       normal: [toward[0], toward[1], toward[2]],
     });
     for (let k = 0; k < AROUND; k++)
@@ -198,17 +202,17 @@ export function tubeMesh(line: ArrayLike<number>): { vertices: Vertex3D[]; indic
   points.forEach((point, i) => {
     if (i > 0) normal = transported(normal, tangents[i - 1], tangents[i]);
     normals.push(normal);
-    ring(point, tangents[i], normal);
+    ring(point, tangents[i], normal, reach[i]);
     if (i > 0) join((i - 1) * AROUND, i * AROUND);
   });
   const last = points.length - 1;
-  cap(points[last], tangents[last], normals[last], last * AROUND);
+  cap(points[last], tangents[last], normals[last], last * AROUND, reach[last]);
   // The start's dome faces back along the line
   const back = vec3.negate(vec3.create(), tangents[0]);
   const mirrored = vec3.negate(vec3.create(), normals[0]);
   const rim = vertices.length;
-  ring(points[0], back, mirrored);
-  cap(points[0], back, mirrored, rim);
+  ring(points[0], back, mirrored, reach[0]);
+  cap(points[0], back, mirrored, rim, reach[0]);
   return { vertices, indices };
 }
 

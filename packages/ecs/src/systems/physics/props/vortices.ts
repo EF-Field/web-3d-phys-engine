@@ -1,6 +1,6 @@
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
-import { sweptVortex, VORTEX_STILL, vortexTurning } from '../vortex';
+import { sweptVortex, VORTEX_END, vortexEnergy, vortexTurning } from '../vortex';
 import type { VortexInput } from './protocol';
 
 // m/s: the air speed at which what a vortex moves is too slow to reckon
@@ -107,8 +107,8 @@ export class ShedVortices {
       const { unit, anchor } = input;
       const vortex = sweptVortex(input);
       if (!vortex) continue;
+      if (vortexEnergy(vortex, this.cell / unit, unit) < VORTEX_END) continue;
       const turning = vortexTurning(vortex, this.cell / unit);
-      if (Vortex.peakSpeed(turning.circulation, turning.core) < VORTEX_STILL) continue;
       const placed = (nodes: number[]) => nodes.map((value, n) => value + anchor[n % 3]);
       const root = placed(input.root);
       const tip = placed(input.tip);

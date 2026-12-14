@@ -434,14 +434,21 @@ describe('prop air', () => {
 
 describe('airAt', () => {
   const still = () => vec3.create();
-  it('blows outward behind a blast wave’s front, fading to still air a width behind it', () => {
+  it('blows out along the ground behind a blast wave’s front, fading to still air a width behind it', () => {
     const wave = { center: vec3.fromValues(0, 0, 0), front: 3, width: 1, peak: 10 };
     const at = (x: number) => airAt(vec3.create(), [x, 0, 0], [], [wave], 0, still, vec3.create());
     expect(at(2.999)[0]).toBeCloseTo(10, 1);
     expect(at(2.5)[0]).toBeCloseTo(5, 4);
     expect(vec3.length(at(1.9))).toBe(0);
     expect(vec3.length(at(3.1))).toBe(0);
-    const diagonal = airAt(vec3.create(), [0, 2.5, 0], [], [wave], 0, still, vec3.create());
-    expect(diagonal[1]).toBeCloseTo(5, 4);
+    // Over the ring its air keeps along the ground, slower higher up and still half a width up;
+    // straight over the blast none goes up
+    const over = (y: number) =>
+      airAt(vec3.create(), [2.5, y, 0], [], [wave], 0, still, vec3.create());
+    expect(over(0.25)[0]).toBeCloseTo(2.5, 4);
+    expect(over(0.25)[1]).toBe(0);
+    expect(vec3.length(over(0.5))).toBe(0);
+    const above = airAt(vec3.create(), [0, 2.5, 0], [], [wave], 0, still, vec3.create());
+    expect(vec3.length(above)).toBe(0);
   });
 });

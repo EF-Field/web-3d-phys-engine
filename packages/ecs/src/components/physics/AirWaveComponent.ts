@@ -2,49 +2,56 @@ import type { Physics } from '@physics';
 import { Component } from '../../core/ecs/Component';
 
 export interface AirWaveProps {
-  // Metres, relative to its entity's position: the curve the tube lies about (x, y, z per point)
+  // Metres, relative to its entity's position: the edge the blade lies along (x, y, z per point)
   arc: ArrayLike<number>;
-  // m: the tube's radius
-  radius: number;
+  // m, per point of the arc: how far the blade reaches about it, thickest at its middle
+  radii: ArrayLike<number>;
   // m/s
   velocity: Physics.Vec3;
-  // m/s: the speed through the air at which it has spread into it
-  endSpeed: number;
-  // Of its speed into the ground, what it turns back with off it
-  restitution: number;
+  // J it is thrown with
+  energy: number;
+  // J: below this it can no longer hold together
+  endEnergy: number;
 }
 
 /**
- * A wave of air thrown off a blade's sweep (an air wave, "sword qi"), an entity of its own
- * (createAirWaveEntity): a tube of air `radius` thick about `arc`, moving at `velocity`, whose
- * momentum is not yet the air's around it. AirWaveSystem moves it by the line puff law
- * (Physics.Fluid.Puff): it hands the air it draws in its momentum (`shed`, the last step's),
- * widens and slows, turns back off the ground at `restitution`, and is gone once it moves through the air no
- * faster than `endSpeed`. It acts only as air: what lies within it feels the air moving at its
- * velocity.
+ * An air blade a strike throws off (sword qi), an entity of its own (createAirWaveEntity): a
+ * crescent edge of air about `arc`, flying at `velocity` with `energy`, which is not the
+ * blade's momentum but what the move gives it. It carries the energy as a body of `mass`
+ * (2·E/v² as thrown) and meets the air as one of `dragArea`, so it slows the faster the faster
+ * it goes, the momentum it loses going to the air it moves through (`shed`, the last step's).
+ * What it hits costs it energy: the props it throws (`hit`, which ones already), and the ground,
+ * which takes all it has left as a blast. What it does it does over all it swept in a step
+ * (`moved`): it flies further in one than it is thick. AirWaveSystem flies it and removes it once its energy
+ * is under `endEnergy`.
  */
 export class AirWaveComponent extends Component {
   static componentName = 'AirWave';
 
   arc: Float32Array = new Float32Array(0);
+  radii: Float32Array = new Float32Array(0);
   // m, the arc's length
   length = 0;
-  radius = 0;
-  // kg: the air of its tube when it was thrown; what it draws in it hands on
-  mass = 0;
   velocity: Physics.Vec3 = [0, 0, 0];
-  endSpeed = 0;
-  restitution = 0;
-  // N·s the air around took from it over the last step
+  energy = 0;
+  // J it was thrown with
+  thrownEnergy = 0;
+  endEnergy = 0;
+  // kg and m² (C_d·A)
+  mass = 0;
+  dragArea = 0;
+  // N·s the air around took from it over the last step, and m it went over it
   shed: Physics.Vec3 = [0, 0, 0];
-  bounced = 0;
+  moved: Physics.Vec3 = [0, 0, 0];
+  // The props it has thrown, by field and index (`${field}:${index}`)
+  readonly hit = new Set<string>();
 
-  constructor(props: AirWaveProps & { mass: number }) {
+  constructor(props: AirWaveProps & { mass: number; dragArea: number }) {
     super(AirWaveComponent.componentName);
     this.assign(props);
   }
 
-  recreate(props: AirWaveProps & { mass: number }): void {
+  recreate(props: AirWaveProps & { mass: number; dragArea: number }): void {
     this.reset();
     this.assign(props);
   }
@@ -52,24 +59,29 @@ export class AirWaveComponent extends Component {
   reset(): void {
     super.reset();
     this.arc = new Float32Array(0);
+    this.radii = new Float32Array(0);
     this.length = 0;
-    this.radius = 0;
-    this.mass = 0;
     this.velocity = [0, 0, 0];
-    this.endSpeed = 0;
-    this.restitution = 0;
+    this.energy = 0;
+    this.thrownEnergy = 0;
+    this.endEnergy = 0;
+    this.mass = 0;
+    this.dragArea = 0;
     this.shed = [0, 0, 0];
-    this.bounced = 0;
+    this.moved = [0, 0, 0];
+    this.hit.clear();
   }
 
-  private assign(props: AirWaveProps & { mass: number }): void {
+  private assign(props: AirWaveProps & { mass: number; dragArea: number }): void {
     this.arc = Float32Array.from(props.arc);
+    this.radii = Float32Array.from(props.radii);
     this.length = arcLength(this.arc);
-    this.radius = props.radius;
-    this.mass = props.mass;
     this.velocity = [...props.velocity];
-    this.endSpeed = props.endSpeed;
-    this.restitution = props.restitution;
+    this.energy = props.energy;
+    this.thrownEnergy = props.energy;
+    this.endEnergy = props.endEnergy;
+    this.mass = props.mass;
+    this.dragArea = props.dragArea;
   }
 }
 
