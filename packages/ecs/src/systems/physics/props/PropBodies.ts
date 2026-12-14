@@ -7,8 +7,8 @@ import { aeroForce, quatOf, type Turbulence } from '../propAir';
 import { type PropFacts, type PropSweep, WAKE_TURBULENCE } from './facts';
 import { kickVelocity } from './kick';
 import type { PropModels } from './models';
-import type { FieldKind, HoldInput } from './protocol';
-import type { PropWorld } from './PropWorld';
+import type { FieldKind } from './protocol';
+import type { PropField, PropWorld } from './PropWorld';
 
 // m/s: a body slower than this rests where it is, for the ground to throw it
 const RESTING = 0.5;
@@ -51,7 +51,6 @@ export class PropBodies {
   update(facts: PropFacts, models: PropModels, deltaTime: number): void {
     for (const sweep of facts.sweeps) this.cut(sweep, models, deltaTime);
     if (deltaTime <= 0) return;
-    for (const hold of facts.holds) this.hold(hold, deltaTime);
     for (const field of this.world.fields.values()) {
       const eddies = facts.eddies(field.unit);
       for (const i of field.live) {
@@ -60,6 +59,8 @@ export class PropBodies {
         this.blow(models, body, field.kinds[prop.kind], field.unit, prop.scale, eddies, deltaTime);
       }
     }
+    // After the air: it clears the forces left on each body before it leaves its own
+    this.hold(facts, deltaTime);
   }
 
   /**
@@ -100,29 +101,98 @@ export class PropBodies {
     return this.world.propsIn(center, IDENTITY, box, this.reached);
   }
 
-  // A hold accelerates every prop body in its region over `deltaTime` and damps its motion
-  private hold(hold: HoldInput, deltaTime: number): void {
-    const { region, law, source, rate } = hold;
-    const kept = Math.exp(-rate * deltaTime);
+  // The force fields accelerate every prop body they reach until the next step and damp its
+  // motion over `deltaTime`, as the one field they add up to, worked out for a moving body where
+  // the step gives it the force (PropWorld.lead). A body asleep rests in balance with the field it fell asleep
+  // in, and stays asleep until the field where it lies is another: only then is it woken.
+  private hold(facts: PropFacts, deltaTime: number): void {
+    const sum = facts.field;
+    const lead = this.world.lead(deltaTime);
     const a = this.held;
     const at: Vec3 = [0, 0, 0];
-    for (const body of this.bodiesIn(region)) {
-      if (!this.world.propOf(body)) continue;
-      const t = body.translation();
-      at[0] = t.x;
-      at[1] = t.y;
-      at[2] = t.z;
-      if (!Physics.Volume.contains(region, at)) continue;
-      Physics.Field.accelerationAt(a, 0, law, source, at);
-      const v = body.linvel();
-      body.setLinvel(
-        {
-          x: (v.x + a[0] * deltaTime) * kept,
-          y: (v.y + a[1] * deltaTime) * kept,
-          z: (v.z + a[2] * deltaTime) * kept,
-        },
-        true,
-      );
+    const none = sum.sources.length === 0;
+    for (const field of this.world.fields.values()) {
+      const last = field.held;
+      for (const i of field.live) {
+        // No field now and none before: nothing to ask the body
+        if (none && last[i * 3] === 0 && last[i * 3 + 1] === 0 && last[i * 3 + 2] === 0) continue;
+        const body = field.bodies[i]!;
+        if (field.struck[i]) {
+          const moving = body.linvel();
+          const speed = Math.hypot(moving.x, moving.y, moving.z);
+          if (this.world.carried(field, i, speed)) continue;
+        }
+        const t = body.translation();
+        at[0] = t.x;
+        at[1] = t.y;
+        at[2] = t.z;
+        let rate = Physics.Field.sample(a, 0, sum, at);
+        const o = i * 3;
+        if (body.isSleeping()) {
+          if (a[0] === last[o] && a[1] === last[o + 1] && a[2] === last[o + 2]) continue;
+          body.wakeUp();
+        }
+        last[o] = a[0];
+        last[o + 1] = a[1];
+        last[o + 2] = a[2];
+        const v = body.linvel();
+        if (lead > 0 && (v.x !== 0 || v.y !== 0 || v.z !== 0)) {
+          at[0] += v.x * lead;
+          at[1] += v.y * lead;
+          at[2] += v.z * lead;
+          rate = Physics.Field.sample(a, 0, sum, at);
+        }
+        field.forced.set(a, o);
+        if (rate === 0 && a[0] === 0 && a[1] === 0 && a[2] === 0) continue;
+        // A force, like gravity's, worked out within the step: a velocity given ahead of it
+        // would count as motion and keep a body pressed against others from ever sleeping
+        const mass = body.mass();
+        body.addForce({ x: a[0] * mass, y: a[1] * mass, z: a[2] * mass }, false);
+        const kept = Math.exp(-rate * deltaTime);
+        body.setLinvel({ x: v.x * kept, y: v.y * kept, z: v.z * kept }, false);
+      }
+    }
+  }
+
+  /**
+   * The force fields' forces on the bodies, worked out again where the bodies have come to
+   * between two steps of one call (PropWorld.step): each body's is changed by what the field
+   * differs by there from where it was last asked. `lead`: PropWorld.lead.
+   */
+  holdOn(facts: PropFacts, lead: number): void {
+    const sum = facts.field;
+    if (sum.sources.length === 0) return;
+    const a = this.held;
+    const at: Vec3 = [0, 0, 0];
+    for (const field of this.world.fields.values()) {
+      const last = field.forced;
+      for (const i of field.live) {
+        const body = field.bodies[i]!;
+        if (body.isSleeping()) continue;
+        if (field.struck[i]) {
+          const moving = body.linvel();
+          if (this.world.carried(field, i, Math.hypot(moving.x, moving.y, moving.z))) continue;
+        }
+        const t = body.translation();
+        const v = body.linvel();
+        at[0] = t.x + v.x * lead;
+        at[1] = t.y + v.y * lead;
+        at[2] = t.z + v.z * lead;
+        Physics.Field.sample(a, 0, sum, at);
+        const o = i * 3;
+        const mass = body.mass();
+        body.addForce(
+          {
+            x: (a[0] - last[o]) * mass,
+            y: (a[1] - last[o + 1]) * mass,
+            z: (a[2] - last[o + 2]) * mass,
+          },
+          false,
+        );
+        last[o] = a[0];
+        last[o + 1] = a[1];
+        last[o + 2] = a[2];
+      }
     }
   }
 
@@ -133,8 +203,11 @@ export class PropBodies {
     const { hits, radius } = sweep;
     for (const body of this.world.propsIn(sweep.at, sweep.rotation, sweep.shape, this.reached)) {
       // Only a prop's own body: a blade cuts through a cluster rather than batting its ball away
-      if (hits.has(body.handle) || !this.world.propOf(body)) continue;
+      const owner = this.world.propOf(body);
+      if (hits.has(body.handle) || !owner) continue;
       hits.add(body.handle);
+      const { field, index } = owner;
+      if (field.kinds[field.props[index].kind].air === 'plate') field.struck[index] = Infinity;
       const t = body.translation();
       vec3.set(this.point, t.x, t.y, t.z);
       sweep.bladeAt(this.point, this.target, this.velocity);

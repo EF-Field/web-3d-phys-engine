@@ -133,4 +133,29 @@ describe('PropPile', () => {
     expect(pile.topAt(1.5, 0.5)!).toBeLessThan(peak);
     expect(pile.size).toBe(200);
   });
+
+  it("turns a flying prop back from a capsule it has run into, and takes the capsule's motion", () => {
+    const pile = new PropPile(2, 1);
+    pile.loft(0, [0.45, 1, 0], [0, 0, 0, 1], [-2, 0, 0], 0.01, 0, 1);
+    pile.loft(1, [0, 3, 0], [0, 0, 0, 1], [-2, 0, 0], 0.01, 0, 1);
+    pile.meetCapsule([0, 1, 0], [0, 0, 0], 0.5, 0.5, 0.2, 9.8, 1, () => true);
+    let v0 = 0;
+    let v1 = 0;
+    pile.drifting((index, velocity, offset) => {
+      if (index === 0) v0 = velocity[offset];
+      else v1 = velocity[offset];
+    });
+    // Inside the capsule's side: put on its surface, its closing speed turned by the restitution
+    expect(pile.pose[0]).toBeCloseTo(0.5, 5);
+    expect(v0).toBeCloseTo(0.4, 5);
+    // Above the capsule's cap: untouched
+    expect(v1).toBeCloseTo(-2, 5);
+    // A capsule moving into a prop at rest against it carries it along
+    pile.loft(0, [0.45, 1, 0], [0, 0, 0, 1], [0, 0, 0], 0.01, 0, 1);
+    pile.meetCapsule([0, 1, 0], [3, 0, 0], 0.5, 0.5, 0, 9.8, 1, () => true);
+    pile.drifting((index, velocity, offset) => {
+      if (index === 0) v0 = velocity[offset];
+    });
+    expect(v0).toBeCloseTo(3, 5);
+  });
 });

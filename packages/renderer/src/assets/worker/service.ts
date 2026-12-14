@@ -1,11 +1,13 @@
 // The asset service a pool worker runs (workers/serve): the CPU-heavy part of loading an asset —
-// decoding a glTF document and converting it to the engine's arrays, transcoding a KTX2 file —
-// off the main thread. Results come back by transfer, so the main thread only registers them.
+// decoding a glTF document and converting it to the engine's arrays, transcoding a KTX2 file,
+// decoding an image — off the main thread. Results come back by transfer, so the main thread
+// only registers them.
 
 import { WebIO } from '@gltf-transform/core';
 import { transfer } from 'comlink';
 import { convertGLTFClipDocument } from '../gltfAnimations';
 import { applyGLTFDocumentEdits } from '../gltfEdits';
+import { decodeImage } from '../image/decode';
 import { withGLTFCodecs } from '../gltfIO';
 import { parseGLTFDocument } from '../gltfParse';
 import { generateMissingTangents } from '../gltfTangents';
@@ -23,6 +25,9 @@ export function createAssetService() {
   const jobs: {
     [K in AssetJobKind]: (input: AssetJobs[K]['input']) => Promise<AssetJobs[K]['output']>;
   } = {
+    image({ bytes }) {
+      return decodeImage(new Uint8Array(bytes));
+    },
     async ktx2({ bytes, target }) {
       if (!basis) throw new Error('KTX2 transcoder not initialized');
       return transcodeKTX2File(await basis, bytes, target);

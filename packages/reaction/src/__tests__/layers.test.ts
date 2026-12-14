@@ -165,15 +165,20 @@ describe('thick wood on fire', () => {
     return { lit, out, wood: held(wood), char: held(char), middle: layers[layers.length - 1] };
   }
 
-  it('burns a twig for a minute and more, from the outside in, and leaves its char', () => {
-    // As one lump at one temperature the same twig was gone in 26 s at 11 kW
+  it('keeps a twig burning only while something lights it: alone its flame goes out', () => {
+    // A flame gives wood about what its hot surface loses, so one piece alone does not keep
+    // itself burning: it takes another flame beside it
     const twig = burn(0.02, 1.2e-2, 20, 240);
     expect(twig.lit).toBeLessThan(20);
-    expect(twig.out - twig.lit).toBeGreaterThan(50);
-    expect(twig.out - twig.lit).toBeLessThan(180);
-    expect(twig.wood).toBeLessThan(1e-4);
-    expect(twig.char).toBeGreaterThan(3e-3);
-    expect(twig.char).toBeLessThanOrEqual(4e-3);
+    expect(twig.out).toBeGreaterThan(20);
+    expect(twig.out).toBeLessThan(40);
+    expect(twig.wood).toBeGreaterThan(0.015);
+    // Held in the heat it burns from the outside in, for a minute and more, and leaves its char
+    const held = burn(0.02, 1.2e-2, 240, 240);
+    expect(held.out - held.lit).toBeGreaterThan(50);
+    expect(held.wood).toBeLessThan(1e-4);
+    expect(held.char).toBeGreaterThan(2e-3);
+    expect(held.char).toBeLessThanOrEqual(4e-3);
   });
 
   it('lights a block at its surface while its middle is still cold', () => {

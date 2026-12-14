@@ -66,6 +66,19 @@ export class GeometryManager {
     return this.createCacheItem(id, geometryData);
   }
 
+  /**
+   * A draw's geometry (RenderData.geometryId, geometryData). The data under one id may be
+   * replaced — a procedural mesh whose shape changes hands a new GeometryData object — and then
+   * the geometry built from the old data is retired (a frame still drawing it keeps it valid)
+   * and one is built from the new.
+   */
+  drawGeometry(id: ResourceId, geometryData: GeometryData): GeometryCacheItem {
+    const cached = this.createGeometryFromData(id, { geometryData });
+    if (cached.geometry === geometryData) return cached;
+    this.resourceManager.graph.retire(id.id);
+    return this.createGeometryFromData(id, { geometryData });
+  }
+
   @SmartResource(ResourceType.GEOMETRY, {
     cache: true,
   })

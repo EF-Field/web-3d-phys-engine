@@ -6,6 +6,8 @@
 
 export function markSceneSurface(element: HTMLElement): void {
   element.dataset.sceneSurface = 'true';
+  // A touch on the surface is a camera gesture, never the page's scroll or pinch zoom
+  element.style.touchAction = 'none';
 }
 
 // While the pointer is locked no overlay can be pointed at: every mouse event is the scene's

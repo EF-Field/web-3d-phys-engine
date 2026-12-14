@@ -1,5 +1,8 @@
 import { Button, Dialog, Flex, TextField } from '@radix-ui/themes';
-import type { EnvironmentSource } from '@renderer/webGPU/renderer/sceneEnvironment';
+import {
+  ATMOSPHERE_PARAMS,
+  type EnvironmentSource,
+} from '@renderer/webGPU/renderer/sceneEnvironment';
 import { Download, Save, Trash2, Upload } from 'lucide-react';
 import { useState } from 'react';
 import {
@@ -328,6 +331,17 @@ export function StageTab() {
               bump();
             }}
           />
+          {sceneEnvironment.source === 'procedural' && (
+            <ParamFields
+              schema={ATMOSPHERE_PARAMS}
+              values={sceneEnvironment.atmosphere}
+              labels={t.atmosphereFields}
+              onChange={(name, value) => {
+                (sceneEnvironment.atmosphere as Record<string, unknown>)[name] = value;
+                bump();
+              }}
+            />
+          )}
           <SelectField
             label={t.hdri}
             value={hgrpEnvironment.hdri}
@@ -596,106 +610,6 @@ export function StageTab() {
               bump();
             }}
           />
-        </div>
-      ),
-    },
-    {
-      id: 'debug-view',
-      title: t.debugView,
-      badge:
-        sceneSettings.debugView.view !== 'off' ||
-        sceneSettings.debugView.slot >= 0 ||
-        sceneSettings.debugView.term !== 0
-          ? t.active
-          : undefined,
-      render: () => (
-        <div className="hgrp-field-list">
-          <SelectField
-            label={t.lightingTerm}
-            value={String(sceneSettings.debugView.term)}
-            options={opts.terms.map((name, index) => ({ value: String(index), label: name }))}
-            onValueChange={(value) => {
-              sceneSettings.debugView.term = Number(value);
-              bump();
-            }}
-          />
-          <SwitchField
-            label={t.hideShadowShells}
-            checked={hgrpRenderSettings.hideShadowShells}
-            onCheckedChange={(value) => {
-              hgrpRenderSettings.hideShadowShells = value;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.termGain}
-            value={sceneSettings.debugView.termGain}
-            min={0.25}
-            max={16}
-            step={0.25}
-            onChange={(v) => {
-              sceneSettings.debugView.termGain = v;
-              bump();
-            }}
-          />
-          <SelectField
-            label={t.textureSlot}
-            value={String(sceneSettings.debugView.slot)}
-            options={[
-              { value: '-1', label: 'off' },
-              ...opts.slots.map((name, index) => ({ value: String(index), label: name })),
-            ]}
-            onValueChange={(value) => {
-              sceneSettings.debugView.slot = Number(value);
-              bump();
-            }}
-          />
-          <SelectField
-            label={t.channel}
-            value={String(sceneSettings.debugView.channel)}
-            options={opts.channels.map((name, index) => ({ value: String(index), label: name }))}
-            onValueChange={(value) => {
-              sceneSettings.debugView.channel = Number(value);
-              bump();
-            }}
-          />
-          <SelectField
-            label={t.frameView}
-            value={sceneSettings.debugView.view}
-            options={opts.views.map((name) => ({ value: name, label: name }))}
-            onValueChange={(value) => {
-              sceneSettings.debugView.view = value as typeof sceneSettings.debugView.view;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.bloomLevel}
-            value={sceneSettings.debugView.bloomLevel}
-            min={0}
-            max={7}
-            step={1}
-            onChange={(v) => {
-              sceneSettings.debugView.bloomLevel = v;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.diffGain}
-            value={sceneSettings.debugView.diffGain}
-            min={1}
-            max={64}
-            step={1}
-            onChange={(v) => {
-              sceneSettings.debugView.diffGain = v;
-              bump();
-            }}
-          />
-          <div className="hgrp-action-grid">
-            <Button size="1" variant="soft" onClick={() => opts.requestFrameHold()}>
-              {t.holdFrame}
-            </Button>
-          </div>
-          <div className="hgrp-readout-pill">{t.heatLegend}</div>
         </div>
       ),
     },

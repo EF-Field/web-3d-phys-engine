@@ -8,6 +8,7 @@
     "test": "vitest",
     "test:run": "vitest run",
     "test:gpu": "vitest run --config vitest.gpu.config.ts",
+    "test:speed": "ECS_SPEED=1 vitest run speed.test",
     "test:ui": "vitest --ui",
     "test:coverage": "vitest run --coverage"
   },

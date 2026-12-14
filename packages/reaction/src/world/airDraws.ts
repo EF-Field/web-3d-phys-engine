@@ -4,7 +4,7 @@ import type { AirDraw, AirDrawn } from '../air/draws';
 import type { Box } from '../core/geometry';
 import type { Rules } from '../core/rules';
 import { burnYield } from '../core/step';
-import type { ReactiveBodyComponent } from './ReactiveBodyComponent';
+import type { Carrier } from './types';
 
 // What a body and the air's cells ask and answer each other: the gas the body took in and the
 // oxygen for what it asked to burn go out as a draw, and the air's answer grants the burning.
@@ -26,7 +26,7 @@ export function drawOf(
   rules: Rules,
   air: Air,
   box: Box,
-  reactive: ReactiveBodyComponent,
+  reactive: Carrier,
   dt: number,
 ): AirDraw | undefined {
   const { exchange } = reactive.body;
@@ -109,7 +109,7 @@ export function drawOf(
  * is granted to burn in its next step, and the rest is free again. What it carried off comes
  * with the J it held in the cells it left.
  */
-export function receiveDrawn(rules: Rules, reactive: ReactiveBodyComponent, drawn: AirDrawn): void {
+export function receiveDrawn(rules: Rules, reactive: Carrier, drawn: AirDrawn): void {
   reactive.body.exchange.heat += drawn.enthalpy;
   const burning = reactive.burning;
   if (!burning) return;

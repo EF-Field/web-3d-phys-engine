@@ -1,0 +1,422 @@
+import { RigidPropsComponent } from '@ecs/components/physics/RigidPropsComponent';
+import { InstanceRenderComponent } from '@ecs/components/rendering/InstanceRenderComponent';
+import { SystemPriorities } from '@ecs/constants/systemPriorities';
+import type { Entity } from '@ecs/core/ecs/Entity';
+import { System } from '@ecs/core/ecs/System';
+import { retirePropsAt } from '@ecs/entities/rigidProps';
+import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
+import { ROW_FLOATS } from '@ecs/systems/physics/props/protocol';
+import { encodeInstanceEmission, MESH_INSTANCE, MESH_INSTANCE_FLOATS } from '@renderer/frame/types';
+import type { Air } from '../air/air';
+import { createBody } from '../core/body';
+import type { Vec3 } from '../core/geometry';
+import { incandescence, type Rgb } from '../render/glow';
+import { compositionColor } from '../render/looks';
+import { PROP_ROW, type PropStore } from '../world/props';
+import { type ActingHeat, actingHeat, type BathSource, heatReaches } from './heat';
+import { ReactionMediumComponent } from './ReactionMediumComponent';
+import { ReactivePropsComponent } from './ReactivePropsComponent';
+
+// m: the ground is divided into cells this wide to say where a flame warms
+const WARM_CELL = 0.25;
+// W/m²: a flame's radiation warms what it falls on in earnest where it is at least this strong,
+// about what the sun gives; further out a prop is left as it is
+const WARMING_FLUX = 1000;
+// K: a prop this close to the air around it, with nothing burning, has cooled
+const COOLED = 5;
+// The darkest a prop is drawn: no tint at all is read as none set
+const DARKEST = 0.02;
+const CELL_OFFSET = 32768;
+
+// Whether the point `at` (metres) lies in the air's grid
+function withinAir(air: Air, at: readonly [number, number, number]): boolean {
+  const cells = [air.nx, air.ny, air.nz];
+  for (let k = 0; k < 3; k++) {
+    const along = (at[k] - air.origin[k]) / air.cellSize;
+    if (along < 0 || along >= cells[k]) return false;
+  }
+  return true;
+}
+
+function cellOf(x: number, z: number, size: number): number {
+  return (Math.floor(x / size) + CELL_OFFSET) * 65536 + (Math.floor(z / size) + CELL_OFFSET);
+}
+
+// A field of loose props as one update works on it
+interface Field {
+  entity: Entity;
+  props: ReactivePropsComponent;
+  rigid: RigidPropsComponent;
+  carriers: PropStore;
+  // The props' rows, world units
+  rows: Float32Array;
+}
+
+// What the flames of one cell of the ground send out together
+interface Glow {
+  // W radiated, and the same times where each flame stands (world units)
+  radiated: number;
+  x: number;
+  z: number;
+  // World units: the widest of the flames
+  diameter: number;
+}
+
+/**
+ * Makes the loose props heat reaches react (ReactivePropsComponent), each as a carrier of its
+ * own (world/props.ts): a body of the prop's matter in the upright box the prop takes where it
+ * lies. A prop begins to react where heat laid in the scene (HeatFieldComponent) reaches it, or
+ * where the flames of the props burning near it warm the ground in earnest; the flames of one
+ * cell of the ground count as one fire there, so that many small flames wake what one as strong
+ * as all of them would. Each update the reacting props are laid where they are and given the heat
+ * laid there, drawn by what they held when they were last stepped (darker as they char, glowing
+ * as they are hot), those that burnt away taken out of the world, and one that has cooled out
+ * of every fire's reach reacts no more: what it holds is kept for the next time. So what reacts
+ * is the props in and about the fires, however many lie in the field. Only props within the
+ * scene's grid of air react: without one nothing does. With no heat laid and no prop reacting
+ * it does nothing.
+ *
+ * It tells the store what happens to the props and reads only what it last reported, never
+ * what the props hold now: they may be stepped elsewhere.
+ */
+export class ReactivePropsSystem extends System {
+  static readonly systemName = 'ReactivePropsSystem';
+
+  constructor() {
+    super(ReactivePropsSystem.systemName, SystemPriorities.REACTION_PROPS, 'logic');
+  }
+
+  update(): void {
+    const scene = this.world
+      .getEntitiesWithComponents([ReactionMediumComponent])[0]
+      ?.tryGetComponent(ReactionMediumComponent);
+    // Matter reacts where the scene's air is simulated, and nowhere else
+    if (!scene?.air) return;
+    const entities = this.world.getEntitiesWithComponents([
+      ReactivePropsComponent,
+      RigidPropsComponent,
+      InstanceRenderComponent,
+    ]) as Entity[];
+    const heats = actingHeat(this.world);
+    let reacting = 0;
+    for (const entity of entities) {
+      const props = entity.getComponent<ReactivePropsComponent>(
+        ReactivePropsComponent.componentName,
+      );
+      reacting += props.reacting.size + (props.carriers?.burnt.length ?? 0);
+    }
+    // Coarse probe: nothing is hot and nothing reacts
+    if (heats.length === 0 && reacting === 0) return;
+    const fields: Field[] = [];
+    for (const entity of entities) {
+      const props = entity.getComponent<ReactivePropsComponent>(
+        ReactivePropsComponent.componentName,
+      );
+      const rigid = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+      const rows = rigid.field?.output.rows;
+      if (!rows) {
+        this.drop(props);
+        continue;
+      }
+      const carriers = scene.reactions.props(entity.id, scene.rules, props.matter);
+      // Another store (the scene's reactions are others, or its rules) knows nothing of these props
+      if (props.carriers !== carriers) {
+        props.reacting.clear();
+        props.parked.clear();
+        props.fresh = [];
+        props.carriers = carriers;
+      }
+      carriers.ambient = scene.medium.temperature;
+      fields.push({ entity, props, rigid, carriers, rows });
+    }
+    const glows = new Map<number, Glow>();
+    for (const field of fields) {
+      this.retire(field);
+      this.follow(scene, scene.air, field, heats, glows);
+    }
+    const warm = warmed(scene, glows);
+    for (const field of fields) {
+      this.settle(scene, field, heats, warm);
+      this.wake(scene, scene.air, field, heats, warm);
+    }
+  }
+
+  // The carriers go with the reactions: the props stay as they are drawn
+  destroy(): void {
+    for (const entity of this.world.getEntitiesWithComponents([ReactivePropsComponent])) {
+      this.drop(entity.getComponent<ReactivePropsComponent>(ReactivePropsComponent.componentName));
+    }
+  }
+
+  // An update cut short may have left the props and their store disagreeing: every field starts
+  // over with no prop reacting, what its props were heated to lost
+  recover(): void {
+    for (const entity of this.world.getEntitiesWithComponents([ReactivePropsComponent])) {
+      const props = entity.getComponent<ReactivePropsComponent>(
+        ReactivePropsComponent.componentName,
+      );
+      this.drop(props);
+      props.parked.clear();
+    }
+  }
+
+  private drop(props: ReactivePropsComponent): void {
+    props.reacting.clear();
+    props.carriers?.clear();
+  }
+
+  // Takes the props that burnt away out of the world
+  private retire(field: Field): void {
+    const { props, carriers } = field;
+    const gone = carriers.burnt;
+    if (gone.length === 0) return;
+    for (const index of gone) props.reacting.delete(index);
+    const world = this.world.getSystem<PropWorldSystem>(
+      PropWorldSystem.systemName,
+      SystemPriorities.RENDER,
+    );
+    if (world) retirePropsAt(world, field.entity, gone);
+    gone.length = 0;
+  }
+
+  // Lets go of the props that left the world or the air, lays every other reacting prop where
+  // it is with the heat laid there, and adds the burning ones' flames to the fires of their cells
+  private follow(
+    scene: ReactionMediumComponent,
+    air: Air,
+    field: Field,
+    heats: readonly ActingHeat[],
+    glows: Map<number, Glow>,
+  ): void {
+    const { props, rigid, carriers } = field;
+    const { unit, offset } = scene.placement;
+    const at: Vec3 = [0, 0, 0];
+    for (const index of props.parked) {
+      if (!rigid.props[index].dormant) continue;
+      // Out of the world, with what it held
+      carriers.discard(index);
+      props.parked.delete(index);
+    }
+    const size = WARM_CELL * unit;
+    for (const index of props.reacting.keys()) {
+      if (rigid.props[index].dormant) {
+        // Out of the world, with what it held
+        carriers.discard(index);
+        props.reacting.delete(index);
+        continue;
+      }
+      placeOf(scene, field, index, at);
+      if (!withinAir(air, at)) {
+        carriers.park(index);
+        props.parked.add(index);
+        props.reacting.delete(index);
+        continue;
+      }
+      this.lay(scene, field, index, heats);
+      const row = carriers.rowOf(index);
+      if (row < 0) continue;
+      const { rows } = carriers;
+      const radiated = rows[row + PROP_ROW.radiated];
+      if (!(rows[row + PROP_ROW.power] > 0) || !(radiated > 0)) continue;
+      const x = offset[0] + rows[row + PROP_ROW.x] * unit;
+      const z = offset[2] + rows[row + PROP_ROW.z] * unit;
+      const cell = cellOf(x, z, size);
+      let glow = glows.get(cell);
+      if (!glow) glows.set(cell, (glow = { radiated: 0, x: 0, z: 0, diameter: 0 }));
+      glow.radiated += radiated;
+      glow.x += x * radiated;
+      glow.z += z * radiated;
+      glow.diameter = Math.max(glow.diameter, rows[row + PROP_ROW.diameter] * unit);
+    }
+  }
+
+  // Draws each reacting prop by what it held when it last reported, and has those that have
+  // cooled out of every fire's reach react no more
+  private settle(
+    scene: ReactionMediumComponent,
+    field: Field,
+    heats: readonly ActingHeat[],
+    warm: ReadonlySet<number>,
+  ): void {
+    const { entity, props, rigid, carriers, rows } = field;
+    const batches = entity.getComponent<InstanceRenderComponent>(
+      InstanceRenderComponent.componentName,
+    ).batches;
+    const { rules, medium } = scene;
+    const size = WARM_CELL * scene.placement.unit;
+    const place: [number, number, number] = [0, 0, 0];
+    const told = carriers.rows;
+    for (const [index, since] of props.reacting) {
+      const row = carriers.rowOf(index);
+      if (row < 0 || !(told[row + PROP_ROW.mass] > 0)) continue;
+      const prop = rigid.props[index];
+      const temperature = told[row + PROP_ROW.temperature];
+      const { records } = batches[prop.kind];
+      if (records.kind === 'upload') {
+        const color = compositionColor(rules, {
+          phaseMass: told.subarray(row + PROP_ROW.phases, row + carriers.stride),
+        });
+        const glow = incandescence(temperature);
+        const fresh = this.fresh(scene, props, prop.kind);
+        records.data.set(
+          encodeInstanceEmission(
+            Math.max(color[0] / fresh[0] + glow[0], DARKEST),
+            Math.max(color[1] / fresh[1] + glow[1], DARKEST),
+            Math.max(color[2] / fresh[2] + glow[2], DARKEST),
+          ),
+          rigid.slots[index] * MESH_INSTANCE_FLOATS + MESH_INSTANCE.params + 2,
+        );
+      }
+      if (
+        // Of what it was given since, the report says nothing
+        carriers.reported < since ||
+        told[row + PROP_ROW.power] > 0 ||
+        !(Math.abs(temperature - medium.temperature) < COOLED)
+      ) {
+        continue;
+      }
+      const at = index * ROW_FLOATS;
+      place[0] = rows[at + 3];
+      place[1] = rows[at + 7];
+      place[2] = rows[at + 11];
+      if (
+        warm.has(cellOf(place[0], place[2], size)) ||
+        heats.some((heat) => heatReaches(heat, place))
+      ) {
+        continue;
+      }
+      carriers.park(index);
+      props.parked.add(index);
+      props.reacting.delete(index);
+    }
+  }
+
+  // Has the field's props that heat reaches now react
+  private wake(
+    scene: ReactionMediumComponent,
+    air: Air,
+    field: Field,
+    heats: readonly ActingHeat[],
+    warm: ReadonlySet<number>,
+  ): void {
+    if (heats.length === 0 && warm.size === 0) return;
+    const { props, rigid, carriers, rows } = field;
+    const size = WARM_CELL * scene.placement.unit;
+    const place: [number, number, number] = [0, 0, 0];
+    const at: Vec3 = [0, 0, 0];
+    rigid.props.forEach((prop, index) => {
+      if (!props.matter[prop.kind] || prop.dormant || props.reacting.has(index)) return;
+      const row = index * ROW_FLOATS;
+      place[0] = rows[row + 3];
+      place[1] = rows[row + 7];
+      place[2] = rows[row + 11];
+      if (
+        !warm.has(cellOf(place[0], place[2], size)) &&
+        !heats.some((heat) => heatReaches(heat, place))
+      ) {
+        return;
+      }
+      placeOf(scene, field, index, at);
+      if (!withinAir(air, at)) return;
+      // A sheet: its matter and its surface go as its size squared
+      carriers.enter(index, prop.kind, (prop.scale ?? 1) ** 2);
+      props.parked.delete(index);
+      props.reacting.set(index, carriers.applied);
+      this.lay(scene, field, index, heats);
+    });
+  }
+
+  // Lays a reacting prop in the upright box it takes where it lies, with the heat laid there:
+  // the hottest of the heats, which laid over one another are one body of hot gas
+  private lay(
+    scene: ReactionMediumComponent,
+    field: Field,
+    index: number,
+    heats: readonly ActingHeat[],
+  ): void {
+    const { rigid, carriers, rows } = field;
+    const { unit, offset } = scene.placement;
+    const prop = rigid.props[index];
+    const { halfExtents } = rigid.kinds[prop.kind];
+    const scale = prop.scale ?? 1;
+    const at = index * ROW_FLOATS;
+    const place: [number, number, number] = [rows[at + 3], rows[at + 7], rows[at + 11]];
+    // The row's rotation is scaled as the prop is drawn: only where its axes point is read
+    const half: Vec3 = [0, 0, 0];
+    for (let axis = 0; axis < 3; axis++) {
+      const x = rows[at + axis];
+      const y = rows[at + 4 + axis];
+      const z = rows[at + 8 + axis];
+      const length = Math.hypot(x, y, z);
+      if (!(length > 0)) continue;
+      const along = (halfExtents[axis] * scale) / length;
+      half[0] += Math.abs(x) * along;
+      half[1] += Math.abs(y) * along;
+      half[2] += Math.abs(z) * along;
+    }
+    carriers.place(
+      index,
+      (place[0] - offset[0]) / unit,
+      (place[1] - offset[1]) / unit - half[1],
+      (place[2] - offset[2]) / unit,
+      2 * half[0],
+      2 * half[1],
+      2 * half[2],
+    );
+    let hottest: BathSource | undefined;
+    for (const heat of heats) {
+      if (!heatReaches(heat, place)) continue;
+      if (!hottest || heat.source.temperature > hottest.temperature) hottest = heat.source;
+    }
+    if (hottest) carriers.heat(index, hottest.temperature, hottest.conductance);
+    else carriers.unheat(index);
+  }
+
+  // A kind's colour before anything burnt, in the scene's air
+  private fresh(scene: ReactionMediumComponent, props: ReactivePropsComponent, kind: number): Rgb {
+    const known = props.fresh[kind];
+    if (known) return known;
+    const matter = props.matter[kind]!;
+    const color = compositionColor(
+      scene.rules,
+      createBody(scene.rules, {
+        parts: matter.parts,
+        temperature: scene.medium.temperature,
+        area: matter.area,
+      }),
+    );
+    props.fresh[kind] = color;
+    return color;
+  }
+}
+
+// Where a prop of the field is, in the scene's metres
+function placeOf(scene: ReactionMediumComponent, field: Field, index: number, into: Vec3): void {
+  const { unit, offset } = scene.placement;
+  const at = index * ROW_FLOATS;
+  into[0] = (field.rows[at + 3] - offset[0]) / unit;
+  into[1] = (field.rows[at + 7] - offset[1]) / unit;
+  into[2] = (field.rows[at + 11] - offset[2]) / unit;
+}
+
+// The cells of the ground the fires warm in earnest: each cell's flames as one fire where they
+// stand together, out to where its radiation thins to WARMING_FLUX
+function warmed(scene: ReactionMediumComponent, glows: ReadonlyMap<number, Glow>): Set<number> {
+  const warm = new Set<number>();
+  const { unit } = scene.placement;
+  const size = WARM_CELL * unit;
+  for (const glow of glows.values()) {
+    const x = glow.x / glow.radiated;
+    const z = glow.z / glow.radiated;
+    const reach =
+      Math.sqrt(glow.radiated / (4 * Math.PI * WARMING_FLUX)) * unit + glow.diameter / 2;
+    const last = Math.floor((x + reach) / size);
+    const lastZ = Math.floor((z + reach) / size);
+    for (let cx = Math.floor((x - reach) / size); cx <= last; cx++) {
+      for (let cz = Math.floor((z - reach) / size); cz <= lastZ; cz++) {
+        warm.add((cx + CELL_OFFSET) * 65536 + (cz + CELL_OFFSET));
+      }
+    }
+  }
+  return warm;
+}

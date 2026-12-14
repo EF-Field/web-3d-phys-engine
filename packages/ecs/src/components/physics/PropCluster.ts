@@ -2,12 +2,6 @@ import type { Physics } from '@physics';
 import { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../types/types';
 
-export interface ClusterPull {
-  law: Physics.Field.Law;
-  source: Vec3;
-  rate: number;
-}
-
 /**
  * Props of a pile gathered into one clump: a ball as big as their loose volume, the volume they
  * would take up lying in a heap, so a clump and the heap it falls into hold the same leaves in the
@@ -27,8 +21,15 @@ export class PropCluster {
   floor: number;
   // Pile seconds until which a gather is still bringing props in
   gathering = 0;
-  // The fields holding it this step, world units: each's law about its source and its damping
-  readonly pulls: ClusterPull[] = [];
+  // The converging force fields that reach it this step, world units
+  readonly pulls: Physics.Field.Source[] = [];
+  // The well of the force fields it lies over this step, if it does: what the fields have
+  // brought to rest there. The well stops what runs into it, which goes into this cluster
+  anchor: Vec3 | undefined = undefined;
+  // The force fields' acceleration where its ball last lay, world units a second², and the one
+  // they last moved it by, worked out where the step gives it (PropWorld.lead)
+  readonly held = vec3.create();
+  readonly forced = vec3.create();
   // Members making their way to their slots in its frame (PropPile.seat)
   readonly moving: number[] = [];
   // The ball's pose its members were last posed at
@@ -48,7 +49,10 @@ export class PropCluster {
 
   /** How far a member at the ball's surface has moved since the members were last posed. */
   get drift(): number {
-    const turned = quat.getAngle(this.rotation, this.posedRotation);
+    // Two rotations as good as equal have a dot product that rounds to above one, where the
+    // angle between them (quat.getAngle) is no number
+    const dot = Math.min(1, Math.abs(quat.dot(this.rotation, this.posedRotation)));
+    const turned = 2 * Math.acos(dot);
     return vec3.distance(this.position, this.posedAt) + turned * this.radius;
   }
 }

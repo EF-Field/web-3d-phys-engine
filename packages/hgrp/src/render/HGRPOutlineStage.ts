@@ -116,9 +116,7 @@ export class HGRPOutlineStage {
       compiling.push(
         this.pipelines.compile(this.pipelineRequestFor(hgrpMaterialOf(renderable.material))),
       );
-      this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
-        geometryData: renderable.geometryData,
-      });
+      this.geometryManager.drawGeometry(drawGeometryId(renderable), renderable.geometryData);
       if (!bound.has(renderable.materialKey)) {
         bound.add(renderable.materialKey);
         await this.hgrpBinder.ensureOutlineBindGroup(renderable);
@@ -133,9 +131,10 @@ export class HGRPOutlineStage {
       const { renderable } = item;
       const material = hgrpMaterialOf(renderable.material);
       item.pipeline = this.pipelines.get(this.pipelineRequestFor(material));
-      item.geometry = this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
-        geometryData: renderable.geometryData,
-      });
+      item.geometry = this.geometryManager.drawGeometry(
+        drawGeometryId(renderable),
+        renderable.geometryData,
+      );
       let bindGroup = bound.get(renderable.materialKey);
       if (!bindGroup) {
         bindGroup = await this.hgrpBinder.ensureOutlineBindGroup(renderable);
@@ -247,7 +246,17 @@ export class HGRPOutlineStage {
           fragment: {
             module: shaderModule,
             entryPoint: 'fs_main',
-            targets: [{ format: this.context.getSceneColorFormat() }],
+            // Blended by the stroke's coverage (hgrp_outline.wgsl): a sub-pixel stroke drawn
+            // one pixel wide
+            targets: [
+              {
+                format: this.context.getSceneColorFormat(),
+                blend: {
+                  color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+                  alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+                },
+              },
+            ],
           },
           // Inverted hull: cull the front faces so only the extruded back-facing shell shows
           primitive: { topology: 'triangle-list', cullMode: 'front', frontFace: 'ccw' },

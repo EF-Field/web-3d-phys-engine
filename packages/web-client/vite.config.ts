@@ -143,6 +143,7 @@ export default defineConfig(({ mode, command }) => {
         '@renderer/*': resolve(import.meta.dirname, '../renderer/src'),
         '@animation': resolve(import.meta.dirname, '../animation/src'),
         '@factory': resolve(import.meta.dirname, '../factory/src'),
+        '@workers': resolve(import.meta.dirname, '../workers/src'),
         '@physics': resolve(import.meta.dirname, '../physics/src'),
         '@reaction': resolve(import.meta.dirname, '../reaction/src'),
         '@hgrp': resolve(import.meta.dirname, '../hgrp/src'),

@@ -1,84 +1,40 @@
-import { ShapeComponent, SpatialGridComponent, TransformComponent } from '@ecs/components';
-import { SystemPriorities } from '@ecs/constants/systemPriorities';
-import { Entity } from '@ecs/core/ecs/Entity';
-import { System } from '@ecs/core/ecs/System';
+import { SpatialGridComponent } from '../../components/physics/SpatialGridComponent';
+import { SystemPriorities } from '../../constants/systemPriorities';
+import { Entity } from '../../core/ecs/Entity';
+import { System } from '../../core/ecs/System';
 
 /**
- * @class SpatialGridSystem
- * @description Manages the spatial grid for efficient entity lookups.
- * This system updates the spatial grid at a fixed interval to optimize performance.
+ * Starts each logic step's spatial grids: every population a system tracks on the world's
+ * SpatialGridComponent is laid out anew the first time it is searched after this, once for all
+ * the systems that search it. Runs first (SPATIAL_GRID), so a later system's search sees where
+ * the entities are this step.
  */
 export class SpatialGridSystem extends System {
-  private spatialGridEntity: Entity | null = null;
-  private lastUpdateTime: number = 0;
-  /**
-   * The interval at which the spatial grid is updated.
-   * @private
-   * @readonly
-   * @type {number}
-   * @default 100
-   */
-  private readonly UPDATE_INTERVAL = 100; // Update every 100ms (roughly 10fps)
-
-  private spatialComponent: SpatialGridComponent | null = null;
+  private gridEntity: Entity | null = null;
 
   constructor() {
     super('SpatialGridSystem', SystemPriorities.SPATIAL_GRID, 'logic');
   }
 
-  /**
-   * Retrieves the SpatialGridComponent.
-   * @returns {SpatialGridComponent} The SpatialGridComponent instance.
-   * @throws {Error} If the SpatialGridComponent is not found.
-   */
-  getSpatialGridComponent(): SpatialGridComponent {
-    if (!this.spatialComponent) {
-      throw new Error('SpatialGridComponent not found');
-    }
-    return this.spatialComponent;
-  }
-
   init(): void {
-    // Create spatial grid entity
-    this.spatialGridEntity = new Entity('spatial-grid', 'other');
-    this.spatialComponent = new SpatialGridComponent(100);
-    this.spatialGridEntity.addComponent(this.spatialComponent);
-    this.world.addEntity(this.spatialGridEntity);
-
-    // Handle window resize
-    window.addEventListener('resize', () => {
-      this.spatialComponent?.clear();
-    });
+    if (!this.world.getEntitiesWithComponents([SpatialGridComponent])[0]) {
+      const entity = this.world.createEntity('other');
+      entity.addComponent(this.world.createComponent(SpatialGridComponent, undefined));
+      this.world.addEntity(entity);
+      this.gridEntity = entity;
+    }
+    super.init();
+    this.gridComponent?.bind((components) => this.world.getEntitiesWithComponents(components));
   }
 
-  /**
-   * Updates the spatial grid system.
-   * This method is called on each frame, but the grid is updated only when the time since the last update exceeds UPDATE_INTERVAL.
-   * @param {number} deltaTime - The time elapsed since the last frame.
-   */
-  update(deltaTime: number): void {
-    if (!this.spatialGridEntity || !this.spatialComponent) return;
-
-    // Update frame counter for cache management
-    this.spatialComponent.updateFrame();
-
-    // Clear grid and update entities
-    this.spatialComponent.clear();
-
-    // Update all entities in the grid
-    const entities = this.world.getEntitiesWithComponents([TransformComponent]);
-    for (const entity of entities) {
-      const transform = entity.getComponent<TransformComponent>(TransformComponent.componentName);
-      const position = transform.getPosition();
-      const size: [number, number] | undefined = entity.tryGetComponent(ShapeComponent)?.getSize();
-      this.spatialComponent.insert(entity.id, position, entity.type, size);
-    }
+  update(): void {
+    const grids = this.gridComponent;
+    if (!grids) return;
+    grids.index.step();
   }
 
   destroy(): void {
-    if (this.spatialGridEntity) {
-      this.world.removeEntity(this.spatialGridEntity);
-      this.spatialGridEntity = null;
-    }
+    if (this.gridEntity) this.world.removeEntity(this.gridEntity);
+    this.gridEntity = null;
   }
 }

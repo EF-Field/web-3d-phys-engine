@@ -1,3 +1,5 @@
+import { ROW_FLOATS } from './protocol';
+
 /**
  * A pose (position, then quaternion, at `at` in `pose`) as the rows of an instance record at
  * `offset` in `out`: the rows of its rotation matrix, scaled, each followed by a coordinate of its
@@ -35,4 +37,100 @@ export function writeRows(
   out[offset + 9] = (yz + wx) * scale;
   out[offset + 10] = (1 - xx - yy) * scale;
   out[offset + 11] = pose[at + 2];
+}
+
+// The pose (position, then quaternion) and scale (at 7) rows at `offset` in `rows` were written with (writeRows); scale 0 for
+// degenerate rows, which draw nothing
+function readRows(rows: ArrayLike<number>, offset: number, out: Float64Array): void {
+  const m00 = rows[offset];
+  const m01 = rows[offset + 1];
+  const m02 = rows[offset + 2];
+  const m10 = rows[offset + 4];
+  const m11 = rows[offset + 5];
+  const m12 = rows[offset + 6];
+  const m20 = rows[offset + 8];
+  const m21 = rows[offset + 9];
+  const m22 = rows[offset + 10];
+  out[0] = rows[offset + 3];
+  out[1] = rows[offset + 7];
+  out[2] = rows[offset + 11];
+  const scale = Math.hypot(m00, m10, m20);
+  out[7] = scale;
+  if (scale === 0) return;
+  const r00 = m00 / scale;
+  const r01 = m01 / scale;
+  const r02 = m02 / scale;
+  const r10 = m10 / scale;
+  const r11 = m11 / scale;
+  const r12 = m12 / scale;
+  const r20 = m20 / scale;
+  const r21 = m21 / scale;
+  const r22 = m22 / scale;
+  const trace = r00 + r11 + r22;
+  if (trace > 0) {
+    const s = 2 * Math.sqrt(1 + trace);
+    out[6] = s / 4;
+    out[3] = (r21 - r12) / s;
+    out[4] = (r02 - r20) / s;
+    out[5] = (r10 - r01) / s;
+  } else if (r00 > r11 && r00 > r22) {
+    const s = 2 * Math.sqrt(1 + r00 - r11 - r22);
+    out[6] = (r21 - r12) / s;
+    out[3] = s / 4;
+    out[4] = (r01 + r10) / s;
+    out[5] = (r02 + r20) / s;
+  } else if (r11 > r22) {
+    const s = 2 * Math.sqrt(1 + r11 - r00 - r22);
+    out[6] = (r02 - r20) / s;
+    out[3] = (r01 + r10) / s;
+    out[4] = s / 4;
+    out[5] = (r12 + r21) / s;
+  } else {
+    const s = 2 * Math.sqrt(1 + r22 - r00 - r11);
+    out[6] = (r10 - r01) / s;
+    out[3] = (r02 + r20) / s;
+    out[4] = (r12 + r21) / s;
+    out[5] = s / 4;
+  }
+}
+
+/** Blends instance rows between two poses (blend), through poses read back from them. */
+export class RowBlender {
+  private readonly from = new Float64Array(8);
+  private readonly to = new Float64Array(8);
+  private readonly blended = new Float64Array(7);
+
+  /**
+   * The rows `t` of the way (0..1) from the pose of the rows at `offset` in `from` to that in `to`,
+   * written at `offset` in `out`: the translation and scale lerped, the rotation nlerped the short
+   * way. Rows that draw nothing at either end are not blended: `to`'s are taken as they are.
+   */
+  blend(
+    out: Float32Array,
+    from: ArrayLike<number>,
+    to: ArrayLike<number>,
+    offset: number,
+    t: number,
+  ): void {
+    const a = this.from;
+    const b = this.to;
+    const pose = this.blended;
+    readRows(from, offset, a);
+    readRows(to, offset, b);
+    if (t >= 1 || a[7] === 0 || b[7] === 0) {
+      for (let k = 0; k < ROW_FLOATS; k++) out[offset + k] = to[offset + k];
+      return;
+    }
+    for (let k = 0; k < 3; k++) pose[k] = a[k] + (b[k] - a[k]) * t;
+    const dot = a[3] * b[3] + a[4] * b[4] + a[5] * b[5] + a[6] * b[6];
+    const sign = dot < 0 ? -1 : 1;
+    let length = 0;
+    for (let k = 3; k < 7; k++) {
+      pose[k] = a[k] * (1 - t) + sign * b[k] * t;
+      length += pose[k] * pose[k];
+    }
+    length = Math.sqrt(length);
+    for (let k = 3; k < 7; k++) pose[k] /= length;
+    writeRows(out, offset, pose, 0, a[7] + (b[7] - a[7]) * t);
+  }
 }

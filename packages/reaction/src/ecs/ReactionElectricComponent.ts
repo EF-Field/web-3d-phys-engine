@@ -32,6 +32,8 @@ export interface ElectricArc {
  */
 export class ReactionElectricComponent extends Component {
   static componentName = 'ReactionElectric';
+  // One of a scene and holding its whole state: a removed one is not kept for another scene
+  static poolConfig = { initialSize: 0, maxSize: 0 };
 
   content: ElectricContent;
   // m, the height of the earth's surface; a body whose underside is within `reach` of it stands

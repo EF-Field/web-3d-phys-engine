@@ -70,6 +70,10 @@ export type CastHitShape = {
  *   accelerated by `law`, and its motion dies away at `rate` per second; the field is laid `at`
  *   metres over the center (the area's foot unless given), where a radial law has its source.
  *   Fields add up: a cast that both draws and lifts lays two.
+ * - `heat`: for the effect's seconds, the area (or the hit volumes) is filled with matter held
+ *   at `temperature` K, which every carrier of heat in it exchanges heat with through its
+ *   surface, `conductance` W per m² per K: laid as heat of its own (HeatFieldComponent), however
+ *   the cast goes on.
  * - `hitArea`: the volumes the move's hits land in by its data (CastHitShape), which nothing
  *   deals: they are drawn when asked (StrikeViewSystem), beside what the blade really sweeps.
  * A sweep is as heavy as its `tier`, an impact as its caster (MotionSourceComponent's gains).
@@ -97,23 +101,29 @@ export type CastEffect =
       rate: number;
       delay?: number;
     }
+  | {
+      kind: 'heat';
+      area: CastArea | CastVolumes;
+      temperature: number;
+      conductance: number;
+      seconds: number;
+    }
   | { kind: 'hitArea'; shapes: CastHitShape[] };
 
 /**
- * What a sweep has gathered for the air wave it throws off as it ends, metres: the points its
- * blade's middle went through, the blade's fastest speed (m/s) and its half width.
+ * What a sweep has gathered for the air blade it throws off as it ends, metres: the points its
+ * blade's middle went through.
  */
 export interface AirWaveCharge {
   path: number[];
-  speed: number;
-  radius: number;
 }
 
 /**
  * An effect of a cast going on: for how long it was opened (seconds; Infinity for one its cast
  * ends), whether a one-off effect has been dealt (a force field laid counts as dealt), and for
  * a sweep the air wave it has gathered so far, the number its strike goes by for what reads it
- * (once it has one) and the momentum (N·s) it has given the air.
+ * (once it has one), the momentum (N·s) it has given the air and the vortex entity it sheds onto
+ * (its id, once it has shed one).
  */
 export interface CastMove {
   effect: CastEffect;
@@ -122,6 +132,7 @@ export interface CastMove {
   wave?: AirWaveCharge;
   strike?: number;
   given?: number;
+  vortex?: string;
 }
 
 /**

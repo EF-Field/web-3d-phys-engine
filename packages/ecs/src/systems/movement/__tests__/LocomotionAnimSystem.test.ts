@@ -207,10 +207,10 @@ describe('LocomotionAnimSystem pace', () => {
     const character = world.createEntity('object');
     intent = world.createComponent(MoveIntentComponent, {}) as MoveIntentComponent;
     movement = world.createComponent(CharacterMovementComponent, {
-      tuning: testTuning(),
+      tuning: testTuning({ lean: { scale: 0.5, rate: { walk: 4, run: 4, sprint: 4 } } }),
     }) as CharacterMovementComponent;
     const locomotion = world.createComponent(LocomotionAnimComponent, {
-      params: { pace: 'pace', slowing: 'slowing' },
+      params: { pace: 'pace', slowing: 'slowing', lean: 'lean' },
     }) as LocomotionAnimComponent;
     const anim = world.createComponent(AnimGraphComponent, {}) as AnimGraphComponent;
     params = new Map();
@@ -241,5 +241,20 @@ describe('LocomotionAnimSystem pace', () => {
     movement.velocity[1] = sprint;
     await world.updateRender(1 / 60);
     expect(params.get('slowing')).toBe(false);
+  });
+
+  it('leans into the facing’s turn on the ground, eased, at most fully, upright off it', async () => {
+    intent.direction[1] = 1;
+    intent.gait = 'run';
+    movement.yawRate = 1;
+    await world.updateRender(0.25);
+    // A turn of 1 rad/s leans half way; a quarter second at 4 per second goes 1 − e^-1 of it
+    expect(params.get('lean')).toBeCloseTo(0.5 * (1 - Math.exp(-1)), 6);
+    movement.yawRate = -10;
+    for (let i = 0; i < 60; i++) await world.updateRender(0.1);
+    expect(params.get('lean')).toBeCloseTo(-1, 6);
+    movement.airborne = true;
+    for (let i = 0; i < 60; i++) await world.updateRender(0.1);
+    expect(params.get('lean')).toBeCloseTo(0, 6);
   });
 });

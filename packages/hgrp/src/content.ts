@@ -2,13 +2,48 @@ import { readJson } from '@renderer/assets/download';
 import type { HGRPAssetSet } from './assets/assetSet';
 import { type HGRPWeaponSource, readHGRPWeaponLibrary } from './assets/sources';
 import { HGRPEffects } from './effects';
-import { HGRP_BATTLE_SCHEMA, type HGRPBattle } from './formats/battle';
+import { HGRP_BATTLE_SCHEMA, type HGRPBattle, type HGRPTimelineAction } from './formats/battle';
 import { HGRP_EMOTION_LIBRARY_SCHEMA, type HGRPEmotionLibrary } from './formats/emotions';
 import { HGRP_GAMEPLAY_SETTING_NAMES, type HGRPGameplaySettings } from './formats/gameplaySettings';
 import { playedHGRPSkill } from './readers/skillTimeline';
 import { type HGRPEntityLibrary, openHGRPEntityLibrary } from './prefabs/entityModels';
 
 const HGRP_EMOTION_LIBRARY_PATH = '_global/emotions.json';
+
+// Schema 9 records hit frames without damage types. An empty list conveys no known element.
+function prepareDamage(actions: HGRPTimelineAction[], legacy: boolean, path: string): void {
+  for (const action of actions) {
+    if (action.kind === 'damage') {
+      if (legacy && action.types === undefined) action.types = [];
+      if (!Array.isArray(action.types) || action.types.some((type) => typeof type !== 'string')) {
+        throw new Error(`[hgrp] ${path} invalid damage types`);
+      }
+    } else if (action.kind === 'branch') {
+      prepareDamage(action.then, legacy, path);
+      prepareDamage(action.else, legacy, path);
+    } else if (action.kind === 'listen') {
+      for (const listener of action.listeners) prepareDamage(listener.actions, legacy, path);
+    }
+  }
+}
+
+async function readBattle(assets: HGRPAssetSet, path: string): Promise<HGRPBattle> {
+  const source = assets.file(path);
+  if (!source) throw new Error(`[hgrp] ${path} is not in the asset manifest`);
+  const file = await readJson<Omit<HGRPBattle, 'schemaVersion'> & { schemaVersion: number }>(
+    source,
+  );
+  if (file.schemaVersion !== HGRP_BATTLE_SCHEMA && file.schemaVersion !== 9) {
+    throw new Error(
+      `[hgrp] ${path} schemaVersion ${file.schemaVersion}, expected ${HGRP_BATTLE_SCHEMA} or 9 (re-run hgrp-cook convert --battle-only)`,
+    );
+  }
+  for (const [id, skill] of Object.entries(file.skills)) {
+    prepareDamage(skill.actions, file.schemaVersion === 9, path);
+    file.skills[id] = playedHGRPSkill(skill);
+  }
+  return { ...file, schemaVersion: HGRP_BATTLE_SCHEMA };
+}
 
 /**
  * What every character loaded from one asset set shares: the set, its weapon library, its
@@ -42,14 +77,7 @@ export async function openHGRPContent(assets: HGRPAssetSet): Promise<HGRPContent
       if (!path) return Promise.resolve(undefined);
       let battle = battles.get(path);
       if (!battle) {
-        battle = assets
-          .json<HGRPBattle>(path, HGRP_BATTLE_SCHEMA, 'hgrp-cook convert --battle-only')
-          .then((file) => ({
-            ...file,
-            skills: Object.fromEntries(
-              Object.entries(file.skills).map(([id, skill]) => [id, playedHGRPSkill(skill)]),
-            ),
-          }));
+        battle = readBattle(assets, path);
         battle.catch(() => battles.delete(path));
         battles.set(path, battle);
       }

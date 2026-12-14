@@ -64,6 +64,18 @@ export function forceFieldSource(entity: Entity): Physics.Vec3 {
   return [position[0], position[1], position[2]];
 }
 
+/**
+ * Where a force field entity stills the air, world units of `unit` to the metre: its region, and
+ * of a law that falls off the ball in which it still beats gravity, as beyond it its damping
+ * has faded with its pull.
+ */
+export function forceFieldStill(entity: Entity, unit: number): Physics.Volume.Shape {
+  const { law } = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
+  const reach = Physics.Field.reach(law, Physics.const.GRAVITY);
+  if (!Number.isFinite(reach)) return forceFieldRegion(entity);
+  return { kind: 'sphere', center: forceFieldSource(entity), radius: reach * unit };
+}
+
 /** The region a force field entity fills where it is, world units. */
 export function forceFieldRegion(entity: Entity): Physics.Volume.Shape {
   const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);

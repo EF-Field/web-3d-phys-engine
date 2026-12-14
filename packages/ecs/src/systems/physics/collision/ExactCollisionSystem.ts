@@ -9,6 +9,7 @@ import { Entity } from '@ecs/core/ecs/Entity';
 import { System } from '@ecs/core/ecs/System';
 import { RectArea } from '@ecs/types/types';
 import { getNumericPairKey } from '@ecs/utils/name';
+import { screenPopulation } from '../../screenPopulations';
 
 /**
  * Collision result for two entities
@@ -35,22 +36,6 @@ export class ExactCollisionSystem extends System {
   }
 
   /**
-   * Get the keys of the 3x3 neighborhood (including self) for a given cellKey
-   * @param cellKey - string in the form 'x,y'
-   * @returns string[] of neighbor cell keys
-   */
-  private getNeighborCellKeys(cellKey: string): string[] {
-    const [cellX, cellY] = cellKey.split(',').map(Number);
-    const keys: string[] = [];
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        keys.push(`${cellX + dx},${cellY + dy}`);
-      }
-    }
-    return keys;
-  }
-
-  /**
    * Update method: Performs collision detection and resolution for all objects in each cell and its 8 neighbors.
    *
    * 1. For each cell, iterates through itself and its 8 neighboring cells, and applies pairwise separation to all objects.
@@ -63,77 +48,50 @@ export class ExactCollisionSystem extends System {
     // Only proceed if spatial grid is available
     if (!this.gridComponent) return;
 
-    // Get the grid map from SpatialGridComponent
-    const grid = this.gridComponent.grid;
-    if (!grid || grid.size === 0) return;
+    // The step's grid of objects: pairs in the same or touching cells
+    const population = screenPopulation(this.gridComponent, 'object');
+    const grid = this.gridComponent.grid(population);
+    const members = this.gridComponent.members(population);
+    if (grid.cells === 0) return;
 
     // For each pass, try to resolve all overlaps
     for (let pass = 0; pass < this.positionalCorrectTimes; pass++) {
-      // Set to record checked pairs globally (across all cells)
+      // Set to record checked pairs globally (an object spans several cells)
       const checkedPairs = new Set<number>();
 
-      // traverse all cells
-      for (const [cellKey, cell] of grid.entries()) {
-        const neighborKeys = this.getNeighborCellKeys(cellKey);
-        const uniqueObjects = new Set<string>(); // Use Set to store unique object IDs
-        for (const key of neighborKeys) {
-          const neighborCell = grid.get(key);
-          if (neighborCell && neighborCell.objects && neighborCell.objects.size > 0) {
-            // Add all object IDs from the neighbor cell to the Set
-            for (const objId of neighborCell.objects) {
-              uniqueObjects.add(objId);
-            }
-          }
+      grid.pairs((a, b) => {
+        const entityA = members[a];
+        const entityB = members[b];
+        if (
+          entityA === entityB ||
+          !entityA.active ||
+          !entityB.active ||
+          entityA.toRemove ||
+          entityB.toRemove
+        ) {
+          return;
         }
 
-        // Convert the Set of unique object IDs to an array for iteration
-        const allObjects = Array.from(uniqueObjects);
-
-        if (allObjects.length < 2) continue;
-
-        // all objects clamp to viewport
-        for (let i = 0; i < allObjects.length; i++) {
-          for (let j = i + 1; j < allObjects.length; j++) {
-            const idA = allObjects[i];
-            const idB = allObjects[j];
-            const entityA = this.world.getEntityById(idA);
-            const entityB = this.world.getEntityById(idB);
-            if (
-              !entityA ||
-              !entityB ||
-              !entityA.active ||
-              !entityB.active ||
-              entityA.toRemove ||
-              entityB.toRemove
-            ) {
-              continue;
-            }
-            if (!entityA.isType('object') || !entityB.isType('object')) {
-              continue;
-            }
-
-            // Skip collision check if both entities are sleeping
-            const physicsA = entityA.getComponent<PhysicsComponent>(PhysicsComponent.componentName);
-            const physicsB = entityB.getComponent<PhysicsComponent>(PhysicsComponent.componentName);
-            if (physicsA && physicsB && physicsA.isAsleep() && physicsB.isAsleep()) {
-              continue;
-            }
-
-            // Use numericId to generate a unique, order-independent key
-            const pairKey = getNumericPairKey(entityA.numericId, entityB.numericId);
-            if (checkedPairs.has(pairKey)) {
-              continue;
-            }
-            checkedPairs.add(pairKey);
-
-            // Check collision and resolve if needed
-            const result = this.checkCollision(entityA, entityB);
-            if (result) {
-              this.handleCollision(entityA, entityB, result);
-            }
-          }
+        // Skip collision check if both entities are sleeping
+        const physicsA = entityA.getComponent<PhysicsComponent>(PhysicsComponent.componentName);
+        const physicsB = entityB.getComponent<PhysicsComponent>(PhysicsComponent.componentName);
+        if (physicsA && physicsB && physicsA.isAsleep() && physicsB.isAsleep()) {
+          return;
         }
-      }
+
+        // Use numericId to generate a unique, order-independent key
+        const pairKey = getNumericPairKey(entityA.numericId, entityB.numericId);
+        if (checkedPairs.has(pairKey)) {
+          return;
+        }
+        checkedPairs.add(pairKey);
+
+        // Check collision and resolve if needed
+        const result = this.checkCollision(entityA, entityB);
+        if (result) {
+          this.handleCollision(entityA, entityB, result);
+        }
+      });
       // After one pass, entities may have been moved, so next pass may resolve new overlaps
       // continue multiple frames: even if one frame does not completely eliminate overlap,
       // subsequent frames will continue to push, eventually converge to no overlap

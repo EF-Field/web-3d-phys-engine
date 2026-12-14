@@ -15,8 +15,13 @@ import { Camera3DComponent } from '@ecs/components/rendering/camera/Camera3DComp
 import { CameraControlComponent } from '@ecs/components/rendering/camera/CameraControlComponent';
 import { Entity } from '@ecs/core/ecs/Entity';
 import { World } from '@ecs/core/ecs/World';
+import { PROP_RATES, type PropRate } from '@ecs/systems/physics/props/protocol';
+import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
+import type { WebGPURenderSystem } from '@ecs/systems/rendering/WebGPURenderSystem';
+import { isMobileDevice } from '@ecs/utils/platform';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
-import type { PerformanceSystem } from '@ecs/systems/core/PerformanceSystem';
+import { Game } from '../../game/Game';
+import type { GameLoop } from '../../game/GameLoop';
 import { extractLights } from '@ecs/systems/rendering/lightExtraction';
 import { ultimateShowSettings } from '@ecs/systems/rendering/visibility';
 import { AnimationClip } from '@animation/clip/types';
@@ -53,9 +58,19 @@ import { hgrpWeather, hgrpWind } from '../../stages/hgrp/weather';
 import {
   addHGRPAttractor,
   type AttractorSettings,
+  FIELD_VIEW_PARAMS,
+  type FieldViewSettings,
   hgrpAttractorCount,
+  hgrpFieldViews,
   removeHGRPAttractors,
+  setHGRPFieldView,
 } from '../../stages/hgrp/attractors';
+import {
+  addHGRPLauncher,
+  hgrpLaunchers,
+  type LauncherSettings,
+  removeHGRPLaunchers,
+} from '../../stages/hgrp/launchers';
 import {
   hgrpStrikeView,
   setHGRPStrikeView,
@@ -143,10 +158,15 @@ import {
   pickHGRPPlayingClip,
   playHGRPClip,
   setHGRPPlaying,
+  applyHGRPClipCloth,
 } from '@hgrp/prefabs/animator';
 import type { HGRPPortrait } from '@hgrp/assets/roster';
 import { hgrpPlayingClip } from '@hgrp/prefabs/clipEffects';
-import type { HGRPMmdBakeSettings, HGRPMmdMotion } from '@hgrp/prefabs/mmdMotion';
+import {
+  attachHGRPMmdMotion,
+  type HGRPMmdBakeSettings,
+  type HGRPMmdMotion,
+} from '@hgrp/prefabs/mmdMotion';
 import {
   canControlHGRPCharacter,
   enterHGRPControl,
@@ -252,8 +272,25 @@ export interface WorkbenchLayoutState {
   inspectorOpen: boolean;
   inspectorTab: InspectorTabId;
   fpsVisible: boolean;
+  frameCap: FrameCap;
+  // Ticks a simulated second the loose props are stepped at
+  physicsRate: PropRate;
+  pixelRatio: PixelRatio;
+  // The bone cloth under clips borrowed from another character (own clips never simulate it)
+  clothOwnClips: boolean;
+  clothBorrowedClips: boolean;
   stateMachineOpen: boolean;
 }
+
+/** The render frame rate cap; 0 renders at the display's own rate. */
+export type FrameCap = 0 | 30 | 60;
+
+export const FRAME_CAPS: readonly FrameCap[] = [30, 60, 0];
+
+/** Canvas pixels per CSS pixel; 0 is the device's own ratio. */
+export type PixelRatio = 0 | 0.5 | 0.75 | 1 | 1.5 | 2;
+
+export const PIXEL_RATIOS: readonly PixelRatio[] = [0.5, 0.75, 1, 1.5, 2, 0];
 
 const LAYOUT_STORAGE_KEY = 'hgrp-workbench-layout-v2';
 
@@ -265,6 +302,14 @@ function readLayoutMemory(): WorkbenchLayoutState {
     inspectorOpen: false,
     inspectorTab: 'stage',
     fpsVisible: true,
+    frameCap: 0,
+    physicsRate: 30,
+    // A phone's native ratio (3 on most) draws more pixels than a desktop 1080p screen
+    pixelRatio: isMobileDevice() ? 2 : 0,
+    // Off until the user turns it on: the cloth is a GPU pass of its own, which a phone cannot
+    // spare
+    clothOwnClips: false,
+    clothBorrowedClips: false,
     stateMachineOpen: true,
   };
   try {
@@ -282,6 +327,21 @@ function readLayoutMemory(): WorkbenchLayoutState {
         ? parsed.inspectorTab
         : defaults.inspectorTab,
       fpsVisible: typeof parsed.fpsVisible === 'boolean' ? parsed.fpsVisible : defaults.fpsVisible,
+      frameCap: FRAME_CAPS.includes(parsed.frameCap as FrameCap)
+        ? (parsed.frameCap as FrameCap)
+        : defaults.frameCap,
+      physicsRate: PROP_RATES.includes(parsed.physicsRate as PropRate)
+        ? (parsed.physicsRate as PropRate)
+        : defaults.physicsRate,
+      pixelRatio: PIXEL_RATIOS.includes(parsed.pixelRatio as PixelRatio)
+        ? (parsed.pixelRatio as PixelRatio)
+        : defaults.pixelRatio,
+      clothOwnClips:
+        typeof parsed.clothOwnClips === 'boolean' ? parsed.clothOwnClips : defaults.clothOwnClips,
+      clothBorrowedClips:
+        typeof parsed.clothBorrowedClips === 'boolean'
+          ? parsed.clothBorrowedClips
+          : defaults.clothBorrowedClips,
       stateMachineOpen:
         typeof parsed.stateMachineOpen === 'boolean'
           ? parsed.stateMachineOpen
@@ -318,6 +378,7 @@ export interface WorkbenchState {
   cameraLocked: boolean;
   hidden: boolean;
   shortcutsOpen: boolean;
+  settingsOpen: boolean;
   aboutOpen: boolean;
   layout: WorkbenchLayoutState;
   loads: WorkbenchLoad[];
@@ -337,6 +398,7 @@ export interface WorkbenchLoad {
 const presetBaselines = new Map<string, HGRPShadingState>();
 
 let connectedWorld: World | undefined;
+let connectedLoop: GameLoop | undefined;
 // The store is connected to the world once, at boot: a copy of it swapped in by a hot update would
 // hold none, and every action of the panels on it would do nothing. An update reaching it
 // reloads the page instead
@@ -379,6 +441,7 @@ export const workbench = createStore<WorkbenchState>()(() => ({
   cameraLocked: false,
   hidden: false,
   shortcutsOpen: false,
+  settingsOpen: false,
   aboutOpen: false,
   layout: readLayoutMemory(),
   loads: [],
@@ -406,6 +469,10 @@ function patch(next: Partial<WorkbenchState>): void {
 
 export function getWorkbenchWorld(): World | undefined {
   return connectedWorld;
+}
+
+export function getWorkbenchLoop(): GameLoop | undefined {
+  return connectedLoop;
 }
 
 export function subjectHGRPCharacter(): HGRPStageCharacter | undefined {
@@ -531,12 +598,22 @@ function refreshLooks(): void {
 
 export function connectHGRPWorkbench(world: World): () => void {
   connectedWorld = world;
+  connectedLoop = Game.getInstance().getGameLoop();
+  const layout = readLayoutMemory();
+  connectedLoop.setRenderFrameRate(layout.frameCap);
+  const props = propWorldOf(world);
+  if (props) props.rate = layout.physicsRate;
+  renderSystemOf(world)?.setPixelRatio(layout.pixelRatio || undefined);
+  for (const character of hgrpStage.characters) {
+    character.ownClipCloth = layout.clothOwnClips;
+    character.borrowedClipCloth = layout.clothBorrowedClips;
+  }
   patch({
     ...readStage(),
     looks: lookPresets(),
     cameraLocked: cameraViews().isLocked(),
     hidden: isUIHidden(),
-    layout: readLayoutMemory(),
+    layout,
     aboutOpen: !noticeAcknowledged(),
     controlLoad: hgrpControlLoading(),
   });
@@ -564,6 +641,7 @@ export function connectHGRPWorkbench(world: World): () => void {
     loadFrame = 0;
     controlLoadFrame = 0;
     connectedWorld = undefined;
+    connectedLoop = undefined;
   };
 }
 
@@ -638,18 +716,6 @@ function sampleViewBasis(): ViewBasis {
 
 export const viewBasis = frameSampleStore(sampleViewBasis);
 
-// ---- Frame rate ----
-
-// The performance system counts presented frames per second; a sample twice a second shows each
-// count it makes
-export const frameRate = frameSampleStore(
-  () =>
-    connectedWorld
-      ?.getSystem<PerformanceSystem>('PerformanceSystem', SystemPriorities.PERFORMANCE)
-      ?.getFPS() ?? 0,
-  { intervalMs: 500 },
-);
-
 /** Looks at the subject from the end of a world axis: the camera moves out along it. */
 export function viewFromAxis(direction: [number, number, number]): void {
   const views = cameraViews();
@@ -711,6 +777,51 @@ export function setFpsVisible(visible: boolean): void {
   setLayout({ fpsVisible: visible });
 }
 
+export function setFrameCap(cap: FrameCap): void {
+  connectedLoop?.setRenderFrameRate(cap);
+  setLayout({ frameCap: cap });
+}
+
+function propWorldOf(world: World | undefined): PropWorldSystem | undefined {
+  return (
+    world?.getSystem<PropWorldSystem>(PropWorldSystem.systemName, SystemPriorities.RENDER) ??
+    undefined
+  );
+}
+
+function renderSystemOf(world: World | undefined): WebGPURenderSystem | undefined {
+  return (
+    world?.getSystem<WebGPURenderSystem>('WebGPURenderSystem', SystemPriorities.RENDER) ?? undefined
+  );
+}
+
+export function setPixelRatio(ratio: PixelRatio): void {
+  renderSystemOf(connectedWorld)?.setPixelRatio(ratio || undefined);
+  setLayout({ pixelRatio: ratio });
+}
+
+export function setOwnClipCloth(on: boolean): void {
+  for (const character of hgrpStage.characters) {
+    character.ownClipCloth = on;
+    applyHGRPClipCloth(character);
+  }
+  setLayout({ clothOwnClips: on });
+}
+
+export function setBorrowedClipCloth(on: boolean): void {
+  for (const character of hgrpStage.characters) {
+    character.borrowedClipCloth = on;
+    applyHGRPClipCloth(character);
+  }
+  setLayout({ clothBorrowedClips: on });
+}
+
+export function setPhysicsRate(rate: PropRate): void {
+  const props = propWorldOf(connectedWorld);
+  if (props) props.rate = rate;
+  setLayout({ physicsRate: rate });
+}
+
 export function setInspectorOpen(open: boolean): void {
   setLayout({ inspectorOpen: open });
 }
@@ -747,6 +858,10 @@ export function setShortcutsOpen(open: boolean): void {
   patch({ shortcutsOpen: open });
 }
 
+export function setSettingsOpen(open: boolean): void {
+  patch({ settingsOpen: open });
+}
+
 export function toggleShortcuts(): void {
   setShortcutsOpen(!workbench.getState().shortcutsOpen);
 }
@@ -777,6 +892,16 @@ export async function showCharacter(assetId: string): Promise<void> {
   if (!character) return;
   if (!hgrpOnStage(character) && !(await putOnStage(character))) return;
   focusHGRPCharacter(assetId);
+}
+
+/** The character alone on stage: the others are taken off (and unloaded) before it loads. */
+export async function showCharacterAlone(assetId: string): Promise<void> {
+  for (const other of hgrpStage.characters) {
+    if (other.assetId !== assetId && hgrpOnStage(other)) {
+      await toggleCharacterOnStage(other.assetId, false);
+    }
+  }
+  await showCharacter(assetId);
 }
 
 export async function toggleCharacterOnStage(assetId: string, visible: boolean): Promise<void> {
@@ -856,7 +981,7 @@ export async function selectClipForCharacter(
     // A skill's clip plays the skill's effects once they have loaded (the first time, a moment
     // after the clip starts)
     if (connectedWorld) {
-      previewHGRPSkills(connectedWorld, character).catch((error: unknown) => {
+      previewHGRPSkills(connectedWorld, character, name).catch((error: unknown) => {
         console.error(`[hgrp] ${character.label}: skill effects not attached`, error);
       });
     }
@@ -873,7 +998,6 @@ export async function playSubjectMmdMotion(
 ): Promise<HGRPMmdMotion> {
   const subject = subjectHGRPCharacter();
   if (!subject) throw new Error('no character selected');
-  const { attachHGRPMmdMotion } = await import('@hgrp/prefabs/mmdMotion');
   const buffer = await file.arrayBuffer();
   const motion = attachHGRPMmdMotion(subject, buffer, await motionFileId(buffer), settings);
   releaseControlOf(subject);
@@ -1021,7 +1145,7 @@ export function setStageAir<K extends keyof AirSettings>(name: K, value: AirSett
   if (connectedWorld) setHGRPAir(connectedWorld, name, value);
 }
 
-/** Whether the stage's strikes throw air waves, and whether they are drawn (AIR_WAVE_PARAMS). */
+/** What of the air the strikes stir is drawn (AIR_WAVE_PARAMS). */
 export function stageAirWaves(): AirWaveSettings {
   return connectedWorld ? hgrpAirWaves(connectedWorld) : paramDefaults(AIR_WAVE_PARAMS);
 }
@@ -1092,6 +1216,30 @@ export function addAttractor(settings: AttractorSettings): void {
 /** Takes the newest attractor away, or every one. */
 export function removeAttractors(all?: boolean): void {
   if (connectedWorld) removeHGRPAttractors(connectedWorld, all);
+}
+
+/** How many cube launchers are laid, and the throws they gave up. */
+export function launchers(): { count: number; missed: number } {
+  return connectedWorld ? hgrpLaunchers(connectedWorld) : { count: 0, missed: 0 };
+}
+
+/** Lays a cube launcher ahead of what the middle of the screen looks at. */
+export function addLauncher(settings: LauncherSettings): void {
+  if (connectedWorld) addHGRPLauncher(connectedWorld, settings);
+}
+
+/** Takes the newest cube launcher away, or every one. */
+export function removeLaunchers(all?: boolean): void {
+  if (connectedWorld) removeHGRPLaunchers(connectedWorld, all);
+}
+
+/** Which of the force fields' debug views are drawn (FIELD_VIEW_PARAMS). */
+export function fieldViews(): FieldViewSettings {
+  return connectedWorld ? hgrpFieldViews(connectedWorld) : paramDefaults(FIELD_VIEW_PARAMS);
+}
+
+export function setFieldView(view: keyof FieldViewSettings, shown: boolean): void {
+  if (connectedWorld) setHGRPFieldView(connectedWorld, view, shown);
 }
 
 /** The scene's weather: what falls through the air with it (leaves) is the physics tab's. */
@@ -1171,28 +1319,62 @@ export function hideWorkbenchUI(): void {
   setUIHidden(true);
 }
 
-export function captureScreenshot(): void {
+export type ScreenshotOutcome = 'saved' | 'shared' | 'cancelled' | 'failed';
+
+/**
+ * Saves the scene canvas as a PNG. `share` hands it to the system share sheet where there is
+ * one for files (a phone, where a download lands nowhere the user looks), else downloads it.
+ */
+export function captureScreenshot({
+  share = false,
+}: { share?: boolean } = {}): Promise<ScreenshotOutcome> {
   const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-scene-surface]');
   if (!canvas) {
     console.warn('[hgrp-ui] no scene canvas to capture');
-    return;
+    return Promise.resolve('failed');
   }
   const snap = workbench.getState();
   const subject = snap.subjectLabel || 'stage';
   const clip = snap.playback.clip.replace(/[\\/]/g, '_') || 'bind-pose';
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  canvas.toBlob((blob) => {
-    if (!blob) {
-      console.warn('[hgrp-ui] the canvas gave no image');
-      return;
-    }
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `hgrp-${subject}-${clip}-${stamp}.png`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-  }, 'image/png');
+  const name = `hgrp-${subject}-${clip}-${stamp}.png`;
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        console.warn('[hgrp-ui] the canvas gave no image');
+        resolve('failed');
+        return;
+      }
+      const file = new File([blob], name, { type: 'image/png' });
+      if (share && navigator.canShare?.({ files: [file] })) {
+        // Refused once the press is too long ago for the browser to count it a gesture: then the
+        // image is downloaded instead. A share the user cancels is an AbortError and ends there.
+        navigator.share({ files: [file] }).then(
+          () => resolve('shared'),
+          (error: unknown) => {
+            if (error instanceof DOMException && error.name === 'AbortError') {
+              resolve('cancelled');
+              return;
+            }
+            downloadBlob(blob, name);
+            resolve('saved');
+          },
+        );
+        return;
+      }
+      downloadBlob(blob, name);
+      resolve('saved');
+    }, 'image/png');
+  });
+}
+
+function downloadBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
 
 // ---- Stage & Post settings helpers ----

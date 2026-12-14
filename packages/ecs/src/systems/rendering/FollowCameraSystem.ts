@@ -69,6 +69,13 @@ export class FollowCameraSystem extends System {
           }
           input.clearMouseDelta();
         }
+        const pinch = input.takePinch();
+        if (pinch !== 1) {
+          state.distance = Math.max(
+            config.minDistance,
+            Math.min(config.maxDistance, state.distance * pinch),
+          );
+        }
       }
 
       vec3.transformMat4(this.point, config.offset, followed.getWorldMatrix(this.followedWorld));

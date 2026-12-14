@@ -57,6 +57,8 @@ export interface ParticleWriteInput {
   cameraRight?: vec3;
   /** Normalized camera up vector in world space for `allowRoll === false` unrolling. */
   cameraUp?: vec3;
+  /** Host scale in simulation metres per authored unit. */
+  unit?: number;
 }
 
 // Scratch, shared by every system: the simulation is single-threaded and never re-entrant
@@ -1585,6 +1587,8 @@ export class ParticleSystemSimulation {
     }
 
     const liveScale = this.resolveScale(m, input.localScale, writeScale);
+    // Hierarchy scale already includes the host through the world matrix.
+    if (def.scalingMode !== 'hierarchy') vec3.scale(liveScale, liveScale, input.unit ?? 1);
     const sol = def.sizeOverLifetime;
     const sbs = def.sizeBySpeed;
     const col = def.colorOverLifetime;

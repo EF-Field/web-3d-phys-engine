@@ -137,6 +137,9 @@ export interface AirProps {
   groundDrag?: number;
   settlingSpeed?: number;
   absorb?: AirAbsorb;
+  // The cells' conserved quantities and the flow lie in memory another thread can read: a
+  // worker that steps what lies in the air (world/remote.ts) reads them there
+  shared?: boolean;
 }
 
 /**
@@ -164,6 +167,10 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
   if (condensing.length > 1) {
     throw new Error('air: one condensing gas is modelled, the content has several');
   }
+  const values = (length: number): Float64Array =>
+    props.shared
+      ? new Float64Array(new SharedArrayBuffer(length * Float64Array.BYTES_PER_ELEMENT))
+      : new Float64Array(length);
   const air: Air = {
     nx,
     ny,
@@ -181,11 +188,11 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
     groundDrag: props.groundDrag ?? 0.01,
     settlingSpeed: props.settlingSpeed ?? 0.01,
     absorb: props.absorb ?? { depth: 0, rate: 0 },
-    masses: new Float64Array(count * cells),
-    enthalpy: new Float64Array(cells),
-    u: new Float64Array((nx + 1) * ny * nz),
-    v: new Float64Array(nx * (ny + 1) * nz),
-    w: new Float64Array(nx * ny * (nz + 1)),
+    masses: values(count * cells),
+    enthalpy: values(cells),
+    u: values((nx + 1) * ny * nz),
+    v: values(nx * (ny + 1) * nz),
+    w: values(nx * ny * (nz + 1)),
     pressure: new Float64Array(cells),
     temperature: new Float64Array(cells),
     cellPressure: new Float64Array(cells),
@@ -208,17 +215,46 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
     changes: AirChanges.create(nx, ny, nz, gases, count),
     scratch,
   };
-  // The wind blows through the open grid from the start
-  if (air.open.sides) {
-    air.u.fill(air.wind[0]);
-    air.w.fill(air.wind[2]);
-  }
-  for (let c = 0; c < cells; c++) {
-    for (const s of gases) air.masses[s * cells + c] = reservoir.masses[s] * volume;
-    air.enthalpy[c] = reservoir.enthalpy * volume;
-  }
-  settleAir(rules, air);
+  fillWithAtmosphere(rules, air);
   return air;
+}
+
+/**
+ * Every cell of the air made the atmosphere's, still but for the wind through open sides, its
+ * droplets and pressure correction gone. Returns what that brought into the air net of what it
+ * held: kg by substance and J, of what it held only the finite (the ledger is the caller's).
+ */
+export function fillWithAtmosphere(
+  rules: Rules,
+  air: Air,
+): { masses: Float64Array; enthalpy: number } {
+  const { cells, gases, reservoir } = air;
+  const count = air.masses.length / cells;
+  const volume = air.cellSize ** 3 / reservoir.volume;
+  const net = { masses: new Float64Array(count), enthalpy: 0 };
+  const held = (value: number) => (Number.isFinite(value) ? value : 0);
+  for (let c = 0; c < cells; c++) {
+    for (let s = 0; s < count; s++) {
+      net.masses[s] -= held(air.masses[s * cells + c]) + held(air.condensed[s * cells + c]);
+      air.masses[s * cells + c] = 0;
+    }
+    net.enthalpy -= held(air.enthalpy[c]) + held(air.condensedEnthalpy[c]);
+    for (const s of gases) {
+      air.masses[s * cells + c] = reservoir.masses[s] * volume;
+      net.masses[s] += reservoir.masses[s] * volume;
+    }
+    air.enthalpy[c] = reservoir.enthalpy * volume;
+    net.enthalpy += reservoir.enthalpy * volume;
+  }
+  air.condensed.fill(0);
+  air.condensedEnthalpy.fill(0);
+  air.pressure.fill(0);
+  air.v.fill(0);
+  // The wind blows through the open grid
+  air.u.fill(air.open.sides ? air.wind[0] : 0);
+  air.w.fill(air.open.sides ? air.wind[2] : 0);
+  settleAir(rules, air);
+  return net;
 }
 
 /**
@@ -302,6 +338,16 @@ export function settleAirCells(rules: Rules, air: Air, only?: ArrayLike<number>)
 export function addGas(air: Air, c: number, s: number, mass: number): void {
   air.masses[s * air.cells + c] += mass;
   air.changes.add(c, air.changes.gasOf[s], mass);
+}
+
+/**
+ * A change as AirChanges holds it (value `slot` of cell `c`: a gas by its position in
+ * `air.gases`, or the J in the last slot), made to the air from outside its own step.
+ */
+export function addChange(air: Air, c: number, slot: number, value: number): void {
+  if (slot === air.changes.width - 1) air.enthalpy[c] += value;
+  else air.masses[air.gases[slot] * air.cells + c] += value;
+  air.changes.add(c, slot, value);
 }
 
 /** J into cell `c` (out when negative), from outside the air's own step. */

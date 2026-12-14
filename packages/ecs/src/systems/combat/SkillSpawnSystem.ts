@@ -1,4 +1,5 @@
 import { mat4, quat, vec3, type ReadonlyMat4 } from 'gl-matrix';
+import { entityTimeScale } from './TimeDilationSystem';
 import { randomizedStart } from '@animation/camera/impulse';
 import { AnimGraphInstance } from '@animation/graph/program';
 import { EntityBlackboardComponent } from '../../components/combat/EntityBlackboardComponent';
@@ -99,7 +100,7 @@ export class SkillSpawnSystem extends System {
       const spawned = host.tryGetComponent(SpawnedHostComponent);
       // Its clocks move on, the actions they reached run, and only then is its end decided: a
       // frame that carries its timeline past its end still runs what lay before it
-      if (spawned) this.live(host, spawned, cast, deltaTime);
+      if (spawned) this.live(host, spawned, cast, deltaTime * entityTimeScale(this.world, host));
       this.play(host, spawned, spawns, cast);
       if (spawned) this.settle(host, spawned, cast, spawns);
       if (spawned?.finished && this.effectsGone(host)) this.world.removeEntity(host);

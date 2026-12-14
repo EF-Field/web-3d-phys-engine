@@ -6,7 +6,7 @@ import { CLIP_CATEGORIES, ClipCategory, ClipCategoryId, clipCategory } from '../
 import { WorkbenchClip } from '../store';
 import type { Text } from '../../i18n/text';
 import { useMessages } from './messages';
-import { useLocale } from './hooks';
+import { useLocale, useText, useWorkbench } from './hooks';
 
 // cmdk mounts every item it is given, so a list longer than this is cut and asks for a
 // narrower category or a search instead
@@ -125,12 +125,19 @@ export function ClipBrowser({ clips, subjectName, currentClip, onSelect }: ClipB
     return { byGroup: [...byGroup], hidden: listed.length - shown.length };
   }, [matched, category, locale]);
 
+  const characters = useWorkbench((state) => state.characters);
+  const tx = useText();
+  // A source folder as the user knows it: a character by its name, a body type by what it is
+  const folderLabel = (folder: string): string => {
+    if (folder.startsWith('_common/')) {
+      const type = folder.slice('_common/'.length);
+      return t.bodyTypes[type] ?? type;
+    }
+    const character = characters.find((entry) => entry.label === folder);
+    return character ? tx(character.name) : folder;
+  };
   const sourceLabel =
-    source === OWN
-      ? subjectName
-      : source === ALL
-        ? t.everyCharacterSource
-        : source.replace('_common/', '');
+    source === OWN ? subjectName : source === ALL ? t.everyCharacterSource : folderLabel(source);
 
   return (
     <Command shouldFilter={false} className="hgrp-clip-browser">
@@ -154,7 +161,7 @@ export function ClipBrowser({ clips, subjectName, currentClip, onSelect }: ClipB
                 <Select.Label>{t.sharedBodyType}</Select.Label>
                 {sources.bodyTypes.map((folder) => (
                   <Select.Item key={folder} value={folder}>
-                    {folder.replace('_common/', '')}
+                    {folderLabel(folder)}
                   </Select.Item>
                 ))}
               </Select.Group>
@@ -162,11 +169,13 @@ export function ClipBrowser({ clips, subjectName, currentClip, onSelect }: ClipB
             {sources.characters.length > 0 && (
               <Select.Group>
                 <Select.Label>{t.otherCharacters}</Select.Label>
-                {sources.characters.map((folder) => (
-                  <Select.Item key={folder} value={folder}>
-                    {folder}
-                  </Select.Item>
-                ))}
+                {[...sources.characters]
+                  .sort((a, b) => folderLabel(a).localeCompare(folderLabel(b), locale))
+                  .map((folder) => (
+                    <Select.Item key={folder} value={folder}>
+                      {folderLabel(folder)}
+                    </Select.Item>
+                  ))}
               </Select.Group>
             )}
           </Select.Content>
@@ -218,7 +227,7 @@ export function ClipBrowser({ clips, subjectName, currentClip, onSelect }: ClipB
                 >
                   <span className="hgrp-clip-trigger-name">
                     {source === ALL && !clip.own && (
-                      <span className="hgrp-clip-browser-folder">{clip.folder}</span>
+                      <span className="hgrp-clip-browser-folder">{folderLabel(clip.folder)}</span>
                     )}
                     {kind.label}
                   </span>

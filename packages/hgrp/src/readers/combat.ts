@@ -39,7 +39,14 @@ import type {
 } from '../formats/battle';
 import { Physics } from '@physics';
 import { curveOf, keyOf, type Skip, SkillValues } from './context';
-import { HGRP_LANDING, HGRP_LAUNCH_SPREAD, HGRP_SWEEP, skillEffectHooks } from './castEffects';
+import {
+  HGRP_LANDING,
+  HGRP_LAUNCH_SPREAD,
+  HGRP_SWEEP,
+  skillEffectHooks,
+  writtenSkills,
+} from './castEffects';
+import { HGRP_FIRE_HEAT, type HGRPHitHeat } from '../physique/data';
 import { HGRP_ULTIMATE_STATES, type HGRPUltimateState } from './ultimateStates';
 
 // A character's attacks and skills as its skill data gives them (battle.json): every skill its
@@ -289,6 +296,7 @@ function modeAttackList(def: CombatModeDef, mode: HGRPMode): string[] {
 export function hgrpCombatPlan(
   battle: HGRPBattle,
   state: HGRPUltimateState | undefined = HGRP_ULTIMATE_STATES[battle.templateId],
+  swing?: HGRPSwingSpeed,
 ): HGRPCombatPlan {
   const notes: string[] = [];
   const list = battle.bundle.attacks;
@@ -512,7 +520,9 @@ export function hgrpCombatPlan(
     }));
     if (allowed.length > 0) allows.set(id, allowed);
   }
-  hooks.push(...castHooks(battle, attackLists, keys, plunge?.end, notes));
+  hooks.push(
+    ...castHooks(battle, attackLists, keys, plunge, writtenSkills(battle, base), notes, swing),
+  );
   hooks.push(...skillEffectHooks(battle, base));
 
   return {
@@ -546,18 +556,25 @@ const KEY_TIERS: Readonly<Record<SkillKey, MoveTier>> = {
 };
 
 // What the moves do to the world around by their momentum: every hit of an attack or of a key's
-// skill (bladeHits) is a sweep of the blade for as long as the hit lasts, as heavy as its move (a blade that
+// skill (bladeSwings) is a sweep of the blade over the swing it lands in, as heavy as its move (a blade that
 // strikes the ground sets off an impact of its own, MotionEffectSystem), and the plunging
-// attack's landing is an impact of the caster's body. A hit that throws its targets up throws
-// what lies in its volumes (launches). Every search of a hit box of those skills
-// opens its volumes as a hit area for its frames (hitAreas)
+// attack's landing is an impact of the caster's body. The plunging attack sweeps the blade all the
+// way down and over the swing of its landing's hits: the data hits only as it lands, the blade
+// coming down through all it falls past. A hit that throws its targets up throws
+// what lies in its volumes (launches), and a hit that burns lays heat in its (fireHits), as
+// hot as its move's tier. Every search of a hit box of those skills
+// opens its volumes as a hit area for its frames (hitAreas). A skill whose effects are written
+// (`written`, HGRP_SKILL_EFFECTS) does by its moves only what they say: no sweep, slam or launch
 function castHooks(
   battle: HGRPBattle,
   attacks: readonly string[][],
   keys: Readonly<Record<SkillKey, string[]>>,
-  landing: string | undefined,
+  plunge: { skill: string; end: string } | undefined,
+  written: ReadonlySet<string>,
   notes: string[],
+  swing: HGRPSwingSpeed | undefined,
 ): CombatHook[] {
+  const landing = plunge?.end;
   const hook = (id: string, effect: CastEffect, from: number, to: number): CombatHook => {
     const { frameRate } = skillOf(battle, id);
     return {
@@ -568,18 +585,28 @@ function castHooks(
   const sweeps = attacks.flat().flatMap((id) => {
     const skill = battle.skills[id];
     if (!skill || id === landing) return [];
-    return bladeHits(skill).map((hit) =>
-      hook(id, aimed(skill, HGRP_SWEEP, hit), hit.start, hit.end),
+    return bladeSwings(battle, id, skill, swing).map(({ hit, start, end }) =>
+      hook(id, aimed(skill, HGRP_SWEEP, hit), start, end),
     );
   });
   const keySweeps = (Object.keys(keys) as SkillKey[]).flatMap((key) =>
     keys[key].flatMap((id) => {
       const skill = battle.skills[id];
-      if (!skill || id === landing) return [];
+      if (!skill || id === landing || written.has(id)) return [];
       const sweep: CastEffect = { ...HGRP_SWEEP, tier: KEY_TIERS[key] };
-      return bladeHits(skill).map((hit) => hook(id, aimed(skill, sweep, hit), hit.start, hit.end));
+      return bladeSwings(battle, id, skill, swing).map(({ hit, start, end }) =>
+        hook(id, aimed(skill, sweep, hit), start, end),
+      );
     }),
   );
+  const fall = plunge && battle.skills[plunge.skill];
+  const falls = fall ? [hook(plunge.skill, HGRP_SWEEP, 0, fall.durationFrame)] : [];
+  const lands = landing && battle.skills[landing];
+  const landingSweeps = lands
+    ? bladeSwings(battle, landing, lands, swing).map(({ start, end }) =>
+        hook(landing, HGRP_SWEEP, start, end),
+      )
+    : [];
   const landed =
     landing && battle.skills[landing]
       ? actionsOf(battle.skills[landing], 'damage').map((hit) =>
@@ -594,7 +621,7 @@ function castHooks(
   const plungeEnergy = landing && battle.skills[landing]?.blackboard[SLAM_ENERGY_KEY]?.value;
   const slams = [...new Set([...attacks.flat(), ...Object.values(keys).flat()])].flatMap((id) => {
     const skill = battle.skills[id];
-    if (!skill || id === landing || !plungeEnergy) return [];
+    if (!skill || id === landing || !plungeEnergy || written.has(id)) return [];
     return groundSlams(battle, skill, plungeEnergy).map((slam) =>
       hook(id, slam.effect, slam.start, slam.end),
     );
@@ -602,13 +629,168 @@ function castHooks(
   const launched = [...new Set([...attacks.flat(), ...Object.values(keys).flat()])].flatMap(
     (id) => {
       const skill = battle.skills[id];
-      if (!skill) return [];
+      if (!skill || written.has(id)) return [];
       return launches(id, skill, notes).map((launch) =>
         hook(id, launch.effect, launch.start, launch.end),
       );
     },
   );
-  return [...sweeps, ...keySweeps, ...landed, ...areas, ...slams, ...launched];
+  // A hit burns by its damage's type, whatever move it is of: an attack's as a skill's
+  const burns = damageTypeOf(battle) === FIRE;
+  const burning: [string, MoveTier][] = [
+    ...attacks.flat().map((id): [string, MoveTier] => [id, 'attack']),
+    ...(Object.keys(keys) as SkillKey[]).flatMap((key) =>
+      keys[key].map((id): [string, MoveTier] => [id, KEY_TIERS[key]]),
+    ),
+  ];
+  const heated = [...new Map(burning).entries()].flatMap(([id, tier]) => {
+    const skill = battle.skills[id];
+    if (!skill) return [];
+    return fireHits(battle, id, skill, HGRP_FIRE_HEAT[tier], burns, notes).map((heat) =>
+      hook(id, heat.effect, heat.start, heat.end),
+    );
+  });
+  return [
+    ...sweeps,
+    ...keySweeps,
+    ...falls,
+    ...landingSweeps,
+    ...landed,
+    ...areas,
+    ...slams,
+    ...launched,
+    ...heated,
+  ];
+}
+
+// The volumes of a hit box search on the caster's root: all of them when every one is placed
+// there (or on the search's center where that is the caster), none otherwise
+function searchVolumes(search: TimelineAction<'findTarget'>): CastHitShape[] {
+  if (search.search.finder.kind !== 'hitBox') return [];
+  const onCaster = slamCenter(search.search.center) === 'caster';
+  const placed = search.search.finder.shapes.every(
+    (shape) => shape.positionMount === 'None' && (shape.positionRef === 0 || onCaster),
+  );
+  if (!placed) return [];
+  return search.search.finder.shapes.flatMap((shape) => {
+    const area = hitShapeOf(shape);
+    return area ? [{ ...area, known: true }] : [];
+  });
+}
+
+// The volumes a hit at `frame` lands in, on the caster's root: those of the last hit box search
+// to start by then (of the targets `key` when given)
+function placedVolumes(
+  actions: readonly HGRPSkillAction[],
+  frame: number,
+  key?: string,
+): CastHitShape[] {
+  const search = actions
+    .filter(
+      (found): found is TimelineAction<'findTarget'> =>
+        found.kind === 'findTarget' &&
+        (key === undefined || found.key === key) &&
+        found.search.finder.kind === 'hitBox' &&
+        found.start <= frame,
+    )
+    .at(-1);
+  return search ? searchVolumes(search) : [];
+}
+
+// The damage type that burns
+const FIRE = 'fire';
+
+// The damage type of a character: the one most of the damage its skills deal is of
+function damageTypeOf(battle: HGRPBattle): string | undefined {
+  const counts = new Map<string, number>();
+  for (const skill of Object.values(battle.skills)) {
+    for (const action of flatActions(skill.actions)) {
+      if (action.kind !== 'damage') continue;
+      for (const type of action.types) counts.set(type, (counts.get(type) ?? 0) + 1);
+    }
+  }
+  let most: string | undefined;
+  for (const [type, count] of counts) {
+    if (most === undefined || count > counts.get(most)!) most = type;
+  }
+  return most;
+}
+
+// The hits of a timeline that burn, each with the volumes it lands in: a hit is a run of damage
+// actions and hit box searches touching one another (as bladeHits'). It burns when a damage of
+// it is fire; a hit the timeline states no damage for (one the hit box deals) burns when its
+// character's damage does (`burns`). Its volumes are those its own searches place, or those
+// of the last search before it; a burning hit with none placed has `shapes` empty.
+function burningHits(
+  timeline: readonly HGRPSkillAction[],
+  burns: boolean,
+): { start: number; end: number; shapes: CastHitShape[] }[] {
+  const actions = flatActions(timeline);
+  const parts = actions
+    .filter(
+      (action): action is TimelineAction<'damage'> | TimelineAction<'findTarget'> =>
+        action.kind === 'damage' ||
+        (action.kind === 'findTarget' && action.search.finder.kind === 'hitBox'),
+    )
+    .sort((a, b) => a.start - b.start);
+  const hits: { start: number; end: number; parts: typeof parts }[] = [];
+  for (const part of parts) {
+    const last = hits[hits.length - 1];
+    if (last && part.start <= last.end) {
+      last.end = Math.max(last.end, part.end);
+      last.parts.push(part);
+    } else hits.push({ start: part.start, end: part.end, parts: [part] });
+  }
+  return hits.flatMap((hit) => {
+    const damages = hit.parts.filter((part) => part.kind === 'damage');
+    const fire = damages.length > 0 ? damages.some((damage) => damage.types.includes(FIRE)) : burns;
+    if (!fire) return [];
+    const searched = hit.parts.flatMap((part) =>
+      part.kind === 'findTarget' ? searchVolumes(part) : [],
+    );
+    const shapes = searched.length > 0 ? searched : placedVolumes(actions, hit.start);
+    // A hit searching the same volume frame after frame lands in it once
+    const distinct = new Map(shapes.map((shape) => [JSON.stringify(shape), shape]));
+    return [{ start: hit.start, end: hit.end, shapes: [...distinct.values()] }];
+  });
+}
+
+// A skill's fire: each hit of it that burns (burningHits) lays `heat` in the volumes it lands
+// in about the caster, and each of an ability entity it spawns in those about that entity. A
+// burning hit with no volume placed is noted, not dealt.
+function fireHits(
+  battle: HGRPBattle,
+  id: string,
+  skill: HGRPSkill,
+  heat: HGRPHitHeat,
+  burns: boolean,
+  notes: string[],
+): { effect: CastEffect; start: number; end: number }[] {
+  const own = burningHits(skill.actions, burns).map((hit) => ({
+    ...hit,
+    center: 'caster' as const,
+  }));
+  const spawned = flatActions(skill.actions).flatMap((spawn) => {
+    if (spawn.kind !== 'spawn' || !spawn.skill) return [];
+    const child = battle.skills[spawn.skill];
+    if (!child) return [];
+    const frame = (childFrame: number) =>
+      spawn.start + (childFrame / child.frameRate) * skill.frameRate;
+    return burningHits(child.actions, burns).map((hit) => ({
+      start: frame(hit.start),
+      end: frame(hit.end),
+      shapes: hit.shapes,
+      center: 'spawned' as const,
+    }));
+  });
+  return [...own, ...spawned].flatMap(({ start, end, shapes, center }) => {
+    if (shapes.length === 0) {
+      notes.push(`${id} burns at frame ${start} in volumes it cannot place`);
+      return [];
+    }
+    const effect: CastEffect = { kind: 'heat', area: { center, shapes }, ...heat };
+    return [{ effect, start, end }];
+  });
 }
 
 // A skill's launches: each hit that throws its targets up (`airborne`) throws what lies in the
@@ -627,26 +809,8 @@ function launches(
     if (action.kind !== 'airborne' || action.target.kind !== 'context') return [];
     const height = values.of(action.height);
     if (!(height !== undefined && height > 0)) return [];
-    const { key } = action.target;
-    const search = actions
-      .filter(
-        (found): found is TimelineAction<'findTarget'> =>
-          found.kind === 'findTarget' &&
-          found.key === key &&
-          found.search.finder.kind === 'hitBox' &&
-          found.start <= action.start,
-      )
-      .at(-1);
-    if (!search || search.search.finder.kind !== 'hitBox') return [];
-    const onCaster = slamCenter(search.search.center) === 'caster';
-    const placed = search.search.finder.shapes.every(
-      (shape) => shape.positionMount === 'None' && (shape.positionRef === 0 || onCaster),
-    );
-    const shapes = search.search.finder.shapes.flatMap((shape) => {
-      const area = hitShapeOf(shape);
-      return area ? [{ ...area, known: true }] : [];
-    });
-    if (!placed || shapes.length === 0) {
+    const shapes = placedVolumes(actions, action.start, action.target.key);
+    if (shapes.length === 0) {
       notes.push(`${id} launches at frame ${action.start} from volumes it cannot place`);
       return [];
     }
@@ -688,8 +852,12 @@ function groundSlams(
   const grounded = new Set(searches.filter((s) => s.search.centerToGround).map((s) => s.key));
   const onGround = (center: HGRPSearch['center'], toGround = false) =>
     toGround || (center.kind === 'context' && grounded.has(center.key));
+  // A hit that throws its targets up (airborne at its frame) lifts them off the ground: no slam
+  const launching = new Set(
+    actions.flatMap((action) => (action.kind === 'airborne' ? [action.start] : [])),
+  );
   const own = actions.flatMap((hit) =>
-    hit.kind !== 'damage'
+    hit.kind !== 'damage' || launching.has(hit.start)
       ? []
       : searches.flatMap(({ search, start }) =>
           start === hit.start && onGround(search.center, search.centerToGround)
@@ -805,6 +973,117 @@ function hitShapeOf(shape: HGRPHitShape): CastHitShape | undefined {
       return radius === undefined ? undefined : { ...place, shape: 'sphere', radius };
     }
   }
+}
+
+// s a blade's swing goes on past the frames it hits in (ours: the data times its hits, not the
+// swing that lands them)
+const FOLLOW_THROUGH = 0.2;
+
+/**
+ * How fast a clip moves the hands that strike, at a time of it (seconds of the clip): any measure
+ * of speed, since only where it falls to a low and rises again is read (HGRP readers take it
+ * from the caller, who holds the clips).
+ */
+export type HGRPSwingSpeed = (clip: HGRPMontageClip, time: number) => number | undefined;
+
+// Of the fastest the hands go between a hit's neighbours, how fast they go in the swing that lands
+// it: the frames at least this fast are the swing's, the rest its wind-up and follow-through
+const SWING_SHARE = 0.5;
+
+// The swings of a skill's blade, frames: each of its hits (bladeHits) with all of the swing that
+// lands it. With the speed the skill's clips swing the hands at (`swing`), that swing is the
+// burst of the hands going fast nearest the hit (swingAround), which the data's hit frame may
+// trail by a frame or two. Without, it runs from where the swing before it ended (the played
+// timeline's start for the first) to FOLLOW_THROUGH past it. Either way no further than the
+// swings before and after it allow. The data's hits are a frame or none long, a moment of a
+// swing the clip draws over many: the blade sweeps whatever it passes through, and
+// MotionEffectSystem keeps a sweep to the frames its blade is swinging fast
+function bladeSwings(
+  battle: HGRPBattle,
+  id: string,
+  skill: HGRPSkill,
+  swing: HGRPSwingSpeed | undefined,
+): { start: number; end: number; hit: { start: number; end: number } }[] {
+  const { from, to } = playedTimeline(battle, skill);
+  const hits = bladeHits(skill).filter((hit) => hit.end >= from && hit.start < to);
+  const follow = FOLLOW_THROUGH * skill.frameRate;
+  const speed = swing && swingSpeeds(battle, id, skill, swing, from, to);
+  const swings: { start: number; end: number; hit: { start: number; end: number } }[] = [];
+  hits.forEach((hit, k) => {
+    const earliest = swings.length > 0 ? swings[swings.length - 1].end : from;
+    const latest = k + 1 < hits.length ? hits[k + 1].start : to;
+    const around = speed && swingAround(speed, hit, earliest, latest, from, follow);
+    const start = around ? around.start : earliest;
+    const end = around ? around.end : Math.min(latest, hit.end + follow);
+    swings.push({ hit, start, end: Math.max(start, end) });
+  });
+  return swings;
+}
+
+// The swing landing `hit` in the hands' speed (indexed from `from`), between `earliest` and
+// `latest`: the frames at least SWING_SHARE of the fastest there, in runs a frame apart at most;
+// of those runs, the ones the hit falls in, else the nearest; widened down the speed on either
+// side to where it stops falling (the wind-up, the follow-through), by `follow` frames at most,
+// and over the hit itself
+function swingAround(
+  speed: readonly number[],
+  hit: { start: number; end: number },
+  earliest: number,
+  latest: number,
+  from: number,
+  follow: number,
+): { start: number; end: number } | undefined {
+  const lo = Math.max(0, earliest - from);
+  const hi = Math.min(speed.length - 1, latest - from);
+  if (hi <= lo) return undefined;
+  let fastest = 0;
+  for (let i = lo; i <= hi; i++) fastest = Math.max(fastest, speed[i]);
+  if (!(fastest > 0)) return undefined;
+  const runs: { start: number; end: number }[] = [];
+  for (let i = lo; i <= hi; i++) {
+    if (speed[i] < SWING_SHARE * fastest) continue;
+    const last = runs[runs.length - 1];
+    if (last && i - last.end <= 2) last.end = i;
+    else runs.push({ start: i, end: i });
+  }
+  const [a, b] = [hit.start - from, hit.end - from];
+  const gap = (run: { start: number; end: number }) => Math.max(0, run.start - b, a - run.end);
+  const nearest = Math.min(...runs.map(gap));
+  const landing = runs.filter((run) => gap(run) === nearest);
+  const fast = {
+    start: Math.min(...landing.map((run) => run.start)),
+    end: Math.max(...landing.map((run) => run.end)),
+  };
+  let { start, end } = fast;
+  while (start > lo && fast.start - start < follow && speed[start - 1] < speed[start]) start--;
+  while (end < hi && end - fast.end < follow && speed[end + 1] < speed[end]) end++;
+  return { start: from + Math.min(start, a), end: from + Math.max(end, b) };
+}
+
+// The hands' speed at each frame of a skill's played timeline from `from` (index 0) to `to`, as
+// its parts play their clips; undefined where a part's clip gives none, or when a frame has none
+function swingSpeeds(
+  battle: HGRPBattle,
+  id: string,
+  skill: HGRPSkill,
+  swing: HGRPSwingSpeed,
+  from: number,
+  to: number,
+): number[] | undefined {
+  const parts = playedParts(battle, id);
+  const speeds: number[] = [];
+  for (let frame = from; frame <= to; frame++) {
+    const part =
+      parts.find(({ action, until }) => frame >= action.start && frame < until) ??
+      parts[parts.length - 1];
+    if (!part?.clip) return undefined;
+    const time =
+      part.from + ((frame - part.action.start) / skill.frameRate) * part.action.playbackSpeed;
+    const value = swing(part.clip, Math.min(time, part.clip.length));
+    if (value === undefined || !Number.isFinite(value)) return undefined;
+    speeds.push(value);
+  }
+  return speeds;
 }
 
 // The frames a skill's blade hits in: its damage actions and the searches of its weapon's hit
@@ -1034,14 +1313,16 @@ function moveWindow(
 
 /**
  * The combat moves of a character with `battle`'s skill data; `clipName` names a montage's
- * clip in the character's clip pool.
+ * clip in the character's clip pool. With `swing`, the speed its clips move its hands at, each
+ * blade's sweep keeps to the swing it lands its hit with (bladeSwings).
  */
 export function hgrpCombat(
   battle: HGRPBattle,
   clipName: (clip: HGRPMontageClip) => string,
   state?: HGRPUltimateState,
+  swing?: HGRPSwingSpeed,
 ): HGRPCombat {
-  const plan = hgrpCombatPlan(battle, state ?? HGRP_ULTIMATE_STATES[battle.templateId]);
+  const plan = hgrpCombatPlan(battle, state ?? HGRP_ULTIMATE_STATES[battle.templateId], swing);
 
   const partsOf = (id: string): ActionPart[] =>
     playedParts(battle, id).map(({ clip, action, from, to }, k) => {

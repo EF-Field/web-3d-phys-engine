@@ -13,6 +13,7 @@ import {
   takeCharacterControl,
 } from '@ecs/entities/controlledCharacter';
 import { RootFrameComponent } from '@ecs/components/rendering/RootFrameComponent';
+import { applyHGRPClipCloth } from '@hgrp/prefabs/animator';
 import { CameraModeManager, type FollowView } from '@ecs/systems/rendering/CameraModeManager';
 import type { AnimationClip } from '@animation/clip/types';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
@@ -35,12 +36,13 @@ import {
 } from '@hgrp/readers/locomotion';
 import type { HGRPLocomotionSlot } from '@hgrp/formats/clips';
 import type { HGRPMontageClip } from '@hgrp/formats/battle';
-import { type HGRPCombat, hgrpCombat } from '@hgrp/readers/combat';
+import { type HGRPCombat, hgrpCombat, type HGRPSwingSpeed } from '@hgrp/readers/combat';
+import { handSpeedAt } from '@animation/humanoid/hands';
 import { hgrpMotionSource } from '@hgrp/physique/physique';
 import { hgrpBody, hgrpMovementTuning } from '@hgrp/readers/movement';
 import { attachHGRPModeModels } from '@hgrp/prefabs/modeModels';
 import { attachHGRPSkillVfx, hasHGRPSkillVfx, setHGRPSkillCamera } from '@hgrp/prefabs/skills';
-import { hgrpCharacterSkills } from '@hgrp/prefabs/skills';
+import { hgrpCharacterSkills, loadHGRPSkillEffects } from '@hgrp/prefabs/skills';
 import { ensureHGRPClip, hasHGRPAvatar, hgrpPoolClipName } from '@hgrp/prefabs/character';
 import { hgrpFollowSpeeds, hgrpSquadSetting } from '@hgrp/readers/squad';
 
@@ -296,6 +298,15 @@ async function controlOptions(
       byName.set(name, model.animations![index]);
     }),
   );
+  // The blades' sweeps keep to the swings the loaded clips draw: the combat read again, now
+  // that it can measure them
+  const swing: HGRPSwingSpeed = (clip, time) => {
+    const played = byName.get(poolClipName(character, clip));
+    return played && handSpeedAt(played, time);
+  };
+  const hooks = battle
+    ? hgrpCombat(battle, (clip) => poolClipName(character, clip), undefined, swing).hooks
+    : undefined;
   const locomotion = hgrpLocomotionSet(bodyType, (slot) => loaded.get(slot), named);
   const movement = hgrpMovementTuning(settings.movement, battle, { follower: false });
   return {
@@ -318,7 +329,7 @@ async function controlOptions(
     combat: combat && {
       slots: { ...combat.slots, allows: combat.allows },
       modes: combat.modes,
-      hooks: combat.hooks,
+      hooks: hooks ?? combat.hooks,
       moves: combat.moves,
       dives: combat.plunge && new Map([[combat.plunge.skill, combat.plunge.dive]]),
       body: { ...hgrpMotionSource(character), jumpHeight: movement.jumpHeight },
@@ -391,9 +402,15 @@ export async function enterHGRPControl(
       const memberBodyType = leads ? bodyType : await bodyTypeOf(member, undefined, bodyType);
       const [options, skills] = await Promise.all([
         controlOptions(member, memberBodyType, leads ? undefined : entity, tracker.clips(index)),
-        hgrpCharacterSkills(hgrpContent(), member, {
-          progress: tracker.effects(index),
-          compiling: () => tracker.set(index, { compiling: true }),
+        // Control mode casts any skill on a key: every effect is loaded and compiled first
+        hgrpCharacterSkills(hgrpContent(), member).then(async (skills) => {
+          if (skills) {
+            await loadHGRPSkillEffects(hgrpContent(), member, skills, undefined, {
+              progress: tracker.effects(index),
+              compiling: () => tracker.set(index, { compiling: true }),
+            });
+          }
+          return skills;
         }),
         // The models its modes draw it with, hidden until a mode is on
         hgrpContent()
@@ -421,6 +438,7 @@ export async function enterHGRPControl(
   const members: SquadMember[] = [];
   const join = ({ member, bodyType, options, skills, lookAt }: typeof leading.value) => {
     const playback = takeCharacterControl(world, member.entity!, options);
+    applyHGRPClipCloth(member);
     // Under control the character moves itself: no longer carried from a home
     member.entity!.removeComponent(RootFrameComponent.componentName);
     if (!hasHGRPSkillVfx(member)) attachHGRPSkillVfx(world, member, skills);
@@ -555,9 +573,20 @@ function squadUnit(character: HGRPStageCharacter): number {
 export async function previewHGRPSkills(
   world: World,
   character: HGRPStageCharacter,
+  clip: string,
 ): Promise<void> {
   const skills = await hgrpCharacterSkills(hgrpContent(), character);
   if (!hasHGRPSkillVfx(character)) attachHGRPSkillVfx(world, character, skills);
+  // Only the skills the clip casts: a character's whole set of effects is hundreds of textures
+  const casts = skills?.byClip[clip];
+  if (skills && casts?.length) {
+    await loadHGRPSkillEffects(
+      hgrpContent(),
+      character,
+      skills,
+      casts.map((part) => part.skill),
+    );
+  }
 }
 
 /**
@@ -582,6 +611,7 @@ export function releaseHGRPCharacter(world: World, character: HGRPStageCharacter
 function giveBack(world: World, { character, playback }: SquadMember): void {
   setHGRPSkillCamera(world, character, undefined);
   if (character.entity) releaseCharacterControl(character.entity, playback);
+  applyHGRPClipCloth(character);
   homeHGRPCharacter(world, character);
 }
 

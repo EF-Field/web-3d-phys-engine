@@ -10,6 +10,8 @@ import { System } from '@ecs/core/ecs/System';
 import { SimpleEntity, WorkerPoolManager } from '@ecs/core/worker';
 import { getScreenViewport } from '../../viewport';
 import { getNumericPairKey } from '@ecs/utils/name';
+import type { SpatialGridComponent } from '../../../components/physics/SpatialGridComponent';
+import { screenPopulation } from '../../screenPopulations';
 import { CollisionPair, CollisionResult, getCollisionNormalAndPenetration } from './collisionUtils';
 
 interface ClusterInfo {
@@ -50,13 +52,10 @@ export class ParallelCollisionSystem extends System {
   async update(deltaTime: number): Promise<void> {
     if (!this.gridComponent) return;
 
-    const grid = this.gridComponent.grid;
-    if (!grid || grid.size === 0) return;
-
     this.updateClusters(deltaTime);
 
     // Start the collision detection process for the current frame
-    const activePromises = this.startCollisionDetection(grid);
+    const activePromises = this.startCollisionDetection(this.gridComponent);
 
     if (activePromises.length > 0) {
       await this.handleWorkerResults(activePromises);
@@ -64,9 +63,7 @@ export class ParallelCollisionSystem extends System {
   }
 
   // Distributes collision detection tasks to the workers
-  private startCollisionDetection(
-    grid: Map<string, { objects: Set<string> }>,
-  ): Promise<CollisionPair[]>[] {
+  private startCollisionDetection(grids: SpatialGridComponent): Promise<CollisionPair[]>[] {
     // !NOTICE: be sure to make object entity contain all necessary components.
     const allEntities = this.world.getEntitiesByCondition(
       (entity) => entity.active && !entity.toRemove && entity.isType('object'),
@@ -102,50 +99,23 @@ export class ParallelCollisionSystem extends System {
     const pairs: { a: string; b: string }[] = [];
     const checkedPairs = new Set<number>();
 
-    for (const cellKey of grid.keys()) {
-      const cell = grid.get(cellKey);
-      if (!cell || !cell.objects || cell.objects.size < 1) continue;
-
-      const neighborKeys: string[] = [];
-      const [cellX, cellY] = cellKey.split(',').map(Number);
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
-          neighborKeys.push(`${cellX + dx},${cellY + dy}`);
-        }
+    // Objects in the same or a touching cell of the step's grid of objects
+    const population = screenPopulation(grids, 'object');
+    const members = grids.members(population);
+    grids.grid(population).pairs((a, b) => {
+      const idA = members[a].id;
+      const idB = members[b].id;
+      if (idA === idB) return; // An object cannot collide with itself
+      if (!simpleEntities[idA] || !simpleEntities[idB]) return;
+      const pairKey = getNumericPairKey(
+        simpleEntities[idA].numericId,
+        simpleEntities[idB].numericId,
+      );
+      if (!checkedPairs.has(pairKey)) {
+        pairs.push({ a: idA, b: idB });
+        checkedPairs.add(pairKey);
       }
-
-      const potentialPartners = new Set<string>(cell.objects);
-      for (const key of neighborKeys) {
-        const neighborCell = grid.get(key);
-        if (neighborCell && neighborCell.objects) {
-          for (const partnerId of neighborCell.objects) {
-            potentialPartners.add(partnerId);
-          }
-        }
-      }
-
-      const cellObjects = Array.from(cell.objects);
-      const partnerObjects = Array.from(potentialPartners);
-
-      for (let i = 0; i < cellObjects.length; i++) {
-        for (let j = 0; j < partnerObjects.length; j++) {
-          const idA = cellObjects[i];
-          const idB = partnerObjects[j];
-
-          if (idA === idB) continue; // An object cannot collide with itself
-          if (!simpleEntities[idA] || !simpleEntities[idB]) continue;
-
-          const pairKey = getNumericPairKey(
-            simpleEntities[idA].numericId,
-            simpleEntities[idB].numericId,
-          );
-          if (!checkedPairs.has(pairKey)) {
-            pairs.push({ a: idA, b: idB });
-            checkedPairs.add(pairKey);
-          }
-        }
-      }
-    }
+    });
 
     if (pairs.length === 0) return [];
 

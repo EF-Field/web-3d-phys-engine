@@ -138,6 +138,21 @@ export const HGRP_SKILL_EFFECTS: Readonly<
   },
 };
 
+/**
+ * The skills on the keys whose effects on the world are written here (HGRP_SKILL_EFFECTS): what
+ * a rule lays is all such a skill does to the world by its moves, so it sweeps, slams and
+ * launches nothing besides (castHooks) — a pull is not also a blast.
+ */
+export function writtenSkills(
+  battle: HGRPBattle,
+  base: Partial<Record<SkillKey, string>>,
+): Set<string> {
+  const rules = HGRP_SKILL_EFFECTS[battle.templateId] ?? {};
+  return new Set(
+    (Object.keys(rules) as SkillKey[]).flatMap((key) => (base[key] ? [base[key]] : [])),
+  );
+}
+
 /** The combat hooks of what a character's skills on the keys do (HGRP_SKILL_EFFECTS). */
 export function skillEffectHooks(
   battle: HGRPBattle,

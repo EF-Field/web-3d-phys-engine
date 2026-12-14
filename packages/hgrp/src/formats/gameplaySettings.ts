@@ -26,6 +26,10 @@ export interface HGRPMovementSetting {
   _rotationSmoothTimeRun: number;
   _rotationSmoothTimeSprint: number;
   _rotationSmoothMultiplierByMoveTime: UnityAnimationCurve;
+  _leanAmountScale: number;
+  _leanAmountSmoothWalkSpeed: number;
+  _leanAmountSmoothRunSpeed: number;
+  _leanAmountSmoothSprintSpeed: number;
   _maxJumpHeight: number;
   _gravity: number;
   _fallingGravity: number;

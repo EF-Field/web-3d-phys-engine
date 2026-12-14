@@ -2301,8 +2301,8 @@ export class ParticleEffectSimulation {
     );
   }
 
-  /** Writes this frame's instances into the batches. */
-  write(camera: vec3 | undefined): void {
+  /** Writes instances using the host's world units per authored unit, defaulting to one metre. */
+  write(camera: vec3 | undefined, unit = this.worldUnitsPerMetre): void {
     const camPosWorld =
       camera ??
       (this.cameraWorld
@@ -2408,6 +2408,7 @@ export class ParticleEffectSimulation {
         localScale,
         remainder: this.remainder,
         camera: cam,
+        unit: unit / units,
         cameraForward: camForward,
         cameraRight: camRight,
         cameraUp: camUp,

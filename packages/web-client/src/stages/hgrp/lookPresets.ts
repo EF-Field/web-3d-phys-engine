@@ -2,9 +2,11 @@ import { bloomSettings } from '@renderer/webGPU/renderer/passes/BloomPass';
 import { sharpenSettings } from '@renderer/webGPU/renderer/passes/SharpenPass';
 import { taaSettings } from '@renderer/webGPU/renderer/passes/TAAPass';
 import { tonemapSettings } from '@renderer/webGPU/renderer/passes/TonemapPass';
+import { paramDefaults } from '@renderer/params/schema';
 import {
+  ATMOSPHERE_PARAMS,
+  type AtmosphereParams,
   EnvironmentSource,
-  ProceduralSkyParams,
   sceneEnvironment,
 } from '@renderer/webGPU/renderer/sceneEnvironment';
 import { AntiAliasingMode, sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
@@ -38,7 +40,7 @@ export interface HGRPLook {
       source: EnvironmentSource;
       yaw: number;
       hdri?: HGRPHdriId;
-      procedural?: ProceduralSkyParams;
+      atmosphere?: AtmosphereParams;
       sky?: boolean;
     };
     shadow: { enabled: boolean; strength: number; depthBias: number; normalBias: number };
@@ -96,7 +98,7 @@ export function currentLook(): HGRPLook {
         source: sceneEnvironment.source,
         yaw: sceneEnvironment.yaw,
         hdri: hgrpEnvironment.hdri,
-        procedural: structuredClone(sceneEnvironment.procedural),
+        atmosphere: structuredClone(sceneEnvironment.atmosphere),
         sky: hgrpEnvironment.sky,
       },
       shadow: { ...sceneSettings.shadow },
@@ -155,10 +157,10 @@ export function applyLook(look: Partial<HGRPLook>): void {
       if (hdri && hdri !== hgrpEnvironment.hdri && HGRP_HDRIS.some((entry) => entry.id === hdri)) {
         void selectHGRPEnvironment(hdri);
       }
-      if (lighting.environment.procedural) {
+      if (lighting.environment.atmosphere) {
         Object.assign(
-          sceneEnvironment.procedural,
-          structuredClone(lighting.environment.procedural),
+          sceneEnvironment.atmosphere,
+          structuredClone(lighting.environment.atmosphere),
         );
       }
       if (typeof lighting.environment.sky === 'boolean') {
@@ -201,8 +203,9 @@ function isFinite(value: unknown): value is number {
 // The built-ins are variants of the calibrated default, differing in the key light and the
 // environment: the studio look is the default itself, captured at stage start so it is the
 // reference whatever the session changed since. Studio lights with its HDRI and shows no sky;
-// the others are outdoor times of day, each a procedural sky that both lights the scene and is
-// drawn behind it in an open-air set, so the light and the visible sky cannot disagree. The
+// the others are outdoor times of day, each an atmosphere under its sun that both lights the
+// scene and is drawn behind it in an open-air set, so the light and the visible sky cannot
+// disagree. The
 // sky's level follows the ambient intensity (the shading scales the environment to it), so a
 // dark look darkens its sky with its ambient.
 let studio: HGRPLook | undefined;
@@ -213,11 +216,11 @@ function variant(changes: (look: HGRPLook) => void): HGRPLook {
   return look;
 }
 
-function outdoor(look: HGRPLook, procedural: ProceduralSkyParams): void {
+function outdoor(look: HGRPLook, atmosphere: Partial<AtmosphereParams> = {}): void {
   look.lighting.environment = {
     ...look.lighting.environment,
     source: 'procedural',
-    procedural,
+    atmosphere: { ...paramDefaults(ATMOSPHERE_PARAMS), ...atmosphere },
     sky: true,
   };
 }
@@ -234,15 +237,7 @@ function builtinPresets(): HGRPLookPreset[] {
       look: variant((look) => {
         look.lighting.lightDirection = [-0.433, 0.6, 0.67];
         look.lighting.lightColor = [1, 0.97, 0.92];
-        outdoor(look, {
-          zenith: [0.3, 0.45, 0.8],
-          horizon: [0.8, 0.84, 0.9],
-          ground: [0.22, 0.2, 0.18],
-          groundFade: 8.6,
-          sunColor: [40, 36.8, 32],
-          sunSize: 1,
-          sunGlow: 8,
-        });
+        outdoor(look);
       }),
     },
     {
@@ -255,15 +250,8 @@ function builtinPresets(): HGRPLookPreset[] {
         look.lighting.lightColor = [1, 0.82, 0.62];
         look.lighting.lightIntensity = lightIntensity * 1.3;
         look.lighting.clearColor = [0.1, 0.1, 0.115];
-        outdoor(look, {
-          zenith: [0.22, 0.32, 0.62],
-          horizon: [1, 0.74, 0.5],
-          ground: [0.2, 0.16, 0.13],
-          groundFade: 8.6,
-          sunColor: [48, 34, 20],
-          sunSize: 1.2,
-          sunGlow: 5,
-        });
+        // Late-afternoon haze
+        outdoor(look, { visibility: 30000 });
       }),
     },
     {
@@ -275,16 +263,8 @@ function builtinPresets(): HGRPLookPreset[] {
         look.lighting.lightIntensity = lightIntensity * 0.8;
         look.lighting.ambientIntensity = Math.min(1.5, ambientIntensity * 1.6);
         look.lighting.clearColor = [0.14, 0.14, 0.15];
-        // A cloud deck: nearly even, a brighter horizon band, no disc and no glow
-        outdoor(look, {
-          zenith: [0.62, 0.64, 0.68],
-          horizon: [0.8, 0.81, 0.83],
-          ground: [0.2, 0.2, 0.19],
-          groundFade: 12,
-          sunColor: [0, 0, 0],
-          sunSize: 1,
-          sunGlow: 1,
-        });
+        // Overcast as thick haze: the sun dimmed, the sky near even
+        outdoor(look, { visibility: 4000, aerosolAlbedo: 0.97, mieAnisotropy: 0.6 });
       }),
     },
     {
@@ -300,15 +280,8 @@ function builtinPresets(): HGRPLookPreset[] {
         look.lighting.ambientIntensity = ambientIntensity * 0.25;
         look.lighting.rig.intensityScale = studio!.lighting.rig.intensityScale * 0.4;
         look.lighting.clearColor = [0.025, 0.03, 0.045];
-        outdoor(look, {
-          zenith: [0.02, 0.03, 0.08],
-          horizon: [0.06, 0.08, 0.13],
-          ground: [0.02, 0.02, 0.025],
-          groundFade: 8.6,
-          sunColor: [6, 6.5, 7.5],
-          sunSize: 1.6,
-          sunGlow: 48,
-        });
+        // The moon lights the same air as the sun would, its disc the sun's size
+        outdoor(look, { sunDiameter: 0.52 });
       }),
     },
   ];

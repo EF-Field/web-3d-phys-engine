@@ -1,7 +1,12 @@
+import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { EntityRenderVfxComponent } from '../../components/rendering/EntityRenderVfxComponent';
-import { ParameterToggleComponent } from '../../components/rendering/ParameterToggleComponent';
+import {
+  type CastVisibility,
+  ParameterToggleComponent,
+} from '../../components/rendering/ParameterToggleComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
+import { SocketComponent } from '../../components/rendering/SocketComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
@@ -13,9 +18,12 @@ import { toggleDrawn, type ToggleEvent } from './parameterToggle';
 
 /**
  * Runs every ParameterToggleComponent's state machine over its driver's clip play, sets the
- * entity's own visibility from it and plays its transition effects. The machine replays the
- * clip at a fixed step from the clip itself, so a paused or sought clip shows the state its play
- * reaches. Drawn only once the driver has a pose, which whatever carries the entity is placed by.
+ * entity's own visibility from it and plays its transition effects. While the driver casts a
+ * skill whose timeline says whether the entity shows (`bySkill`), that says it. An entity the machine puts
+ * away rests on its socket's stow place (SocketComponent.stow) where it has one. The machine
+ * replays the clip at a fixed step from the clip itself, so a paused or sought clip shows the
+ * state its play reaches. Drawn only once the driver has a pose, which whatever carries the
+ * entity is placed by.
  */
 export class ParameterToggleSystem extends System {
   constructor() {
@@ -60,10 +68,30 @@ export class ParameterToggleSystem extends System {
         toggle.shownAtMost,
       );
       playTransitions(entity, toggle, restarted, events);
-      const wanted = timeline.driven ? toggleDrawn(timeline.state) : undriven;
-      render.visible = toggle.enabled && skeleton.initialized && wanted;
+      const cast = driver?.tryGetComponent(SkillCastComponent);
+      const said =
+        cast?.skill === undefined
+          ? undefined
+          : castSays(toggle.bySkill.get(cast.skill), cast.elapsed);
+      const wanted = said ?? (timeline.driven ? toggleDrawn(timeline.state) : undriven);
+      // Put away where it has somewhere to rest (a weapon on the back), hidden where it has not;
+      // a cast that hides it takes it out of the scene (an ultimate's own blade in its place)
+      const socket = entity.tryGetComponent(SocketComponent);
+      const stowed = !wanted && said === undefined && socket?.stow !== undefined;
+      if (socket) socket.stowed = stowed;
+      render.visible = toggle.enabled && skeleton.initialized && (wanted || stowed);
     }
   }
+}
+
+// The visibility the last entry a cast `elapsed` seconds in has reached sets; undefined before any
+function castSays(
+  entries: readonly CastVisibility[] | undefined,
+  elapsed: number,
+): boolean | undefined {
+  let said: boolean | undefined;
+  for (const entry of entries ?? []) if (entry.start <= elapsed) said = entry.visible;
+  return said;
 }
 
 /**

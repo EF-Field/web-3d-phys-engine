@@ -57,6 +57,10 @@ const DEFAULT = {
   _inAirAngularDeceleration: 300,
   _inAirMaxAngularSpeed: 250,
   _inAirInitialAngularSpeed: 400,
+  _leanAmountScale: 1.42,
+  _leanAmountSmoothWalkSpeed: 3,
+  _leanAmountSmoothRunSpeed: 3.25,
+  _leanAmountSmoothSprintSpeed: 3.5,
 } satisfies HGRPMovementSetting;
 
 const SETTINGS: HGRPMovementSettings = { settings: { Default: DEFAULT } };
@@ -95,6 +99,7 @@ describe('hgrpMovementTuning', () => {
     expect(tuning.jumpHeight).toBe(2.1);
     expect(Math.sqrt(2 * tuning.gravity * tuning.jumpHeight)).toBeCloseTo(12.961, 3);
     expect(tuning.takeoffSpeed).toEqual({ walk: 2.1, run: 6, sprint: 9 });
+    expect(tuning.lean).toEqual({ scale: 1.42, rate: { walk: 3, run: 3.25, sprint: 3.5 } });
     expect(tuning.airTurn.max).toBeCloseTo((250 * Math.PI) / 180, 10);
   });
 

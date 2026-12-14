@@ -641,38 +641,10 @@ function vfxStandInMaterial(
   };
 }
 
-// Reads RGBA texels from a loaded ImageBitmap onto CPU memory so ShapeModule texture emission
-// can clip and tint particles; KTX2 block textures and headless environments without 2D canvas
-// support return undefined rather than throwing.
-function decodeShapeTexture(
-  assetId: string,
-): { width: number; height: number; data: Uint8ClampedArray } | undefined {
-  const raw = assetRegistry.getAssetDescriptor(assetId)?.rawData as
-    | { width?: number; height?: number; mipLevels?: unknown }
-    | undefined;
-  if (!raw || raw.mipLevels || typeof raw.width !== 'number' || typeof raw.height !== 'number') {
-    return undefined;
-  }
-  const width = raw.width;
-  const height = raw.height;
-  if (width <= 0 || height <= 0) return undefined;
-  if (typeof OffscreenCanvas !== 'undefined') {
-    const canvas = new OffscreenCanvas(width, height);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return undefined;
-    ctx.drawImage(raw as unknown as CanvasImageSource, 0, 0);
-    return { width, height, data: ctx.getImageData(0, 0, width, height).data };
-  }
-  if (typeof document !== 'undefined') {
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return undefined;
-    ctx.drawImage(raw as unknown as CanvasImageSource, 0, 0);
-    return { width, height, data: ctx.getImageData(0, 0, width, height).data };
-  }
-  return undefined;
+// Share the loader's straight-alpha pixels. A canvas round trip loses RGB at low alpha.
+function decodeShapeTexture(assetId: string): ImageData | undefined {
+  const raw = assetRegistry.getAssetDescriptor<'texture'>(assetId)?.rawData;
+  return typeof ImageData !== 'undefined' && raw instanceof ImageData ? raw : undefined;
 }
 
 // Meshes are registered assets, global to the page: loaded once whichever effect asks first,

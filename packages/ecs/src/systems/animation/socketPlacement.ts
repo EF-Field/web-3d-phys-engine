@@ -46,18 +46,19 @@ const hostWorld = mat4.create();
  * The frame a socketed entity's own transform sits in (its parentMatrix): the host's world
  * matrix x the posed node (model space, as composed now; identity for a socket on the host's
  * model origin) x the socket's placement. A socket with clip alternatives (byClip) takes the
- * first whose tags the host's playing clip carries. Undefined while the host has no transform,
+ * first whose tags the host's playing clip carries; a stowed one sits on its stow place. Undefined while the host has no transform,
  * or no pose yet.
  */
 export function socketParent(world: World, socket: SocketComponent, out: mat4): mat4 | undefined {
   const host = world.getEntityById(socket.host);
   const hostTransform = host?.tryGetComponent(Transform3DComponent);
   if (!host || !hostTransform) return undefined;
-  const clip = socket.byClip.length
-    ? host.tryGetComponent(AnimGraphComponent)?.current?.clip
-    : undefined;
+  const clip =
+    socket.byClip.length && !socket.stowed
+      ? host.tryGetComponent(AnimGraphComponent)?.current?.clip
+      : undefined;
   const alternative = clip && socket.byClip.find((entry) => clipTagged(clip, entry.tags));
-  const at = alternative ?? socket;
+  const at = (socket.stowed && socket.stow) || alternative || socket;
   let node: ReadonlyMat4 = IDENTITY;
   if (at.node !== undefined) {
     const pose = host.tryGetComponent(SkeletonComponent)?.worldMatrices;

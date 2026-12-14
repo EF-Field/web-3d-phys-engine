@@ -1,3 +1,4 @@
+import type { MoveTier } from '@ecs/components/combat/CastEffectsComponent';
 import type { HGRPPhysique } from './physique';
 
 // What the cooked data does not say about the characters' bodies: their builds, their weapons'
@@ -35,4 +36,22 @@ export const HGRP_WEAPON_MASS: Readonly<Record<string, number>> = {
 export const HGRP_CHARACTER_PHYSIQUE: Readonly<Record<string, Partial<HGRPPhysique>>> = {
   // A panda that stands near 2 m, with the body type's mass
   dapan: { height: 2 },
+};
+
+/** Heat a hit lays where it lands: K of what fills its volumes, W/m²K onto what lies there, seconds. */
+export interface HGRPHitHeat {
+  temperature: number;
+  conductance: number;
+  seconds: number;
+}
+
+/**
+ * The heat of a fire hit by its move's tier: a burst of flame gas, forced over what it reaches
+ * (a jet's convection, some hundreds of W/m²K), hotter and longer from an attack's to an
+ * ultimate's.
+ */
+export const HGRP_FIRE_HEAT: Readonly<Record<MoveTier, HGRPHitHeat>> = {
+  attack: { temperature: 1500, conductance: 200, seconds: 0.4 },
+  skill: { temperature: 1700, conductance: 200, seconds: 0.5 },
+  ultimate: { temperature: 2100, conductance: 300, seconds: 0.8 },
 };

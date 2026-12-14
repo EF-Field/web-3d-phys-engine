@@ -44,6 +44,47 @@ export function layerThicknesses(depth: number, conductivity: number, exchange: 
   return thicknesses;
 }
 
+/** Matter held apart from any body: kg by substance index and the J it carries. */
+export interface Matter {
+  masses: Float64Array;
+  enthalpy: number;
+}
+
+/** Take `share` of everything `from` holds out of it, with the enthalpy it carries. */
+export function takeMatter(from: Body, share: number): Matter {
+  const matter = { masses: new Float64Array(from.masses.length), enthalpy: 0 };
+  takeMatterInto(from, share, matter);
+  return matter;
+}
+
+/** Take `share` of everything `from` holds out of it and add it to `into`. */
+export function takeMatterInto(from: Body, share: number, into: Matter): void {
+  let mass = 0;
+  for (let i = 0; i < from.masses.length; i++) {
+    const part = from.masses[i] * share;
+    from.masses[i] -= part;
+    into.masses[i] += part;
+    mass += part;
+  }
+  const enthalpy = from.enthalpy * share;
+  from.enthalpy -= enthalpy;
+  into.enthalpy += enthalpy;
+  from.ledger.outflow -= enthalpy;
+  from.ledger.massOut += mass;
+}
+
+/** Add `scale` times `matter` to what `to` holds. */
+export function giveMatter(to: Body, matter: Matter, scale = 1): void {
+  let mass = 0;
+  for (let i = 0; i < matter.masses.length; i++) {
+    to.masses[i] += matter.masses[i] * scale;
+    mass += matter.masses[i] * scale;
+  }
+  to.enthalpy += matter.enthalpy * scale;
+  to.ledger.inflow += matter.enthalpy * scale;
+  to.ledger.massIn += mass;
+}
+
 /** Hand `share` of everything `from` holds to `to`, with the enthalpy it carries. */
 export function moveMatter(from: Body, to: Body, share: number): void {
   let mass = 0;

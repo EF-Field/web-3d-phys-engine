@@ -31,7 +31,11 @@ export type Collider3DShape =
   // Static endless ground: solid below the plane through the entity's origin facing its +y
   | { kind: 'plane' }
   // A character's body: `height` from the bottom of the capsule to its top
-  | { kind: 'capsule'; radius: number; height: number };
+  | { kind: 'capsule'; radius: number; height: number }
+  // A tube, a sensor that blocks nothing: a capsule along each segment of the line through
+  // `points` (x y z each, in the entity's frame), as thick as the mean of `radii` (one a point)
+  // at its ends. It meets the static world through queries (CollisionWorldSystem.castTube)
+  | { kind: 'tube'; points: ArrayLike<number>; radii: ArrayLike<number> };
 
 export interface Collider3DProps {
   shape3D: Collider3DShape;

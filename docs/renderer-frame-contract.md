@@ -14,7 +14,7 @@ corrupted multi-mesh models (shared geometry cache entries) and blocked per-node
 
 | Key | Identifies | Sharing rule | Keys these caches |
 | --- | --- | --- | --- |
-| `geometryId` | Geometry **data** | Same vertex/index data ⇒ same key, across entities and node instances | `GeometryManager.createGeometryFromData` (vertex/index `GPUBuffer`s) |
+| `geometryId` | Geometry **data** | Same vertex/index data ⇒ same key, across entities and node instances | `GeometryManager.drawGeometry` (vertex/index `GPUBuffer`s) |
 | `uniformKey` | **Draw instance** (transform slot) | Unique per world matrix per frame; renderables with *identical* matrices may share it | `MVPUniformManager` MVP uniform buffer + bind group |
 | `materialKey` | **Material** | Same source material ⇒ same key (glTF materials are document-level, shared across primitives) | Material uniform buffers, texture/material bind groups |
 
@@ -46,6 +46,11 @@ Key formats by extract path (`WebGPURenderSystem`):
   `HGRPMaterialDescriptor` by the loader's material resolver).
 - mesh: `geometryId` per entity (geometry params may differ per entity),
   `uniformKey = mesh_{entityId}`, `materialKey = bindGroupId || uniformBufferId || mesh_mat_{entityId}`.
+  A procedural mesh whose shape changes keeps its `geometryId` and hands a new `geometryData`
+  object (`Mesh3DComponent.setMesh`): `GeometryManager.drawGeometry` sees the data object
+  replaced, retires the geometry built from the old one (a frame still drawing it keeps it
+  valid) and builds one from the new. So every other draw must hand the *same* object for an
+  unchanged geometry each frame — a fresh object per frame would rebuild it every frame.
 - PMX: `geometryId` per entity+material, `uniformKey = pmx_{entityId}` (all material draws of an
   entity share one matrix), `materialKey = pmx_{assetId}_mat_{index}`.
 - Skinned glTF/HGRP: `skinKey = gltf_{entityId}_s{skinIndex}` (PMX drives its bones through its

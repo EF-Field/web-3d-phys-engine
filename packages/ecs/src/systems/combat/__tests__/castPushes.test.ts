@@ -1,6 +1,6 @@
 import { Physics } from '@physics';
 import { describe, expect, it } from 'vitest';
-import { impactBlast, sweepPush, wakePush } from '../castPushes';
+import { impactBlast, sweepPush, sweepVortex, wakePush } from '../castPushes';
 
 describe('what a move gives the air', () => {
   // A blade 1.2 m long and 0.15 m across, its broad side carried 0.25 m along x in a frame
@@ -28,6 +28,42 @@ describe('what a move gives the air', () => {
     expect(Math.hypot(...push.impulse)).toBeCloseTo(0.1, 9);
     expect(sweepPush(before, from, to, 0.075, 0.15, 1 / 60, 6, 0)).toBeUndefined();
     expect(sweepPush(before, [0, 1, 0], [0, 1, 1.2], 0.075, 0.15, 1 / 60, 1, 1)).toBeUndefined();
+  });
+
+  it('sheds no vortex from a blade met flat on or edge on: its face then only drags', () => {
+    expect(sweepVortex(before, from, to, [1, 0, 0], 0.15, 1 / 60, 1, Infinity)).toBeUndefined();
+    expect(sweepVortex(before, from, to, [0, 1, 0], 0.15, 1 / 60, 1, Infinity)).toBeUndefined();
+  });
+
+  it('sheds about the swept quad the circulation its tilted face binds, turning with its lift', () => {
+    // The face turned 5° from the blade's way, toward +y: the air it lifts goes up
+    const angle = (5 * Math.PI) / 180;
+    const normal = [Math.sin(angle), Math.cos(angle), 0];
+    const shed = sweepVortex(before, from, to, normal, 0.15, 1 / 60, 1, Infinity)!;
+    // Held to the face: Γ = ½·c·U·2π·sin α
+    const bound = 0.5 * 0.15 * 15 * 2 * Math.PI * Math.sin(angle);
+    const { vortex } = shed;
+    // The quad 0.25 × 1.2 lies in y = 1, its way round from -x… to +z: its area along -y, so
+    // the air driven up through it turns the loop the other way round
+    expect(vortex.circulation).toBeCloseTo(-bound, 9);
+    expect(shed.impulse).toBeCloseTo(Physics.const.AIR_DENSITY * bound * 0.25 * 1.2, 9);
+    expect(vortex.core).toBeCloseTo(0.075, 12);
+    expect(vortex.loop[0]).toEqual([0, 1, 0]);
+    expect(vortex.loop[2]).toEqual([0.25, 1, 1.2]);
+    // Turned the other way, the air goes down and the loop turns the other way round
+    const below = sweepVortex(
+      before,
+      from,
+      to,
+      [normal[0], -normal[1], 0],
+      0.15,
+      1 / 60,
+      1,
+      Infinity,
+    )!;
+    expect(below.vortex.circulation).toBeCloseTo(bound, 9);
+    const capped = sweepVortex(before, from, to, normal, 0.15, 1 / 60, 10, 0.01)!;
+    expect(capped.impulse).toBeCloseTo(0.01, 12);
   });
 
   it('turns an impact’s energy into the air’s outward momentum, further and faster the stronger', () => {

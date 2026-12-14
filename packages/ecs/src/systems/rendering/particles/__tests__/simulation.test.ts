@@ -740,3 +740,21 @@ describe('sub-emitters', () => {
     expect(mat?.alphaScale).toBeCloseTo(0.5, 5);
   });
 });
+
+describe('scaling modes under a scaled host', () => {
+  // A root four times the effect's own units, as a host's scale puts it
+  const root = mat4.fromScaling(mat4.create(), [4, 4, 4]);
+  const sizeOf = (scalingMode: 'hierarchy' | 'local' | 'shape', unit: number) => {
+    const sim = simulate(effect(system({ scalingMode, emission: burst(1) })));
+    sim.advance(0.1, root, undefined);
+    sim.write(undefined, unit);
+    return sim.batches[0].instances[PARTICLE_INSTANCE.size];
+  };
+
+  it("sizes 'local' and 'shape' particles by the host's unit, 'hierarchy' by the whole scale", () => {
+    expect(sizeOf('hierarchy', 4)).toBeCloseTo(4, 5);
+    expect(sizeOf('local', 4)).toBeCloseTo(4, 5);
+    expect(sizeOf('shape', 4)).toBeCloseTo(4, 5);
+    expect(sizeOf('local', 1)).toBeCloseTo(1, 5);
+  });
+});

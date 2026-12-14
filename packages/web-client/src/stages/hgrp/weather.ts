@@ -9,6 +9,7 @@ import {
   sceneWeather,
 } from '@renderer/webGPU/renderer/sceneWeather';
 import { type ByteSource, readJson } from '@renderer/assets/download';
+import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
 import type { HGRPAssetSet } from '@hgrp/assets/assetSet';
 import {
   HGRP_WEATHER_PATH as WEATHER_PATH,
@@ -39,12 +40,9 @@ export function hgrpWind(world: World): WindComponent | undefined {
     ?.getComponent<WindComponent>(WindComponent.componentName);
 }
 
-async function decodeTexture(texture: ByteSource): Promise<ImageBitmap> {
-  // The maps are data (normals, masks, thresholds): no color conversion, no premultiply
-  return createImageBitmap(new Blob([await texture.read()]), {
-    premultiplyAlpha: 'none',
-    colorSpaceConversion: 'none',
-  });
+async function decodeTexture(texture: ByteSource): Promise<ImageData> {
+  // The maps are data (normals, masks, thresholds): decoded as authored
+  return AssetLoader.decodeImage(await texture.read());
 }
 
 /** Settles once the weather data and the rain textures are in (or failed to load). */

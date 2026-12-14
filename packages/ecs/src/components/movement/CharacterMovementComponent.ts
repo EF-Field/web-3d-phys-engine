@@ -24,6 +24,9 @@ export interface MovementTuning {
   rotationSmoothTime: PerGait;
   // ...scaled by this curve of the seconds the ask has lasted (none: unscaled)
   rotationSmoothByMoveTime?: (seconds: number) => number;
+  // How far a moving character leans into its turn: its facing's turn rate (rad/s) times
+  // `scale` (seconds), at most fully, eased toward at the gait's rate (per second). None: upright
+  lean?: { scale: number; rate: PerGait };
 
   // How high a jump climbs and the gravity it rises under; a height of 0 never jumps
   jumpHeight: number;

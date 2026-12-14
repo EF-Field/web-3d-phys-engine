@@ -1,39 +1,50 @@
-import { useEffect, useState } from 'react';
+import { Button } from '@radix-ui/themes';
 import { gpuTimingSettings, latestGPUTimings } from '@renderer/frame/gpuTimings';
 import { PROCEDURAL_SHAPE_PARAMS } from '@renderer/material/procedural';
-import { LEAF_FALL_PARAMS, type LeafFallSettings } from '../../../stages/hgrp/leafFall';
-import { LEAF_PALETTES } from '../../../stages/hgrp/proceduralLooks';
-import { Button } from '@radix-ui/themes';
+import { paramDefaults } from '@renderer/params/schema';
+import { useEffect, useState } from 'react';
 import {
   AIR_PARAMS,
   AIR_WAVE_PARAMS,
   type AirSettings,
   type AirWaveSettings,
 } from '../../../stages/hgrp/air';
+import {
+  ATTRACTOR_PARAMS,
+  type AttractorSettings,
+  FIELD_VIEW_PARAMS,
+  type FieldViewSettings,
+} from '../../../stages/hgrp/attractors';
+import { LAUNCHER_PARAMS, type LauncherSettings } from '../../../stages/hgrp/launchers';
+import { LEAF_FALL_PARAMS, type LeafFallSettings } from '../../../stages/hgrp/leafFall';
+import { LEAF_PALETTES } from '../../../stages/hgrp/proceduralLooks';
 import { CUBE_PARAMS, type CubeSettings } from '../../../stages/hgrp/props';
-import { ATTRACTOR_PARAMS, type AttractorSettings } from '../../../stages/hgrp/attractors';
 import { STRIKE_VIEW_PARAMS, type StrikeViewSettings } from '../../../stages/hgrp/strikeView';
-import { paramDefaults } from '@renderer/params/schema';
 import {
   addAttractor,
+  addLauncher,
+  launchers as launchersLaid,
+  removeLaunchers,
   addCubes,
   addLeafPile,
   attractorCount,
   cubes,
-  removeAttractors,
+  fieldViews,
   leafFall,
   leafFallStats,
   leafLook,
   leafPiles,
+  removeAttractors,
   removeCubes,
   removeLeafPiles,
   setCube,
+  setFieldView,
+  setLeafFall,
   setStageAir,
   setStageAirWaves,
+  setStrikeView,
   stageAir,
   stageAirWaves,
-  setLeafFall,
-  setStrikeView,
   stageWeather,
   strikeView,
 } from '../store';
@@ -45,12 +56,12 @@ import {
   SwitchField,
 } from './ControlFields';
 import { ParamFields } from './ParamFields';
+import { useMessages } from './messages';
 
 // The leaf shape's parameters shown as its look: the palette is the leaf fall's choice
 const LEAF_LOOK_FIELDS = Object.keys(PROCEDURAL_SHAPE_PARAMS.leaf).filter(
   (name) => name !== 'palette',
 );
-import { useMessages } from './messages';
 
 export function PhysicsTab() {
   const t = useMessages().physics;
@@ -70,6 +81,9 @@ export function PhysicsTab() {
   const [attractor, setAttractor] = useState<AttractorSettings>(() =>
     paramDefaults(ATTRACTOR_PARAMS),
   );
+  const { count: launchers, missed } = launchersLaid();
+  // What the next launcher is laid with: one laid is its entity's to change
+  const [launcher, setLauncher] = useState<LauncherSettings>(() => paramDefaults(LAUNCHER_PARAMS));
 
   const sections: SectionDefinition[] = [
     {
@@ -120,7 +134,6 @@ export function PhysicsTab() {
           {
             id: 'cubes',
             title: t.cubes,
-            defaultOpen: true,
             render: () => (
               <div className="hgrp-field-list">
                 <ParamFields
@@ -189,7 +202,6 @@ export function PhysicsTab() {
           {
             id: 'leafPiles',
             title: t.leafPiles,
-            defaultOpen: true,
             render: () => (
               <div className="hgrp-field-list">
                 <SliderField
@@ -242,6 +254,15 @@ export function PhysicsTab() {
             title: t.attractors,
             render: () => (
               <div className="hgrp-field-list">
+                <ParamFields
+                  schema={FIELD_VIEW_PARAMS}
+                  values={fieldViews()}
+                  labels={t}
+                  onChange={(name, value) => {
+                    setFieldView(name as keyof FieldViewSettings, value as boolean);
+                    bump();
+                  }}
+                />
                 <div className="hgrp-field-row">
                   <span className="hgrp-field-label">{t.attractorsNext}</span>
                 </div>
@@ -294,12 +315,75 @@ export function PhysicsTab() {
               </div>
             ),
           },
+          {
+            id: 'launchers',
+            title: t.launchers,
+            render: () => (
+              <div className="hgrp-field-list">
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">{t.launchersNext}</span>
+                </div>
+                <ParamFields
+                  schema={LAUNCHER_PARAMS}
+                  values={launcher}
+                  labels={t}
+                  onChange={(name, value) =>
+                    setLauncher((settings) => ({ ...settings, [name]: value }))
+                  }
+                />
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">{t.attractorsOut(launchers)}</span>
+                </div>
+                {missed > 0 ? (
+                  <div className="hgrp-field-row">
+                    <span className="hgrp-field-label">{t.launchersMissed(missed)}</span>
+                  </div>
+                ) : null}
+                <div className="hgrp-field-row">
+                  <Button
+                    size="1"
+                    variant="soft"
+                    onClick={() => {
+                      addLauncher(launcher);
+                      bump();
+                    }}
+                  >
+                    {t.addAttractor}
+                  </Button>
+                  <Button
+                    size="1"
+                    variant="soft"
+                    disabled={launchers === 0}
+                    onClick={() => {
+                      removeLaunchers();
+                      bump();
+                    }}
+                  >
+                    {t.removeAttractor}
+                  </Button>
+                  <Button
+                    size="1"
+                    variant="soft"
+                    color="red"
+                    disabled={launchers === 0}
+                    onClick={() => {
+                      removeLaunchers(true);
+                      bump();
+                    }}
+                  >
+                    {t.removeAllAttractors}
+                  </Button>
+                </div>
+              </div>
+            ),
+          },
         ]
       : []),
     ...(weather && fall && look
       ? [
           {
             id: 'leafFall',
+            defaultOpen: true,
             title: t.leafFall,
             render: () => (
               <div className="hgrp-field-list">

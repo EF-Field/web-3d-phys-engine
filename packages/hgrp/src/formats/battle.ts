@@ -17,7 +17,7 @@
 import type { UnityCurveKeys } from './curve';
 
 /** The battle.json schema these types describe; the cook writes the same number. */
-export const HGRP_BATTLE_SCHEMA = 9;
+export const HGRP_BATTLE_SCHEMA = 10;
 
 /** A position or direction in the engine's frame. */
 export type HGRPVec3 = [number, number, number];
@@ -27,10 +27,8 @@ export type HGRPQuat = [number, number, number, number];
 /** A number, or the key of the skill's blackboard entry holding it. */
 export type HGRPValue = number | { key: string };
 
-/** A curve; `weighted` when its keys weight their tangents, which the engine does not evaluate. */
-export interface HGRPCurve extends UnityCurveKeys {
-  weighted?: true;
-}
+/** A curve. */
+export type HGRPCurve = UnityCurveKeys;
 
 // An Animator parameter write: the parameter by Animator.StringToHash (unsigned), its value
 export interface HGRPAnimatorParameterWrite {
@@ -285,8 +283,10 @@ export type HGRPSkillAction = { start: number; end: number } & (
       fight: string | null;
     }
   | {
-      // The hit frames
+      // The hit frames, and the damage type of each damage the hit deals ('physical', 'fire',
+      // 'pulse', 'cryst', 'natural', ...)
       kind: 'damage';
+      types: string[];
     }
   | {
       // A camera shake an impact sets off (a Cinemachine impulse definition). `amplitude` is its
@@ -376,6 +376,42 @@ export type HGRPSkillAction = { start: number; end: number } & (
   | {
       // From `start` to `end` the camera sees only the caster and its effects
       kind: 'ultimateShow';
+    }
+  | {
+      // From `start` the target's `what` is shown (`show`) or hidden, put back at `end` when
+      // `revert`: everything it draws (`all`, `allBattle`), only its own model (`model`), only
+      // its effects (`effects`), or one mesh group of its model (`modelPart`, group `part`)
+      kind: 'showHide';
+      what: 'all' | 'model' | 'effects' | 'modelPart' | 'allBattle' | null;
+      part: number;
+      show: boolean;
+      revert: boolean;
+      target: HGRPTarget;
+    }
+  | {
+      // From `start` time runs at the scale `curve` (null: the global table's `curveKey` curve,
+      // which the set does not carry) gives at the instance's elapsed time over `duration`,
+      // clamped to [0, 1], for `duration` seconds or, `finishByAction`, until the action ends:
+      // for every entity but `ignore` (`global`), or for `affect` (`entity`)
+      kind: 'timeDilation';
+      layer: 'global' | 'entity' | null;
+      duration: HGRPValue;
+      curve: HGRPCurve | null;
+      curveKey: string | null;
+      finishByAction: boolean;
+      ignore: HGRPTarget[];
+      affect: HGRPTarget[];
+    }
+  | {
+      // From `start` the attacker, the targets or both run at the scale the curve gives over
+      // `duration` seconds: `curve`, or the global table's `curveKey` curve (null curve)
+      kind: 'hitStop';
+      affect: 'attacker' | 'target' | 'both' | null;
+      duration: number;
+      curve: HGRPCurve | null;
+      curveKey: string | null;
+      attacker: HGRPTarget;
+      target: HGRPTarget;
     }
   | {
       // The targets a search finds are kept under `key`

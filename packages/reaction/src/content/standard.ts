@@ -118,7 +118,10 @@ export const STANDARD_CONTENT: ReactionContent = {
         { substance: 'char', yield: 0.2 },
         { substance: 'volatiles', yield: 0.8 },
       ],
-      heat: -3e5,
+      // With the heat that brings wood to where it breaks down this is its heat of
+      // gasification, 1.8 MJ/kg (Tewarson & Pion 1976, Douglas fir): what a flame has to give
+      // its fuel for each kg it burns, and so how fast it burns
+      heat: -1.2e6,
       retained: 1,
       kinetics: { A: 2e9, Ea: 1.25e5 },
       // Wood under a flame chars at its surface at about 380 °C

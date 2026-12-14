@@ -50,6 +50,38 @@ describe('what the scene’s casts do to the air', () => {
     ]);
   });
 
+  it('gives a shed vortex loop’s impulse, ρ·Γ·A, to the air its blade went through', () => {
+    // A blade 1 m long along z that went 0.5 m along x, in y = 0 of the reaction world
+    const [push] = pushesOf(
+      [
+        {
+          serial: 1,
+          kind: 'vortex',
+          loop: [
+            [0, 2, 0],
+            [5, 2, 0],
+            [5, 2, 10],
+            [0, 2, 10],
+          ],
+          circulation: 2,
+          core: 0.05,
+        },
+      ],
+      placement,
+    );
+    if (!('impulse' in push)) throw new Error('not a push of momentum');
+    // Its way round is left-handed about +y: the area is 0.5 m² along −y
+    expect(push.impulse[0]).toBeCloseTo(0, 12);
+    expect(push.impulse[1]).toBeCloseTo(-1.2 * 2 * 0.5, 12);
+    expect(push.impulse[2]).toBeCloseTo(0, 12);
+    expect(push.shape).toEqual({
+      kind: 'capsule',
+      from: [0.25, 0, 0],
+      to: [0.25, 0, 1],
+      radius: 0.05 + 0.25,
+    });
+  });
+
   it('damps the air within a force field, and leaves its acceleration to the props', () => {
     const shape: Physics.Volume.Cylinder = {
       kind: 'cylinder',

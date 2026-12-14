@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { SkillCastComponent } from '../../../components/combat/SkillCastComponent';
 import { ParticleRenderComponent } from '../../../components/rendering/ParticleRenderComponent';
+import { SkillVisibilityComponent } from '../../../components/rendering/SkillVisibilityComponent';
 import { VisibilityParentComponent } from '../../../components/rendering/VisibilityParentComponent';
 import { MeshRenderComponent } from '../../../components/rendering/render/MeshRenderComponent';
 import { Entity } from '../../../core/ecs/Entity';
@@ -15,7 +17,7 @@ describe('isDrawn', () => {
   });
 
   function add(visible: boolean, kind: 'mesh' | 'particles', parent?: Entity): Entity {
-    const entity = world.createEntity('object');
+    const entity = world.createEntity(kind === 'particles' ? 'effect' : 'object');
     if (kind === 'mesh') {
       entity.addComponent(world.createComponent(MeshRenderComponent, { visible }));
     } else {
@@ -57,5 +59,52 @@ describe('isDrawn', () => {
     const effect = add(true, 'particles', host);
     world.removeEntity(host);
     expect(world.getEntityById(effect.id)).toBeUndefined();
+  });
+
+  describe('a skill that hides its caster', () => {
+    function caster(scope: 'all' | 'model' | 'effects') {
+      const host = add(true, 'mesh');
+      host.addComponent(
+        world.createComponent(SkillVisibilityComponent, {
+          bySkill: new Map([['ult', [{ start: 1, end: 2, scope, show: false }]]]),
+        }),
+      );
+      const cast = world.createComponent(SkillCastComponent, {}) as SkillCastComponent;
+      host.addComponent(cast);
+      const weapon = add(true, 'mesh', host);
+      const effect = add(true, 'particles', host);
+      const effectMesh = add(true, 'mesh', effect);
+      return { host, cast, weapon, effect, effectMesh };
+    }
+
+    it('hides the model and the models carried with it inside the window only', () => {
+      const { host, cast, weapon, effect, effectMesh } = caster('model');
+      cast.begin('ult', 0.5);
+      expect(isDrawn(world, host)).toBe(true);
+      cast.elapsed = 1.5;
+      expect([host, weapon].map((e) => isDrawn(world, e))).toEqual([false, false]);
+      expect([effect, effectMesh].map((e) => isDrawn(world, e))).toEqual([true, true]);
+      cast.elapsed = 2;
+      expect(isDrawn(world, host)).toBe(true);
+    });
+
+    it('hides only the effects', () => {
+      const { host, cast, weapon, effect, effectMesh } = caster('effects');
+      cast.begin('ult', 1.5);
+      expect([host, weapon, effect, effectMesh].map((e) => isDrawn(world, e))).toEqual([
+        true,
+        true,
+        false,
+        false,
+      ]);
+    });
+
+    it('hides nothing between casts', () => {
+      const { host, cast } = caster('all');
+      cast.begin('ult', 1.5);
+      expect(isDrawn(world, host)).toBe(false);
+      cast.end('completed');
+      expect(isDrawn(world, host)).toBe(true);
+    });
   });
 });

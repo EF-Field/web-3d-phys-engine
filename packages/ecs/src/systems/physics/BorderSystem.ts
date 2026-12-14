@@ -11,6 +11,8 @@ import { SimpleEntity, WorkerPoolManager } from '@ecs/core/worker';
 import { getScreenViewport } from '../viewport';
 import { Vec2 } from '@ecs/types/types';
 import { CollisionPair } from './collision/collisionUtils';
+import type { SpatialGridComponent } from '../../components/physics/SpatialGridComponent';
+import { screenPopulation } from '../screenPopulations';
 
 /**
  * BorderSystem handles elastic collision (with friction) between 'object' entities and nearby 'obstacle' entities.
@@ -42,12 +44,8 @@ export class BorderSystem extends System {
     // Ensure spatial grid is available
     if (!this.gridComponent) return;
 
-    // Get the grid map from SpatialGridComponent
-    const grid = this.gridComponent.grid;
-    if (!grid || grid.size === 0) return;
-
     // Start the collision detection process for the current frame
-    const activePromises = this.startCollisionDetection(grid);
+    const activePromises = this.startCollisionDetection(this.gridComponent);
 
     if (activePromises.length > 0) {
       await this.handleWorkerResults(activePromises);
@@ -55,9 +53,11 @@ export class BorderSystem extends System {
   }
 
   // Distributes collision detection tasks to the workers
-  private startCollisionDetection(
-    grid: Map<string, { objects: Set<string>; obstacles?: Set<string> }>,
-  ): Promise<CollisionPair[]>[] {
+  private startCollisionDetection(grids: SpatialGridComponent): Promise<CollisionPair[]>[] {
+    const population = screenPopulation(grids, 'collision');
+    const grid = grids.grid(population);
+    const members = grids.members(population);
+    if (grid.cells === 0) return [];
     const simpleEntities: Record<string, SimpleEntity> = {};
     const objectEntities: Entity[] = [];
     const obstacleEntities: Entity[] = [];
@@ -66,17 +66,9 @@ export class BorderSystem extends System {
     const obstacleIds = new Set<string>();
 
     // Collect unique object and obstacle IDs from the grid
-    for (const cell of grid.values()) {
-      if (cell.objects) {
-        for (const id of cell.objects) {
-          objectIds.add(id);
-        }
-      }
-      if (cell.obstacles) {
-        for (const id of cell.obstacles) {
-          obstacleIds.add(id);
-        }
-      }
+    for (const entity of members) {
+      if (entity.isType('object')) objectIds.add(entity.id);
+      else if (entity.isType('obstacle')) obstacleIds.add(entity.id);
     }
 
     const allEntityIds = [...objectIds, ...obstacleIds];
@@ -136,38 +128,20 @@ export class BorderSystem extends System {
     const pairs: { a: string; b: string }[] = [];
     const checkedPairs = new Set<string>();
 
-    for (const cellKey of grid.keys()) {
-      const cell = grid.get(cellKey);
-      if (!cell || !cell.objects || !cell.obstacles) continue;
-
-      const neighborKeys: string[] = [];
-      const [cellX, cellY] = cellKey.split(',').map(Number);
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
-          neighborKeys.push(`${cellX + dx},${cellY + dy}`);
-        }
+    // Objects against the obstacles in the same or a touching cell
+    grid.pairs((a, b) => {
+      let object = members[a];
+      let obstacle = members[b];
+      if (obstacle.isType('object')) [object, obstacle] = [obstacle, object];
+      if (!object.isType('object') || !obstacle.isType('obstacle')) return;
+      const objId = object.id;
+      const obsId = obstacle.id;
+      const pairKey = objId < obsId ? `${objId},${obsId}` : `${obsId},${objId}`;
+      if (!checkedPairs.has(pairKey)) {
+        pairs.push({ a: objId, b: obsId });
+        checkedPairs.add(pairKey);
       }
-
-      const nearbyObstacles = new Set<string>();
-      for (const key of neighborKeys) {
-        const neighborCell = grid.get(key);
-        if (neighborCell && neighborCell.obstacles) {
-          for (const obsId of neighborCell.obstacles) {
-            nearbyObstacles.add(obsId);
-          }
-        }
-      }
-
-      for (const objId of cell.objects) {
-        for (const obsId of nearbyObstacles) {
-          const pairKey = objId < obsId ? `${objId},${obsId}` : `${obsId},${objId}`;
-          if (!checkedPairs.has(pairKey)) {
-            pairs.push({ a: objId, b: obsId });
-            checkedPairs.add(pairKey);
-          }
-        }
-      }
-    }
+    });
 
     if (pairs.length === 0) return [];
 

@@ -256,6 +256,31 @@ export const TINT_PARAMS = {
   },
 } as const satisfies ParamSchema;
 
+/** The star shader's parameters: a ball of light with a halo. */
+export const STAR_PARAMS = {
+  color: {
+    type: 'color',
+    default: [0.6, 0.8, 1.0],
+    description: 'Color of the halo, linear',
+  },
+  intensity: {
+    type: 'f32',
+    default: 8.0,
+    description: 'Radiance of the core, times white',
+    min: 0.0,
+    max: 100.0,
+    step: 0.1,
+  },
+  core: {
+    type: 'f32',
+    default: 0.25,
+    description: 'Radius of the core, as a part of the mesh radius',
+    min: 0.01,
+    max: 1.0,
+    step: 0.01,
+  },
+} as const satisfies ParamSchema;
+
 /**
  * The checkerboard's parameters: a floor of two-colour cells that fades into the backdrop.
  * Ranges are what a user interface offers.

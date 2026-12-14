@@ -399,6 +399,66 @@ describe('the air on the GPU', () => {
     expect(low(mirror) / low(reference)).toBeLessThan(1.4);
   });
 
+  it.each([NaN, Infinity])(
+    'starts over as the atmosphere once a face is %d, and steps on',
+    async (bad) => {
+      const id = ++entity;
+      const open = { open: { sides: true, top: true } };
+      const mirror = room(open);
+      const field = new AirField(rules, mirror);
+      const errors: string[] = [];
+      const error = console.error;
+      console.error = (message: string) => errors.push(message);
+      try {
+        for (let i = 0; i < 6; i++) {
+          // A face past what f32 holds, as a copy of a step that blew up brings it
+          if (i === 2) mirror.u[40] = bad;
+          field.owed += 0.02;
+          const job = field.frame(id);
+          if (job) await compute.run({ fields: [job] });
+          await new Promise((resolve) => setTimeout(resolve));
+        }
+        await bringBack(field, id);
+      } finally {
+        console.error = error;
+      }
+
+      expect(errors.some((message) => message.startsWith('[air]'))).toBe(true);
+      for (const values of [mirror.u, mirror.v, mirror.w, mirror.density, mirror.masses]) {
+        expect(values.every(Number.isFinite)).toBe(true);
+      }
+      const { mass } = books(mirror);
+      expect(Math.abs(mass - books(room(open)).mass)).toBeLessThan(1e-5);
+    },
+  );
+
+  it('gives up no more heat than a cell holds, and books what it did not', async () => {
+    const id = ++entity;
+    const open = { open: { sides: true, top: true } };
+    const mirror = room(open);
+    const field = new AirField(rules, mirror);
+    field.watchAll = true;
+    const start = books(mirror).energy;
+    // A body's take worked out on a copy that held far more than the cell does by now
+    const c = cellOf(mirror, 3, 2, 3);
+    heat(mirror, c, -1e6);
+    for (let i = 0; i < 6; i++) {
+      field.owed += 1 / 60;
+      const job = field.frame(id);
+      if (job) await compute.run({ fields: [job] });
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    await bringBack(field, id);
+
+    let fastest = 0;
+    for (const values of [mirror.u, mirror.v, mirror.w]) {
+      for (const value of values) fastest = Math.max(fastest, Math.abs(value));
+    }
+    expect(fastest).toBeLessThan(5);
+    for (let k = 0; k < mirror.cells; k++) expect(mirror.temperature[k]).toBeGreaterThan(0);
+    expect(Math.abs(books(mirror).energy - start) / 1e6).toBeLessThan(1e-3);
+  });
+
   it('raises a heated closed box as a whole and keeps its books', async () => {
     const id = ++entity;
     const closed = { open: { sides: false, top: false } };
@@ -424,6 +484,47 @@ describe('the air on the GPU', () => {
     let pressure = 0;
     for (let c = 0; c < mirror.cells; c++) pressure += mirror.cellPressure[c] / mirror.cells;
     expect(pressure).toBeGreaterThan(101325 + 50);
+  });
+
+  it.each([
+    { name: 'the cells around it', open: false, at: [3, 3, 3] },
+    { name: 'the atmosphere at an open corner', open: true, at: [0, 7, 0] },
+  ])('fills a cell all but emptied from $name, as the reference does', async ({ open, at }) => {
+    const id = ++entity;
+    const sides = { open: { sides: open, top: open } };
+    const reference = room(sides);
+    const mirror = room(sides);
+    const field = new AirField(rules, mirror);
+    field.watchAll = true;
+    await frame(field, id, reference);
+    const cell = cellOf(mirror, at[0], at[1], at[2]);
+    for (const air of [mirror, reference]) {
+      for (const s of air.gases) {
+        const taken = 0.95 * air.masses[s * air.cells + cell];
+        addGas(air, cell, s, -taken);
+        air.ledger.deposited[s] -= taken;
+      }
+      const heat = 0.95 * air.enthalpy[cell];
+      addHeat(air, cell, -heat);
+      air.ledger.depositedEnthalpy -= heat;
+      settleAir(rules, air);
+    }
+    const start = books(mirror);
+    expect(mirror.cellPressure[cell]).toBeLessThan(0.1 * 101325);
+    field.owed = 0.02;
+    await frame(field, id, reference);
+    await bringBack(field, id);
+
+    expectSame(mirror, reference, 1e-4);
+    expect(mirror.cellPressure[cell]).toBeGreaterThan(0.45 * 101325);
+    expect(Math.abs(books(mirror).mass - start.mass)).toBeLessThan(1e-6);
+    // Filled from around it before the step, the cell's buoyancy is not a vacuum's (left empty,
+    // the flow it starts runs past 2 m/s)
+    let fastest = 0;
+    for (const axis of ['u', 'v', 'w'] as const) {
+      for (const value of mirror[axis]) fastest = Math.max(fastest, Math.abs(value));
+    }
+    expect(fastest).toBeLessThan(1.5);
   });
 
   it('lets a fog fall to the floor as the reference does', async () => {
@@ -512,7 +613,7 @@ describe('the air on the GPU', () => {
     const lit = [{ kind: 'bath' as const, temperature: 973.15, conductance: 60 }];
     const dt = 1 / 60;
     let burned = false;
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 1000; i++) {
       leaves.forEach((leaf, k) => {
         const box = bodyBox(leaf, [0.21, 0.002 * k, 0.07]);
         stepBody(rules, leaf, sampleAir(rules, mirror, box, medium), lit, dt);

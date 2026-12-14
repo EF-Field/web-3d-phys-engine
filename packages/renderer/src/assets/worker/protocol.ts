@@ -4,9 +4,15 @@
 import type { AnimationClip } from '@animation/clip/types';
 import type { GLTFDocumentEdits } from '../gltfEdits';
 import type { ParsedGLTFModel } from '../gltfParse';
+import type { DecodedImage } from '../image/decode';
 import type { CompressedTexture, CompressedTextureTarget } from '../ktx2/types';
 
 export interface AssetJobs {
+  // An image file's texels as authored (image/decode)
+  image: {
+    input: { bytes: ArrayBuffer };
+    output: DecodedImage;
+  };
   // A KTX2 file's UASTC blocks transcoded to the device's block format
   ktx2: {
     input: { bytes: ArrayBuffer; target: CompressedTextureTarget };

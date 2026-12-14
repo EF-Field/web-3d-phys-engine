@@ -1,3 +1,4 @@
+import { PropWatch } from './anomalies';
 import { PropFacts } from './facts';
 import { PropModels } from './models';
 import { PropBodies } from './PropBodies';
@@ -17,6 +18,7 @@ export class PropSimulation {
   private readonly models: PropModels;
   private readonly piles: PropPiles;
   private readonly bodies: PropBodies;
+  private readonly watch = new PropWatch();
 
   private constructor(readonly world: PropWorld) {
     this.facts = new PropFacts(world.rapier);
@@ -39,7 +41,14 @@ export class PropSimulation {
       const field = world.fields.get(command.field);
       if (!field) continue;
       if (command.kind === 'place') {
-        world.placeProp(field, command.index, command.position, command.rotation, command.scale);
+        world.placeProp(
+          field,
+          command.index,
+          command.position,
+          command.rotation,
+          command.scale,
+          command.velocity,
+        );
       } else {
         world.retireProp(field, command.index);
       }
@@ -50,9 +59,22 @@ export class PropSimulation {
     const span = world.span(input.dt);
     // Before the piles: what a kick lifts out of them leaves with its velocity already
     this.bodies.kick(this.facts);
+    const before = performance.now();
     this.piles.update(this.facts, this.models, span);
+    const piled = performance.now();
     this.bodies.update(this.facts, this.models, span);
-    const stepped = world.step(input.dt);
+    const forced = performance.now();
+    const lead = world.lead(input.dt);
+    const stepped = world.step(input.dt, () => {
+      this.piles.holdOn(this.facts, lead);
+      this.bodies.holdOn(this.facts, lead);
+    });
+    const phases = {
+      piles: piled - before,
+      bodies: forced - piled,
+      world: performance.now() - forced,
+      stages: { ...this.piles.spent },
+    };
     const stats: PropOutput['stats'] = [];
     for (const field of world.fields.values()) {
       world.writeBodies(field);
@@ -68,10 +90,13 @@ export class PropSimulation {
           clusters: pile?.clusters.length ?? 0,
           moving,
           sleeping,
+          queued: pile?.queued ?? 0,
+          ...this.piles.flightOf(field),
         },
       });
     }
-    return { stepped, callMs: performance.now() - start, stats };
+    const anomalies = input.checks ? this.watch.check(input, world) : [];
+    return { stepped, callMs: performance.now() - start, phases, stats, anomalies };
   }
 
   free(): void {

@@ -1,6 +1,8 @@
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { World } from '@ecs/core/ecs/World';
 import { PerformanceSystem } from '@ecs/systems/core/PerformanceSystem';
+import { framesPresented } from '@renderer/frame/presented';
+import { TickWindow } from './tickWindow';
 
 /**
  * GameLoop class that manages the main game loop
@@ -25,9 +27,21 @@ export class GameLoop {
    * Render frame rate (frames per second)
    * Controls how often the game renders per second
    * Can be modified to change render update frequency
-   * If set to 0 or less, will use requestAnimationFrame (uncapped)
+   * If set to 0 or less, every animation frame renders (the display's rate)
    */
   private renderFrameRate: number = 0;
+  // performance.now() ms at which the next capped frame is due
+  private nextRenderAt = 0;
+  // The display's refresh interval: the shortest gap between animation frames over a second
+  private refreshMs = 1000 / 60;
+  private refreshProbe = { since: 0, previous: 0, shortest: Infinity };
+
+  private presentedProbe = { at: 0, frames: 0, rate: 0 };
+
+  /** Milliseconds each logic tick took (World.updateLogic). */
+  readonly logicTime = new TickWindow();
+  /** Milliseconds the render systems took each rendered frame (World.updateRender). */
+  readonly renderTime = new TickWindow();
 
   // Fixed time step for logic updates (now managed by PerformanceSystem)
   private fixedTimeStep: number = 1 / this.logicFrameRate;
@@ -86,10 +100,8 @@ export class GameLoop {
       clearTimeout(this.logicTimerId);
       this.logicTimerId = null;
     }
-    if (this.renderTickId) {
-      cancelAnimationFrame(this.renderTickId);
-      this.renderTickId = 0;
-    }
+    cancelAnimationFrame(this.renderTickId);
+    this.renderTickId = 0;
   }
 
   setSpeedMultiplier(multiplier: number): void {
@@ -116,7 +128,25 @@ export class GameLoop {
      * @param rate New render frame rate (0 or less = uncapped, uses requestAnimationFrame)
      */
     this.renderFrameRate = rate;
-    // No need to restart render loop, as it checks this value each frame
+    this.nextRenderAt = 0;
+  }
+
+  /** Frames submitted per second since the last call; the last rate when called again at once. */
+  takeFrameRate(): number {
+    const probe = this.presentedProbe;
+    const now = performance.now();
+    const frames = framesPresented();
+    if (now - probe.at >= 100) {
+      if (probe.at > 0) probe.rate = ((frames - probe.frames) * 1000) / (now - probe.at);
+      probe.at = now;
+      probe.frames = frames;
+    }
+    return probe.rate;
+  }
+
+  /** The display's refresh interval in ms, as the animation frames measure it. */
+  getRefreshInterval(): number {
+    return this.refreshMs;
   }
 
   private startLogicTick(): void {
@@ -142,7 +172,9 @@ export class GameLoop {
     // Process accumulated time
     while (this.accumulator >= this.currentTimeStep && framesProcessed < this.maxFramesToSkip) {
       // Update logic with current time step
+      const tickStart = performance.now();
       await this.world.updateLogic(this.currentTimeStep);
+      this.logicTime.add(performance.now() - tickStart);
 
       // Check if frame took too long
       const frameTime = (performance.now() - frameStartTime) / 1000;
@@ -164,7 +196,20 @@ export class GameLoop {
   }
 
   private startRenderTick(): void {
+    this.renderTickId = requestAnimationFrame(this.renderFrame);
+  }
+
+  private readonly renderFrame = (frameTime: number): void => {
     if (!this.isRunning) return;
+    this.renderTickId = requestAnimationFrame(this.renderFrame);
+    this.probeRefresh(frameTime);
+
+    // A cap renders on the refresh nearest each due time, so on any display the frames average
+    // the capped rate; half a refresh of slack draws a frame due between two at the earlier one
+    if (this.renderFrameRate > 0) {
+      if (frameTime < this.nextRenderAt - this.refreshMs / 2) return;
+      this.nextRenderAt = Math.max(this.nextRenderAt + 1000 / this.renderFrameRate, frameTime);
+    }
 
     const currentTime = performance.now();
     const deltaTime = (currentTime - this.lastTime) / 1000; // Convert to seconds
@@ -173,18 +218,21 @@ export class GameLoop {
     // Accumulate time for logic updates
     this.accumulator += deltaTime;
 
-    // Render update (variable time step)
-    this.world.updateRender(deltaTime);
+    // Render update (variable time step). Its systems run one microtask after another, all
+    // before this task ends, so the promise settles with the last of them
+    void this.world
+      .updateRender(deltaTime)
+      .then(() => this.renderTime.add(performance.now() - currentTime));
+  };
 
-    // Schedule next frame based on renderFrameRate
-    if (this.renderFrameRate > 0) {
-      // Use setTimeout for capped frame rate
-      const interval = Math.max(1, Math.floor((1 / this.renderFrameRate) * 1000));
-      this.renderTickId = window.setTimeout(() => this.startRenderTick(), interval);
-    } else {
-      // Use requestAnimationFrame for uncapped frame rate
-      this.renderTickId = requestAnimationFrame(() => this.startRenderTick());
-    }
+  private probeRefresh(frameTime: number): void {
+    const probe = this.refreshProbe;
+    if (probe.previous > 0) probe.shortest = Math.min(probe.shortest, frameTime - probe.previous);
+    probe.previous = frameTime;
+    if (frameTime - probe.since < 1000) return;
+    if (Number.isFinite(probe.shortest) && probe.shortest > 0) this.refreshMs = probe.shortest;
+    probe.since = frameTime;
+    probe.shortest = Infinity;
   }
 
   getFixedTimeStep(): number {

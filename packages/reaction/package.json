@@ -8,5 +8,8 @@
     "test": "vitest run",
     "test:gpu": "vitest run --config vitest.gpu.config.ts"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "comlink": "^4.4.2"
+  }
 }

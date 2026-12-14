@@ -10,32 +10,39 @@ import {
   fieldOutput,
   type Pose,
   type PusherState,
+  MAX_STEPS,
   ROW_FLOATS,
+  STEP,
   type StaticChange,
   type StaticShape,
 } from './protocol';
 import { liftSpeed } from '../propAir';
+import { BROADSIDE } from './models';
 import { writeRows } from './rows';
 
 type Rapier = typeof RAPIER;
 
 // Collision groups (rapier InteractionGroups: membership in the high 16 bits, filter in the low).
-// A character's pusher shoves the props it walks into; props never push back.
+// A character's pusher shoves the props it walks into; props never push back. Plates (leaves)
+// meet everything but one another: loose in the air they hardly touch, and where they lie on each
+// other they are a heap or a cluster. Where they crowd, what their many collisions come to is
+// worked out for the crowd as a whole (PropPiles.swarm), not contact by contact. A cluster's
+// ball no plate meets as a body: what lands on it goes into it, its momentum with it
+// (PropPiles.land), which a contact worked out besides would count twice.
 const STATIC = 1 << 0;
 const CHARACTER = 1 << 1;
 const PROP = 1 << 2;
+const PLATE = 1 << 3;
+const CLUSTER = 1 << 4;
 const groups = (membership: number, filter: number) => (membership << 16) | filter;
 const STATIC_GROUPS = groups(STATIC, 0xffff);
-const PUSHER_GROUPS = groups(CHARACTER, PROP);
-const PROP_GROUPS = groups(PROP, STATIC | CHARACTER | PROP);
-const PROP_QUERY = groups(0xffff, PROP);
+const PUSHER_GROUPS = groups(CHARACTER, PROP | PLATE | CLUSTER);
+const PROP_GROUPS = groups(PROP, STATIC | CHARACTER | PROP | PLATE | CLUSTER);
+const CLUSTER_GROUPS = groups(CLUSTER, STATIC | CHARACTER | PROP | CLUSTER);
+const PLATE_GROUPS = groups(PLATE, STATIC | CHARACTER | PROP);
+const PROP_QUERY = groups(0xffff, PROP | PLATE);
 const GROUND_QUERY = groups(0xffff, STATIC);
 
-// The longest step, and the most steps one call runs: a longer frame is cut into steps no longer
-// than STEP, and time beyond MAX_STEPS of them is dropped, so a slow frame slows the props down
-// rather than owing ever more steps to the next
-export const STEP = 1 / 60;
-export const MAX_STEPS = 4;
 // The air's resistance to a plate (a leaf) spinning, a second⁻¹; its drag along the flow is
 // PropBodies'
 const PLATE_SPIN_DAMPING = 2;
@@ -52,6 +59,15 @@ export class PropField {
   readonly bodies: (RAPIER.RigidBody | undefined)[];
   // The props that have a body
   readonly live = new Set<number>();
+  // Per prop: the force fields' acceleration where its body last lay, world units a second², and
+  // the one they last moved it by, worked out where the step gives it (PropWorld.lead)
+  readonly held: Float32Array;
+  readonly forced: Float32Array;
+  // Per prop: whether it, a plate in the air, lies packed among others (PropPiles.swarm)
+  readonly packed: Uint8Array;
+  // Per prop a blade's blow still carries: how fast it last moved (world units a second), 0 for
+  // one no blow carries (carried)
+  readonly struck: Float32Array;
   readonly pile: PropPile | undefined;
   // The props' instance rows as last written, in the shared output: a call writes those of the
   // props that moved only (`write`), and lists them for the main thread
@@ -75,6 +91,10 @@ export class PropField {
   ) {
     const count = props.length;
     this.bodies = new Array<RAPIER.RigidBody | undefined>(count).fill(undefined);
+    this.held = new Float32Array(count * 3);
+    this.forced = new Float32Array(count * 3);
+    this.packed = new Uint8Array(count);
+    this.struck = new Float32Array(count);
     this.output = fieldOutput(output, count);
     this.rows = this.output.rows;
     this.states = this.output.states;
@@ -270,6 +290,7 @@ export class PropWorld {
     position: Vec3,
     rotation: [number, number, number, number],
     scale: number,
+    velocity?: ArrayLike<number>,
   ): void {
     field.pile?.remove(index);
     const prop = field.props[index];
@@ -278,7 +299,8 @@ export class PropWorld {
     field.lifts(prop);
     this.leave(field, index);
     const body = this.enter(field, index, position, rotation);
-    body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    const v = velocity ?? [0, 0, 0];
+    body.setLinvel({ x: v[0], y: v[1], z: v[2] }, true);
     body.setAngvel({ x: 0, y: 0, z: 0 }, true);
   }
 
@@ -313,13 +335,61 @@ export class PropWorld {
       rapier.ColliderDesc.cuboid(hx * size, hy * size, hz * size)
         .setMass(kind.mass * prop.scale ** 3)
         .setFriction(0.8)
-        .setCollisionGroups(PROP_GROUPS),
+        .setCollisionGroups(kind.air === 'plate' ? PLATE_GROUPS : PROP_GROUPS),
       body,
     );
     this.owners.set(body.handle, { field, index });
     field.bodies[index] = body;
+    field.packed[index] = 0;
     field.live.add(index);
     return body;
+  }
+
+  /**
+   * Visits the characters' pushers, each an upright capsule (world units) carried from `from` to
+   * `to` over this call's steps.
+   */
+  capsules(visit: (from: Vec3, to: Vec3, halfHeight: number, radius: number) => void): void {
+    for (const pusher of this.pushers.values()) {
+      if (!pusher.body.isEnabled()) continue;
+      visit(pusher.from ?? pusher.to, pusher.to, pusher.halfHeight, pusher.radius);
+    }
+  }
+
+  /**
+   * Visits what a plate can run into that only a body of its own answers: the props that are no
+   * plates, each as the sphere about it (world units). The ground, a heap, a cluster and a
+   * character's capsule a plate without a body meets too (PropPile).
+   */
+  solids(visit: (center: { x: number; y: number; z: number }, radius: number) => void): void {
+    for (const field of this.fields.values()) {
+      for (const index of field.live) {
+        const prop = field.props[index];
+        const kind = field.kinds[prop.kind];
+        if (kind.air === 'plate') continue;
+        const [hx, hy, hz] = kind.halfExtents;
+        visit(field.bodies[index]!.translation(), Math.hypot(hx, hy, hz) * field.unit * prop.scale);
+      }
+    }
+  }
+
+  /**
+   * Whether the blow that struck a plate still carries it, moving at `speed` (world units a
+   * second). Of all that acts on a thing at once, what is far the strongest decides its motion
+   * and the rest only trims it: a blade throws a leaf many times harder than any field holds
+   * it, so the fields are left out of its motion for as long as the blow's speed is what the
+   * air is taking from it: until it has slowed to where it turns broadside (BROADSIDE), or no
+   * longer slows, something else moving it by then. From there the fields act on it again.
+   */
+  carried(field: PropField, index: number, speed: number): boolean {
+    const last = field.struck[index];
+    if (last === 0) return false;
+    if (speed > BROADSIDE * field.unit && speed < last) {
+      field.struck[index] = speed;
+      return true;
+    }
+    field.struck[index] = 0;
+    return false;
   }
 
   /** Takes a prop's body out of the world, if it has one. */
@@ -344,13 +414,30 @@ export class PropWorld {
   /**
    * Steps the world on by `dt` in equal steps no longer than STEP (at most MAX_STEPS of them),
    * each carrying every pusher its share of the way to its center; returns the seconds stepped.
+   * `between` runs ahead of every step but the first: a force that depends on where a body is
+   * has to be worked out again for the step (lead).
    */
   /** The seconds a step through `dt` simulates: `dt`, up to the most steps a call runs. */
   span(dt: number): number {
     return dt <= 0 ? 0 : Math.min(dt, MAX_STEPS * STEP);
   }
 
-  step(dt: number): number {
+  /**
+   * Seconds ahead of a step's start at which a force that depends on where its body is has to be
+   * worked out, for a call through `dt`. The solver takes a step in `numSolverIterations` equal
+   * parts and gives a force's velocity in each, so over the step the body moves as if it had
+   * drifted, been given the whole velocity at once, and drifted on: the force is the field's
+   * where that happens. Worked out where the step starts, a force that draws its body back
+   * (an attractor's, a spring's) feeds it energy every step.
+   */
+  lead(dt: number): number {
+    if (dt <= 0) return 0;
+    const steps = Math.min(MAX_STEPS, Math.ceil(dt / STEP - 1e-6));
+    const parts = this.physics.numSolverIterations;
+    return (Math.min(dt / steps, STEP) * (parts - 1)) / (2 * parts);
+  }
+
+  step(dt: number, between?: () => void): number {
     if (dt <= 0) return 0;
     const physics = this.physics;
     const steps = Math.min(MAX_STEPS, Math.ceil(dt / STEP - 1e-6));
@@ -372,6 +459,7 @@ export class PropWorld {
           z: from[2] + (to[2] - from[2]) * t,
         });
       }
+      if (i > 1) between?.();
       physics.step();
     }
     for (const pusher of this.pushers.values()) pusher.from = pusher.to;
@@ -414,7 +502,7 @@ export class PropWorld {
       rapier.ColliderDesc.ball(radius)
         .setMass(mass)
         .setFriction(0.9)
-        .setCollisionGroups(PROP_GROUPS),
+        .setCollisionGroups(CLUSTER_GROUPS),
       body,
     );
     return body;

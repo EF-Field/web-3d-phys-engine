@@ -24,6 +24,7 @@ export default defineConfig({
       { find: /^@renderer$/, replacement: resolve(import.meta.dirname, 'src') },
       { find: /^@animation\/(.*)/, replacement: resolve(import.meta.dirname, '../animation/src/$1') },
       { find: /^@animation$/, replacement: resolve(import.meta.dirname, '../animation/src') },
+      { find: /^@workers\/(.*)/, replacement: resolve(import.meta.dirname, '../workers/src/$1') },
       { find: /^@physics\/(.*)/, replacement: resolve(import.meta.dirname, '../physics/src/$1') },
       { find: /^@physics$/, replacement: resolve(import.meta.dirname, '../physics/src') },
     ],

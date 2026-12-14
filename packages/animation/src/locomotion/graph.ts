@@ -55,6 +55,8 @@ export interface LocomotionSet {
   idle: string;
   // The in-place cycles, blended by ground speed in step
   cycles: Readonly<Record<LocomotionGait, string>>;
+  // Each gait's cycle leaning into a turn toward either side, in step with the cycle
+  leans?: Partial<Record<LocomotionGait, Partial<Record<LocomotionFoot, string>>>>;
   // Each gait's starts out of a stand, by the turn toward the asked direction they are
   // animated for (radians, positive to the left)
   starts: Readonly<Record<LocomotionGait, readonly { clip: string; turn: number }[]>>;
@@ -134,6 +136,7 @@ export const LOCOMOTION_PARAMS = {
   speed: 'speed',
   pace: 'pace',
   slowing: 'slowing',
+  lean: 'lean',
   moving: 'moving',
   turn: 'turn',
   gait: 'gait',
@@ -234,6 +237,22 @@ const DOWN: readonly AnimCondition[] = [
   { param: LOCOMOTION_PARAMS.falling, op: '==', value: false },
 ];
 
+// A gait's cycle, blended between its leans by LOCOMOTION_PARAMS.lean where the set has both
+function cycleOf(set: LocomotionSet, gait: LocomotionGait): AnimNodeDef {
+  const cycle = { kind: 'clip', clip: set.cycles[gait] } as const;
+  const leans = set.leans?.[gait];
+  if (!leans?.l || !leans.r) return cycle;
+  return {
+    kind: 'blend1d',
+    param: LOCOMOTION_PARAMS.lean,
+    children: [
+      { at: -1, node: { kind: 'clip', clip: leans.r } },
+      { at: 0, node: cycle },
+      { at: 1, node: { kind: 'clip', clip: leans.l } },
+    ],
+  };
+}
+
 /**
  * The locomotion state machine of a clip set: stand, start, move, stop, jump, attack. `jumps`,
  * `turns` and `actions` are whether the set can jump, turn on the spot and attack or use its
@@ -249,7 +268,8 @@ const DOWN: readonly AnimCondition[] = [
  * - **start_<gait>_<i>** steps off (the set's starts, the nearest turn), moved by the code; near its end it hands over to
  *   the cycle in step, or stops if let go.
  * - **move** is the gait cycles blended by speed, in step (the stand at 0, so slowing below a
- *   walk eases into it); let go, it stops in the gait it is closest to, or settles to the stand
+ *   walk eases into it), each leaning into a turn by LOCOMOTION_PARAMS.lean through the set's
+ *   leans (-1 fully to the right, 1 to the left); let go, it stops in the gait it is closest to, or settles to the stand
  *   when barely moving.
  * - **pivot_<kind>_<side>** turns about while moving, or stopping, asked further off than
  *   PIVOT_ABOVE: a walk's pivot at a walk, the sprint's above it; it goes on into the cycle
@@ -309,10 +329,7 @@ export function locomotionGraph(
       sync: PHASE_CURVE,
       children: [
         { at: 0, node: { kind: 'clip', clip: set.idle } },
-        ...GAITS.map((gait) => ({
-          at: gaitSpeeds[gait],
-          node: { kind: 'clip', clip: set.cycles[gait] } as const,
-        })),
+        ...GAITS.map((gait) => ({ at: gaitSpeeds[gait], node: cycleOf(set, gait) })),
       ],
     },
   };
@@ -447,6 +464,7 @@ export function locomotionGraph(
         [LOCOMOTION_PARAMS.speed]: { type: 'float' },
         [LOCOMOTION_PARAMS.pace]: { type: 'float' },
         [LOCOMOTION_PARAMS.slowing]: { type: 'bool' },
+        [LOCOMOTION_PARAMS.lean]: { type: 'float' },
         [LOCOMOTION_PARAMS.moving]: { type: 'bool' },
         [LOCOMOTION_PARAMS.turn]: { type: 'float' },
         [LOCOMOTION_PARAMS.gait]: { type: 'float' },

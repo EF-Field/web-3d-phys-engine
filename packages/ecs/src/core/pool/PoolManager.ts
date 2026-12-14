@@ -89,6 +89,11 @@ export class PoolManager {
     pool.return(entity);
   }
 
+  /** Whether the class has a pool. */
+  poolsComponent(ComponentClass: ComponentConstructor<IComponent>): boolean {
+    return this.componentPools.has(ComponentClass);
+  }
+
   returnComponentToPool<T extends IComponent>(
     ComponentClass: ComponentConstructor<T>,
     component: T,

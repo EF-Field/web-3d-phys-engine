@@ -1,5 +1,5 @@
 import type { ReadonlyMat4 } from 'gl-matrix';
-import type { ClipSocket } from '../components/rendering/SocketComponent';
+import type { ClipSocket, SocketPlace } from '../components/rendering/SocketComponent';
 import { Mesh3DComponent } from '../components/physics/mesh/Mesh3DComponent';
 import { Transform3DComponent } from '../components/physics/Transform3DComponent';
 import { SkeletonComponent } from '../components/rendering/SkeletonComponent';
@@ -20,6 +20,8 @@ export interface SocketedModelProps {
   local: ReadonlyMat4;
   // Other sockets by the host's clip (SocketComponent.byClip)
   byClip?: readonly ClipSocket[];
+  // Where it rests while put away (SocketComponent.stow)
+  stow?: SocketPlace;
   // The part of the host whose hiding hides it too (VisibilityParentComponent.part)
   visibilityPart?: number;
   // Posed from its own skeleton
@@ -52,6 +54,7 @@ export function createSocketedModel(world: World, props: SocketedModelProps): En
       node: props.node,
       local: props.local,
       byClip: props.byClip,
+      stow: props.stow,
     }),
   );
   if (props.skinned) entity.addComponent(world.createComponent(SkeletonComponent, {}));

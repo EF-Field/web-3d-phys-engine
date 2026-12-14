@@ -33,6 +33,19 @@ describe('an air wave tube', () => {
     }
   });
 
+  it('stands its rings as far out as its radii', () => {
+    const arc = [0, 0, 0, 1, 0, 0, 2, 0, 0];
+    const radii = [0.05, 0.2, 0.05];
+    const { vertices } = tubeMesh(arc, radii);
+    // The ring about the middle point: every vertex 0.2 from it, its normal pointing out
+    const middle = vertices.filter(({ position }) => Math.abs(position[0] - 1) < 1e-6);
+    expect(middle.length).toBeGreaterThan(0);
+    for (const { position, normal } of middle) {
+      expect(Math.hypot(position[1], position[2])).toBeCloseTo(0.2, 6);
+      expect(position[1] * normal![1] + position[2] * normal![2]).toBeGreaterThan(0);
+    }
+  });
+
   it('has nothing to draw without a length', () => {
     expect(tubeMesh([0, 0, 0, 0, 0, 0]).indices).toEqual([]);
   });

@@ -9,6 +9,7 @@ import {
   AIR_DRAIN,
   AIR_PRESSURE_SWEEPS,
   AIR_SOR,
+  AIR_THIN,
   AIR_TRANSPORT_STEPS,
 } from '../air/step';
 import { float, PHYSICS_WGSL } from './wgslConstants';
@@ -44,9 +45,16 @@ const PER_GAS = [
 
 /**
  * Sums since last read: what crossed the boundary and fell to the ground, J the ties gave the
- * cells and ∫(T − T_ref) dt over them.
+ * cells and ∫(T − T_ref) dt over them, J a deposit took that the cell did not hold.
  */
-export const AIR_TOTALS = ['edgeHeat', 'fallen', 'fallenHeat', 'tieHeat', 'tieTime'] as const;
+export const AIR_TOTALS = [
+  'edgeHeat',
+  'fallen',
+  'fallenHeat',
+  'tieHeat',
+  'tieTime',
+  'shortHeat',
+] as const;
 
 const FIELDS = [
   'heat',
@@ -189,6 +197,7 @@ function gasesWGSL(rules: Rules, air: Air): string {
     `const SOR: f32 = ${float(AIR_SOR)};`,
     `const TRANSPORT_STEPS: u32 = ${AIR_TRANSPORT_STEPS}u;`,
     `const DRAIN: f32 = ${float(AIR_DRAIN)};`,
+    `const THIN: f32 = ${float(AIR_THIN)};`,
     // kg/m³ of each gas in the atmosphere outside
     'fn reservoir(s: u32) -> f32 {',
     '    switch s {',
@@ -232,6 +241,9 @@ export function airProgram(rules: Rules, air: Air): FieldProgram {
       'tie',
       'settle',
       'sink',
+      'settle',
+      'keep',
+      'fill',
       'settle',
       'means',
       'buoy',

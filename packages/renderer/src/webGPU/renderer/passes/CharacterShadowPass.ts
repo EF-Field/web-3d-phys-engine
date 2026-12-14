@@ -117,9 +117,7 @@ export class CharacterShadowPass {
     const compiling: Promise<unknown>[] = [];
     for (const { renderable, family, depth, cutout, clips } of this.casters(frameData)) {
       compiling.push(this.pipelines.compile(this.pipelineRequest(family, cutout, clips)));
-      this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
-        geometryData: renderable.geometryData,
-      });
+      this.geometryManager.drawGeometry(drawGeometryId(renderable), renderable.geometryData);
       if (cutout) await depth.bindShadowCutout(renderable);
       if (clips) await depth.bindClip(renderable);
     }
@@ -278,9 +276,10 @@ export class CharacterShadowPass {
         renderPass.setBindGroup(DEPTH_CLIP_GROUP, dissolve);
         boundDissolve = dissolve;
       }
-      const geometry = this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
-        geometryData: renderable.geometryData,
-      });
+      const geometry = this.geometryManager.drawGeometry(
+        drawGeometryId(renderable),
+        renderable.geometryData,
+      );
       const mvpKey = mvpBindingKey(renderable, geometry);
       if (mvpKey !== boundMvpKey) {
         renderPass.setBindGroup(

@@ -13,11 +13,12 @@ import type {
  * (readers/locomotion.ts). A start's and a turn's number is the turn it is animated for, in
  * degrees, positive to the left; a footed clip's foot is the leg it holds up through a flight,
  * plants to stop, steps off to slow down, or turns about. A slowdown's gait is the one it slows
- * from into the next slower.
+ * from into the next slower. A lean's side is the one its cycle leans toward.
  */
 export type HGRPLocomotionSlot =
   | 'stand'
   | `cycle.${LocomotionGait}`
+  | `lean.${LocomotionGait}.${LocomotionFoot}`
   | `start.${LocomotionGait}.${number}`
   | `turn.${number}`
   | `pivot.${'walk' | 'sprint'}.${LocomotionFoot}`

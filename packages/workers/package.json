@@ -1,0 +1,13 @@
+{
+  "name": "@web-3d-phys-engine/workers",
+  "version": "0.1.0",
+  "description": "The worker pool of Web 3D Phys Engine: services served from workers, shared or leased.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "comlink": "^4.4.2"
+  },
+  "license": "MIT"
+}

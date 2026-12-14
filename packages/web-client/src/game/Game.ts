@@ -1,13 +1,13 @@
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
-import { createEngineWorkers, type EngineServices } from '@ecs/core/worker/engineWorkers';
 import { World } from '@ecs/core/ecs/World';
 import { SoundManager } from '@ecs/core/resources/SoundManager';
 import { GameStore } from '@ecs/core/store/GameStore';
 import { PerformanceSystem } from '@ecs/systems/core/PerformanceSystem';
 import { AssetWorkers } from '@renderer/assets/worker/pool';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
-import type { WorkerPool } from '@renderer/workers/pool';
+import type { WorkerPool } from '@workers/pool';
 import { GameLoop } from './GameLoop';
+import { type AppServices, createAppWorkers } from './workers';
 
 /**
  * Game class that initializes and manages the game
@@ -18,8 +18,8 @@ export class Game {
   private world: World;
   private gameLoop: GameLoop;
   private store: GameStore;
-  /** The engine's workers: asset decoding, the prop simulation. Ended in destroy. */
-  readonly workers: WorkerPool<EngineServices>;
+  /** The engine's workers: asset decoding, the prop simulation, the reactions. Ended in destroy. */
+  readonly workers: WorkerPool<AppServices>;
 
   private initialized: boolean = false;
   private initializationPromise: Promise<void> | null = null;
@@ -36,7 +36,7 @@ export class Game {
   constructor() {
     this.world = new World();
     this.gameLoop = new GameLoop(this.world);
-    this.workers = createEngineWorkers();
+    this.workers = createAppWorkers();
     AssetLoader.useWorkers(new AssetWorkers(this.workers));
     this.store = GameStore.getInstance();
 

@@ -79,6 +79,19 @@ function gltfGeometryId(assetId: string, meshIndex: number, primitiveIndex: numb
  * - Integration with ECS system
  * - Renderer instance management
  */
+// What a PMX draw hands as its geometry data: none, the renderer builds it from the model
+// (createPMXGeometry). One object for every draw, as a geometryId's data is replaced only when
+// its object is (GeometryManager.drawGeometry)
+const PMX_GEOMETRY: GeometryData = {
+  vertices: new Float32Array(0),
+  indices: new Uint16Array(0),
+  vertexCount: 0,
+  indexCount: 0,
+  primitiveType: 'triangle-list',
+  vertexFormat: 'pmx',
+  bounds: { min: [0, 0, 0], max: [0, 0, 0] },
+};
+
 export class WebGPURenderSystem extends System {
   static getInstance(): WebGPURenderSystem {
     if (!WebGPURenderSystem.instance) {
@@ -103,7 +116,10 @@ export class WebGPURenderSystem extends System {
   private dpr: number = 1;
   // s of the ticks skipped while a frame was in flight
   private skippedTime = 0;
-  private coarseMode: boolean = false;
+  /** Milliseconds the last frame took from render() to its submit. */
+  submitMs = 0;
+  // Render pixels per CSS pixel; undefined follows the device's own ratio
+  private pixelRatio: number | undefined;
   private resizeObserver?: ResizeObserver;
 
   // New 3D camera system
@@ -203,7 +219,7 @@ export class WebGPURenderSystem extends System {
    * same pair, so the picture cannot disagree with the surface it is drawn on.
    */
   private applyCanvasSize(canvas: HTMLCanvasElement): boolean {
-    const dpr = this.getDPR();
+    const dpr = window.devicePixelRatio || 1;
     const cssWidth = Math.max(this.rootElement.clientWidth, 1);
     const cssHeight = Math.max(this.rootElement.clientHeight, 1);
     const width = Math.max(Math.round(cssWidth * dpr), 1);
@@ -221,7 +237,13 @@ export class WebGPURenderSystem extends System {
   }
 
   private getDPR(): number {
-    return this.coarseMode ? 1 : window.devicePixelRatio || 1;
+    return window.devicePixelRatio || 1;
+  }
+
+  // Render pixels per canvas pixel: the canvas is always at the device's ratio, so a lower
+  // density is resampled by the renderer's own filter, never stretched by the browser
+  private renderScale(): number {
+    return (this.pixelRatio ?? this.dpr) / this.dpr;
   }
 
   setActiveCamera(entity: Entity): void {
@@ -251,6 +273,7 @@ export class WebGPURenderSystem extends System {
 
   setRenderer(renderer: IWebGPURenderer): void {
     this.renderer = renderer;
+    renderer.setRenderScale(this.renderScale());
   }
 
   getRenderer(): IWebGPURenderer {
@@ -275,6 +298,7 @@ export class WebGPURenderSystem extends System {
     this.setViewport([0, 0, this.canvas.width, this.canvas.height]);
     this.globalUniforms.screenSize = [this.canvas.width / this.dpr, this.canvas.height / this.dpr];
     // Absent until the async init has built it; the canvas it will read is already correct.
+    this.renderer?.setRenderScale(this.renderScale());
     this.renderer?.onResize();
   }
 
@@ -288,14 +312,18 @@ export class WebGPURenderSystem extends System {
 
   private readonly onWindowResize = (): void => this.onResize();
 
-  setCoarseMode(coarse: boolean): void {
-    this.coarseMode = coarse;
-    this.dpr = this.getDPR();
-    this.renderer.updateContextConfig({
-      dpr: this.dpr,
-      width: this.rootElement.clientWidth,
-      height: this.rootElement.clientHeight,
-    });
+  /**
+   * The rendered pixels per CSS pixel, undefined for the device's own. Fragment work scales with
+   * its square, so a high-density phone screen at its native ratio draws more pixels than a
+   * desktop 1080p one. The canvas stays at the device's ratio; the renderer resamples to it.
+   */
+  setPixelRatio(ratio: number | undefined): void {
+    this.pixelRatio = ratio;
+    this.renderer?.setRenderScale(this.renderScale());
+  }
+
+  getPixelRatio(): number {
+    return this.pixelRatio ?? this.dpr;
   }
 
   getViewport(): RectArea {
@@ -365,7 +393,10 @@ export class WebGPURenderSystem extends System {
     );
 
     // Resolved at submit; render() reports its own errors
-    void this.renderer.render(deltaTime, frameData);
+    const start = performance.now();
+    void this.renderer
+      .render(deltaTime, frameData)
+      .then(() => (this.submitMs = performance.now() - start));
   }
 
   /**
@@ -859,27 +890,12 @@ export class WebGPURenderSystem extends System {
       // Create a unique geometry ID for this material
       const geometryId = `pmx_${pmxMeshComponent.assetId}_${entity.id}_material_${materialIndex}`;
 
-      // Create a placeholder geometry data for PMX models
-      // The actual geometry will be created by the renderer when needed
-      const geometryData: GeometryData = {
-        vertices: new Float32Array(0), // Will be populated by renderer
-        indices: new Uint16Array(0), // Will be populated by renderer
-        vertexCount: 0,
-        indexCount: 0,
-        primitiveType: 'triangle-list',
-        vertexFormat: 'pmx', // PMX format with skinning data
-        bounds: {
-          min: [0, 0, 0],
-          max: [0, 0, 0],
-        },
-      };
-
       renderDataList.push({
         entityId: entity.numericId,
         type: 'pmx',
         assetId: pmxMeshComponent.assetId,
         geometryId,
-        geometryData,
+        geometryData: PMX_GEOMETRY,
         uniformKey: `pmx_${entity.id}`,
         worldMatrix: new Float32Array(worldMatrix),
         normalMatrix,

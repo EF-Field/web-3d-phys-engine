@@ -6,6 +6,7 @@ import type { Rules } from '@reaction/core/rules';
 import type { ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
 import type { ReactionSurfaceComponent } from '@reaction/ecs/ReactionSurfaceComponent';
 import type { ReactiveBodyComponent } from '@reaction/ecs/ReactiveBodyComponent';
+import type { Carrier } from '@reaction/world/types';
 import { totalMass } from '@reaction/surface/surface';
 
 const ROOT_ID = 'reaction-status-root';
@@ -399,7 +400,9 @@ export class ReactionStatusPanel {
 
   private links(): Link[] {
     const { rules, scene } = this;
-    const nameOf = new Map(this.bodies.map((entry) => [entry.reactive, entry.name]));
+    const nameOf = new Map<Carrier, string>(
+      this.bodies.map((entry) => [entry.reactive, entry.name]),
+    );
     const links: Link[] = [];
     for (const { name, reactive } of this.bodies) {
       for (const source of reactive.sources) {
@@ -440,7 +443,7 @@ export class ReactionStatusPanel {
       }
     }
     for (const exposure of scene.exposures) {
-      const source = nameOf.get(exposure.source);
+      const source = nameOf.get(exposure.sources[0]);
       const target = nameOf.get(exposure.target);
       const heat = exposure.heat ?? 0;
       if (source && target && heat > FAINT_WATTS) {

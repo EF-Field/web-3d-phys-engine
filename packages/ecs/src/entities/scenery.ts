@@ -66,8 +66,8 @@ export function createScenery(world: World, props: SceneryProps): Entity {
 export interface SceneryPiece {
   // Unique among the entity's pieces
   key: string;
-  // Owner of the geometry and material (InstanceBatch.assetId)
-  assetId: string;
+  // Owner of the geometry and material (InstanceBatch.assetId); none for generated geometry
+  assetId?: string;
   geometryId: string;
   geometryData: GeometryData;
   material: GLTFMaterial;

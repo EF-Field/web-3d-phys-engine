@@ -3,7 +3,7 @@ import { STANDARD_CONTENT } from '../../content/standard';
 import { dragForce, sweepImpulse } from '../../core/drag';
 import { compileRules } from '../../core/rules';
 import { createAirGrid, settleAir } from '../air';
-import { airDensityAt, airVelocityAt, pushAir } from '../momentum';
+import { airDensityAt, airVelocityAt, gatherPushes, pushAir } from '../momentum';
 import { advanceAir } from '../step';
 
 const rules = compileRules(STANDARD_CONTENT);
@@ -44,6 +44,23 @@ function momentum(air: ReturnType<typeof room>): number[] {
 }
 
 describe('the air pushed', () => {
+  it('gives every cell it covers whole the same velocity, however thin its air', () => {
+    const air = room();
+    const thin = 5 + 12 * (2 + 8 * 5);
+    for (const s of air.gases) air.masses[s * air.cells + thin] *= 0.1;
+    air.enthalpy[thin] *= 0.1;
+    settleAir(rules, air);
+    const box = {
+      kind: 'box' as const,
+      center: [0.6, 0.25, 0.6] as [number, number, number],
+      size: [0.2, 0.1, 0.2] as [number, number, number],
+    };
+    const gained = gatherPushes(air, [{ shape: box, impulse: [1e-3, 0, 0] }]);
+    const thick = 6 + 12 * (2 + 8 * 6);
+    expect(gained[thin]).toBeGreaterThan(0);
+    expect(gained[thin]).toBeCloseTo(gained[thick], 12);
+  });
+
   it('gains the impulse it is given, where it is given', () => {
     const air = room();
     pushAir(air, [

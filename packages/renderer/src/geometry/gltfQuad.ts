@@ -1,7 +1,5 @@
 import type { GeometryData } from './GeometryFactory';
-
-// The glTF vertex layout (pipeline/vertexLayouts createGltfVertexBufferLayout), in floats
-const GLTF_VERTEX_FLOATS = 26;
+import { GLTF_VERTEX_FLOATS, GLTF_VERTEX_ATTRIBUTES } from './gltfVertex';
 
 /**
  * The unit square in the xy plane, centred on the origin, facing +z, in the glTF vertex layout
@@ -30,6 +28,6 @@ export function createGltfQuad(): GeometryData {
     vertexFormat: 'gltf',
     primitiveType: 'triangle-list',
     bounds: { min: [-0.5, -0.5, 0], max: [0.5, 0.5, 0] },
-    vertexAttributes: 0x01 | 0x02 | 0x04 | 0x40 | 0x08 | 0x10 | 0x80,
+    vertexAttributes: GLTF_VERTEX_ATTRIBUTES,
   };
 }

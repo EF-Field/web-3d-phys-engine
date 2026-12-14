@@ -168,9 +168,7 @@ export class ForwardPass {
               'async',
             ),
       );
-      this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
-        geometryData: renderable.geometryData,
-      });
+      this.geometryManager.drawGeometry(drawGeometryId(renderable), renderable.geometryData);
       await bind(renderable);
     }
     for (const [family, stage] of this.stages.familyStages) {
@@ -445,9 +443,10 @@ export class ForwardPass {
           });
         }
       } else {
-        item.geometry = this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
-          geometryData: renderable.geometryData,
-        });
+        item.geometry = this.geometryManager.drawGeometry(
+          drawGeometryId(renderable),
+          renderable.geometryData,
+        );
 
         await this.prepareMaterial(renderable, frame);
       }

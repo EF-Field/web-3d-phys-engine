@@ -6,7 +6,7 @@ import { createRigidProps } from '../../../entities/rigidProps';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
 import { PropActionSystem } from '../PropActionSystem';
 import type { PropBackend } from '../props/backend';
-import type { PropInput, PropOutput } from '../props/protocol';
+import { MAX_STEPS, type PropInput, type PropOutput, STEP } from '../props/protocol';
 import { PropWorldSystem } from '../props/PropWorldSystem';
 
 // A simulation that answers only when told to
@@ -22,7 +22,13 @@ class HeldBackend implements PropBackend {
   }
 
   release(): void {
-    this.answer?.({ stepped: 0, callMs: 0, stats: [] });
+    this.answer?.({
+      stepped: 0,
+      callMs: 0,
+      phases: { piles: 0, bodies: 0, world: 0, stages: {} },
+      stats: [],
+      anomalies: [],
+    });
     this.answer = undefined;
   }
 
@@ -55,6 +61,8 @@ async function heldWorld() {
   const world = new World();
   const backend = new HeldBackend();
   const props = new PropWorldSystem(() => backend);
+  // A tick a frame of the tests' 1/60 s frames
+  props.rate = 60;
   world.addSystem(new CollisionWorldSystem());
   world.addSystem(new PropActionSystem());
   world.addSystem(props);
@@ -107,5 +115,49 @@ describe('PropWorldSystem', () => {
       ['add', props.fieldId(reused)],
     ]);
     expect(props.fieldId(reused)).not.toBe(oldId);
+  });
+
+  it('steps whole ticks of its rate in simulated time, so a slower world calls less often', async () => {
+    const { world, backend, props } = await heldWorld();
+    cubes(world);
+    props.rate = 30;
+    const frames = async (count: number) => {
+      for (let n = 0; n < count; n++) {
+        await world.updateRender(1 / 60);
+        backend.release();
+        await Promise.resolve();
+      }
+    };
+    await frames(60);
+    expect(backend.inputs).toHaveLength(30);
+    for (const input of backend.inputs) expect(input.dt).toBeCloseTo(1 / 30, 9);
+    world.setTimeScale(0.25);
+    await frames(60);
+    expect(backend.inputs).toHaveLength(30 + 7);
+    world.setTimeStopped(true);
+    await frames(60);
+    expect(backend.inputs).toHaveLength(37);
+  });
+
+  it('drops the time a slow call leaves it unable to step, owing no more than a tick', async () => {
+    const { world, backend, props } = await heldWorld();
+    cubes(world);
+    props.rate = 30;
+    await world.updateRender(1 / 30);
+    expect(backend.inputs).toHaveLength(1);
+    // A call a whole second long
+    for (let n = 0; n < 60; n++) await world.updateRender(1 / 60);
+    backend.release();
+    await Promise.resolve();
+    await world.updateRender(1 / 60);
+    expect(backend.inputs).toHaveLength(2);
+    expect(backend.inputs[1].dt).toBeCloseTo(MAX_STEPS * STEP, 9);
+    expect(props.dropped).toBeGreaterThan(1 - MAX_STEPS * STEP - 1 / 30);
+    backend.release();
+    await Promise.resolve();
+    // Less than a tick was kept owing: the call after steps a single tick
+    await world.updateRender(1 / 60);
+    expect(backend.inputs).toHaveLength(3);
+    expect(backend.inputs[2].dt).toBeCloseTo(1 / 30, 9);
   });
 });

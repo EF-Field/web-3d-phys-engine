@@ -4,7 +4,7 @@ import { Transform3DComponent } from '@ecs/components/physics/Transform3DCompone
 import { dealtSince, WorldActionsComponent } from '@ecs/components/physics/WorldActionsComponent';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { System } from '@ecs/core/ecs/System';
-import { forceFieldActs, forceFieldRegion } from '@ecs/entities/areaEffects/forceField';
+import { forceFieldActs, forceFieldStill } from '@ecs/entities/areaEffects/forceField';
 import { ReactionMediumComponent } from './ReactionMediumComponent';
 import type { Air } from '../air/air';
 import { gatherForces } from '../air/forces';
@@ -44,7 +44,7 @@ export class AirMomentumSystem extends System {
     const dealt = actions ? takeDealt(scene, actions) : [];
     if (!air) return;
     const structure = this.world.structure;
-    const fields = this.forceFields();
+    const fields = this.forceFields(actions?.unit ?? 1);
     const at = scene.forcesGathered;
     if (
       !at ||
@@ -59,13 +59,13 @@ export class AirMomentumSystem extends System {
     if (dealt.length > 0) scene.pushes.push(...pushesOf(dealt, placement));
   }
 
-  private forceFields(): SceneForceField[] {
+  private forceFields(unit: number): SceneForceField[] {
     return this.world
       .getEntitiesWithComponents([ForceFieldComponent, Transform3DComponent])
       .filter(forceFieldActs)
       .map((entity) => {
         const field = entity.getComponent<ForceFieldComponent>(ForceFieldComponent.componentName);
-        return { shape: forceFieldRegion(entity), damping: field.damping };
+        return { shape: forceFieldStill(entity, unit), damping: field.damping };
       });
   }
 }

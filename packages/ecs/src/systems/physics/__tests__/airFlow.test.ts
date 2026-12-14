@@ -254,13 +254,16 @@ describe('the air flow as the props read it', () => {
     expect(piled - field.stats!.piled).toBeGreaterThan(55);
     expect(field.stats!.piled).toBeGreaterThan(40);
     // Thrown up: a leaf's drag slows it fast, but it has risen well clear of the ground
-    const risen = t
-      .bodies(field)
-      .filter((body) => body !== undefined && body.translation().y > 0.2);
-    expect(risen.length).toBeGreaterThan(5);
+    // How high each leaf is: its body's height, or its pose in the pile, flying without one
+    const pile = t.field(field).pile!;
+    const heights = () =>
+      t.bodies(field).map((body, i) => (body ? body.translation().y : pile.pose[i * 7 + 1]));
+    expect(heights().filter((y) => y > 0.2).length).toBeGreaterThan(5);
     // Read once: a later frame kicks nothing again
     await t.run(0.3);
-    expect(t.bodies(field).every((body) => body === undefined || body.linvel().y < 6)).toBe(true);
+    const before = heights();
+    await t.run(1 / 60);
+    expect(heights().every((y, i) => (y - before[i]) * 60 < 6)).toBe(true);
   });
 
   it('gathers by an attractor whether the air is simulated or not: a body force needs no air', async () => {

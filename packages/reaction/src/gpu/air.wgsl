@@ -210,7 +210,30 @@ fn deposit(@builtin(global_invocation_id) id: vec3<u32>) {
             give(i, s, change);
         }
     }
-    add_field(F_HEAT, i, field(F_RATE_HEAT, i));
+    // Nor more heat than it holds: the deposit was worked out against a copy that may hold more
+    // than the cell does by now, and a cell below 0 K would hold a negative pressure. What it did
+    // not hold is summed into `shortHeat`
+    let heat = field(F_HEAT, i) + field(F_RATE_HEAT, i);
+    let least = -heat_capacity(i) * p.reference - field(F_DROP_HEAT, i);
+    if (heat < least) {
+        add_field(F_SHORT_HEAT, i, least - heat);
+        set_field(F_HEAT, i, least);
+    } else {
+        set_field(F_HEAT, i, heat);
+    }
+}
+
+// J/K: what the cell holds of every gas, the droplets with their vapour, on the gas line
+fn heat_capacity(i: u32) -> f32 {
+    var capacity = 0.0;
+    for (var s = 0u; s < GASES; s++) {
+        var mass = field(F_MASS0 + s, i);
+        if (HAS_VAPOUR && s == VAPOUR) {
+            mass += field(F_DROPS, i);
+        }
+        capacity += mass * GAS_CP[s];
+    }
+    return capacity;
 }
 
 // The step's share of the frame's draws
@@ -740,6 +763,102 @@ fn gradient(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     if (c.z == 0u && sides_open()) {
         add_field(F_SOUTH, i, -phi / h);
+    }
+}
+
+// ---- What keeps a cell from emptying (air/step.ts `fillVoids`) ----------------------------
+
+fn held_before(i: u32) -> f32 {
+    var mass = 0.0;
+    for (var s = 0u; s < GASES; s++) {
+        mass += field(F_OLD0 + s, i);
+    }
+    return mass;
+}
+
+// What a cell lacks below the floor pressure, kg, as air of the atmosphere's
+fn lacking(i: u32, atmosphere: f32) -> f32 {
+    let floor_pressure = THIN * p.reservoir_pressure;
+    // A cell lacks at most all the air of the floor
+    let pressure = max(field(F_PRESSURE, i), 0.0);
+    if (!(pressure < floor_pressure)) {
+        return 0.0;
+    }
+    return (floor_pressure - pressure) / p.reservoir_pressure * atmosphere * volume();
+}
+
+// What cell `i` gives one at a lower pressure, kg at its own temperature, before the two are
+// halfway to each other
+fn spare(i: u32, to: u32) -> f32 {
+    let pressure = field(F_PRESSURE, i);
+    let other = max(field(F_PRESSURE, to), 0.0);
+    if (!(pressure > other)) {
+        return 0.0;
+    }
+    return held_before(i) * (pressure - other) / (2.0 * pressure);
+}
+
+// A cell whose pressure has fallen below THIN of the atmosphere's draws air in from the cells
+// around it at once, each at a higher pressure giving at its own content at most a sixth of what
+// would bring the two halfway to each other (the atmosphere through an open face, without
+// bound). Each cell books its own side of every face,
+// from the copy `keep` took and the pressures `settle` left, so the two sides agree.
+@compute @workgroup_size(64)
+fn fill(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= u32(p.cells)) {
+        return;
+    }
+    var atmosphere = 0.0;
+    for (var s = 0u; s < GASES; s++) {
+        atmosphere += reservoir(s);
+    }
+    let own_lack = lacking(i, atmosphere);
+    for (var k = 0u; k < 6u; k++) {
+        let f = face(i, k);
+        if (f.across == NONE) {
+            continue;
+        }
+        if (f.across == OUTSIDE) {
+            if (own_lack > 0.0 && atmosphere > 0.0) {
+                let moved = own_lack / 6.0;
+                for (var s = 0u; s < GASES; s++) {
+                    let mass = reservoir(s) / atmosphere * moved;
+                    add_field(F_MASS0 + s, i, mass);
+                    add_field(F_EDGE0 + s, i, mass);
+                }
+                let heat = p.reservoir_heat / atmosphere * moved;
+                add_field(F_HEAT, i, heat);
+                add_field(F_EDGE_HEAT, i, heat);
+            }
+            continue;
+        }
+        let other = u32(f.across);
+        // Into this cell at the other's content, or out of it at its own
+        var donor = other;
+        var share = 0.0;
+        var sign = 1.0;
+        let given = spare(other, i);
+        if (own_lack > 0.0 && given > 0.0) {
+            share = min(own_lack, given) / 6.0 / held_before(other);
+        } else {
+            let asked = lacking(other, atmosphere);
+            let own_spare = spare(i, other);
+            if (asked > 0.0 && own_spare > 0.0) {
+                donor = i;
+                share = min(asked, own_spare) / 6.0 / held_before(i);
+                sign = -1.0;
+            }
+        }
+        if (!(share > 0.0)) {
+            continue;
+        }
+        for (var s = 0u; s < GASES; s++) {
+            add_field(F_MASS0 + s, i, sign * field(F_OLD0 + s, donor) * share);
+        }
+        add_field(F_HEAT, i, sign * field(F_OLD_HEAT, donor) * share);
+        add_field(F_DROPS, i, sign * field(F_OLD_DROPS, donor) * share);
+        add_field(F_DROP_HEAT, i, sign * field(F_OLD_DROP_HEAT, donor) * share);
     }
 }
 

@@ -5,7 +5,7 @@ import type { KickInput } from './protocol';
 /**
  * The velocity `kick` gives one prop at `position`, into `out` at `offset`: the kick's own, plus
  * a part drawn uniformly from the ball `spread` times its speed across, so no two props fly
- * alike. A jolt's own falls off from its region's axis to its rim, turned outward from the axis.
+ * alike. A jolt's is turned, `outward` of its speed, away from where it set off along the ground.
  */
 export function kickVelocity(
   out: { [k: number]: number },
@@ -14,19 +14,17 @@ export function kickVelocity(
   random: ParticleRandom,
   position: Vec3,
 ): void {
-  const { spread, jolt, region } = kick;
+  const { spread, jolt } = kick;
   let [vx, vy, vz] = kick.velocity;
-  if (jolt && region.kind === 'cylinder') {
-    const dx = position[0] - region.base[0];
-    const dz = position[2] - region.base[2];
+  if (jolt) {
+    const dx = position[0] - jolt.center[0];
+    const dz = position[2] - jolt.center[2];
     const across = Math.hypot(dx, dz);
-    const left = Math.max(0, 1 - across / region.radius);
-    const speed = Math.hypot(vx, vy, vz) * left;
-    const outward = across > 0 ? (jolt.outward * speed) / across : 0;
-    const up = (1 - jolt.outward) * left;
-    vx = vx * up + dx * outward;
-    vy = vy * up;
-    vz = vz * up + dz * outward;
+    const outward = across > 0 ? (jolt.outward * Math.hypot(vx, vy, vz)) / across : 0;
+    const own = 1 - jolt.outward;
+    vx = vx * own + dx * outward;
+    vy = vy * own;
+    vz = vz * own + dz * outward;
   }
   let x = 0;
   let y = 0;

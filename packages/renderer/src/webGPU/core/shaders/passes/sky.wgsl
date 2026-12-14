@@ -1,21 +1,9 @@
 // The environment as the background: a fullscreen triangle at the far plane, drawn after the
 // opaque walks where nothing else was (depth still at its clear value). Along each pixel's view
 // ray it shows what the bake (renderer/passes/EnvironmentBakePass.ts) lit the scene with: the
-// procedural sky evaluated here at full resolution, its sun disc included, or the source cubemap
-// of the HDRI. Both are rotated and scaled as the shading reads the environment
+// atmosphere's sky-view table with the sun's disc added here at full resolution, or the source
+// cubemap of the HDRI. Both are rotated and scaled as the shading reads the environment
 // (lighting/scene_light.wgsl), so the sky and the light it casts agree.
-
-struct SkyUniforms {
-    // Clip space to world: the frame camera's inverse view-projection
-    inv_view_proj: mat4x4<f32>,
-    // x: 1 when the environment is the procedural sky, 0 for the HDRI's cubemap
-    mode: vec4<f32>,
-    procedural: ProceduralSky,
-}
-
-@group(0) @binding(0) var<uniform> sky: SkyUniforms;
-// Mip 0 of the bake's source cubemap, before the IBL's prefiltering
-@group(0) @binding(1) var sky_map: texture_cube<f32>;
 
 struct SkyVertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -41,8 +29,11 @@ fn fs_main(input: SkyVertexOutput) -> @location(0) vec4<f32> {
     let env = env_dir(dir);
     var radiance = textureSampleLevel(sky_map, env_sampler, env, 0.0).rgb;
     if sky.mode.x > 0.5 {
-        radiance = procedural_sky_radiance(env, sky.procedural) +
-            procedural_sun_disc(env, sky.procedural);
+        let a = sky.atmosphere;
+        let view = sky_view_uv(a, env);
+        let through = transmittance_uv(a, a.radii.z, env.y);
+        radiance = textureSampleLevel(sky_view_lut, lut_sampler, view, 0.0).rgb +
+            atmosphere_sun_disc(a, env, textureSampleLevel(transmittance_lut, lut_sampler, through, 0.0).rgb);
     }
     return vec4<f32>(radiance * env_scale(), 1.0);
 }

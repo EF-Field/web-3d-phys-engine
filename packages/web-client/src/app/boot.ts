@@ -78,7 +78,11 @@ export async function bootApp({
     systemBundle('engine', [
       new Input3DSystem(rootElement),
       new LifecycleSystem(),
-      physicsSystems({ propBackend: () => new PooledPropBackend(game.workers) }),
+      physicsSystems({
+        propBackend: () => new PooledPropBackend(game.workers),
+        // ?propChecks: the prop worker's self-checks, warned of on the console
+        propChecks: new URLSearchParams(window.location.search).has('propChecks'),
+      }),
       movementSystems(),
       combatSystems(),
       animationSystems(),

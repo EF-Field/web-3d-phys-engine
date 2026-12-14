@@ -8,8 +8,6 @@ export type AirShape = Pick<RigidPropKind, 'halfExtents' | 'mass' | 'air'>;
 
 // A clump of loose props is rough and porous: it takes a cube's drag, not a smooth ball's
 const CLUMP_DRAG = Physics.Fluid.Box.DRAG;
-// Von Kármán's constant: a mixing length is this share of the distance to the wall
-const KARMAN = 0.41;
 
 /** Moving air around a point: at `velocity` at the center, fading out to `radius`. */
 export interface AirSource {
@@ -19,15 +17,19 @@ export interface AirSource {
 }
 
 /**
- * A blast's air: a shell running out from `center`, its front `front` from it. Behind the front
- * the air flows away from the center, at `peak` right at the front and dying away to still air
- * `width` behind it (the pressure pulse of a blast wave: a sharp rise, then a fall).
+ * A blast's air (a wave through the air, WaveComponent): a ring running out along the ground
+ * from `center`, its front `front` from it. Behind the front the air flows away from the center
+ * along the ground, at `peak` right at the front and dying away to still air `width` behind it
+ * (the pressure pulse of a blast wave: a sharp rise, then a fall). A blow down onto the ground
+ * turns its air out along it, a wall jet: the flow keeps to a layer `depth` deep, fastest at the
+ * ground and still at the layer's top, and never turns up.
  */
 export interface BlastWave {
   center: vec3;
   front: number;
   width: number;
   peak: number;
+  depth: number;
 }
 
 /** A vector field of zero mean, about unit size, that varies smoothly over space and time. */
@@ -38,7 +40,7 @@ export type Turbulence = (out: vec3, point: ReadonlyVec3) => vec3;
  * near its center the point is (smoothstep from the center out to its radius), plus a
  * turbulent part `turbulence` times as large as each source's speed — the wake of a moving body
  * swirls, which is what tips a leaf lying flat in a flow along the ground. Each blast wave
- * adds its outward flow where its shell is.
+ * adds its outward flow along the ground where its ring is.
  */
 export function airAt(
   out: vec3,
@@ -59,11 +61,15 @@ export function airAt(
     gust += weight * vec3.length(source.velocity);
   }
   for (const wave of waves) {
-    const d = vec3.distance(point, wave.center);
+    const dx = point[0] - wave.center[0];
+    const dz = point[2] - wave.center[2];
+    const d = Math.hypot(dx, dz);
     const behind = (wave.front - d) / wave.width;
-    if (behind < 0 || behind >= 1 || d === 0) continue;
-    const speed = wave.peak * (1 - behind);
-    vec3.scaleAndAdd(out, out, vec3.subtract(swirl, point, wave.center), speed / d);
+    const above = Math.max(0, point[1] - wave.center[1]) / wave.depth;
+    if (behind < 0 || behind >= 1 || above >= 1 || d === 0) continue;
+    const speed = wave.peak * (1 - behind) * (1 - above);
+    out[0] += (dx / d) * speed;
+    out[2] += (dz / d) * speed;
     gust += speed;
   }
   if (gust > 0 && turbulence > 0) {
@@ -142,12 +148,14 @@ export function aeroForce(
  * the flow (where the pressure a quarter chord from its leading edge turns it, aeroForce), a
  * body by its mean cross-section.
  */
-function dragArea(kind: AirShape, scale: number): number {
+function dragArea(kind: AirShape, scale: number, tumbling = false): number {
   const [hx, hy, hz] = kind.halfExtents;
   const area =
-    kind.air === 'plate'
-      ? Physics.Fluid.Plate.dragArea(hx, hz)
-      : Physics.Fluid.Box.dragArea(hx, hy, hz);
+    kind.air !== 'plate'
+      ? Physics.Fluid.Box.dragArea(hx, hy, hz)
+      : tumbling
+        ? Physics.Fluid.Plate.tumblingDragArea(hx, hz)
+        : Physics.Fluid.Plate.dragArea(hx, hz);
   return area * scale * scale;
 }
 
@@ -156,15 +164,18 @@ function dragArea(kind: AirShape, scale: number): number {
  * per world unit: ½·ρ·C_d·A / m of aeroForce's law at full drag, for the prop drawn `scale`
  * times its kind's size (its area goes as scale², its mass as scale³). A flying plate is
  * broadside to its relative flow, which is also why its fall in still air is a leaf's, slow:
- * √(g / rate).
+ * √(g / rate). One a blow has thrown is `tumbling` until the air has slowed it: it meets the
+ * flow every way in turn, at a plate's mean drag over them.
  */
 export function flightDrag(
   kind: AirShape,
   scale: number,
   unit: number,
   density = Physics.const.AIR_DENSITY,
+  tumbling = false,
 ): number {
-  return Physics.Fluid.dragRate(density, dragArea(kind, scale), kind.mass * scale ** 3) / unit;
+  const area = dragArea(kind, scale, tumbling);
+  return Physics.Fluid.dragRate(density, area, kind.mass * scale ** 3) / unit;
 }
 
 /**
@@ -284,7 +295,7 @@ function gustOf(
   if (point[1] - field.origin[1] < h) {
     rate = Math.max(rate, Math.hypot(velocity[0], velocity[2]) / (h / 2));
   }
-  return KARMAN * (h / 2) * rate;
+  return Physics.const.VON_KARMAN * (h / 2) * rate;
 }
 
 /**

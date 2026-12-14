@@ -11,6 +11,7 @@ import { ModelBoundsComponent } from '@ecs/components/rendering/ModelBoundsCompo
 import { ParameterVisibilityComponent } from '@ecs/components/rendering/ParameterVisibilityComponent';
 import { SkeletonComponent } from '@ecs/components/rendering/SkeletonComponent';
 import { MeshRenderComponent } from '@ecs/components/rendering/render/MeshRenderComponent';
+import type { CastVisibility } from '@ecs/components/rendering/ParameterToggleComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { preloadEntities } from '@ecs/systems/rendering/preload';
@@ -85,6 +86,9 @@ export interface HGRPWeaponSlot {
   }[];
   // Whether the world shows the weapon outside a fight and in one; absent without battle data
   show?: { idle: boolean; fight: boolean };
+  // What the skills' timelines say of its visibility (CharWeaponVisibleAction on the equipped
+  // weapon), by skill; empty until the skills are attached
+  castVisibility: ReadonlyMap<string, readonly CastVisibility[]>;
   // The weapon mounted now, and the entities that draw it, one per socket
   id: string | undefined;
   // Whether the weapon shows its max-refinement variant, where it has one
@@ -116,6 +120,11 @@ export class HGRPCharacter {
   // Whether the weapon mounts are drawn, as far as the user is concerned: a clip's WeaponHide
   // parameter hides them on top of this (ParameterToggleComponent), per clip; the photo mode's own rule has no counterpart here.
   weaponVisible = true;
+  // Whether the bone cloth simulates under the character's own clips, which carry their
+  // secondary motion baked, and under a clip borrowed from another character or a motion file
+  // (applyHGRPClipCloth)
+  ownClipCloth = false;
+  borrowedClipCloth = false;
   // Max potential unlocked: the CharacterNPR_VFX layer and the potential effects
   // are on
   maxPotential: boolean;
@@ -145,7 +154,8 @@ export class HGRPCharacter {
   anchor: readonly [number, number, number] = [0, 0, 0];
   // Lights its rig holds
   lights = 0;
-  // Its skill effects, loaded the first time something asks (hgrpCharacterSkills)
+  // Its skills, resolved the first time something asks (hgrpCharacterSkills); their effects
+  // load per skill (loadHGRPSkillEffects)
   skills: Promise<HGRPSkillVfx | undefined> | undefined = undefined;
   // The load under way, shared by every caller that asks while it runs; undefined once it
   // settles (the entity then says whether it succeeded). The load sets and clears it itself.
@@ -262,9 +272,12 @@ function createCharacterEntity(
   entity.addComponent(world.createComponent(FacialComponent, {}));
   // Bone cloth (ClothSystem) runs only where the model carries a cloth rig; the clips say how
   // much of it shows
-  entity.addComponent(
-    world.createComponent(ClothComponent, { weightCurve: animatorHash('MagicaClothWeight') }),
-  );
+  const cloth = world.createComponent(ClothComponent, {
+    weightCurve: animatorHash('MagicaClothWeight'),
+  });
+  // Nothing picked yet: the character moves under its own animator
+  cloth.enabled = character.ownClipCloth;
+  entity.addComponent(cloth);
 
   // No material: an HGRP primitive is drawn from the material joined onto it at load time.
   // Hidden until the load has everything it draws with ready: shown earlier, it would stand in
@@ -358,6 +371,7 @@ function resolveWeaponSlot(
     sockets,
     id: undefined,
     refined,
+    castVisibility: new Map(),
     entities: [],
     effects: [],
   };

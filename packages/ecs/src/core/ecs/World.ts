@@ -42,6 +42,9 @@ export class World implements IWorld {
   renderSystems: ISystem[] = [];
   logicSystems: ISystem[] = [];
   private readonly bundles = new Map<string, AddedBundle>();
+  // Systems whose last update threw, and those not run any more for throwing twice in a row
+  private readonly faulted = new Set<ISystem>();
+  private readonly suspended = new Set<ISystem>();
   // Whether initSystems has run: a system added from then on is initialized before it runs
   private systemsInitialized = false;
 
@@ -89,9 +92,17 @@ export class World implements IWorld {
 
   private initializeComponentPools(): void {
     // Create pools for all component classes
-    const componentClasses = ComponentPoolList;
+    this.poolComponents(ComponentPoolList);
+  }
 
+  /**
+   * Gives each of the component classes a pool, where it has none: how a package other than
+   * this one has its components pooled (ComponentPoolList lists this package's own). A system
+   * bundle names its package's (`SystemBundle.components`).
+   */
+  poolComponents(componentClasses: readonly ComponentConstructor<IComponent>[]): void {
     componentClasses.forEach((ComponentClass) => {
+      if (this.poolManager.poolsComponent(ComponentClass)) return;
       this.poolManager.createComponentPool(
         ComponentClass,
         (props: Any) => new ComponentClass(props),
@@ -262,6 +273,7 @@ export class World implements IWorld {
     if (added) return added.ready;
     const entry: AddedBundle = { bundle, ready: Promise.resolve(), removed: false };
     this.bundles.set(bundle.name, entry);
+    if (bundle.components) this.poolComponents(bundle.components);
     bundle.attach?.(this);
     const systems: ISystem[] = [];
     const nested: Promise<void>[] = [];
@@ -330,6 +342,8 @@ export class World implements IWorld {
     this.systems.delete(systemName);
     this.logicSystems = this.logicSystems.filter((s) => s !== system);
     this.renderSystems = this.renderSystems.filter((s) => s !== system);
+    this.faulted.delete(system);
+    this.suspended.delete(system);
   }
 
   /**
@@ -474,6 +488,52 @@ export class World implements IWorld {
     return system.clock === 'presentation' ? frameDelta : frameDelta * this.timeScale;
   }
 
+  /**
+   * One update of one system. A system that throws does not take the frame with it: the error
+   * is reported under its name, the system is told to recover, and the systems after it run.
+   * One that throws on its very next update as well is suspended (`resumeSystem` puts it back),
+   * since whatever it trips over is still there.
+   */
+  private async run(system: ISystem, deltaTime: number, kind: 'logic' | 'render'): Promise<void> {
+    if (this.suspended.has(system)) return;
+    try {
+      await system.update(this.stepOf(system, deltaTime), kind);
+      this.faulted.delete(system);
+    } catch (error) {
+      const again = this.faulted.has(system);
+      console.error(
+        `[World] ${system.name} threw in its ${kind} update${again ? ' again: suspended' : ''}`,
+        error,
+      );
+      if (again) {
+        this.faulted.delete(system);
+        this.suspended.add(system);
+      } else {
+        this.faulted.add(system);
+        try {
+          system.recover(error);
+        } catch (failed) {
+          console.error(`[World] ${system.name} could not recover: suspended`, failed);
+          this.faulted.delete(system);
+          this.suspended.add(system);
+        }
+      }
+      this.emit('systemFault', system.name, this.suspended.has(system), error);
+    }
+  }
+
+  /** The names of the systems suspended for throwing twice in a row. */
+  get suspendedSystems(): string[] {
+    return [...this.suspended].map((system) => system.name);
+  }
+
+  /** Lets a suspended system run again, recovered first. */
+  resumeSystem(systemName: string): void {
+    const system = this.systems.get(systemName);
+    if (!system || !this.suspended.delete(system)) return;
+    system.recover(undefined);
+  }
+
   async updateLogic(deltaTime: number): Promise<void> {
     for (const system of this.logicSystems) {
       if (!this.runs(system)) continue;
@@ -481,7 +541,7 @@ export class World implements IWorld {
       if (!system.canInvoke()) continue;
 
       // logic systems are always updated
-      await system.update(this.stepOf(system, deltaTime), 'logic');
+      await this.run(system, deltaTime, 'logic');
     }
   }
 
@@ -493,7 +553,7 @@ export class World implements IWorld {
       if (!system.canInvoke()) continue;
 
       if (system.shouldUpdate()) {
-        await system.update(this.stepOf(system, deltaTime), 'render');
+        await this.run(system, deltaTime, 'render');
       }
     }
   }

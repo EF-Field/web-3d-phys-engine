@@ -41,7 +41,8 @@ function metresOf<S extends Physics.Volume.Shape>(shape: S, placement: WorldPlac
 
 /**
  * The pushes the air takes for what the scene's casts and moves dealt it by their momentum
- * (WorldActionsComponent, world units): a push as it is, a blast outward from its axis. A body
+ * (WorldActionsComponent, world units): a push as it is, a blast outward from its axis, a
+ * vortex loop by the impulse it carries, ρ·Γ·A, in the air its blade went through. A body
  * force (a kick) is not the air's: a force all but uniform over a body of still air is
  * held by the pressure it raises, and what of it would move the air is its edges — a ring of
  * air turning over at the rim of a kick, a jet where the grid holds only part of it — not
@@ -61,13 +62,45 @@ export function pushesOf(dealt: readonly DealtAction[], placement: WorldPlacemen
       case 'blast':
         pushes.push({ shape: metresOf(action.shape, placement), outward: action.impulse });
         break;
+      case 'vortex':
+        pushes.push(vortexPush(action, placement));
+        break;
       case 'kick':
       case 'sweep':
-      case 'airWave':
         break;
     }
   }
   return pushes;
+}
+
+// A shed loop's impulse, ρ·Γ·A along its vector area (right-handed about its way round), given
+// to the air about the blade's place midway through the step, as far around it as it went
+function vortexPush(
+  action: Extract<DealtAction, { kind: 'vortex' }>,
+  placement: WorldPlacement,
+): Push {
+  const [a, b, c, d] = action.loop.map((corner) =>
+    corner.map((value, k) => (value - placement.offset[k]) / placement.unit),
+  );
+  const d1 = [0, 1, 2].map((k) => c[k] - a[k]);
+  const d2 = [0, 1, 2].map((k) => d[k] - b[k]);
+  const turn = 0.5 * Physics.const.AIR_DENSITY * action.circulation;
+  const from: Vec3 = [0, 0, 0];
+  const to: Vec3 = [0, 0, 0];
+  let moved = 0;
+  for (let k = 0; k < 3; k++) {
+    from[k] = 0.5 * (a[k] + b[k]);
+    to[k] = 0.5 * (d[k] + c[k]);
+    moved += (0.5 * (b[k] + c[k] - a[k] - d[k])) ** 2;
+  }
+  return {
+    shape: { kind: 'capsule', from, to, radius: action.core + Math.sqrt(moved) / 2 },
+    impulse: [
+      turn * (d1[1] * d2[2] - d1[2] * d2[1]),
+      turn * (d1[2] * d2[0] - d1[0] * d2[2]),
+      turn * (d1[0] * d2[1] - d1[1] * d2[0]),
+    ],
+  };
 }
 
 /** A force field laid in the scene (ForceFieldComponent), its region in world units. */

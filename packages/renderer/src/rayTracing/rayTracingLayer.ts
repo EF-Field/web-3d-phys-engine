@@ -5,11 +5,10 @@ import {
   RenderComponent,
   ShapeComponent,
   SpatialGridComponent,
-  SpatialGridSystem,
   Transform3DComponent,
   TransformComponent,
 } from '@ecs';
-import { SystemPriorities } from '@ecs/constants/systemPriorities';
+import { screenPopulation } from '@ecs/systems/screenPopulations';
 import { IEntity } from '@ecs/core/ecs/types';
 import type { World } from '@ecs/core/ecs/World';
 import { WorkerPoolManager } from '@ecs/core/worker';
@@ -166,14 +165,13 @@ export class RayTracingLayer extends CanvasLayer {
     if (this.spatialGridComponent) {
       return this.spatialGridComponent;
     }
-    const spatialGridSystem = this.getWorld().getSystem<SpatialGridSystem>(
-      'SpatialGridSystem',
-      SystemPriorities.SPATIAL_GRID,
-    );
-    if (!spatialGridSystem) {
-      throw new Error('SpatialGridSystem not found');
+    const grids = this.getWorld()
+      .getEntitiesWithComponents([SpatialGridComponent])[0]
+      ?.tryGetComponent(SpatialGridComponent);
+    if (!grids) {
+      throw new Error('SpatialGridComponent not found');
     }
-    this.spatialGridComponent = spatialGridSystem.getSpatialGridComponent();
+    this.spatialGridComponent = grids;
     return this.spatialGridComponent;
   }
 
@@ -229,7 +227,11 @@ export class RayTracingLayer extends CanvasLayer {
       return [];
     }
 
-    const grid = this.getSpatialGridComponent().grid;
+    const grids = this.getSpatialGridComponent();
+    const population = screenPopulation(grids, 'object');
+    const grid = grids.grid(population);
+    const members = grids.members(population);
+    const at = [0, 0, 0];
 
     type Task = {
       cellKey: string;
@@ -242,12 +244,13 @@ export class RayTracingLayer extends CanvasLayer {
 
     // 3. Task Creation: Divide the viewport into spatial grid cells instead of fixed-size tiles.
     const tasks: Task[] = [];
-    for (const [cellKey] of grid.entries()) {
-      // Get cell bounds
-      const bounds = this.getSpatialGridComponent().getCellBounds(cellKey);
-      // Get all entity IDs in this cell (using 'collision' type for generality)
-      const entityIds = this.getSpatialGridComponent().getEntitiesInCell(cellKey, 'object');
-      if (entityIds.length === 0) continue; // Skip empty cells
+    for (let cell = 0; cell < grid.cells; cell++) {
+      grid.indexOf(cell, at);
+      const cellKey = `${at[0]},${at[1]}`;
+      const size = grid.cellSize;
+      const bounds = { x: at[0] * size, y: at[1] * size, width: size, height: size };
+      const entityIds: string[] = [];
+      grid.each(cell, (thing) => entityIds.push(members[thing].id));
 
       tasks.push({
         cellKey,

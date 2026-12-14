@@ -64,6 +64,8 @@ export const SystemPriorities = {
   FACTORY: base(SystemGroup.SIMULATION) + 0, // Step the factory simulations by whole ticks
   REACTION_WINDOW: base(SystemGroup.SIMULATION) + 4, // Move the reaction air's window to whom it follows
   REACTION_MOMENTUM: base(SystemGroup.SIMULATION) + 5, // Give the reaction air the momentum the scene's moves gave; hand its flow out as the scene's wind
+  REACTION_PROPS: base(SystemGroup.SIMULATION) + 7, // Make the loose props heat reaches carriers of their own, and take back those that burnt away or cooled
+  REACTION_HEAT: base(SystemGroup.SIMULATION) + 8, // Give the reactive bodies the heat laid where they lie
   REACTION: base(SystemGroup.SIMULATION) + 10, // Step the reactive bodies: heat, phase, reactions, states
   REACTION_ELECTRIC: base(SystemGroup.SIMULATION) + 20, // Move charge between the stepped bodies
 
@@ -87,6 +89,7 @@ export const SystemPriorities = {
   SKELETON_POSE: base(SystemGroup.POSE) + 30, // Compose the local pose into world matrices and joint palettes
 
   SKILL_CAST: base(SystemGroup.SKILLS) + 0, // Report the skill the action just played casts (SkillCastComponent)
+  TIME_DILATION: base(SystemGroup.SKILLS) + 1, // Start the time dilations the casts reach; resolve each host's time scale for what advances its clocks
   // The cameras are placed on the frame's final poses before anything is placed on them
   FOLLOW_CAMERA: base(SystemGroup.SKILLS) + 2, // Place follow cameras on their targets' final transforms
   SKILL_CAMERA: base(SystemGroup.SKILLS) + 4, // Let a followed character's skill camera take over (or blend back to) the follow camera's view
@@ -96,7 +99,9 @@ export const SystemPriorities = {
   SKILL_EFFECTS: base(SystemGroup.SKILLS) + 30, // Spawn and place what the cast skill's timeline brings
   ANIMATION_DRIVEN: base(SystemGroup.SKILLS) + 40, // Decide state from what the clips wrote this frame (parameters): visibility, toggles
   SOCKETS: base(SystemGroup.SKILLS) + 50, // Place carried entities on their host's composed pose
+  WAVES: base(SystemGroup.SKILLS) + 51, // Run the waves on through the ground and the air, throw what rests where a ground wave's front passes, remove those run past their reach; before this frame's impacts set new ones off
   FORCE_FIELDS: base(SystemGroup.SKILLS) + 52, // Lay the force fields the casts open in the world (kick, accelerate, damp, draw) about where they center
+  VORTICES: base(SystemGroup.SKILLS) + 53, // Age the vortices the blades shed, carry them on the air, remove those gone still; before this frame's loops are shed
   MOTION_EFFECTS: base(SystemGroup.SKILLS) + 54, // Deal what the bodies and blades do to the world (sweeps, blasts, landings, the walk's wake) from the frame's final poses
   AIR_WAVES: base(SystemGroup.SKILLS) + 55, // Move the air waves the sweeps threw: slow and widen them, turn them off the ground, hand the air what they lose
   PROP_ACTIONS: base(SystemGroup.SKILLS) + 56, // Gather what acts on the loose props from the frame's final poses: the wakes' air and what the casts do
@@ -104,12 +109,18 @@ export const SystemPriorities = {
   PROP_WORLD: base(SystemGroup.SKILLS) + 58, // Send the frame's prop changes and actions to the prop simulation; draw its latest result
   STRIKE_VIEW: base(SystemGroup.SKILLS) + 59, // Leave the volumes the strikes act on the props with drawn in the world, fading, when asked to
   PROP_EMITTERS: base(SystemGroup.SKILLS) + 60, // Let the weather's props fall (leaves) at the rate the prop simulation just moved on
+  FIELD_WELL_VIEW: base(SystemGroup.SKILLS) + 61, // Show where the force fields bring things to rest and how calm it is there, when asked to
+  FORCE_FIELD_VIEW: base(SystemGroup.SKILLS) + 62, // Show the sources of the force fields, when asked to
+  WAVE_VIEW: base(SystemGroup.SKILLS) + 63, // Show the waves' fronts where they have run to, when asked to
+  PROP_LAUNCHERS: base(SystemGroup.SKILLS) + 64, // Throw the launchers' props at the controlled character at the rate the prop simulation just moved on
+  VORTEX_VIEW: base(SystemGroup.SKILLS) + 65, // Show the vortices the blades shed where their air turns now, when asked to
 
   PARTICLES: base(SystemGroup.EFFECTS) + 0, // Simulate particle effects on the frame's final transforms (sockets placed)
   EFFECT_MESH: base(SystemGroup.EFFECTS) + 10, // Place and show effect mesh renderers from the frame's simulated effects
   ENTITY_VFX: base(SystemGroup.EFFECTS) + 20, // Evaluate entity render VFX on the frame's final transforms
   LIGHT_GROUPS: base(SystemGroup.EFFECTS) + 30, // Step light group cross-fades into the member lights' weights
   PRECIPITATION_FIELDS: base(SystemGroup.EFFECTS) + 40, // Show as much of the precipitation fields as the weather asks, on its wind
+  FLAME_VIEW: base(SystemGroup.EFFECTS) + 45, // Draw the flames standing over the burning props, a volume a fire
   SELECTION_MARKER: base(SystemGroup.EFFECTS) + 50, // Lay the bounds outlines over their targets' bounds as the frame left them
 
   CLOTH: base(SystemGroup.GPU_HANDOFF) + 0, // Hand the bone cloth the frame's final pose and transform (simulated on the GPU)

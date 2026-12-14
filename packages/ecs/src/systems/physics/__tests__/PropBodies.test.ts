@@ -13,6 +13,7 @@ import { Transform3DComponent } from '../../../components/physics/Transform3DCom
 import { InstanceRenderComponent } from '../../../components/rendering/InstanceRenderComponent';
 import type { Entity } from '../../../core/ecs/Entity';
 import type { World } from '../../../core/ecs/World';
+import { createForceFieldEntity } from '../../../entities/areaEffects/forceField';
 import { createRigidProps } from '../../../entities/rigidProps';
 import { attachWeaponBlade, weaponBladeOf } from '../../../entities/weaponBlade';
 import type { CollisionWorldSystem } from '../CollisionWorldSystem';
@@ -244,6 +245,41 @@ describe('prop bodies', () => {
     expect(failures).not.toHaveBeenCalled();
     failures.mockRestore();
   });
+
+  it.each([30, 60] as const)(
+    'swings a body about an attractor no wider, at %i ticks a second',
+    async (rate) => {
+      // At 30 a call is two steps: the force has to be worked out again for the second
+      t.props.rate = rate;
+      const at: [number, number, number] = [0, 3 * UNIT, 0];
+      // Heavy for its size: the air does not slow it
+      const heavy: RigidPropKind = { ...CUBE, mass: 400 };
+      const entity = createRigidProps(world, {
+        label: 'weight',
+        unit: UNIT,
+        kinds: [heavy],
+        props: [{ kind: 0, position: [0.2 * UNIT, at[1], 0], rotation: [0, 0, 0, 1] }],
+      });
+      createForceFieldEntity(world, {
+        at,
+        region: { kind: 'sphere', center: [0, 0, 0], radius: 8 * UNIT },
+        law: { kind: 'radial', strength: -360, core: 0.5, falloff: 'inverseSquare' },
+        damping: 0,
+      });
+      let widest = 0;
+      let late = 0;
+      for (let s = 0; s < 6; s += 1 / rate) {
+        await t.run(1 / rate, 1 / rate);
+        const p = bodiesOf(entity)[0].translation();
+        const away = Math.hypot(p.x - at[0], p.y - at[1], p.z - at[2]) / UNIT;
+        widest = Math.max(widest, away);
+        if (s > 5) late = Math.max(late, away);
+      }
+      // It was let go 0.2 m out: it swings that wide, no wider, and still does
+      expect(widest).toBeLessThan(0.23);
+      expect(late).toBeGreaterThan(0.15);
+    },
+  );
 });
 
 describe('weaponBladeOf', () => {

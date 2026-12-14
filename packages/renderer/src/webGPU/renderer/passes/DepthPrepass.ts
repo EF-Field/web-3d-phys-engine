@@ -80,9 +80,10 @@ export class DepthPrepass {
     const compiling: Promise<unknown>[] = [];
     for (const draw of this.draws(frameData)) {
       compiling.push(this.pipelines.compile(this.pipelineRequest(draw.family, draw.clips)));
-      this.geometryManager.createGeometryFromData(drawGeometryId(draw.renderable), {
-        geometryData: draw.renderable.geometryData,
-      });
+      this.geometryManager.drawGeometry(
+        drawGeometryId(draw.renderable),
+        draw.renderable.geometryData,
+      );
       if (draw.clips) await draw.depth.bindClip(draw.renderable);
     }
     await Promise.all(compiling);
@@ -142,9 +143,10 @@ export class DepthPrepass {
           renderPass.setBindGroup(DEPTH_CLIP_GROUP, dissolve);
           boundDissolve = dissolve;
         }
-        const geometry = this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
-          geometryData: renderable.geometryData,
-        });
+        const geometry = this.geometryManager.drawGeometry(
+          drawGeometryId(renderable),
+          renderable.geometryData,
+        );
         const mvpKey = mvpBindingKey(renderable, geometry);
         if (mvpKey !== boundMvpKey) {
           const mvpBindGroup = this.mvpUniformManager.updateMVPUniforms(

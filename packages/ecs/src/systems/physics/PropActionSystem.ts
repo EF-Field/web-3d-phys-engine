@@ -4,6 +4,8 @@ import { mat4, vec3 } from 'gl-matrix';
 import { CastEffectsComponent } from '../../components/combat/CastEffectsComponent';
 import { AirWaveComponent } from '../../components/physics/AirWaveComponent';
 import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
+import { WaveComponent, waveFront, waveSpeed } from '../../components/physics/WaveComponent';
+import { VortexComponent } from '../../components/physics/VortexComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../components/physics/WakeEmitterComponent';
 import { dealtSince, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
@@ -19,17 +21,20 @@ import {
 } from '../../entities/areaEffects/forceField';
 import { resolveGLTFModel } from '../animation/skeletonModel';
 import type { AirSource } from './propAir';
-import type { AirWaveInput, BlastInput, HoldInput, KickInput, SweepInput } from './props/protocol';
-
-// m/s: how fast a blast's front runs out along the ground, and the air speed its wave ends at
-const BLAST_FRONT = 12;
-const BLAST_STILL = 1;
+import type {
+  AirWaveInput,
+  BlastInput,
+  HoldInput,
+  KickInput,
+  SweepInput,
+  VortexInput,
+} from './props/protocol';
 
 /**
  * What acts on the loose props this frame, for the prop simulation (PropWorldSystem): the moving
- * air — every wake point at its velocity since the last frame — the blasts set off, the kicks
- * dealt, the blades sweeping, the force fields they lie in, and the sweep strikes
- * going on.
+ * air — every wake point at its velocity since the last frame — the blast waves running, the
+ * kicks dealt, the blades sweeping and the vortices turning, the force fields they lie in, and the
+ * sweep strikes going on.
  */
 export interface PropFrameActions {
   sources: AirSource[];
@@ -38,14 +43,16 @@ export interface PropFrameActions {
   sweeps: SweepInput[];
   holds: HoldInput[];
   airWaves: AirWaveInput[];
+  vortices: VortexInput[];
   strikes: number[];
 }
 
 /**
  * Gathers what acts on the loose props this frame (PropFrameActions) from the frame's final
  * poses, what the casts and moves did to the world (WorldActionsComponent: the wakes' air, each
- * blast, kick and blade sweep dealt since the last frame) and the force fields laid in it
- * (ForceFieldComponent), and the air waves flying in it (AirWaveComponent).
+ * kick and blade sweep dealt since the last frame) and what is in it now: the force fields laid
+ * in it (ForceFieldComponent), the air waves flying (AirWaveComponent), the vortices turning
+ * (VortexComponent) and the waves through the air running (WaveComponent).
  */
 export class PropActionSystem extends System {
   static readonly systemName = 'PropActionSystem';
@@ -57,6 +64,7 @@ export class PropActionSystem extends System {
     sweeps: [],
     holds: [],
     airWaves: [],
+    vortices: [],
     strikes: [],
   };
   // The serial of the last action of each scene's actions dealt to the props
@@ -73,9 +81,68 @@ export class PropActionSystem extends System {
     this.gatherCasts();
     this.gatherFields();
     this.gatherAirWaves();
+    this.gatherVortices();
+    this.gatherBlasts();
   }
 
-  // The air waves flying now: the air of their tubes
+  // The waves through the air running now: how far each has run, and how its air moves there
+  private gatherBlasts(): void {
+    const { blasts } = this.actions;
+    blasts.length = 0;
+    const unit =
+      this.world
+        .getEntitiesWithComponents([WorldActionsComponent])[0]
+        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    for (const entity of this.world.getEntitiesWithComponents([
+      WaveComponent,
+      Transform3DComponent,
+    ])) {
+      const wave = entity.getComponent<WaveComponent>(WaveComponent.componentName);
+      if (wave.medium !== 'air') continue;
+      const { position } = entity.getComponent<Transform3DComponent>(
+        Transform3DComponent.componentName,
+      );
+      const front = waveFront(wave);
+      blasts.push({
+        center: [position[0], position[1], position[2]],
+        front: front * unit,
+        width: wave.law.width * unit,
+        peak: waveSpeed(wave) * unit,
+        depth: Physics.Wave.depth(wave.law, front) * unit,
+      });
+    }
+  }
+
+  // The vortices turning now: the air they turn
+  private gatherVortices(): void {
+    const { vortices } = this.actions;
+    vortices.length = 0;
+    const unit =
+      this.world
+        .getEntitiesWithComponents([WorldActionsComponent])[0]
+        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    for (const entity of this.world.getEntitiesWithComponents([
+      VortexComponent,
+      Transform3DComponent,
+    ])) {
+      const vortex = entity.getComponent<VortexComponent>(VortexComponent.componentName);
+      if (vortex.age.length === 0) continue;
+      const { position } = entity.getComponent<Transform3DComponent>(
+        Transform3DComponent.componentName,
+      );
+      vortices.push({
+        anchor: [position[0], position[1], position[2]],
+        root: [...vortex.root],
+        tip: [...vortex.tip],
+        circulation: [...vortex.circulation],
+        core: [...vortex.core],
+        age: [...vortex.age],
+        unit,
+      });
+    }
+  }
+
+  // The air blades flying now: the air of their crescents
   private gatherAirWaves(): void {
     const { airWaves } = this.actions;
     airWaves.length = 0;
@@ -91,20 +158,20 @@ export class PropActionSystem extends System {
       const { position } = entity.getComponent<Transform3DComponent>(
         Transform3DComponent.componentName,
       );
-      const v = wave.velocity;
+      const { velocity: v, moved } = wave;
       airWaves.push({
         anchor: [position[0], position[1], position[2]],
         arc: Array.from(wave.arc, (value) => value * unit),
-        radius: wave.radius * unit,
+        radii: Array.from(wave.radii, (value) => value * unit),
         velocity: [v[0] * unit, v[1] * unit, v[2] * unit],
+        moved: [moved[0] * unit, moved[1] * unit, moved[2] * unit],
       });
     }
   }
 
   // What the casts and moves did to the world since the last frame
   private gatherCasts(): void {
-    const { blasts, kicks, sweeps, strikes } = this.actions;
-    blasts.length = 0;
+    const { kicks, sweeps, strikes } = this.actions;
     kicks.length = 0;
     sweeps.length = 0;
     strikes.length = 0;
@@ -117,17 +184,6 @@ export class PropActionSystem extends System {
     // A record not read before is read from now on: what was dealt before is not the props'
     for (const action of dealtSince(world, this.taken.get(world) ?? world.serial)) {
       switch (action.kind) {
-        case 'blast': {
-          const { base, radius } = action.shape;
-          blasts.push({
-            center: [...base],
-            width: radius,
-            peak: action.speed * unit,
-            speed: BLAST_FRONT * unit,
-            reach: (radius * action.speed) / BLAST_STILL,
-          });
-          break;
-        }
         case 'kick': {
           const v = action.velocity;
           kicks.push({
@@ -135,7 +191,9 @@ export class PropActionSystem extends System {
             velocity: [v[0] * unit, v[1] * unit, v[2] * unit],
             spread: action.spread,
             ballistic: action.ballistic,
-            ...(action.jolt && { jolt: { ...action.jolt } }),
+            ...(action.jolt && {
+              jolt: { outward: action.jolt.outward, center: [...action.jolt.center] },
+            }),
           });
           break;
         }
@@ -151,8 +209,9 @@ export class PropActionSystem extends System {
             dt: action.dt,
           });
           break;
+        case 'blast':
+        case 'vortex':
         case 'push':
-        case 'airWave':
           break;
       }
     }
@@ -176,8 +235,8 @@ export class PropActionSystem extends System {
       holds.push({
         region: forceFieldRegion(entity),
         law: Physics.Field.scaled(field.law, unit),
-        source: forceFieldSource(entity),
-        rate: field.damping,
+        at: forceFieldSource(entity),
+        damping: field.damping,
       });
     }
   }

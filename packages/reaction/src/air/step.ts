@@ -28,6 +28,10 @@ export const AIR_TRANSPORT_STEPS = 4;
 // shares of its six faces cannot sum past what is there
 export const AIR_DRAIN = 0.999999;
 const MAX_SUBSTEPS = 64;
+// Share of the atmosphere's pressure below which a cell draws air in from the cells around it at
+// once: the incompressible step holds only near the atmosphere's pressure, and buoyancy's
+// g·Δρ/ρ has no bound as a cell empties (a hot cell is thin and still at the pressure around it)
+export const AIR_THIN = 0.9;
 
 /** A face: the cells on its negative and positive side (-1 outside the grid), and its velocity. */
 type FaceVisitor = (a: number, b: number, field: Float64Array, face: number) => void;
@@ -548,6 +552,8 @@ export function airStableStep(air: Air, lead = 0, gain = 0): number {
   for (const field of [air.u, air.v, air.w]) {
     for (let i = 0; i < field.length; i++) fastest = Math.max(fastest, Math.abs(field[i]));
   }
+  // A flow that is no number has no stable step (every comparison below would read it as still)
+  if (!Number.isFinite(fastest)) return NaN;
   fastest += growth + gain;
   // Each cell's outflow rate, bounded by the speeds of all six of its faces
   let draining = 0;
@@ -574,6 +580,80 @@ export function airStableStep(air: Air, lead = 0, gain = 0): number {
 }
 
 /**
+ * A cell whose pressure has fallen below AIR_THIN of the atmosphere's is filled back toward it
+ * at once from the cells around it: each giver at a higher pressure gives, at its own content, at
+ * most a sixth of what would bring the two halfway to each other (the atmosphere through an open
+ * face, without bound), so no giver falls below what it fills and the sums are kept. What a cell
+ * lacks is reckoned as air of the atmosphere's. The pressure left is the step's projection's,
+ * which turns it into the inflow it would have been. Returns whether any cell was thin.
+ */
+function fillVoids(air: Air): boolean {
+  const { cells, gases, reservoir, ledger } = air;
+  const volume = air.cellSize ** 3;
+  const floor = AIR_THIN * reservoir.pressure;
+  const atmosphere = reservoir.mass / reservoir.volume;
+  const held = new Float64Array(cells);
+  let thin = false;
+  for (let c = 0; c < cells; c++) {
+    for (const s of gases) held[c] += air.masses[s * cells + c];
+    if (air.cellPressure[c] < floor) thin = true;
+  }
+  if (!thin) return false;
+  const masses = air.masses.slice();
+  const enthalpy = air.enthalpy.slice();
+  const droplets = air.condensed.slice();
+  const dropletEnthalpy = air.condensedEnthalpy.slice();
+  // A cell lacks at most all the air of the floor
+  const pressure = air.cellPressure.map((value) => Math.max(0, value));
+  const move = (from: number, to: number) => {
+    if (!(pressure[to] < floor)) return;
+    const deficit = ((floor - pressure[to]) / reservoir.pressure) * atmosphere * volume;
+    // A giver gives at most what would bring the two halfway to each other: it never falls
+    // below the cell it fills
+    const excess =
+      from >= 0
+        ? pressure[from] > pressure[to]
+          ? (held[from] * (pressure[from] - pressure[to])) / (2 * pressure[from])
+          : 0
+        : Infinity;
+    if (!(excess > 0)) return;
+    const moved = Math.min(deficit, excess) / 6;
+    if (from < 0) {
+      for (const s of gases) {
+        const mass = (reservoir.masses[s] / reservoir.mass) * moved;
+        air.masses[s * cells + to] += mass;
+        ledger.boundary[s] += mass;
+      }
+      const carried = (reservoir.enthalpy / reservoir.mass) * moved;
+      air.enthalpy[to] += carried;
+      ledger.boundaryEnthalpy += carried;
+      return;
+    }
+    const share = moved / held[from];
+    for (const s of gases) {
+      const i = s * cells;
+      const mass = masses[i + from] * share;
+      air.masses[i + from] -= mass;
+      air.masses[i + to] += mass;
+      const drops = droplets[i + from] * share;
+      air.condensed[i + from] -= drops;
+      air.condensed[i + to] += drops;
+    }
+    const carried = enthalpy[from] * share;
+    air.enthalpy[from] -= carried;
+    air.enthalpy[to] += carried;
+    const wet = dropletEnthalpy[from] * share;
+    air.condensedEnthalpy[from] -= wet;
+    air.condensedEnthalpy[to] += wet;
+  };
+  forEachFace(air, (a, b) => {
+    if (a >= 0) move(b, a);
+    if (b >= 0) move(a, b);
+  });
+  return true;
+}
+
+/**
  * Advance the air by `dt` seconds: buoyancy, the velocity carried along, the projection that
  * makes it carry each cell's expansion, the gases and heat moved by the flow and by mixing,
  * and the gas laws (and condensation) on what results.
@@ -593,6 +673,9 @@ export function stepAir(
     sinkAir(air, forces, dt);
     settleAir(rules, air);
   }
+  // Once the cells have given what they give, before the flow reads their densities: buoyancy's
+  // g·Δρ/ρ must not meet a cell all but empty
+  if (fillVoids(air)) settleAir(rules, air);
   buoy(air, dt);
   if (forces) forceFaces(air, forces, dt);
   advectVelocity(air, dt);

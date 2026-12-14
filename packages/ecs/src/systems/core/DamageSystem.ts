@@ -14,6 +14,7 @@ import { System } from '@ecs/core/ecs/System';
 import { SoundManager } from '@ecs/core/resources/SoundManager';
 import { createDamageTextEntity } from '@ecs/entities';
 import { CollisionSystem } from '../physics/collision';
+import { idsNearOnScreen, screenPopulation } from '../screenPopulations';
 
 export class DamageSystem extends System {
   private collisionSystem: CollisionSystem | null = null;
@@ -130,11 +131,9 @@ export class DamageSystem extends System {
       .getComponent<TransformComponent>(TransformComponent.componentName)
       .getPosition();
 
-    const enemies = this.gridComponent?.getNearbyEntities(
-      position,
-      damageComponent.getAoeRadius(),
-      'damage',
-    );
+    const enemies =
+      this.gridComponent &&
+      idsNearOnScreen(this.gridComponent, 'damage', position, damageComponent.getAoeRadius());
     if (!enemies?.length) return;
 
     const aoeEnemies: Entity[] = [];
@@ -228,23 +227,34 @@ export class DamageSystem extends System {
       startPos[1] + dirY * laserLength,
     ];
 
-    // Get cells that the laser passes through
-    const cells = this.gridComponent?.getCellsInLine(startPos, endPos, laserWidth);
-    if (!cells) {
+    // The damage population within the box around the laser's line, its width either side
+    const grids = this.gridComponent;
+    if (!grids) {
       return;
     }
+    const population = screenPopulation(grids, 'damage');
+    const members = grids.members(population);
+    const nearLine: string[] = [];
+    grids
+      .grid(population)
+      .within(
+        Math.min(startPos[0], endPos[0]) - laserWidth,
+        Math.min(startPos[1], endPos[1]) - laserWidth,
+        0,
+        Math.max(startPos[0], endPos[0]) + laserWidth,
+        Math.max(startPos[1], endPos[1]) + laserWidth,
+        0,
+        (thing) => nearLine.push(members[thing].id),
+      );
 
     // Highlight cells in debug layer
 
     const hitEnemies: Entity[] = [];
     const processedEnemies = new Set<string>(); // Track processed enemies to avoid duplicates
 
-    // Check enemies in each cell
-    for (const cell of cells) {
-      const enemyIds = this.gridComponent?.getEntitiesInCell(cell, 'damage');
-      if (!enemyIds) continue;
-
-      for (const enemyId of enemyIds) {
+    // Check enemies near the line
+    {
+      for (const enemyId of nearLine) {
         // Skip if already processed
         if (processedEnemies.has(enemyId)) continue;
         processedEnemies.add(enemyId);

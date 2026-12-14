@@ -1,12 +1,14 @@
+import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, vec3 } from 'gl-matrix';
 import { createNoise4D } from 'simplex-noise';
 import type { MoveTier } from '../../../components/combat/CastEffectsComponent';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
-import { airWaveAt } from '../airWave';
+import { inAirWave } from '../airWave';
 import type { AirSource, BlastWave, Turbulence } from '../propAir';
-import type { AirWaveInput, HoldInput, KickInput, PropInput, SweepInput } from './protocol';
+import type { AirWaveInput, KickInput, PropInput, SweepInput } from './protocol';
+import { ShedVortices } from './vortices';
 
 // The size of the air's eddies (metres) and how fast they turn over (a second)
 const EDDY_SIZE = 0.3;
@@ -16,9 +18,6 @@ export const WAKE_TURBULENCE = 0.6;
 const UP: Vec3 = [0, 1, 0];
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 const IDENTITY_QUAT = quat.create();
-
-/** A blast wave running: its air speed at the start, how fast its front runs and how far. */
-export type RunningWave = BlastWave & { start: number; speed: number; reach: number };
 
 /**
  * A blade's sweep under one of its wielder's sweep strikes: the shape it swept between its ends
@@ -58,13 +57,17 @@ export interface PropSweep {
  */
 export class PropFacts {
   wakes: AirSource[] = [];
-  waves: RunningWave[] = [];
+  waves: BlastWave[] = [];
   kicks: KickInput[] = [];
-  holds: HoldInput[] = [];
+  // The force fields holding, as the one field the props lie in
+  field: Physics.Field.Sum = Physics.Field.sum([]);
   // Air waves are air of their own: within one, its air is all there is, whatever air lies about
   airWaves: AirWaveInput[] = [];
+  readonly vortices = new ShedVortices();
   readonly sweeps: PropSweep[] = [];
   time = 0;
+  // Seconds the last call took the world on
+  dt = 0;
   private readonly hits = new Map<number, Set<number>>();
   private readonly random = new ParticleRandom(0xa1e);
   private readonly noise = createNoise4D(() => this.random.next());
@@ -75,25 +78,18 @@ export class PropFacts {
   take(input: PropInput): void {
     const dt = input.dt;
     this.time += dt;
+    this.dt = dt;
     this.wakes = input.wakes;
-    for (const wave of this.waves) {
-      wave.front += wave.speed * dt;
-      wave.peak = wave.start * Math.min(1, wave.width / wave.front);
-    }
-    this.waves = this.waves.filter((wave) => wave.front - wave.width < wave.reach);
-    for (const blast of input.blasts) {
-      this.waves.push({
-        center: vec3.clone(blast.center),
-        front: 0,
-        width: blast.width,
-        peak: blast.peak,
-        start: blast.peak,
-        speed: blast.speed,
-        reach: blast.reach,
-      });
-    }
+    this.vortices.take(input.vortices);
+    this.waves = input.blasts.map((blast) => ({
+      center: vec3.clone(blast.center),
+      front: blast.front,
+      width: blast.width,
+      peak: blast.peak,
+      depth: blast.depth,
+    }));
     this.kicks = input.kicks;
-    this.holds = input.holds;
+    this.field = Physics.Field.sum(input.holds);
     this.airWaves = input.airWaves;
     const live = new Set(input.strikes);
     for (const id of this.hits.keys()) if (!live.has(id)) this.hits.delete(id);
@@ -105,11 +101,11 @@ export class PropFacts {
     }
   }
 
-  /** The air of the air wave `point` lies in, into `out`: whether it lies in one. */
+  /** The air of the air blade `point` lies in, into `out`: whether it lies in one. */
   airWaveAt(out: vec3, point: Vec3 | vec3): boolean {
     for (const wave of this.airWaves) {
-      const velocity = airWaveAt(wave, wave.anchor, point);
-      if (velocity) {
+      if (inAirWave(wave, wave.anchor, point)) {
+        const { velocity } = wave;
         vec3.set(out, velocity[0], velocity[1], velocity[2]);
         return true;
       }
@@ -122,6 +118,11 @@ export class PropFacts {
     let fastest = 0;
     for (const wave of this.airWaves) fastest = Math.max(fastest, Math.hypot(...wave.velocity));
     return fastest;
+  }
+
+  /** Where what the force fields reach comes to rest, under a gravity of `gravity` world units a second². */
+  wells(gravity: number): Physics.Field.Well[] {
+    return Physics.Field.wells(this.field, gravity);
   }
 
   /** The turbulent field of eddies EDDY_SIZE metres across, turning over at EDDY_RATE. */
@@ -139,11 +140,15 @@ export class PropFacts {
   }
 }
 
+// Of a blade's length, how far a part of its sweep may cut short of the arc it swept
+const CHORD = 0.02;
+
 /**
  * A frame's sweep as the blade went: turning as it moved, its far end ran on an arc, which the
  * quad between its ends then and now cuts across as a chord. The blade turned from its direction
  * then to its direction now, about the shortest axis, as its near end went straight: the sweep is
- * cut into steps over which the chord strays from the arc by no more than the blade's thickness.
+ * cut into steps over which the chord strays from the arc by no more than the blade's thickness
+ * or CHORD of its length, the larger.
  */
 export function arcOf(sweep: SweepInput): SweepInput[] {
   const { before, from, to, radius } = sweep;
@@ -161,8 +166,10 @@ export function arcOf(sweep: SweepInput): SweepInput[] {
   vec3.scale(along0, along0, 1 / length0);
   vec3.scale(along1, along1, 1 / length1);
   const turned = vec3.angle(along0, along1);
-  // A chord over the angle φ strays from its arc by length·(1 − cos(φ/2))
-  const most = 2 * Math.acos(1 - radius / length);
+  // A chord over the angle φ strays from its arc by length·(1 − cos(φ/2)), within the plane it
+  // sweeps: short of the arc's far edge, not across the blade, so it may stray by CHORD of the
+  // blade's length however thin the blade is
+  const most = 2 * Math.acos(1 - Math.max(radius / length, CHORD));
   const steps = Math.ceil(turned / most);
   if (steps <= 1) return [sweep];
   const turn = quat.rotationTo(quat.create(), along0, along1);
@@ -224,6 +231,22 @@ function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): P
   for (const corner of corners) bound = Math.max(bound, vec3.distance(middle, corner as vec3));
   const axis = vec3.subtract(vec3.create(), to, from);
   const offset = vec3.create();
+  // The swept quad lies in a slab: about its plane, as thick as its corners stand off it. What
+  // lies outside the slab or the sphere about the corners the volume cannot meet, which tells
+  // most points apart without asking the shape
+  const normal = vec3.cross(
+    vec3.create(),
+    axis,
+    vec3.subtract(vec3.create(), before.slice(0, 3) as vec3, from),
+  );
+  const flat = vec3.length(normal) > 1e-9;
+  let off = 0;
+  if (flat) {
+    vec3.normalize(normal, normal);
+    for (const corner of corners) {
+      off = Math.max(off, Math.abs(vec3.dot(vec3.subtract(offset, corner as vec3, from), normal)));
+    }
+  }
   return {
     strike: sweep.strike,
     hits,
@@ -236,6 +259,17 @@ function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): P
     center: [middle[0], middle[1], middle[2]],
     bound,
     meets: (p, reach) => {
+      const within = radius + reach;
+      if (Math.hypot(p[0] - middle[0], p[1] - middle[1], p[2] - middle[2]) > bound + within) {
+        return false;
+      }
+      if (flat) {
+        const out =
+          (p[0] - from[0]) * normal[0] +
+          (p[1] - from[1]) * normal[1] +
+          (p[2] - from[2]) * normal[2];
+        if (Math.abs(out) > off + within) return false;
+      }
       const point = { x: p[0], y: p[1], z: p[2] };
       const place = { x: at[0], y: at[1], z: at[2] };
       if (reach <= 0) return shape.containsPoint(place, rotation, point);

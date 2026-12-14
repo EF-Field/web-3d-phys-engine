@@ -55,9 +55,24 @@ import { gameText, type Text, untranslated } from '../../ui/i18n/text';
 // The shaders read the draw's world scale off the model matrix (core/hgrp_transform.wgsl), so
 // no shading constant needs retuning when these change.
 
+// Folders the data gives one name (the player character's builds and outfits): what tells
+// them apart, after the name
+const FOLDER_QUALIFIERS: Readonly<Record<string, Text>> = {
+  endminf: { en: 'female', zh: '女' },
+  endminfink: { en: 'female, ink', zh: '女·水墨' },
+  endminfunmasked: { en: 'female, unmasked', zh: '女·无面罩' },
+  endminm: { en: 'male', zh: '男' },
+  endminmink: { en: 'male, ink', zh: '男·水墨' },
+  endminmunmasked: { en: 'male, unmasked', zh: '男·无面罩' },
+};
+
 /** What the UI calls a character: its name where the data has one, else its folder. */
 export function hgrpCharacterName(character: HGRPStageCharacter): Text {
-  return character.identity ? gameText(character.identity.name) : untranslated(character.label);
+  if (!character.identity) return untranslated(character.label);
+  const name = gameText(character.identity.name);
+  const qualifier = FOLDER_QUALIFIERS[character.label];
+  if (!qualifier) return name;
+  return { en: `${name.en} (${qualifier.en})`, zh: `${name.zh}（${qualifier.zh}）` };
 }
 
 /** A character of the roster as the stage shows it: where it stands, and whether it does. */

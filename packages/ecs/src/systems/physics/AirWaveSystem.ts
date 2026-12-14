@@ -1,37 +1,39 @@
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
-import { LifecycleComponent } from '../../components/core/LifecycleComponent';
 import { AirFlowComponent } from '../../components/physics/AirFlowComponent';
 import { AirWaveComponent } from '../../components/physics/AirWaveComponent';
+import { ColliderComponent } from '../../components/physics/ColliderComponent';
+import { RigidPropsComponent } from '../../components/physics/RigidPropsComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
-import {
-  dealAction,
-  dealtSince,
-  WorldActionsComponent,
-} from '../../components/physics/WorldActionsComponent';
+import { dealAction, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
-import { createAirWaveEntity } from '../../entities/areaEffects/airWave';
+import { dealBlast } from '../combat/MotionEffectSystem';
 import { impactBlast } from '../combat/castPushes';
 import { airFlowVelocity } from './airFlow';
-import { airWaveTube, type GroundCast, stepAirWave } from './airWave';
+import {
+  airWaveSpent,
+  airWaveTube,
+  inAirWave,
+  spendAirWave,
+  stepAirWave,
+  type TubeCast,
+} from './airWave';
 import { CollisionWorldSystem } from './CollisionWorldSystem';
+import { PropState, ROW_FLOATS } from './props/protocol';
 
 /**
- * Flies the air waves the blades' sweeps throw: each thrown (WorldActionsComponent `airWave`)
- * becomes an entity of its own (AirWaveComponent), and it moves them through the air around them by
- * the line puff law, each frame: the momentum each loses goes to the air of its tube as a push,
- * one that meets the ground turns back off it and what that took goes to the ground there as an
- * impact, and each one's lifetime is what the law leaves it at its speed through the air now —
- * LifecycleSystem removes it once that is none.
+ * Flies the air blades the strikes throw (AirWaveComponent, entities of their own), each frame:
+ * the air drags each, the momentum it loses going to the air of its crescent as a push; each
+ * prop its crescent comes over for the first time costs it the energy of throwing it at its
+ * speed (the prop simulation throws it, the blade's air moving it); one that meets the ground
+ * gives it all it has left as a blast there and is gone, and one whose energy has run under its
+ * end falls apart.
  */
 export class AirWaveSystem extends System {
   static readonly systemName = 'AirWaveSystem';
 
   private readonly air = vec3.create();
-  // The scene's actions and the serial of the last one read: a record not read before is read
-  // from now on, so waves thrown while no one flew them stay unthrown
-  private taken: { actions: WorldActionsComponent; serial: number } | undefined;
 
   constructor() {
     super(AirWaveSystem.systemName, SystemPriorities.AIR_WAVES, 'render');
@@ -43,7 +45,6 @@ export class AirWaveSystem extends System {
       .getEntitiesWithComponents([WorldActionsComponent])[0]
       ?.tryGetComponent(WorldActionsComponent);
     if (!out) return;
-    this.throwNew(out);
     const { unit } = out;
     const flow = this.world
       .getEntitiesWithComponents([AirFlowComponent])[0]
@@ -52,81 +53,59 @@ export class AirWaveSystem extends System {
       CollisionWorldSystem.systemName,
       this.priority,
     );
-    // The ground in metres
-    const ground: GroundCast = (origin, direction, distance) => {
-      const hit = collision?.castGround(
-        [origin[0] * unit, origin[1] * unit, origin[2] * unit],
-        direction,
-        distance * unit,
-      );
-      if (!hit) return undefined;
-      const { point, normal } = hit;
-      return {
-        point: [point[0] / unit, point[1] / unit, point[2] / unit],
-        normal,
-        distance: hit.distance / unit,
-      };
-    };
     for (const entity of this.world.getEntitiesWithComponents([
       AirWaveComponent,
       Transform3DComponent,
-      LifecycleComponent,
     ])) {
       const wave = entity.getComponent<AirWaveComponent>(AirWaveComponent.componentName);
       const transform = entity.getComponent<Transform3DComponent>(
         Transform3DComponent.componentName,
       );
       const { position } = transform;
-      const anchor: Physics.Vec3 = [position[0] / unit, position[1] / unit, position[2] / unit];
       // The air it moves through, m/s, at its anchor
       const air: Physics.Vec3 = [0, 0, 0];
       if (flow) {
         airFlowVelocity(this.air, flow, position);
         for (let k = 0; k < 3; k++) air[k] = this.air[k] / unit;
       }
-      const step = stepAirWave(wave, anchor, air, deltaTime, ground);
+      const tube = entity.tryGetComponent(ColliderComponent)?.shape3D;
+      const ground: TubeCast = (direction, distance) => {
+        if (tube?.kind !== 'tube' || !collision) return undefined;
+        const hit = collision.castTube(entity, direction, distance * unit);
+        if (!hit) return undefined;
+        const { point, normal } = hit;
+        return {
+          point: [point[0] / unit, point[1] / unit, point[2] / unit],
+          normal,
+          distance: hit.distance / unit,
+        };
+      };
+      const step = stepAirWave(wave, air, deltaTime, ground);
+      const anchor: Physics.Vec3 = [
+        position[0] / unit + step.moved[0],
+        position[1] / unit + step.moved[1],
+        position[2] / unit + step.moved[2],
+      ];
       this.shed(out, wave, anchor);
+      transform.setPosition([anchor[0] * unit, anchor[1] * unit, anchor[2] * unit]);
       if (step.impact) {
-        const blast = impactBlast(step.impact.point, step.impact.energy);
-        if (blast) {
-          dealAction(out, {
-            kind: 'blast',
-            shape: inWorld(blast.shape, unit),
-            impulse: blast.impulse,
-            speed: blast.speed,
-          });
-        }
+        this.blast(out, step.impact.point, step.impact.energy);
+        this.world.removeEntity(entity);
+        continue;
       }
-      transform.setPosition([
-        position[0] + step.moved[0] * unit,
-        position[1] + step.moved[1] * unit,
-        position[2] + step.moved[2] * unit,
-      ]);
-      entity
-        .getComponent<LifecycleComponent>(LifecycleComponent.componentName)
-        .recreate(step.seconds * 1000);
+      this.throwProps(wave, anchor, unit);
+      if (airWaveSpent(wave)) this.world.removeEntity(entity);
     }
   }
 
-  // Without it no wave flies: those flying go with it
+  // Without it no blade flies: those flying go with it
   destroy(): void {
     for (const entity of this.world.getEntitiesWithComponents([AirWaveComponent])) {
       this.world.removeEntity(entity);
     }
-    this.taken = undefined;
   }
 
-  // The waves thrown since the last update, each laid as an entity of its own
-  private throwNew(out: WorldActionsComponent): void {
-    const taken = this.taken?.actions === out ? this.taken.serial : out.serial;
-    this.taken = { actions: out, serial: out.serial };
-    for (const action of dealtSince(out, taken)) {
-      if (action.kind !== 'airWave') continue;
-      createAirWaveEntity(this.world, { ...action.wave, anchor: action.anchor });
-    }
-  }
-
-  // What a wave lost this step, to the air of its tube, each length of it its share
+  // What a blade lost to the air this step, to the air of its crescent, each length its share
   private shed(out: WorldActionsComponent, wave: AirWaveComponent, anchor: Physics.Vec3): void {
     const amount = Math.hypot(...wave.shed);
     if (!(amount > 0) || !(wave.length > 0)) return;
@@ -145,6 +124,75 @@ export class AirWaveSystem extends System {
       });
     }
   }
+
+  // Each prop in what the blade's crescent (metres about `anchor`) swept that it has not thrown yet
+  // costs it m·v² at its speed: the kinetic energy the prop takes, and as much again lost in
+  // the blow, as when a body far heavier than what it hits carries it along
+  private throwProps(wave: AirWaveComponent, anchor: Physics.Vec3, unit: number): void {
+    const [low, high] = boundsOf([
+      ...airWaveTube(wave, anchor),
+      ...airWaveTube(wave, [
+        anchor[0] - wave.moved[0],
+        anchor[1] - wave.moved[1],
+        anchor[2] - wave.moved[2],
+      ]),
+    ]);
+    const speed = Math.hypot(...wave.velocity);
+    const point: Physics.Vec3 = [0, 0, 0];
+    let spent = 0;
+    for (const entity of this.world.getEntitiesWithComponents([RigidPropsComponent])) {
+      const props = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+      const field = props.field;
+      if (!field) continue;
+      const { to } = field;
+      const { states } = field.output;
+      for (let i = 0; i < props.props.length; i++) {
+        if (states[i] === PropState.DORMANT) continue;
+        const at = i * ROW_FLOATS;
+        point[0] = to[at + 3] / unit;
+        point[1] = to[at + 7] / unit;
+        point[2] = to[at + 11] / unit;
+        if (!inside(point, low, high)) continue;
+        if (!inAirWave(wave, anchor, point)) continue;
+        const key = `${field.id}:${i}`;
+        if (wave.hit.has(key)) continue;
+        wave.hit.add(key);
+        const prop = props.props[i];
+        const scale = prop.scale ?? 1;
+        spent += props.kinds[prop.kind].mass * scale ** 3 * speed * speed;
+      }
+    }
+    if (spent > 0) spendAirWave(wave, spent);
+  }
+
+  // What a blade had left when it met the ground, the ground's at `point` (metres): a blast
+  private blast(out: WorldActionsComponent, point: ArrayLike<number>, energy: number): void {
+    dealBlast(this.world, out, point, energy);
+  }
+}
+
+function boundsOf(tube: Physics.Volume.Capsule[]): [Physics.Vec3, Physics.Vec3] {
+  const low: Physics.Vec3 = [Infinity, Infinity, Infinity];
+  const high: Physics.Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (const capsule of tube) {
+    const [a, b] = Physics.Volume.bounds(capsule);
+    for (let k = 0; k < 3; k++) {
+      low[k] = Math.min(low[k], a[k]);
+      high[k] = Math.max(high[k], b[k]);
+    }
+  }
+  return [low, high];
+}
+
+function inside(point: Physics.Vec3, low: Physics.Vec3, high: Physics.Vec3): boolean {
+  return (
+    point[0] >= low[0] &&
+    point[0] <= high[0] &&
+    point[1] >= low[1] &&
+    point[1] <= high[1] &&
+    point[2] >= low[2] &&
+    point[2] <= high[2]
+  );
 }
 
 function inWorld<S extends Physics.Volume.Shape>(shape: S, unit: number): S {

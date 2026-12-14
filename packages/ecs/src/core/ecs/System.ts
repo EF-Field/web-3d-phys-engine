@@ -108,4 +108,8 @@ export abstract class System implements ISystem {
   destroy(): void {
     // Override in derived classes
   }
+
+  recover(_error: unknown): void {
+    // Override in systems that hold state across updates
+  }
 }

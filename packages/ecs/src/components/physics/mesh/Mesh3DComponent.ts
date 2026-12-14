@@ -65,6 +65,19 @@ export class Mesh3DComponent extends Component {
     this.initializeData();
   }
 
+  /**
+   * Gives a procedural mesh new vertices and indices: its geometry is built anew from them on
+   * the next frame, under the same identity (GeometryManager.drawGeometry retires the old one).
+   * For a mesh whose shape changes by other means than an animation.
+   */
+  setMesh(vertices: Vertex3D[], indices: number[]): void {
+    if (this.descriptor.type !== 'mesh') {
+      throw new Error(`Mesh3D: setMesh on a ${this.descriptor.type} mesh`);
+    }
+    this.descriptor = { ...this.descriptor, vertices, indices };
+    this.geometryData = undefined;
+  }
+
   private initializeData(): void {
     if (this.descriptor.type === 'gltf') {
       this.assetId = this.descriptor.assetId;

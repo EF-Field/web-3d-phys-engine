@@ -61,6 +61,12 @@ export class Input3DSystem extends System {
   private mouseButtons: Set<number> = new Set();
   // Where the left button went down on the scene; undefined while it is up
   private pressedAt: [number, number] | undefined;
+  // Where the primary touch is, for the pinch a second finger starts
+  private primaryAt: [number, number] = [0, 0];
+  // The touch or pen pointer that holds the left button; undefined while none does
+  private touchPointer: number | undefined;
+  // The two fingers of a pinch and their spacing at the last move; undefined while none
+  private pinch: { ids: [number, number]; points: [number, number][]; spacing: number } | undefined;
   private isPointerLocked: boolean = false;
   // Whether the active camera asked for the lock as of the last update
   private lockWanted = false;
@@ -80,6 +86,12 @@ export class Input3DSystem extends System {
     this.rootElement.addEventListener('mousedown', this.handleMouseDown);
     this.rootElement.addEventListener('mouseup', this.handleMouseUp);
     this.rootElement.addEventListener('contextmenu', this.handleContextMenu);
+
+    // touch and pen events
+    this.rootElement.addEventListener('pointerdown', this.handlePointerDown);
+    this.rootElement.addEventListener('pointermove', this.handlePointerMove);
+    this.rootElement.addEventListener('pointerup', this.handlePointerUp);
+    this.rootElement.addEventListener('pointercancel', this.handlePointerUp);
 
     // pointer lock events
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
@@ -102,6 +114,11 @@ export class Input3DSystem extends System {
     this.rootElement.removeEventListener('mousedown', this.handleMouseDown);
     this.rootElement.removeEventListener('mouseup', this.handleMouseUp);
     this.rootElement.removeEventListener('contextmenu', this.handleContextMenu);
+
+    this.rootElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.rootElement.removeEventListener('pointermove', this.handlePointerMove);
+    this.rootElement.removeEventListener('pointerup', this.handlePointerUp);
+    this.rootElement.removeEventListener('pointercancel', this.handlePointerUp);
 
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
     document.removeEventListener('pointerlockerror', this.handlePointerLockError);
@@ -223,14 +240,88 @@ export class Input3DSystem extends System {
   };
 
   private handleMouseUp = (event: MouseEvent) => {
-    if (event.button === 0 && this.pressedAt) {
+    this.release(event.button, event.clientX, event.clientY);
+  };
+
+  private release(button: number, clientX: number, clientY: number): void {
+    if (button === 0 && this.pressedAt) {
       const [x, y] = this.pressedAt;
       this.pressedAt = undefined;
-      if (Math.hypot(event.clientX - x, event.clientY - y) <= CLICK_SLOP) this.addPress('click');
+      if (Math.hypot(clientX - x, clientY - y) <= CLICK_SLOP) this.addPress('click');
     }
-    this.mouseButtons.delete(event.button);
+    this.mouseButtons.delete(button);
+    this.updateMouseButtons();
+  }
+
+  // A touch or pen press is the left button: a drag turns the camera, a tap clicks. A second
+  // finger turns the gesture into a pinch, which zooms and ends the turn. The mouse keeps its
+  // own events, because a mouse button pressed while another is held arrives as a
+  // pointermove, not a pointerdown.
+  private handlePointerDown = (event: PointerEvent) => {
+    if (event.pointerType === 'mouse') return;
+    if (!isSceneSurfaceEvent(event)) return;
+    // Suppresses the compatibility mouse events, which would press the button a second time
+    event.preventDefault();
+    if (event.isPrimary) {
+      this.touchPointer = event.pointerId;
+      this.pressedAt = [event.clientX, event.clientY];
+      this.mouseButtons.add(0);
+      this.updateMouseButtons();
+      this.initializeMousePosition(event.clientX, event.clientY);
+      this.primaryAt = [event.clientX, event.clientY];
+      return;
+    }
+    if (this.touchPointer === undefined || this.pinch) return;
+    const first = this.primaryAt;
+    const second: [number, number] = [event.clientX, event.clientY];
+    this.pinch = {
+      ids: [this.touchPointer, event.pointerId],
+      points: [first, second],
+      spacing: Math.hypot(second[0] - first[0], second[1] - first[1]),
+    };
+    // The turn ends without a click; the primary finger now only pinches
+    this.touchPointer = undefined;
+    this.pressedAt = undefined;
+    this.mouseButtons.delete(0);
     this.updateMouseButtons();
   };
+
+  private handlePointerMove = (event: PointerEvent) => {
+    if (event.isPrimary) this.primaryAt = [event.clientX, event.clientY];
+    const pinch = this.pinch;
+    if (pinch) {
+      const index = pinch.ids.indexOf(event.pointerId);
+      if (index < 0) return;
+      pinch.points[index] = [event.clientX, event.clientY];
+      const [a, b] = pinch.points;
+      const spacing = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      // Fingers spreading bring the camera closer
+      if (pinch.spacing > 0 && spacing > 0) this.addPinch(pinch.spacing / spacing);
+      pinch.spacing = spacing;
+      return;
+    }
+    if (event.pointerId !== this.touchPointer) return;
+    this.updateMousePosition(event.clientX, event.clientY);
+  };
+
+  // A cancelled touch (the system took the gesture) releases without clicking. A finger lifted
+  // from a pinch ends it; the one left down turns nothing until it is lifted too.
+  private handlePointerUp = (event: PointerEvent) => {
+    if (this.pinch?.ids.includes(event.pointerId)) {
+      this.pinch = undefined;
+      return;
+    }
+    if (event.pointerId !== this.touchPointer) return;
+    this.touchPointer = undefined;
+    if (event.type === 'pointercancel') this.pressedAt = undefined;
+    this.release(0, event.clientX, event.clientY);
+  };
+
+  private addPinch(factor: number): void {
+    for (const entity of this.inputEntities) {
+      entity.tryGetComponent(Input3DComponent)?.addPinch(factor);
+    }
+  }
 
   private handlePointerLockChange = () => {
     this.isPointerLocked = document.pointerLockElement === this.rootElement;

@@ -200,31 +200,67 @@ export function retireProps(
     live[pick] = live[live.length - 1];
     live.pop();
     const kind = field.props[index].kind;
-    const last = owners[kind][--counts[kind]];
-    const from = field.slots[index];
-    const to = field.slots[last];
-    field.slots[index] = to;
-    field.slots[last] = from;
-    owners[kind][from] = last;
-    owners[kind][to] = index;
-    // The slots' params (a procedural prop's seed) go with their props
-    const { records } = batches[kind];
-    if (records.kind === 'upload') {
-      const a = from * MESH_INSTANCE_FLOATS + MESH_INSTANCE.params;
-      const b = to * MESH_INSTANCE_FLOATS + MESH_INSTANCE.params;
-      const param = records.data[a];
-      records.data[a] = records.data[b];
-      records.data[b] = param;
-    }
-    props.reslot(field, last);
-    props.retireProp(field, index);
+    retireSlot(props, field, batches[kind], owners[kind], index, --counts[kind]);
   }
   showLive(entity);
   return retired;
 }
 
+/**
+ * Takes the props `indices` of a field (live ones) out of the world, as retireProps does those
+ * it picks.
+ */
+export function retirePropsAt(props: PropWorldSystem, entity: Entity, indices: number[]): void {
+  const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+  const batches = entity.getComponent<InstanceRenderComponent>(
+    InstanceRenderComponent.componentName,
+  ).batches;
+  const owners = field.kinds.map((_, kind) => slotOwners(field, kind));
+  const counts = field.liveCounts();
+  for (const index of indices) {
+    if (field.props[index].dormant) continue;
+    const kind = field.props[index].kind;
+    retireSlot(props, field, batches[kind], owners[kind], index, --counts[kind]);
+  }
+  showLive(entity);
+}
+
+// Retires prop `index`, trading slots with its kind's last live one (the holder of slot `end`)
+function retireSlot(
+  props: PropWorldSystem,
+  field: RigidPropsComponent,
+  batch: InstanceRenderComponent['batches'][number],
+  owners: number[],
+  index: number,
+  end: number,
+): void {
+  const last = owners[end];
+  const from = field.slots[index];
+  const to = field.slots[last];
+  field.slots[index] = to;
+  field.slots[last] = from;
+  owners[from] = last;
+  owners[to] = index;
+  // The slots' params (a procedural prop's seed, its tint) go with their props
+  const { records } = batch;
+  if (records.kind === 'upload') {
+    const a = from * MESH_INSTANCE_FLOATS + MESH_INSTANCE.params;
+    const b = to * MESH_INSTANCE_FLOATS + MESH_INSTANCE.params;
+    for (let k = 0; k < 4; k++) {
+      const param = records.data[a + k];
+      records.data[a + k] = records.data[b + k];
+      records.data[b + k] = param;
+    }
+    // A prop comes back into the world untinted
+    records.data[b + 2] = 0;
+    records.data[b + 3] = 0;
+  }
+  props.reslot(field, last);
+  props.retireProp(field, index);
+}
+
 // Which prop holds each slot of a kind's batch
-function slotOwners(field: RigidPropsComponent, kind: number): number[] {
+export function slotOwners(field: RigidPropsComponent, kind: number): number[] {
   const owners: number[] = [];
   field.props.forEach((prop, i) => {
     if (prop.kind === kind) owners[field.slots[i]] = i;
@@ -232,8 +268,8 @@ function slotOwners(field: RigidPropsComponent, kind: number): number[] {
   return owners;
 }
 
-// Draws each kind's live props: they hold its first slots
-function showLive(entity: Entity): void {
+/** Draws each kind's live props of a field's entity: they hold its first slots. */
+export function showLive(entity: Entity): void {
   const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
   const live = field.liveCounts();
   entity

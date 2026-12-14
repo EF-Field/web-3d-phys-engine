@@ -62,6 +62,7 @@ pnpm --filter @web-3d-phys-engine/factory test        # factory simulation: layo
 pnpm --filter @web-3d-phys-engine/reaction test       # reaction core: enthalpy, ledger, states, fire
 pnpm --filter @web-3d-phys-engine/physics test        # physics formulas: drag laws, grid sampling
 pnpm --filter @web-3d-phys-engine/ecs test:gpu        # the GPU factory tick against the CPU reference
+pnpm --filter @web-3d-phys-engine/ecs test:speed      # timed suites, alone (the spatial grid's 1 ms budget)
 pnpm --filter @web-3d-phys-engine/reaction test:gpu   # the surface kernels against the CPU step
 ```
 
@@ -150,7 +151,7 @@ went into carving one working tree into six per-problem commits.
 
 ### Monorepo layout and module resolution (read this first)
 
-Eight source packages plus an asset submodule:
+Nine source packages plus an asset submodule:
 
 - `packages/ecs` — ECS core plus all game components/systems (including the render *systems*).
 - `packages/animation` — animation data and evaluation, no GPU and no ECS: the clip model and
@@ -169,12 +170,18 @@ Eight source packages plus an asset submodule:
 source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid drag (`fluid/`: the law and its exact step in `drag.ts`, one file per
   shape for its C_d·A and forces — `plate`, `box`, `sphere`, `upright` — the momentum a body
   sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`), the shapes things act on
-  (`volume/`: sphere, cylinder, capsule, box — containment, bounds, volume) and the grids
+  (`volume/`: sphere, cylinder, capsule, box — containment, bounds, volume) throws (`motion/launch.ts`: the velocity that lands a body
+  at a point, aimed through drag) and the grids
   (`grid/staggered.ts`: staggered-grid sampling; `grid/uniform.ts`: the volume of a shape in each
   cell). A formula a second package needs lives here, never as a copy; world
   units are converted at the caller. Callers import only the namespace, `import { Physics } from
   '@physics'`, so every call names the subset it comes from (`Physics.Fluid.Plate.force`,
   `Physics.Grid.Staggered.velocityAt`). Design: the kb's `design/physics/physics-package.md`.
+- `packages/workers` — the engine's worker pool, no GPU and no ECS: `WorkerPool` (`pool.ts`:
+  services shared by the least busy worker or leased to one caller) and what a worker runs to
+  offer them (`serve.ts`), over comlink. It imports no package; callers import `@workers/pool` /
+  `@workers/serve`. Which services there are is not its business: the table is ecs's and the
+  app's (see the renderer section).
 - `packages/factory` — the factory-building simulation, no GPU and no ECS: grid placement
   (`layout.ts`), the layout compiled into flat arrays (`graph.ts`: belt lines, building slots,
   recipes, port links), the running state (`state.ts`) and the deterministic fixed-step tick
@@ -189,7 +196,7 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   its read-back mirror: ecs's `factoryJob` stops the GPU, reads back, syncs and re-uploads on an
   edit. Content comes in as `FactoryRules`; the package imports no other package.
 - `packages/reaction` — the reaction engine (heat, phase, burning; the design is the kb's
-  `design/reaction/reaction-engine.md`). `core/` is pure and imports no package but `@physics`: the substance
+  `design/reaction/reaction-engine.md`). `core/` is pure and imports no package but `@physics` and ecs's spatial grid (`@ecs/core/spatial`, which holds no ECS types): the substance
   table (`substance.ts`: bulk properties grouped thermo / surface / mechanics, compiled into an
   enthalpy curve per substance), a lumped carrier of conserved quantities (`body.ts`: a mass per
   substance and one enthalpy; temperature and the phase split are derived by `equilibrate`, so
@@ -219,9 +226,21 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   (`ForceFieldComponent`, type `areaEffect`, laid by `ForceFieldSystem`, removed by `LifecycleSystem` when their
   time is up) — reach the loose props, through `PropActionSystem`, and of them only a field's damping the air,
   a force over a body of still air being held by the pressure it raises).
+  `world/` holds a scene's reactions with no ECS in them: the step over carriers (`step.ts`), the
+  loose props that react as a store its callers command and read reports of (`props.ts`: each a
+  carrier of its own in the box it takes where it lies), and where
+  the step runs (`reactions.ts`: `Reactions`, on `ReactionMediumComponent.reactions` — here, or
+  on a leased worker, `remote.ts` / `world.ts` over `protocol.ts`, the air's cells in shared
+  memory and the air itself still stepped by the GPU on the main thread).
   `ecs/` holds the components and the system (`ReactionSystem`, logic, `SystemPriorities.REACTION`;
   who touches whom and whose flame reaches whom it finds each update from where the bodies
-  rest, `core/geometry.ts`)
+  rest, `core/geometry.ts`; heat laid in the scene as an area effect, ecs's `HeatFieldComponent` — a
+  cast's `heat` effect or a stage's — reaches the bodies within it as a bath through
+  `HeatFieldSystem`; a field of loose props tagged with what they are made of,
+  `ReactivePropsComponent`, has the props heat reaches react, each a carrier of its own for as
+  long as it is hot — `ReactivePropsSystem` — the flames of the bodies burning within one cell of
+  the ground standing as one fire that washes and lights what is near (`core/fire.ts`), and
+  `FlameViewSystem` draws the fires over the burning ones)
   and imports `@ecs`; ecs never imports reaction. `render/` holds what reacting matter is drawn
   with: the package's own WGSL (`render/shaders/`, include paths `reaction/<file>`), the
   parameter schemas and the shader modules, handed to the renderer as a `ShaderLibrary`
@@ -271,7 +290,7 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   live there too.
 
 **Nothing is ever built as a package.** All cross-package imports go through the `@ecs/*` /
-`@renderer/*` / `@animation/*` / `@factory/*` / `@physics/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
+`@renderer/*` / `@animation/*` / `@factory/*` / `@physics/*` / `@workers/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
 across directories. Package-name imports (`@web-3d-phys-engine/*`) do not appear in source, and
 ecs/renderer deliberately declare no workspace dependency on each other (doing so created a pnpm
 cyclic-dependency warning). `packages/renderer`'s `main: dist` + `tsc -b` build script is
@@ -279,7 +298,7 @@ vestigial — nothing consumes `dist`.
 
 Aliases are declared in **places that must stay in sync**: root `tsconfig.json` `paths`,
 `packages/web-client/vite.config.ts` `resolve.alias`, and the vitest configs of ecs, renderer,
-animation, factory, physics, reaction, hgrp and web-client (a package's config lists the aliases of what it may import).
+animation, factory, physics, workers, reaction, hgrp and web-client (a package's config lists the aliases of what it may import).
 
 TypeScript uses `module: ESNext` + `moduleResolution: bundler`. Why (and why NodeNext doesn't
 work here, and how to handle a dependency whose `exports` map blocks deep type imports) is
@@ -290,7 +309,7 @@ documented in `docs/toolchain.md` — read it before touching module/resolution 
 Target rule: dependencies flow one way — `web-client → hgrp → ecs → renderer → animation →
 (third-party only)`; ecs, hgrp and web-client also import animation and factory directly
 (`packages/factory`, like animation, imports no other package; the renderer never imports it);
-`packages/physics` imports no other package and any package may import it; and an `@hgrp`
+`packages/physics` and `packages/workers` import no other package and any package may import them; and an `@hgrp`
 import below web-client is a layering violation. `packages/animation`
 imports no other package: a `@renderer` / `@ecs` import there is a layering violation.
 The renderer owns its input vocabulary (`geometry/`, `assets/`, `material/`, `frame/` — the
@@ -301,6 +320,16 @@ any new renderer→ecs import as a layering violation, not a convenience.
 
 ### ECS package
 
+- **Neighbour searches go through one spatial grid** (`core/spatial/`): `SpatialGrid`, a sparse
+  uniform grid refilled each step and sorted by cell (CSR, typed arrays, no allocation once
+  grown; planar columns, volumes visited once per query, close pairs, coarser grids derived
+  from finer ones), and `SpatialIndex`, the grids of a step by population, each laid out on its
+  first query after its owner says it `moved`. Neither holds an ECS type, so the prop worker
+  and reaction's `core/` use them too. No second hash grid is written anywhere.
+  The world's entities are searched through `SpatialGridComponent` (a system `track`s a
+  population: components, types, how an entity is placed; `near` / `grid` / `members` read the
+  step's grid) and `SpatialGridSystem` (SPATIAL_GRID: starts each step); the dormant 2D gameplay
+  systems search the screen-plane populations of `systems/screenPopulations.ts`.
 - `World` (`packages/ecs/src/core/ecs/World.ts`) is the coordinator — there is no separate
   SystemManager. Systems register with a `SystemPriorities` value (lower = earlier;
   per-group ranges `group * 1000`, step 10 inside a group, so a new system takes a free value
@@ -314,7 +343,12 @@ any new renderer→ecs import as a layering violation, not a convenience.
   Pooled entity/component classes are registered in the hardcoded lists in
   `packages/ecs/src/core/pool/constants.ts` (`EntityPoolList`, `ComponentPoolList`). A new pooled
   component **must** be added there, or `world.createComponent` silently falls back to plain
-  construction.
+  construction. Those lists are ecs's own classes; another package's are pooled by the world
+  on request, `World.poolComponents(classes)`: a package lists its classes in one place
+  (reaction: `ecs/components.ts`, `REACTION_COMPONENTS`) and its system bundle names them
+  (`SystemBundle.components`), so they are pooled as the bundle is added; a stage that lays
+  such a component before any bundle calls `poolComponents` itself. A removed entity's
+  components all go back to their pools, so one of a class with no pool warns.
 - Workers: `WorkerPoolManager` + `general.worker.ts` (imported with `?worker`) handle collision
   and ray-tracing tasks.
 
@@ -356,11 +390,13 @@ which extracts per-entity render data, assembles `FrameData`, and calls
   `assets/worker/` on the engine's worker pool — glb and clip parsing, KTX2 transcoding — so
   `@gltf-transform` stays off the main thread) vs `AssetRegistry` (CPU-side registry, deliberately
   separate from GPU resource creation).
-- **One worker pool for the engine** (`renderer/src/workers/`: `WorkerPool` + `serve`): every
+- **One worker pool for the engine** (`packages/workers`: `WorkerPool` + `serve`): every
   worker serves every service, each loaded on first open. Shared work (`use`: the asset jobs)
   goes to the least busy unleased worker; a stateful service that answers every frame (the prop
-  simulation) `lease`s a worker for itself. The entry and the service table are ecs's
-  (`core/worker/engine.worker.ts`, `engineWorkers.ts`); `Game` creates the pool, hands it to
+  simulation, the reactions) `lease`s a worker for itself. The engine's service table is ecs's
+  (`core/worker/engineWorkers.ts`: `ENGINE_SERVICES`), the entry and the pool the app's
+  (web-client `game/engine.worker.ts`, `game/workers.ts`), which add the services of packages above
+  ecs (reaction's `world/service.ts`); `Game` creates the pool, hands it to
   `AssetLoader.useWorkers` and `PooledPropBackend`, and disposes it. A new off-thread service is a
   factory row there, never another `?worker`. The 2D-era `WorkerPoolManager` is separate (dormant).
 - **Pipelines are cached by a semantic key** (`generateSemanticPipelineKey`: renderPass,

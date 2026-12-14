@@ -6,6 +6,7 @@ import {
   fetchBytes,
   urlByteSource,
 } from '../../assets/download';
+import { imageDataOf } from '../../assets/image/decode';
 import { compressedTextureBytes, type CompressedTextureTarget } from '../../assets/ktx2/types';
 import { isKTX2 } from '../../assets/ktx2/file';
 import type { GLTFDocumentEdits } from '../../assets/gltfEdits';
@@ -29,15 +30,6 @@ import {
   AssetType,
   RawDataType,
 } from './AssetRegistry';
-
-// Decode images as authored: no alpha premultiplication — a data texture's RGB must survive
-// its alpha (the SDF mask is alpha 0 over most of the face, the surface map's alpha is its
-// smoothness, the iris base alpha is a highlight mask) — and no color-space conversion, since
-// the sRGB texture formats do the decoding for color textures.
-const IMAGE_DECODE_OPTIONS: ImageBitmapOptions = {
-  premultiplyAlpha: 'none',
-  colorSpaceConversion: 'none',
-};
 
 /**
  * Asset Loader - Centralized asset loading for the game engine
@@ -165,14 +157,14 @@ export class AssetLoader {
     try {
       console.log(`[AssetLoader] Loading texture: ${source.id}`);
 
-      // The registry holds exactly one decoded-image type — ImageBitmap — so every GPU-texture
+      // The registry holds exactly one decoded-image type — ImageData — so every GPU-texture
       // creation site can rely on it (HTMLImageElement registrations silently fell through
-      // MaterialBinder's ImageBitmap check and rendered as the default white texture).
+      // MaterialBinder's image check and rendered as the default white texture).
       const bytes = await source.read(report);
       if (isKTX2(bytes)) {
         await this.loadCompressedTexture(bytes, assetId);
       } else {
-        await this.loadTextureFromBlob(new Blob([bytes]), assetId);
+        await this.loadImageTexture(bytes, assetId);
       }
 
       console.log(`[AssetLoader] Successfully loaded texture: ${assetId}`);
@@ -197,8 +189,8 @@ export class AssetLoader {
     try {
       console.log(`[AssetLoader] Loading texture from file: ${file.name}`);
 
-      // File is a Blob; decode through the same ImageBitmap registration path as URLs
-      await this.loadTextureFromBlob(file, assetId);
+      // Decoded through the same registration path as URLs
+      await this.loadImageTexture(new Uint8Array(await file.arrayBuffer()), assetId);
 
       console.log(`[AssetLoader] Successfully loaded texture: ${assetId}`);
     } catch (error) {
@@ -289,7 +281,7 @@ export class AssetLoader {
   private static workers: AssetWorkers | undefined;
 
   /**
-   * The workers assets are decoded on (glTF, clips, KTX2): the app's worker pool, handed in at
+   * The workers assets are decoded on (glTF, clips, KTX2, images): the app's worker pool, handed in at
    * boot and taken back (undefined) when the pool is disposed.
    */
   static useWorkers(workers: AssetWorkers | undefined): void {
@@ -487,10 +479,7 @@ export class AssetLoader {
       if (!image) continue;
       const textureId = `${assetId}_${key}_mat${materialIndex}`;
       try {
-        await this.loadTextureFromBlob(
-          new Blob([image.bytes as Uint8Array<ArrayBuffer>], { type: image.mimeType }),
-          textureId,
-        );
+        await this.loadImageTexture(image.bytes, textureId);
         material[key] = textureId;
       } catch (error) {
         console.warn(`[AssetLoader] Failed to load texture ${key} for ${assetId}:`, error);
@@ -501,25 +490,22 @@ export class AssetLoader {
   }
 
   /**
-   * Load texture from Blob data (for embedded GLTF textures)
+   * An image file's texels as authored (assets/image/decode), decoded on the worker pool. Not
+   * through `createImageBitmap`: a data texture's RGB must survive its alpha, which WebKit's
+   * ImageBitmap does not keep.
    */
-  private static async loadTextureFromBlob(blob: Blob, assetId: string): Promise<void> {
-    try {
-      const imageBitmap = await createImageBitmap(blob, IMAGE_DECODE_OPTIONS);
+  static async decodeImage(bytes: Uint8Array): Promise<ImageData> {
+    return imageDataOf(await this.assetWorkers().run('image', { bytes: ownedBuffer(bytes) }));
+  }
 
-      const metadata: AssetMetadata = {
-        type: 'texture',
-        dependencies: [],
-        memorySize: imageBitmap.width * imageBitmap.height * 4, // RGBA
-      };
-
-      assetRegistry.register(assetId, imageBitmap, metadata);
-
-      console.log(`[AssetLoader] Loaded texture from blob: ${assetId}`);
-    } catch (error) {
-      console.error(`[AssetLoader] Failed to load texture from blob:`, error);
-      throw error;
-    }
+  private static async loadImageTexture(bytes: Uint8Array, assetId: string): Promise<void> {
+    const image = await this.decodeImage(bytes);
+    const metadata: AssetMetadata = {
+      type: 'texture',
+      dependencies: [],
+      memorySize: image.width * image.height * 4, // RGBA
+    };
+    assetRegistry.register(assetId, image, metadata);
   }
 
   /**

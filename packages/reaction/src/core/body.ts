@@ -100,6 +100,9 @@ export interface Body {
   // m³ of the condensed phases, m²
   volume: number;
   area: number;
+  // m²: the surface of the whole it makes where it is loose pieces lying apart, a heap, whose
+  // `area` is all its pieces'; unset for one solid
+  outside: number | undefined;
   // m³ of liquid the body holds, and can hold
   liquidVolume: number;
   liquidCapacity: number;
@@ -156,6 +159,7 @@ export function createBody(rules: Rules, props: BodyProps): Body {
     mass: 0,
     volume: 0,
     area: 0,
+    outside: undefined,
     liquidVolume: 0,
     liquidCapacity: 0,
     saturation: 0,
@@ -225,7 +229,11 @@ export function createBody(rules: Rules, props: BodyProps): Body {
   return body;
 }
 
-export function phaseMassOf(body: Body, substance: number, phase: number): number {
+export function phaseMassOf(
+  body: Pick<Body, 'phaseMass'>,
+  substance: number,
+  phase: number,
+): number {
   return phase < 0 ? 0 : body.phaseMass[substance * PHASE_SLOTS + phase];
 }
 

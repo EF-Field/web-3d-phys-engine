@@ -254,7 +254,7 @@ class FactoryLoader {
     const { file, cell, columns } = this.catalog.iconAtlas;
     const texture = await this.texture(file);
     const image = assetRegistry.getAssetData(texture);
-    if (!(image instanceof ImageBitmap)) {
+    if (!(image instanceof ImageData)) {
       throw new Error(`[hgrp] factory icon atlas ${file} did not decode to an image`);
     }
     return { texture, columns, rows: image.height / cell };
@@ -263,7 +263,7 @@ class FactoryLoader {
   /** Lines of text drawn into a one-column atlas, a cell per line. */
   async textAtlas(key: string, lines: string[], look: TextAtlasLook): Promise<InstanceAtlas> {
     const texture = `factory:text:${key}`;
-    const image = await createTextAtlas(lines, look);
+    const image = createTextAtlas(lines, look);
     assetRegistry.register(texture, image, {
       type: 'texture',
       dependencies: [],
@@ -491,7 +491,7 @@ class FactoryLoader {
 
   private size(texture: string): { width: number; height: number } {
     const data = assetRegistry.getAssetData(texture);
-    if (!(data instanceof ImageBitmap) && !isCompressedTexture(data)) {
+    if (!(data instanceof ImageData) && !isCompressedTexture(data)) {
       throw new Error(`[hgrp] factory texture ${texture} did not decode to an image`);
     }
     return data;

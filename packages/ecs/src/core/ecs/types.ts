@@ -104,6 +104,12 @@ export interface ISystem {
 
   init(): void | Promise<void>;
   destroy(): void;
+  /**
+   * Called after an update of the system threw: drop whatever state the update may have left
+   * half done, so that the next one starts clean. A system that throws again on the update
+   * after is suspended.
+   */
+  recover(error: unknown): void;
 
   setWorld(world: World): void;
   getWorld(): World;
@@ -142,6 +148,7 @@ export interface IWorld {
     ComponentClass: C,
     props: ComponentProps<C>,
   ): T;
+  poolComponents(componentClasses: readonly ComponentConstructor<IComponent>[]): void;
   addSystem(system: ISystem): void;
   addSystems(bundle: SystemBundle): Promise<void>;
   removeSystem(systemName: string): void;

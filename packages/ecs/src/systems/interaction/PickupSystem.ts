@@ -12,6 +12,7 @@ import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { System } from '@ecs/core/ecs/System';
 import { IEntity } from '@ecs/core/ecs/types';
 import { SoundManager } from '@ecs/core/resources/SoundManager';
+import { idsNearOnScreen } from '../screenPopulations';
 
 export class PickupSystem extends System {
   invokeTimeGap = 50;
@@ -54,7 +55,7 @@ export class PickupSystem extends System {
     const pickupRange = Math.min(this.basePickupRange * (stats?.pickupRangeMultiplier ?? 1), 200);
 
     // Use 'pickup' query type for better cache performance
-    const nearbyEntities = this.gridComponent.getNearbyEntities(playerPos, pickupRange, 'pickup');
+    const nearbyEntities = idsNearOnScreen(this.gridComponent, 'pickup', playerPos, pickupRange);
 
     for (const entityId of nearbyEntities) {
       const entity = this.world.getEntityById(entityId);

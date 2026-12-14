@@ -5,6 +5,7 @@ import {
   CastEffectsComponent,
   type CastHitShape,
 } from '../../components/combat/CastEffectsComponent';
+import { WaveComponent } from '../../components/physics/WaveComponent';
 import { Mesh3DComponent } from '../../components/physics/mesh/Mesh3DComponent';
 import {
   type Quat,
@@ -17,11 +18,13 @@ import { WorldActionsComponent } from '../../components/physics/WorldActionsComp
 import { MaterialComponent } from '../../components/rendering/render/MaterialComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
+import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import type { Vec3 } from '../../types/types';
 import { rgba } from '../../utils/color';
 import { PropActionSystem } from '../physics/PropActionSystem';
 import { arcOf } from '../physics/props/facts';
+import type { SweepInput } from '../physics/props/protocol';
 
 // Linear colours and opacities when new: a blade's swept slab, a kick's column, a blast as it
 // sets off and as far as it runs, a move's hit area by its data, and one placed on what the data
@@ -89,34 +92,37 @@ export class StrikeViewSystem extends System {
       SystemPriorities.PROP_ACTIONS,
     )?.actions;
     if (!actions) return;
-    for (const sweep of actions.sweeps) {
-      for (const { before, from, to, radius } of arcOf(sweep)) {
-        const near: Vec3 = [before[0], before[1], before[2]];
-        const far: Vec3 = [before[3], before[4], before[5]];
-        this.show(
-          { kind: 'slab', corners: [near, far, to, from], thickness: radius },
-          'sweep',
-          SWEEP,
-          SWEEP_OPACITY,
-        );
-      }
+    if (!this.options.hidden.has('sweep')) {
+      for (const sweep of actions.sweeps) this.extendTrail(sweep);
     }
     for (const { region } of actions.kicks) {
       for (const shape of tracesOf(region)) this.show(shape, 'kick', KICK, KICK_OPACITY);
     }
-    for (const blast of actions.blasts) {
-      this.show(
-        { kind: 'ball', center: blast.center, radius: blast.width },
-        'blast',
-        BLAST,
-        BLAST_OPACITY,
+    this.showBlasts();
+  }
+
+  // The waves set off this frame (none older than nothing): how wide and how far they run
+  private showBlasts(): void {
+    const unit =
+      this.world
+        .getEntitiesWithComponents([WorldActionsComponent])[0]
+        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    for (const entity of this.world.getEntitiesWithComponents([
+      WaveComponent,
+      Transform3DComponent,
+    ])) {
+      const wave = entity.getComponent<WaveComponent>(WaveComponent.componentName);
+      if (wave.age > 0) continue;
+      const { position } = entity.getComponent<Transform3DComponent>(
+        Transform3DComponent.componentName,
       );
-      this.show(
-        { kind: 'ball', center: blast.center, radius: blast.reach },
-        'blast',
-        BLAST,
-        BLAST_REACH_OPACITY,
-      );
+      const center: Vec3 = [position[0], position[1], position[2]];
+      for (const [radius, opacity] of [
+        [wave.law.width, BLAST_OPACITY],
+        [wave.reach, BLAST_REACH_OPACITY],
+      ]) {
+        this.show({ kind: 'ball', center, radius: radius * unit }, 'blast', BLAST, opacity);
+      }
     }
   }
 
@@ -243,6 +249,54 @@ export class StrikeViewSystem extends System {
     }
   }
 
+  // A blade's sweep this frame joins the trail of its strike, one mesh for all of it, its slabs
+  // as thick as the blade was as each was swept
+  private extendTrail(sweep: SweepInput): void {
+    let trail = this.world
+      .getEntitiesWithComponents([StrikeTraceComponent])
+      .find(
+        (entity) =>
+          entity.getComponent<StrikeTraceComponent>(StrikeTraceComponent.componentName).strike ===
+          sweep.strike,
+      );
+    const mesh = trail?.getComponent<Mesh3DComponent>(Mesh3DComponent.componentName).descriptor;
+    const vertices: Vertex3D[] = mesh?.type === 'mesh' ? [...mesh.vertices] : [];
+    const indices: number[] = mesh?.type === 'mesh' ? [...(mesh.indices ?? [])] : [];
+    for (const { before, from, to, radius } of arcOf(sweep)) {
+      const part = slab(
+        [before[0], before[1], before[2]],
+        [before[3], before[4], before[5]],
+        to,
+        from,
+      );
+      const k = vertices.length;
+      for (const v of part.vertices) {
+        const [x, y, z] = v.position;
+        const [nx, ny, nz] = v.normal ?? [0, 0, 0];
+        vertices.push({ ...v, position: [x + nx * radius, y + ny * radius, z + nz * radius] });
+      }
+      for (const i of part.indices) indices.push(k + i);
+    }
+    if (!trail) {
+      const [a, b, c, d] = vertices.slice(0, 4).map((v) => v.position as Vec3);
+      const made = this.trace(
+        { kind: 'slab', corners: [a, b, c, d], thickness: sweep.radius },
+        'sweep',
+        { vertices, indices },
+        SWEEP,
+        SWEEP_OPACITY,
+        0,
+      );
+      if (made) {
+        made.getComponent<StrikeTraceComponent>(StrikeTraceComponent.componentName).strike =
+          sweep.strike;
+      }
+      return;
+    }
+    trail.getComponent<Mesh3DComponent>(Mesh3DComponent.componentName).setMesh(vertices, indices);
+    trail.getComponent<StrikeTraceComponent>(StrikeTraceComponent.componentName).age = 0;
+  }
+
   // A volume left in the world, drawn as `mesh` (world units) in `color`, `opacity` when new, every
   // vertex moved out along its normal by `inflate`
   private trace(
@@ -252,8 +306,8 @@ export class StrikeViewSystem extends System {
     color: [number, number, number],
     opacity: number,
     inflate: number,
-  ): void {
-    if (mesh.indices.length === 0) return;
+  ): Entity | undefined {
+    if (mesh.indices.length === 0) return undefined;
     const world = this.world;
     const entity = world.createEntity('object');
     entity.setLabel('strikeTrace');
@@ -290,6 +344,7 @@ export class StrikeViewSystem extends System {
     );
     entity.addComponent(world.createComponent(StrikeTraceComponent, { volume, category, opacity }));
     world.addEntity(entity);
+    return entity;
   }
 }
 
@@ -446,7 +501,7 @@ function cylinder(radius: number, inner: number, height: number, angle: number):
 }
 
 // A ball about the origin, `radius` round
-function ball(radius: number): Mesh {
+export function ball(radius: number): Mesh {
   const vertices: Vertex3D[] = [];
   const indices: number[] = [];
   for (let j = 0; j <= DOWN; j++) {

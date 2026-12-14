@@ -84,7 +84,7 @@ describe('a material stage between a prepare and its encode', () => {
       }),
     } as never);
     globalContainer.provideValue(ServiceTokens.GEOMETRY_MANAGER, {
-      createGeometryFromData: () => ({ indexCount: 3 }),
+      drawGeometry: () => ({ indexCount: 3 }),
     } as never);
     globalContainer.provideValue(ServiceTokens.MVP_UNIFORM_MANAGER, {
       updateMVPUniforms: () => ({}),

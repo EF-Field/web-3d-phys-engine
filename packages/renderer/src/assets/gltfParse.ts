@@ -17,6 +17,7 @@ import {
   type GLTFMeshInstance,
   type GLTFModel,
 } from './GltfModel';
+import { GLTF_VERTEX_ATTRIBUTES } from '../geometry/gltfVertex';
 
 export type GLTFTextureSlot = (typeof GLTF_TEXTURE_SLOTS)[number];
 
@@ -346,7 +347,7 @@ function convertGLTFPrimitiveToGeometry(primitive: Primitive): GeometryData {
 
   // GLTF format always includes all vertex attributes (with defaults if not provided)
   // Set all GLTF vertex attribute flags
-  const vertexAttributes = 0x01 | 0x02 | 0x04 | 0x40 | 0x08 | 0x10 | 0x80; // All GLTF attributes
+  const vertexAttributes = GLTF_VERTEX_ATTRIBUTES;
 
   const geometry: GeometryData = {
     vertices,

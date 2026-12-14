@@ -298,7 +298,7 @@ export interface ParticleBatch {
   minParticleSize?: number;
   maxParticleSize?: number;
   // mode === 'billboard': the smallest and largest a particle is drawn, in fractions of the
-  // viewport height at its depth; absent: drawn at its own size
+  // viewport's larger extent at its depth; absent: drawn at its own size
   screenSize?: [number, number];
   // Set when a trail/line batch provides a secondary UV2 channel (TRAIL_SEGMENT.startU2/endU2).
   useTrailUV2?: boolean;

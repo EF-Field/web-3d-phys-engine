@@ -9,14 +9,8 @@ import type { Locale, Text } from '../../i18n/text';
 import { type CombatStatusView, combatStatus } from '../combatStatus';
 import { type ControlStateView, controlState } from '../controlState';
 import { editor, editorTime, type EditorState } from '../editor';
-import {
-  frameRate,
-  playhead,
-  type ViewBasis,
-  viewBasis,
-  workbench,
-  type WorkbenchState,
-} from '../store';
+import { type PerformanceView, performanceView } from '../performance';
+import { playhead, type ViewBasis, viewBasis, workbench, type WorkbenchState } from '../store';
 
 /** Subscribes a component to one slice of the workbench; it re-renders when that slice changes. */
 export function useWorkbench<T>(selector: (state: WorkbenchState) => T): T {
@@ -63,9 +57,9 @@ export function useViewBasis(): ViewBasis {
   return useStore(viewBasis);
 }
 
-/** Frames presented per second, as the performance system last counted them. */
-export function useFrameRate(): number {
-  return useStore(frameRate);
+/** One part of the performance readings, sampled twice a second. */
+export function usePerformance<T>(selector: (view: PerformanceView) => T): T {
+  return useStore(performanceView, selector);
 }
 
 /** One slice of the editor; it re-renders when that slice changes. */

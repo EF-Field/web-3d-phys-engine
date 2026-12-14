@@ -10,6 +10,7 @@ import { Camera3DComponent } from '../../components/rendering/camera/Camera3DCom
 import { InstanceRenderComponent } from '../../components/rendering/InstanceRenderComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
+import { slotOwners } from '../../entities/rigidProps';
 import type { Vec3 } from '../../types/types';
 import { PropWorldSystem } from './props/PropWorldSystem';
 
@@ -50,14 +51,21 @@ export class PropEmitterSystem extends System {
       const batches = entity.getComponent<InstanceRenderComponent>(
         InstanceRenderComponent.componentName,
       ).batches;
+      const live = field.liveCounts();
+      const owners: number[][] = [];
       while (emitter.owed >= 1) {
+        // A kind's live props hold its first slots: while it has props out of the world the
+        // one let go is the next slot's, and only a kind all in the world gives up one in turn
+        const kind = field.props[emitter.next].kind;
+        owners[kind] ??= slotOwners(field, kind);
+        const index = live[kind] < owners[kind].length ? owners[kind][live[kind]++] : emitter.next;
         // Uniform over the disc's area
         const r = emitter.radius * Math.sqrt(next());
         const a = 2 * Math.PI * next();
         quat.fromEuler(this.rotation, 360 * next(), 360 * next(), 360 * next());
         props.placeProp(
           field,
-          emitter.next,
+          index,
           [
             focus[0] + r * Math.cos(a),
             focus[1] + emitter.height * (0.75 + 0.5 * next()),
@@ -69,8 +77,6 @@ export class PropEmitterSystem extends System {
         emitter.owed -= 1;
         emitter.next = (emitter.next + 1) % field.props.length;
       }
-      // The field's props are let go in their order: the first `live` of each kind are drawn
-      const live = field.liveCounts();
       batches.forEach((batch, kind) => {
         if (batch.records.kind === 'upload') batch.records.count = live[kind];
       });

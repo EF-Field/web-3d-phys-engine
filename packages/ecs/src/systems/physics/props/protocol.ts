@@ -10,6 +10,7 @@ import type { Vec3 } from '../../../types/types';
 import type { AirFlowGrid } from '../airFlow';
 import type { PlacedZone } from '../physicsZones';
 import type { AirSource } from '../propAir';
+import type { PropAnomaly } from './anomalies';
 
 /**
  * What passes between the main thread and the prop simulation (PropSimulation, run in a worker):
@@ -88,6 +89,8 @@ export type PropCommand =
       position: Vec3;
       rotation: [number, number, number, number];
       scale: number;
+      // World units a second: what it is let go at, at rest without one
+      velocity?: Vec3;
     }
   | { kind: 'retire'; field: number; index: number };
 
@@ -102,43 +105,55 @@ export interface KickInput {
   velocity: Vec3;
   spread: number;
   ballistic: boolean;
-  // The ground's: only what rests in the region, at a velocity falling off from its axis
+  // The ground's: only what rests in the region, turned partly away from where it set off
   jolt?: KickJolt;
 }
 
 /**
- * A force field on the props within `region` (world units) for as long as it is sent: every prop
- * in it, a heap's bottom as much as its top, is accelerated by `law` (world units, a radial one
- * sourced at `source`), and its motion dies away at `rate` per second.
+ * A force field on the props for as long as it is sent, world units: one source of the field the
+ * props lie in (Physics.Field.Sum). Every prop its region reaches, a heap's bottom as much as its
+ * top, is accelerated by its law and its motion dies away at its damping.
  */
-export interface HoldInput {
-  region: Physics.Volume.Shape;
-  law: Physics.Field.Law;
-  source: Vec3;
-  rate: number;
-}
+export type HoldInput = Physics.Field.Source;
 
 /**
- * A blast's wave set off at `center` (world units): the air at its front `peak` fast, falling as
- * `width` over the distance it has run, its front running at `speed` out to `reach`.
+ * A wave through the air running now (WaveComponent), world units: set off at `center`, its
+ * front `front` out, its pulse `width` wide, its air there `peak` fast in a layer `depth` deep.
  */
 export interface BlastInput {
   center: Vec3;
+  front: number;
   width: number;
   peak: number;
-  speed: number;
-  reach: number;
+  depth: number;
 }
 
 /**
- * An air wave now (AirWaveComponent), world units: a tube `radius` thick about `arc` (points
- * relative to `anchor`) whose air moves at `velocity`.
+ * An air blade now (AirWaveComponent), world units: a crescent reaching `radii` about `arc`
+ * (points relative to `anchor`) whose air moves at `velocity`, and which came `moved` to where
+ * it is over the last step: its air is all it swept.
  */
 export interface AirWaveInput {
   anchor: Vec3;
   arc: number[];
-  radius: number;
+  radii: number[];
   velocity: Vec3;
+  moved: Vec3;
+}
+
+/**
+ * A vortex a blade's swing shed, as it is now (VortexComponent): its rungs (world units,
+ * relative to `anchor`) and the loops between them, each's circulation (m²/s) and core when
+ * shed (m) and its age (seconds), in a world of `unit` world units a metre.
+ */
+export interface VortexInput {
+  anchor: Vec3;
+  root: number[];
+  tip: number[];
+  circulation: number[];
+  core: number[];
+  age: number[];
+  unit: number;
 }
 
 /**
@@ -196,8 +211,17 @@ export function flowViews(buffer: SharedArrayBuffer, grid: AirFlowGrid): FlowVie
   };
 }
 
+// The longest step, and the most steps one call runs: a longer call is cut into steps no longer
+// than STEP, and time beyond MAX_STEPS of them is not simulated
+export const STEP = 1 / 60;
+export const MAX_STEPS = 4;
+
+/** The rates, in ticks a simulated second, the props can be stepped at (PropWorldSystem.rate). */
+export const PROP_RATES = [30, 60] as const;
+export type PropRate = (typeof PROP_RATES)[number];
+
 export interface PropInput {
-  // Seconds since the last call
+  // Simulated seconds the call steps through: whole ticks of the props' rate
   dt: number;
   statics: StaticChange[];
   // Every character body there is now; one not listed is gone
@@ -212,6 +236,7 @@ export interface PropInput {
   zones: PlacedZone[];
   // The simple level's coefficients
   simple: SimplePhysicsConfig;
+  // The blast waves running now
   blasts: BlastInput[];
   kicks: KickInput[];
   sweeps: SweepInput[];
@@ -219,8 +244,12 @@ export interface PropInput {
   holds: HoldInput[];
   // The air waves flying now
   airWaves: AirWaveInput[];
+  // The vortices turning now
+  vortices: VortexInput[];
   // The moves going on: what a sweep has hit is forgotten once its move ends
   strikes: number[];
+  // Whether the call runs its self-checks (PropWatch), which cost a pass over every prop
+  checks: boolean;
 }
 
 /** Where a field's props are, for the inspector. */
@@ -231,6 +260,23 @@ export interface FieldStats {
   clusters: number;
   moving: number;
   sleeping: number;
+  // Lifted out of the pile to come back as bodies, not yet handed out
+  queued: number;
+  // Of the flying: how many a blow still carries, how many lie packed among others, how many
+  // are slow enough to come to rest, and their mean speed, m/s
+  carried: number;
+  packed: number;
+  slow: number;
+  speed: number;
+}
+
+/** Milliseconds a call spent in each part of the simulation. */
+export interface PropPhases {
+  piles: number;
+  bodies: number;
+  world: number;
+  // The piles' part by stage (PropPiles.spent)
+  stages: Record<string, number>;
 }
 
 export interface PropOutput {
@@ -238,7 +284,10 @@ export interface PropOutput {
   stepped: number;
   // Milliseconds the call took
   callMs: number;
+  phases: PropPhases;
   stats: { id: number; stats: FieldStats }[];
+  // What the call's self-checks found (PropWatch)
+  anomalies: PropAnomaly[];
 }
 
 /** Where a prop is (its state byte in the output). */
@@ -299,6 +348,8 @@ export function emptyInput(): PropInput {
     sweeps: [],
     holds: [],
     airWaves: [],
+    vortices: [],
     strikes: [],
+    checks: false,
   };
 }

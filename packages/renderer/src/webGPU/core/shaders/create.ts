@@ -17,6 +17,7 @@ import {
   WATER_MATERIAL_DEFAULT_PARAMS,
   WaterMaterialShaderModule,
   CHECKERBOARD_PARAMS,
+  STAR_PARAMS,
   TINT_PARAMS,
 } from './types/material';
 import { ShaderModule } from './types/shader';
@@ -294,6 +295,38 @@ export function createTintShaderModule(): ShaderModule {
     version: '1.0.0',
     author: 'WebGPU 3D Physics Engine',
     tags: ['tint', 'transparent', 'unlit', 'debug'],
+  };
+}
+
+export function createStarShaderModule(): ShaderModule {
+  return {
+    id: 'star_shader',
+    name: 'Star Shader',
+    description: 'Unlit ball of light: a white-hot core in a halo that fades at the silhouette',
+    type: 'render',
+    fileName: 'materials/Star.wgsl',
+    sourceCode: shaderFragmentRegistry.get('materials/Star.wgsl') || '',
+    includes: [
+      'core/constants.wgsl',
+      'core/uniforms.wgsl',
+      'core/vertex_types.wgsl',
+      'bindings/simple_bindings.wgsl',
+    ],
+    compilationOptions: {
+      vertexFormat: ['full'],
+    },
+    runtimeParams: STAR_PARAMS,
+    renderState: {
+      blendMode: 'alpha-blend',
+      depthTest: true,
+      depthWrite: false,
+      cullMode: 'back',
+      frontFace: 'ccw',
+      sampleCount: 1,
+    },
+    version: '1.0.0',
+    author: 'WebGPU 3D Physics Engine',
+    tags: ['star', 'transparent', 'unlit', 'emissive'],
   };
 }
 
@@ -682,7 +715,46 @@ export function createSkyShaderModule(): ShaderModule {
       'core/uniforms.wgsl',
       'bindings/shading_frame_bindings.wgsl',
       'lighting/scene_light.wgsl',
-      'lighting/procedural_sky.wgsl',
+      'core/atmosphere_types.wgsl',
+      'lighting/atmosphere.wgsl',
+      'core/sky_types.wgsl',
+      'bindings/sky_bindings.wgsl',
+    ],
+    compilationOptions: { vertexFormat: [] },
+  };
+}
+
+export const ATMOSPHERE_LUTS_SHADER = 'atmosphere_luts';
+
+export function createAtmosphereLUTsShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    ATMOSPHERE_LUTS_SHADER,
+    'compute/atmosphere_luts.wgsl',
+    [
+      'core/constants.wgsl',
+      'core/atmosphere_types.wgsl',
+      'lighting/atmosphere.wgsl',
+      'bindings/atmosphere_lut_bindings.wgsl',
+    ],
+    "The physical atmosphere's transmittance, multiple-scattering and sky-view tables",
+  );
+}
+
+export const ENVIRONMENT_BAKE_SHADER = 'environment_bake';
+
+export function createEnvironmentBakeShaderModule(): ShaderModule {
+  return {
+    id: ENVIRONMENT_BAKE_SHADER,
+    name: 'Environment bake',
+    description: 'The environment source into the IBL cubemap and the probe harmonics',
+    type: 'render',
+    fileName: 'passes/environment_bake.wgsl',
+    sourceCode: shaderFragmentRegistry.get('passes/environment_bake.wgsl') || '',
+    includes: [
+      'core/constants.wgsl',
+      'core/atmosphere_types.wgsl',
+      'lighting/atmosphere.wgsl',
+      'bindings/environment_bake_bindings.wgsl',
     ],
     compilationOptions: { vertexFormat: [] },
   };
@@ -695,6 +767,7 @@ export function createShaderModules(): ShaderModule[] {
     createCoordinateShaderModule(),
     createEmissiveShaderModule(),
     createTintShaderModule(),
+    createStarShaderModule(),
     createPulsewaveShaderModule(),
     createPMXMaterialShaderModule(),
     createWaterMaterialShaderModule(),
@@ -710,5 +783,7 @@ export function createShaderModules(): ShaderModule[] {
     createPalettePatchShaderModule(),
     createInstanceCullShaderModule(),
     createSkyShaderModule(),
+    createAtmosphereLUTsShaderModule(),
+    createEnvironmentBakeShaderModule(),
   ];
 }

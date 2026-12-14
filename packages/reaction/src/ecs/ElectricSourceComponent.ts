@@ -16,6 +16,8 @@ export interface ElectricSourceProps {
  */
 export class ElectricSourceComponent extends Component {
   static componentName = 'ElectricSource';
+  // One of a scene and holding its whole state: a removed one is not kept for another scene
+  static poolConfig = { initialSize: 0, maxSize: 0 };
 
   target: ReactiveBodyComponent;
   volts: number;

@@ -325,7 +325,7 @@ describe('prop air', () => {
     expect(Math.hypot(box.x - start[1].x, box.z - start[1].z)).toBeLessThan(0.05 * UNIT);
   });
 
-  it('throws a box resting near an impact up and away with the ground, however heavy', async () => {
+  it('throws a box resting near an impact up and away as the ground’s wave passes, however heavy', async () => {
     const bodies = bodiesOf([BOX], [[0.4 * UNIT, 0.24, 0]]);
     for (let i = 0; i < 60; i++) await world.updateRender(1 / 60);
     const start = { ...bodies()[0].translation() };
@@ -354,8 +354,9 @@ describe('prop air', () => {
       await world.updateRender(1 / 60);
       highest = Math.max(highest, bodies()[0].translation().y);
     }
-    // About 1.7 m/s up: a hop of some 15 cm
-    expect(highest - start.y).toBeGreaterThan(0.08 * UNIT);
+    // The ground at 0.4 m moving at about 1.2 m/s in the wave, 0.85 of it up: a hop of some 4 cm
+    expect(highest - start.y).toBeGreaterThan(0.025 * UNIT);
+    expect(highest - start.y).toBeLessThan(0.06 * UNIT);
     expect(bodies()[0].translation().x - start.x).toBeGreaterThan(0);
   });
 
@@ -434,14 +435,21 @@ describe('prop air', () => {
 
 describe('airAt', () => {
   const still = () => vec3.create();
-  it('blows outward behind a blast wave’s front, fading to still air a width behind it', () => {
-    const wave = { center: vec3.fromValues(0, 0, 0), front: 3, width: 1, peak: 10 };
+  it('blows out along the ground behind a blast wave’s front, fading to still air a width behind it', () => {
+    const wave = { center: vec3.fromValues(0, 0, 0), front: 3, width: 1, peak: 10, depth: 0.5 };
     const at = (x: number) => airAt(vec3.create(), [x, 0, 0], [], [wave], 0, still, vec3.create());
     expect(at(2.999)[0]).toBeCloseTo(10, 1);
     expect(at(2.5)[0]).toBeCloseTo(5, 4);
     expect(vec3.length(at(1.9))).toBe(0);
     expect(vec3.length(at(3.1))).toBe(0);
-    const diagonal = airAt(vec3.create(), [0, 2.5, 0], [], [wave], 0, still, vec3.create());
-    expect(diagonal[1]).toBeCloseTo(5, 4);
+    // Over the ring its air keeps along the ground, slower higher up and still half a width up;
+    // straight over the blast none goes up
+    const over = (y: number) =>
+      airAt(vec3.create(), [2.5, y, 0], [], [wave], 0, still, vec3.create());
+    expect(over(0.25)[0]).toBeCloseTo(2.5, 4);
+    expect(over(0.25)[1]).toBe(0);
+    expect(vec3.length(over(0.5))).toBe(0);
+    const above = airAt(vec3.create(), [0, 2.5, 0], [], [wave], 0, still, vec3.create());
+    expect(vec3.length(above)).toBe(0);
   });
 });

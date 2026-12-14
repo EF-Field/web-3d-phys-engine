@@ -3,6 +3,10 @@ import { SequenceComponent } from '@ecs/components/rendering/SequenceComponent';
 import type { CameraSampler } from '@animation/camera/pose';
 import type { FacialSampler } from '@animation/facial/facial';
 import { SequenceRun } from '@animation/sequence/evaluate';
+import { readVmd } from '@animation/mmd/vmd';
+import { attachHGRPMmdMotion, hgrpMmdCamera, hgrpMmdClipName } from '@hgrp/prefabs/mmdMotion';
+import { hgrpMmdFace } from '@hgrp/prefabs/mmdFace';
+import { hgrpMmdFaceParts } from '@hgrp/readers/mmdFace';
 import {
   emptySequence,
   itemLength,
@@ -96,9 +100,7 @@ function withItems(sequence: Sequence, kind: SequenceTrackKind, items: SequenceI
 // The parts a file brings: a motion file its body motion and its camera, whichever it keys
 async function partsOf(file: File, data: ArrayBuffer): Promise<SequenceTrackKind[]> {
   if (!file.name.toLowerCase().endsWith('.vmd')) return ['audio'];
-  const { readVmd } = await import('@animation/mmd/vmd');
   const motion = readVmd(data);
-  const { hgrpMmdFaceParts } = await import('@hgrp/readers/mmdFace');
   const parts: SequenceTrackKind[] = [];
   if (motion.bones.size > 0) parts.push('body');
   parts.push(...hgrpMmdFaceParts(motion.morphs.keys()));
@@ -146,7 +148,6 @@ async function bake(
   source: Pick<SequenceSource, 'id' | 'fit'>,
   file: File,
 ): Promise<number> {
-  const { attachHGRPMmdMotion } = await import('@hgrp/prefabs/mmdMotion');
   const fit = source.fit ?? FIT_DEFAULTS;
   return attachHGRPMmdMotion(character, await file.arrayBuffer(), motionOf(source.id), fit)
     .duration;
@@ -159,7 +160,6 @@ async function scaleCamera(
   id: string,
   file: File,
 ): Promise<number> {
-  const { hgrpMmdCamera } = await import('@hgrp/prefabs/mmdMotion');
   const camera = hgrpMmdCamera(character, await file.arrayBuffer());
   if (!camera) throw new Error(`${file.name}: no camera keys`);
   cameras.set(id, camera.sample);
@@ -173,7 +173,6 @@ async function fitFace(
   source: Pick<SequenceSource, 'id' | 'part'>,
   file: File,
 ): Promise<number> {
-  const { hgrpMmdFace } = await import('@hgrp/prefabs/mmdFace');
   const part = source.part === 'lip' ? 'lip' : 'face';
   const face = await hgrpMmdFace(hgrpContent(), character, await file.arrayBuffer(), part);
   if (!face) throw new Error(`${file.name}: no ${part} expressions this character can make`);
@@ -222,7 +221,6 @@ async function bind(character: HGRPStageCharacter): Promise<void> {
   const cameras = new Map<string, CameraSampler>();
   const faces = new Map<string, FacialSampler>();
   await prepareAll({ character, cameras, faces });
-  const { hgrpMmdClipName } = await import('@hgrp/prefabs/mmdMotion');
   const state = editor.getState();
   const run = new SequenceRun(state.sequence, (id) => {
     const source = run.sequence.sources.find((candidate) => candidate.id === id);

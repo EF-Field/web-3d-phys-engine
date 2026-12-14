@@ -17,14 +17,14 @@ export const CHARACTER_RAIN_TEXTURE_LAYERS = [
 export type CharacterRainTextureLayer = (typeof CHARACTER_RAIN_TEXTURE_LAYERS)[number];
 
 // Linear data, all of one size (the array texture's layers share it)
-export type CharacterRainTextures = Record<CharacterRainTextureLayer, ImageBitmap>;
+export type CharacterRainTextures = Record<CharacterRainTextureLayer, ImageData>;
 
 export const sceneWeather = {
   // Until a stage sets them the layers are neutral (flat normal, no mask): the procedural drops
   // still show, the textured ones do not
   rainTextures: undefined as CharacterRainTextures | undefined,
   // _CharacterSnowEffectTex, linear; neutral until a stage sets it
-  snowTexture: undefined as ImageBitmap | undefined,
+  snowTexture: undefined as ImageData | undefined,
   // characterRainTextureTiling: object-space units to texture repeats
   textureTiling: 2.25,
 };

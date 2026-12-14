@@ -1,3 +1,4 @@
+import { entityTimeScale } from '../combat/TimeDilationSystem';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import {
   ENTITY_ROOT_HELPER,
@@ -181,7 +182,8 @@ export class ParticleSimulationSystem extends System {
 
       let target: number;
       if (fx.clock.kind === 'free') {
-        fx.elapsed = freeClockTime(fx.clock.paused, fx.elapsed, deltaTime);
+        const step = deltaTime * entityTimeScale(this.world, entity);
+        fx.elapsed = freeClockTime(fx.clock.paused, fx.elapsed, step);
         target = fx.elapsed;
       } else {
         const host = this.world.getEntityById(fx.clock.host);
@@ -204,7 +206,7 @@ export class ParticleSimulationSystem extends System {
         sceneSettings.worldUnitsPerMetre,
       );
       this.syncPlayVfxAssets(entity, fx);
-      fx.simulation.write(cameraPos);
+      fx.simulation.write(cameraPos, this.unitOf(entity));
       fx.finished = fx.simulation.finished(fx.stopEmittingAt);
       if (fx.finished && fx.removeWhenFinished) {
         this.stopPlayVfxAssets(entity, fx);
@@ -212,6 +214,19 @@ export class ParticleSimulationSystem extends System {
       }
     }
     for (const entity of done) this.world.removeEntity(entity);
+  }
+
+  // The top visibility parent supplies the authored scale. Standalone effects use the scene unit.
+  private unitOf(entity: Entity): number | undefined {
+    let host: Entity | undefined;
+    for (let link = entity.tryGetComponent(VisibilityParentComponent); link;) {
+      const parent = this.world.getEntityById(link.parent);
+      if (!parent) break;
+      host = parent;
+      link = parent.tryGetComponent(VisibilityParentComponent);
+    }
+    const world = host?.tryGetComponent(Transform3DComponent)?.getWorldMatrix(this.followHostWorld);
+    return world ? Math.hypot(world[0], world[1], world[2]) : undefined;
   }
 
   private resolveHostWithSkeleton(entity: Entity, fx: ParticleEffectComponent): Entity | undefined {

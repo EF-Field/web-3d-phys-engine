@@ -73,9 +73,7 @@ export class HGRPHairUnderBrowStage {
         this.pipelines.compile(this.pipelineRequest(material, 'yield')),
         this.pipelines.compile(this.pipelineRequest(material, 'over')),
       );
-      this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
-        geometryData: renderable.geometryData,
-      });
+      this.geometryManager.drawGeometry(drawGeometryId(renderable), renderable.geometryData);
       if (!bound.has(renderable.materialKey)) {
         bound.add(renderable.materialKey);
         await this.materialBinder.ensureMaterialBindings(renderable);
@@ -90,9 +88,10 @@ export class HGRPHairUnderBrowStage {
       const { renderable } = item;
       const material = renderable.material as HGRPMaterialDescriptor;
       item.pipeline = this.pipelines.get(this.pipelineRequest(material, 'yield'));
-      item.geometry = this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
-        geometryData: renderable.geometryData,
-      });
+      item.geometry = this.geometryManager.drawGeometry(
+        drawGeometryId(renderable),
+        renderable.geometryData,
+      );
       let bindGroup = bound.get(renderable.materialKey);
       if (!bindGroup) {
         bindGroup = (await this.materialBinder.ensureMaterialBindings(renderable)).group2;
