@@ -116,10 +116,11 @@ export class HGRPCharacter {
   // Whether the weapon mounts are drawn, as far as the user is concerned: a clip's WeaponHide
   // parameter hides them on top of this (ParameterToggleComponent), per clip; the photo mode's own rule has no counterpart here.
   weaponVisible = true;
-  // Whether the bone cloth simulates under a clip borrowed from another character or a motion
-  // file. A character's own clips carry their secondary motion baked, so under them it never
-  // runs (hgrpClipCloth)
-  borrowedClipCloth = true;
+  // Whether the bone cloth simulates under the character's own clips, which carry their
+  // secondary motion baked, and under a clip borrowed from another character or a motion file
+  // (applyHGRPClipCloth)
+  ownClipCloth = false;
+  borrowedClipCloth = false;
   // Max potential unlocked: the CharacterNPR_VFX layer and the potential effects
   // are on
   maxPotential: boolean;
@@ -267,9 +268,12 @@ function createCharacterEntity(
   entity.addComponent(world.createComponent(FacialComponent, {}));
   // Bone cloth (ClothSystem) runs only where the model carries a cloth rig; the clips say how
   // much of it shows
-  entity.addComponent(
-    world.createComponent(ClothComponent, { weightCurve: animatorHash('MagicaClothWeight') }),
-  );
+  const cloth = world.createComponent(ClothComponent, {
+    weightCurve: animatorHash('MagicaClothWeight'),
+  });
+  // Nothing picked yet: the character moves under its own animator
+  cloth.enabled = character.ownClipCloth;
+  entity.addComponent(cloth);
 
   // No material: an HGRP primitive is drawn from the material joined onto it at load time.
   // Hidden until the load has everything it draws with ready: shown earlier, it would stand in

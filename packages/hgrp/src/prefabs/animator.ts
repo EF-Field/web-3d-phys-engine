@@ -146,8 +146,9 @@ export function playHGRPClip(
 }
 
 /**
- * Turns the bone cloth on or off for the clip the character plays: off under its own clips,
- * whose secondary motion is baked, and under any other as `borrowedClipCloth` says.
+ * Turns the bone cloth on or off for the clip the character plays: under its own clips as
+ * `ownClipCloth` says, under any other as `borrowedClipCloth` does. With no clip picked the
+ * character moves under its own animator (its states, its locomotion), which counts as its own.
  */
 export function applyHGRPClipCloth(character: HGRPCharacter): void {
   const entity = character.entity;
@@ -155,9 +156,9 @@ export function applyHGRPClipCloth(character: HGRPCharacter): void {
   if (!entity || !cloth) return;
   const clip = clipPickOf(entity)?.clip;
   const own =
-    clip !== undefined &&
+    clip === undefined ||
     character.source.clips.some((source) => source.own && source.name === clip);
-  cloth.enabled = !own && character.borrowedClipCloth;
+  cloth.enabled = own ? character.ownClipCloth : character.borrowedClipCloth;
 }
 
 /** Runs or pauses the character's playback clocks. */

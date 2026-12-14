@@ -13,6 +13,7 @@ import {
   takeCharacterControl,
 } from '@ecs/entities/controlledCharacter';
 import { RootFrameComponent } from '@ecs/components/rendering/RootFrameComponent';
+import { applyHGRPClipCloth } from '@hgrp/prefabs/animator';
 import { CameraModeManager, type FollowView } from '@ecs/systems/rendering/CameraModeManager';
 import type { AnimationClip } from '@animation/clip/types';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
@@ -427,6 +428,7 @@ export async function enterHGRPControl(
   const members: SquadMember[] = [];
   const join = ({ member, bodyType, options, skills, lookAt }: typeof leading.value) => {
     const playback = takeCharacterControl(world, member.entity!, options);
+    applyHGRPClipCloth(member);
     // Under control the character moves itself: no longer carried from a home
     member.entity!.removeComponent(RootFrameComponent.componentName);
     if (!hasHGRPSkillVfx(member)) attachHGRPSkillVfx(world, member, skills);
@@ -599,6 +601,7 @@ export function releaseHGRPCharacter(world: World, character: HGRPStageCharacter
 function giveBack(world: World, { character, playback }: SquadMember): void {
   setHGRPSkillCamera(world, character, undefined);
   if (character.entity) releaseCharacterControl(character.entity, playback);
+  applyHGRPClipCloth(character);
   homeHGRPCharacter(world, character);
 }
 

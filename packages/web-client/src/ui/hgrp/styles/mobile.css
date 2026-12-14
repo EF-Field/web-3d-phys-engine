@@ -99,10 +99,25 @@ html.hgrp-mobile-page body {
   --hgrp-mobile-round: 38px;
 }
 
-.hgrp-mobile-play {
+.hgrp-mobile-transport {
   position: fixed;
   left: 12px;
   bottom: calc(var(--hgrp-mobile-safe-bottom) + 16px);
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.hgrp-mobile-speed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.hgrp-mobile-speed-label {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .hgrp-mobile-unhide {

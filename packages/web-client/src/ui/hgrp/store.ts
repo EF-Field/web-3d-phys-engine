@@ -271,7 +271,8 @@ export interface WorkbenchLayoutState {
   physicsRate: PropRate;
   pixelRatio: PixelRatio;
   // The bone cloth under clips borrowed from another character (own clips never simulate it)
-  borrowedClipCloth: boolean;
+  clothOwnClips: boolean;
+  clothBorrowedClips: boolean;
   stateMachineOpen: boolean;
 }
 
@@ -299,8 +300,10 @@ function readLayoutMemory(): WorkbenchLayoutState {
     physicsRate: 30,
     // A phone's native ratio (3 on most) draws more pixels than a desktop 1080p screen
     pixelRatio: isMobileDevice() ? 2 : 0,
-    // The cloth is a GPU pass of its own a phone cannot spare by default
-    borrowedClipCloth: !isMobileDevice(),
+    // Off until the user turns it on: the cloth is a GPU pass of its own, which a phone cannot
+    // spare
+    clothOwnClips: false,
+    clothBorrowedClips: false,
     stateMachineOpen: true,
   };
   try {
@@ -327,10 +330,12 @@ function readLayoutMemory(): WorkbenchLayoutState {
       pixelRatio: PIXEL_RATIOS.includes(parsed.pixelRatio as PixelRatio)
         ? (parsed.pixelRatio as PixelRatio)
         : defaults.pixelRatio,
-      borrowedClipCloth:
-        typeof parsed.borrowedClipCloth === 'boolean'
-          ? parsed.borrowedClipCloth
-          : defaults.borrowedClipCloth,
+      clothOwnClips:
+        typeof parsed.clothOwnClips === 'boolean' ? parsed.clothOwnClips : defaults.clothOwnClips,
+      clothBorrowedClips:
+        typeof parsed.clothBorrowedClips === 'boolean'
+          ? parsed.clothBorrowedClips
+          : defaults.clothBorrowedClips,
       stateMachineOpen:
         typeof parsed.stateMachineOpen === 'boolean'
           ? parsed.stateMachineOpen
@@ -594,7 +599,8 @@ export function connectHGRPWorkbench(world: World): () => void {
   if (props) props.rate = layout.physicsRate;
   renderSystemOf(world)?.setPixelRatio(layout.pixelRatio || undefined);
   for (const character of hgrpStage.characters) {
-    character.borrowedClipCloth = layout.borrowedClipCloth;
+    character.ownClipCloth = layout.clothOwnClips;
+    character.borrowedClipCloth = layout.clothBorrowedClips;
   }
   patch({
     ...readStage(),
@@ -788,12 +794,20 @@ export function setPixelRatio(ratio: PixelRatio): void {
   setLayout({ pixelRatio: ratio });
 }
 
+export function setOwnClipCloth(on: boolean): void {
+  for (const character of hgrpStage.characters) {
+    character.ownClipCloth = on;
+    applyHGRPClipCloth(character);
+  }
+  setLayout({ clothOwnClips: on });
+}
+
 export function setBorrowedClipCloth(on: boolean): void {
   for (const character of hgrpStage.characters) {
     character.borrowedClipCloth = on;
     applyHGRPClipCloth(character);
   }
-  setLayout({ borrowedClipCloth: on });
+  setLayout({ clothBorrowedClips: on });
 }
 
 export function setPhysicsRate(rate: PropRate): void {

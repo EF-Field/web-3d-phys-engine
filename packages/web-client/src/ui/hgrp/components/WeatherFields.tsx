@@ -60,6 +60,7 @@ export function WeatherFields({ weather, wind, onChange }: WeatherFieldsProps) {
             }}
           />
           <WindCompass wind={wind} onChange={onChange} />
+          <p className="hgrp-field-hint">{t.windClothHint}</p>
         </>
       )}
       <SwitchField

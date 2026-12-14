@@ -18,6 +18,8 @@ import {
   Video,
   X,
   Camera,
+  CloudSnow,
+  UserCog,
 } from 'lucide-react';
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useState } from 'react';
 import { CAMERA_VIEW_PRESETS, cameraViews } from '../../camera/views';
@@ -28,24 +30,27 @@ import {
   resetCameraView,
   selectLookPreset,
   selectSubjectClip,
+  getStageDebugOptions,
   setAboutOpen,
   setPlaybackPlaying,
+  setPlaybackSpeed,
   setShortcutsOpen,
   showCharacterAlone,
   captureScreenshot,
   toggleCharacterOnStage,
 } from '../store';
 import { AboutDialog } from './AboutDialog';
-import { ClothSwitch } from './CharacterTab';
+import { CharacterTab, ClothSwitch } from './CharacterTab';
 import { ClipBrowser } from './ClipBrowser';
 import { LoadToast } from './LoadProgress';
 import { Portrait } from './Portrait';
 import { SettingsBody } from './SettingsDialog';
 import { ShortcutsDialog } from './ShortcutsDialog';
+import { WeatherFields } from './WeatherFields';
 import { useLocale, usePerformance, useText, useWorkbench } from './hooks';
 import { useMessages } from './messages';
 
-type SheetId = 'roster' | 'clips' | 'looks' | 'views' | 'settings';
+type SheetId = 'roster' | 'character' | 'clips' | 'looks' | 'environment' | 'views' | 'settings';
 
 /**
  * The workbench on a phone: the scene takes the screen; round buttons on the left edge open
@@ -83,6 +88,7 @@ export function MobileWorkbenchApp() {
   const aboutOpen = useWorkbench((state) => state.aboutOpen);
   const t = useMessages().mobile;
   const m = useMessages();
+  const subjectId = useWorkbench((state) => state.subjectId);
   const toggle = (id: SheetId) => setSheet((open) => (open === id ? undefined : id));
   const close = () => setSheet(undefined);
 
@@ -109,6 +115,15 @@ export function MobileWorkbenchApp() {
               >
                 <Users size={18} />
               </RoundButton>
+              {subjectId && (
+                <RoundButton
+                  label={t.character}
+                  active={sheet === 'character'}
+                  onClick={() => toggle('character')}
+                >
+                  <UserCog size={18} />
+                </RoundButton>
+              )}
               <RoundButton
                 label={t.clips}
                 active={sheet === 'clips'}
@@ -122,6 +137,13 @@ export function MobileWorkbenchApp() {
                 onClick={() => toggle('looks')}
               >
                 <Sun size={18} />
+              </RoundButton>
+              <RoundButton
+                label={t.environment}
+                active={sheet === 'environment'}
+                onClick={() => toggle('environment')}
+              >
+                <CloudSnow size={18} />
               </RoundButton>
             </nav>
             <nav className="hgrp-mobile-rail hgrp-mobile-rail--right" aria-label={t.viewRail}>
@@ -180,7 +202,7 @@ export function MobileWorkbenchApp() {
                 <EyeOff size={18} />
               </RoundButton>
             </nav>
-            <PlayButton />
+            <Transport />
             {!sheet && <MobileEmptyStage onPick={() => setSheet('roster')} />}
             {notice && (
               <div className="hgrp-mobile-notice hgrp-glass-panel" role="status">
@@ -190,6 +212,8 @@ export function MobileWorkbenchApp() {
             {sheet && (
               <Sheet key={sheet} title={t[sheet]} onClose={close}>
                 {sheet === 'roster' && <MobileRoster onPicked={close} />}
+                {sheet === 'character' && <CharacterTab />}
+                {sheet === 'environment' && <MobileEnvironment />}
                 {sheet === 'clips' && <MobileClips onPicked={close} />}
                 {sheet === 'views' && <MobileViews />}
                 {sheet === 'looks' && <MobileLooks />}
@@ -282,21 +306,64 @@ function FrameReadout() {
   );
 }
 
-function PlayButton() {
+const SPEEDS = [0.25, 0.5, 1, 1.5, 2] as const;
+
+// Play / pause, and the speed beside it: a tap on the speed opens the choices above it
+function Transport() {
   const subjectId = useWorkbench((state) => state.subjectId);
   const playing = useWorkbench((state) => state.playback.playing);
+  const speed = useWorkbench((state) => state.playback.speed);
+  const [choosing, setChoosing] = useState(false);
   const m = useMessages();
   if (!subjectId) return null;
   return (
-    <RoundButton
-      className="hgrp-mobile-play"
-      label={playing ? m.common.pause : m.common.play}
-      active={playing}
-      onClick={() => setPlaybackPlaying(!playing)}
-    >
-      {playing ? <Pause size={18} /> : <Play size={18} />}
-    </RoundButton>
+    <div className="hgrp-mobile-transport">
+      <RoundButton
+        label={playing ? m.common.pause : m.common.play}
+        active={playing}
+        onClick={() => setPlaybackPlaying(!playing)}
+      >
+        {playing ? <Pause size={18} /> : <Play size={18} />}
+      </RoundButton>
+      <div className="hgrp-mobile-speed">
+        {choosing && (
+          <div className="hgrp-mobile-rail-group">
+            {[...SPEEDS].reverse().map((option) => (
+              <RoundButton
+                key={option}
+                small
+                label={`${option}×`}
+                active={option === speed}
+                onClick={() => {
+                  setPlaybackSpeed(option);
+                  setChoosing(false);
+                }}
+              >
+                <span className="hgrp-mobile-speed-label">{option}×</span>
+              </RoundButton>
+            ))}
+          </div>
+        )}
+        <RoundButton
+          label={m.mobile.speed}
+          active={choosing}
+          onClick={() => setChoosing(!choosing)}
+        >
+          <span className="hgrp-mobile-speed-label">{speed}×</span>
+        </RoundButton>
+      </div>
+    </div>
   );
+}
+
+// The weather and the wind; the air grid's simulation is beyond a phone
+function MobileEnvironment() {
+  const [, setTick] = useState(0);
+  const bump = () => setTick((n) => n + 1);
+  const opts = getStageDebugOptions();
+  const weather = opts.weather();
+  if (!weather) return null;
+  return <WeatherFields weather={weather} wind={opts.wind()} onChange={bump} />;
 }
 
 interface SheetProps {

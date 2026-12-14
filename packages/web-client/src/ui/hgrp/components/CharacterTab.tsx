@@ -42,6 +42,7 @@ import {
   setCharacterWeaponRefined,
   setHGRPWeaponVisible,
   setBorrowedClipCloth,
+  setOwnClipCloth,
 } from '../store';
 import {
   ColorField,
@@ -277,7 +278,12 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
           : undefined,
       render: () => (
         <div className="hgrp-section-stack">
-          {character.entity && resolveGLTFModel(character.entity)?.cloth && <ClothSwitch />}
+          {character.entity && resolveGLTFModel(character.entity)?.cloth && (
+            <>
+              <OwnClothSwitch />
+              <ClothSwitch />
+            </>
+          )}
           <Text size="1" color="gray">
             {t.physique}
           </Text>
@@ -462,8 +468,14 @@ export function CharacterTab() {
   );
 }
 
+function OwnClothSwitch() {
+  const on = useWorkbench((state) => state.layout.clothOwnClips);
+  const t = useMessages().character;
+  return <SwitchField label={t.ownCloth} checked={on} onCheckedChange={setOwnClipCloth} />;
+}
+
 export function ClothSwitch({ hint = true }: { hint?: boolean }) {
-  const on = useWorkbench((state) => state.layout.borrowedClipCloth);
+  const on = useWorkbench((state) => state.layout.clothBorrowedClips);
   const t = useMessages().character;
   return (
     <>
