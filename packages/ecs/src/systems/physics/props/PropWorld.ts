@@ -59,8 +59,10 @@ export class PropField {
   readonly bodies: (RAPIER.RigidBody | undefined)[];
   // The props that have a body
   readonly live = new Set<number>();
-  // Per prop: the acceleration the force fields last moved its body by, world units a second²
+  // Per prop: the force fields' acceleration where its body last lay, world units a second², and
+  // the one they last moved it by, worked out where the step gives it (PropWorld.lead)
   readonly held: Float32Array;
+  readonly forced: Float32Array;
   // Per prop: whether it, a plate in the air, lies packed among others (PropPiles.swarm)
   readonly packed: Uint8Array;
   // Per prop a blade's blow still carries: how fast it last moved (world units a second), 0 for
@@ -90,6 +92,7 @@ export class PropField {
     const count = props.length;
     this.bodies = new Array<RAPIER.RigidBody | undefined>(count).fill(undefined);
     this.held = new Float32Array(count * 3);
+    this.forced = new Float32Array(count * 3);
     this.packed = new Uint8Array(count);
     this.struck = new Float32Array(count);
     this.output = fieldOutput(output, count);
@@ -411,13 +414,30 @@ export class PropWorld {
   /**
    * Steps the world on by `dt` in equal steps no longer than STEP (at most MAX_STEPS of them),
    * each carrying every pusher its share of the way to its center; returns the seconds stepped.
+   * `between` runs ahead of every step but the first: a force that depends on where a body is
+   * has to be worked out again for the step (lead).
    */
   /** The seconds a step through `dt` simulates: `dt`, up to the most steps a call runs. */
   span(dt: number): number {
     return dt <= 0 ? 0 : Math.min(dt, MAX_STEPS * STEP);
   }
 
-  step(dt: number): number {
+  /**
+   * Seconds ahead of a step's start at which a force that depends on where its body is has to be
+   * worked out, for a call through `dt`. The solver takes a step in `numSolverIterations` equal
+   * parts and gives a force's velocity in each, so over the step the body moves as if it had
+   * drifted, been given the whole velocity at once, and drifted on: the force is the field's
+   * where that happens. Worked out where the step starts, a force that draws its body back
+   * (an attractor's, a spring's) feeds it energy every step.
+   */
+  lead(dt: number): number {
+    if (dt <= 0) return 0;
+    const steps = Math.min(MAX_STEPS, Math.ceil(dt / STEP - 1e-6));
+    const parts = this.physics.numSolverIterations;
+    return (Math.min(dt / steps, STEP) * (parts - 1)) / (2 * parts);
+  }
+
+  step(dt: number, between?: () => void): number {
     if (dt <= 0) return 0;
     const physics = this.physics;
     const steps = Math.min(MAX_STEPS, Math.ceil(dt / STEP - 1e-6));
@@ -439,6 +459,7 @@ export class PropWorld {
           z: from[2] + (to[2] - from[2]) * t,
         });
       }
+      if (i > 1) between?.();
       physics.step();
     }
     for (const pusher of this.pushers.values()) pusher.from = pusher.to;

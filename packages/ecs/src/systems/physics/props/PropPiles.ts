@@ -501,6 +501,8 @@ export class PropPiles {
   private clump(field: PropField, posed: (index: number) => void, deltaTime: number): void {
     const pile = field.pile!;
     const unit = field.unit;
+    // Where each ball was a step ago
+    const came = new Map<PropCluster, vec3>();
     for (const cluster of [...pile.clusters]) {
       if (!cluster.alive) continue;
       this.clustersSeen.add(cluster);
@@ -530,6 +532,7 @@ export class PropPiles {
       const at = ball.translation();
       const r = ball.rotation();
       const v = ball.linvel();
+      came.set(cluster, vec3.clone(cluster.position));
       vec3.set(cluster.position, at.x, at.y, at.z);
       quat.set(cluster.rotation, r.x, r.y, r.z, r.w);
       vec3.set(cluster.velocity, v.x, v.y, v.z);
@@ -542,16 +545,39 @@ export class PropPiles {
         continue;
       }
     }
-    // Clusters that touch become one, the smaller going into the larger, a pair at a time.
-    // Touching is what it is for a plate on a ball (land): their balls keep each other a
+    // Clusters that touch become one, a pair at a time: the smaller goes into the larger, or
+    // either into one that lies over a well (anchor), and it goes on at the velocity the two
+    // share. Touching is what it is for a plate on a ball (land): their balls keep each other a
     // contact's width apart
     const touch = this.reachOf(field);
+    const join = (one: PropCluster, other: PropCluster) => {
+      const kept = other.anchor || (!one.anchor && other.volume > one.volume) ? other : one;
+      const gone = kept === one ? other : one;
+      const held = this.massOf(field, kept);
+      const brought = this.massOf(field, gone);
+      const v = kept.velocity;
+      for (let k = 0; k < 3; k++) {
+        // The well has stopped what runs into its cluster: it brings no momentum
+        const coming = kept.anchor ? 0 : gone.velocity[k];
+        v[k] = (held * v[k] + brought * coming) / (held + brought);
+      }
+      this.balls.get(kept)?.setLinvel({ x: v[0], y: v[1], z: v[2] }, true);
+      pile.merge(kept, gone);
+    };
     for (;;) {
       const pair = firstTouching(pile.clusters, touch, this.clusterGrid);
       if (!pair) break;
-      const [one, other] = pair;
-      if (one.volume >= other.volume) pile.merge(one, other);
-      else pile.merge(other, one);
+      join(pair[0], pair[1]);
+    }
+    // A ball whose way over the step went through a well ran into it, however far the step
+    // carried it past
+    for (const kept of [...pile.clusters]) {
+      const well = kept.anchor;
+      if (!kept.alive || !well) continue;
+      for (const [free, from] of came) {
+        if (!free.alive || free.anchor) continue;
+        if (segmentDistance(well, from, free.position) < free.radius + touch) join(kept, free);
+      }
     }
     // A ball comes to rest to within far less than can be seen before it sleeps: its members are
     // posed again once it is a prop's thickness from where they were drawn
@@ -586,7 +612,8 @@ export class PropPiles {
   // plates with bodies that touch it and, `flying`, those flying without, but those a blow still
   // carries (PropWorld.carried), which fly on through. A packed ball stops what
   // runs into it dead, so each brings the ball its momentum, and the ball goes on at the velocity
-  // the two share.
+  // the two share. What lands on the cluster over a well (anchor) the well has stopped: it
+  // brings its mass and no momentum.
   private land(field: PropField, cluster: PropCluster, flying: boolean): void {
     const pile = field.pile!;
     const at = cluster.position;
@@ -604,6 +631,7 @@ export class PropPiles {
     const taken = (index: number, velocity: ArrayLike<number>) => {
       const mass = massOf(index);
       landed += mass;
+      if (cluster.anchor) return;
       for (let k = 0; k < 3; k++) momentum[k] += mass * velocity[k];
     };
     const touching = new this.world.rapier.Ball(within);
@@ -721,6 +749,8 @@ export class PropPiles {
   ): void {
     const sum = facts.field;
     const { sources } = sum;
+    const kept = pile.clusters.filter((cluster) => cluster.anchor);
+    for (const cluster of kept) cluster.anchor = undefined;
     if (sources.length === 0) return;
     const unit = field.unit;
     const gravity = Physics.const.GRAVITY * unit;
@@ -744,28 +774,19 @@ export class PropPiles {
       }
       if (cluster.pulls.length > 0) held.push(cluster);
     }
-    // A cluster is at one well, the nearest of those its sources make; a well takes the nearest
-    // of the clusters at it, and one none is at gets a cluster of its own
+    // A well has the cluster whose ball lies over it, the nearest of them, and one none lies
+    // over gets a cluster of its own: what the field has brought to rest there (anchor). The
+    // well stops what runs into it: a ball come over it is stopped there, as what lands on its
+    // cluster (land) or runs into it (clump) is
     const wells = facts.wells(gravity);
-    const at = new Map<PropCluster, Physics.Field.Well>();
-    for (const candidate of held) {
-      let nearest = Infinity;
-      for (const well of wells) {
-        if (!well.sources.some((i) => candidate.pulls.includes(sources[i]))) continue;
-        const away = vec3.distance(candidate.position, well.at);
-        if (away < nearest) {
-          nearest = away;
-          at.set(candidate, well);
-        }
-      }
-    }
     for (const well of wells) {
       let cluster: PropCluster | undefined;
       let nearest = Infinity;
-      for (const [candidate, its] of at) {
-        if (its !== well) continue;
+      for (const candidate of held) {
+        if (candidate.anchor) continue;
+        if (!well.sources.some((i) => candidate.pulls.includes(sources[i]))) continue;
         const away = vec3.distance(candidate.position, well.at);
-        if (away < nearest) {
+        if (away <= candidate.radius + reach && away < nearest) {
           nearest = away;
           cluster = candidate;
         }
@@ -780,6 +801,11 @@ export class PropPiles {
           if (Physics.Field.converges(sources[i].law)) cluster.pulls.push(sources[i]);
         }
         held.push(cluster);
+      }
+      cluster.anchor = well.at;
+      if (!kept.includes(cluster)) {
+        vec3.zero(cluster.velocity);
+        this.balls.get(cluster)?.setLinvel({ x: 0, y: 0, z: 0 }, true);
       }
     }
     for (const cluster of [...pile.clusters]) {
@@ -860,28 +886,69 @@ export class PropPiles {
   }
 
   // The force fields move the clusters' balls as they do any body (PropBodies.hold): by a force
-  // until the next frame, their motion dying away over `deltaTime`; a ball asleep stays so until
+  // until the next step, their motion dying away over `deltaTime`; a ball asleep stays so until
   // the field where it lies is another
   private holdBalls(pile: PropPile, facts: PropFacts, deltaTime: number): void {
     const gained = this.gained;
+    const lead = this.world.lead(deltaTime);
     for (const cluster of pile.clusters) {
       const ball = this.balls.get(cluster);
       if (!ball) continue;
       ball.resetForces(false);
       const at = ball.translation();
-      const rate = Physics.Field.sample(gained, 0, facts.field, [at.x, at.y, at.z]);
+      let rate = Physics.Field.sample(gained, 0, facts.field, [at.x, at.y, at.z]);
       const last = cluster.held;
       if (ball.isSleeping()) {
         if (gained[0] === last[0] && gained[1] === last[1] && gained[2] === last[2]) continue;
         ball.wakeUp();
       }
       vec3.copy(last, gained);
+      const moving = ball.linvel();
+      if (lead > 0 && (moving.x !== 0 || moving.y !== 0 || moving.z !== 0)) {
+        rate = Physics.Field.sample(gained, 0, facts.field, [
+          at.x + moving.x * lead,
+          at.y + moving.y * lead,
+          at.z + moving.z * lead,
+        ]);
+      }
+      vec3.copy(cluster.forced, gained);
       const mass = ball.mass();
       ball.addForce({ x: gained[0] * mass, y: gained[1] * mass, z: gained[2] * mass }, false);
       if (rate === 0) continue;
       const damped = Math.exp(-rate * deltaTime);
       const v = ball.linvel();
       ball.setLinvel({ x: v.x * damped, y: v.y * damped, z: v.z * damped }, false);
+    }
+  }
+
+  /**
+   * The force fields' forces on the balls, worked out again where the balls have come to
+   * between two steps of one call (PropWorld.step): each ball's is changed by what the field
+   * differs by there from where it was last asked. `lead`: PropWorld.lead.
+   */
+  holdOn(facts: PropFacts, lead: number): void {
+    if (facts.field.sources.length === 0) return;
+    const gained = this.gained;
+    for (const [cluster, ball] of this.balls) {
+      if (ball.isSleeping()) continue;
+      const at = ball.translation();
+      const moving = ball.linvel();
+      Physics.Field.sample(gained, 0, facts.field, [
+        at.x + moving.x * lead,
+        at.y + moving.y * lead,
+        at.z + moving.z * lead,
+      ]);
+      const last = cluster.forced;
+      const mass = ball.mass();
+      ball.addForce(
+        {
+          x: (gained[0] - last[0]) * mass,
+          y: (gained[1] - last[1]) * mass,
+          z: (gained[2] - last[2]) * mass,
+        },
+        false,
+      );
+      vec3.copy(last, gained);
     }
   }
 
@@ -1195,6 +1262,22 @@ export function firstTouching<T extends { position: ReadonlyVec3; radius: number
   });
   if (first === Infinity) return undefined;
   return [clusters[Math.floor(first / n)], clusters[first % n]];
+}
+
+// How far `p` lies from the segment `a` → `b`
+function segmentDistance(p: ReadonlyVec3, a: ReadonlyVec3, b: ReadonlyVec3): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const dz = b[2] - a[2];
+  const length = dx * dx + dy * dy + dz * dz;
+  const along =
+    length > 0
+      ? Math.min(
+          1,
+          Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy + (p[2] - a[2]) * dz) / length),
+        )
+      : 0;
+  return Math.hypot(a[0] + dx * along - p[0], a[1] + dy * along - p[1], a[2] + dz * along - p[2]);
 }
 
 function reaches(region: Physics.Volume.Shape, p: Vec3 | vec3, r: number): boolean {

@@ -1,4 +1,5 @@
 import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
+import { vec3 } from 'gl-matrix';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CastEffectsComponent } from '../../../components/combat/CastEffectsComponent';
 import {
@@ -295,6 +296,115 @@ describe('prop piles', () => {
     expect(pileOf(field).clusters).toHaveLength(0);
     for (let i = 0; i < count; i++) expect(pileOf(field).inCluster(i)).toBe(false);
   });
+
+  // A cloud of leaves off to one side of an attractor that nothing damps, 2 m up
+  const drawnIn = async (rate: 30 | 60) => {
+    t = await propTestWorld([], UNIT);
+    world = t.world;
+    t.props.rate = rate;
+    const count = 600;
+    const entity = createRigidProps(world, {
+      label: 'leaves',
+      unit: UNIT,
+      kinds: [LEAF],
+      props: Array.from({ length: count }, (_, i) => ({
+        kind: 0,
+        position: [
+          ((i % 10) - 5) * 0.3 + 3,
+          Math.floor(i / 100) * 0.3 + 6,
+          ((Math.floor(i / 10) % 10) - 5) * 0.3,
+        ] as [number, number, number],
+        rotation: [0, 0, 0, 1] as [number, number, number, number],
+      })),
+    });
+    const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+    field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+    const at: [number, number, number] = [0, 2 * UNIT, 0];
+    createForceFieldEntity(world, {
+      at,
+      region: { kind: 'sphere', center: [0, 0, 0], radius: 12 * UNIT },
+      law: { kind: 'radial', strength: -360, core: 0.5, falloff: 'inverseSquare' },
+      damping: 0,
+    });
+    return { field, at, count };
+  };
+
+  it.each([30, 60] as const)(
+    'keeps what an attractor has drawn to its well there, at %i ticks a second',
+    async (rate) => {
+      const { field, at, count } = await drawnIn(rate);
+      await t.run(3, 1 / rate);
+      for (let s = 0; s < 4; s += 1 / rate) {
+        await t.run(1 / rate, 1 / rate);
+        const clusters = pileOf(field).clusters.filter((cluster) => cluster.members.length > 0);
+        expect(clusters).toHaveLength(1);
+        expect(vec3.distance(clusters[0].position, at)).toBeLessThan(0.05 * UNIT);
+      }
+      expect(pileOf(field).clusters[0].members).toHaveLength(count);
+    },
+  );
+
+  it.each([30, 60] as const)(
+    'stops a ball that falls through an attractor’s well there, at %i ticks a second',
+    async (rate) => {
+      t = await propTestWorld([new LifecycleSystem()], UNIT);
+      world = t.world;
+      t.props.rate = rate;
+      const count = 100;
+      const at: [number, number, number] = [0, 2 * UNIT, 0];
+      const entity = createRigidProps(world, {
+        label: 'leaves',
+        unit: UNIT,
+        kinds: [LEAF],
+        props: Array.from({ length: count }, (_, i) => ({
+          kind: 0,
+          position: [((i % 10) - 5) * 0.1, at[1] + 0.5, (Math.floor(i / 10) - 5) * 0.1] as [
+            number,
+            number,
+            number,
+          ],
+          rotation: [0, 0, 0, 1] as [number, number, number, number],
+        })),
+      });
+      const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
+      field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+      createForceFieldEntity(world, {
+        at,
+        region: { kind: 'sphere', center: [0, 0, 0], radius: 12 * UNIT },
+        law: { kind: 'radial', strength: -360, core: 0.5, falloff: 'inverseSquare' },
+        damping: 0,
+      });
+      const step = async () => {
+        await world.updateLogic(1 / rate);
+        await world.updateRender(1 / rate);
+      };
+      const balls = () => pileOf(field).clusters.filter((cluster) => cluster.members.length > 0);
+      for (let s = 0; s < 3; s += 1 / rate) await step();
+      expect(balls()).toHaveLength(1);
+      // A stronger one over the well draws the ball up out of it, and lets it go
+      const above: [number, number, number] = [at[0], at[1] + 1, at[2]];
+      createForceFieldEntity(world, {
+        at: above,
+        region: { kind: 'sphere', center: [0, 0, 0], radius: 12 * UNIT },
+        law: { kind: 'radial', strength: -3000, core: 0.5, falloff: 'inverseSquare' },
+        damping: 2,
+        seconds: 1.5,
+      });
+      for (let s = 0; s < 1.4; s += 1 / rate) await step();
+      expect(balls()).toHaveLength(1);
+      expect(balls()[0].position[1] - at[1]).toBeGreaterThan(0.8);
+      let lowest = Infinity;
+      for (let s = 0; s < 3; s += 1 / rate) {
+        await step();
+        for (const ball of balls()) lowest = Math.min(lowest, ball.position[1]);
+      }
+      // It fell on the well and went no further
+      expect(lowest).toBeGreaterThan(at[1] - 0.05 * UNIT);
+      expect(balls()).toHaveLength(1);
+      expect(balls()[0].members).toHaveLength(count);
+      expect(vec3.distance(balls()[0].position, at)).toBeLessThan(0.05 * UNIT);
+    },
+  );
 
   it('gathers one ball where two overlapping attractors carry the leaves, between their sources', async () => {
     const count = 400;

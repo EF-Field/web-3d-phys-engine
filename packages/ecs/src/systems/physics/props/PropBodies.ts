@@ -101,11 +101,13 @@ export class PropBodies {
     return this.world.propsIn(center, IDENTITY, box, this.reached);
   }
 
-  // The force fields accelerate every prop body they reach until the next frame and damp its
-  // motion over `deltaTime`, as the one field they add up to. A body asleep rests in balance with the field it fell asleep
+  // The force fields accelerate every prop body they reach until the next step and damp its
+  // motion over `deltaTime`, as the one field they add up to, worked out for a moving body where
+  // the step gives it the force (PropWorld.lead). A body asleep rests in balance with the field it fell asleep
   // in, and stays asleep until the field where it lies is another: only then is it woken.
   private hold(facts: PropFacts, deltaTime: number): void {
     const sum = facts.field;
+    const lead = this.world.lead(deltaTime);
     const a = this.held;
     const at: Vec3 = [0, 0, 0];
     const none = sum.sources.length === 0;
@@ -124,7 +126,7 @@ export class PropBodies {
         at[0] = t.x;
         at[1] = t.y;
         at[2] = t.z;
-        const rate = Physics.Field.sample(a, 0, sum, at);
+        let rate = Physics.Field.sample(a, 0, sum, at);
         const o = i * 3;
         if (body.isSleeping()) {
           if (a[0] === last[o] && a[1] === last[o + 1] && a[2] === last[o + 2]) continue;
@@ -133,14 +135,63 @@ export class PropBodies {
         last[o] = a[0];
         last[o + 1] = a[1];
         last[o + 2] = a[2];
+        const v = body.linvel();
+        if (lead > 0 && (v.x !== 0 || v.y !== 0 || v.z !== 0)) {
+          at[0] += v.x * lead;
+          at[1] += v.y * lead;
+          at[2] += v.z * lead;
+          rate = Physics.Field.sample(a, 0, sum, at);
+        }
+        field.forced.set(a, o);
         if (rate === 0 && a[0] === 0 && a[1] === 0 && a[2] === 0) continue;
         // A force, like gravity's, worked out within the step: a velocity given ahead of it
         // would count as motion and keep a body pressed against others from ever sleeping
         const mass = body.mass();
         body.addForce({ x: a[0] * mass, y: a[1] * mass, z: a[2] * mass }, false);
         const kept = Math.exp(-rate * deltaTime);
-        const v = body.linvel();
         body.setLinvel({ x: v.x * kept, y: v.y * kept, z: v.z * kept }, false);
+      }
+    }
+  }
+
+  /**
+   * The force fields' forces on the bodies, worked out again where the bodies have come to
+   * between two steps of one call (PropWorld.step): each body's is changed by what the field
+   * differs by there from where it was last asked. `lead`: PropWorld.lead.
+   */
+  holdOn(facts: PropFacts, lead: number): void {
+    const sum = facts.field;
+    if (sum.sources.length === 0) return;
+    const a = this.held;
+    const at: Vec3 = [0, 0, 0];
+    for (const field of this.world.fields.values()) {
+      const last = field.forced;
+      for (const i of field.live) {
+        const body = field.bodies[i]!;
+        if (body.isSleeping()) continue;
+        if (field.struck[i]) {
+          const moving = body.linvel();
+          if (this.world.carried(field, i, Math.hypot(moving.x, moving.y, moving.z))) continue;
+        }
+        const t = body.translation();
+        const v = body.linvel();
+        at[0] = t.x + v.x * lead;
+        at[1] = t.y + v.y * lead;
+        at[2] = t.z + v.z * lead;
+        Physics.Field.sample(a, 0, sum, at);
+        const o = i * 3;
+        const mass = body.mass();
+        body.addForce(
+          {
+            x: (a[0] - last[o]) * mass,
+            y: (a[1] - last[o + 1]) * mass,
+            z: (a[2] - last[o + 2]) * mass,
+          },
+          false,
+        );
+        last[o] = a[0];
+        last[o + 1] = a[1];
+        last[o + 2] = a[2];
       }
     }
   }

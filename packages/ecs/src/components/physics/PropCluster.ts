@@ -23,8 +23,13 @@ export class PropCluster {
   gathering = 0;
   // The converging force fields that reach it this step, world units
   readonly pulls: Physics.Field.Source[] = [];
-  // The acceleration the force fields last moved its ball by, world units a second²
+  // The well of the force fields it lies over this step, if it does: what the fields have
+  // brought to rest there. The well stops what runs into it, which goes into this cluster
+  anchor: Vec3 | undefined = undefined;
+  // The force fields' acceleration where its ball last lay, world units a second², and the one
+  // they last moved it by, worked out where the step gives it (PropWorld.lead)
   readonly held = vec3.create();
+  readonly forced = vec3.create();
   // Members making their way to their slots in its frame (PropPile.seat)
   readonly moving: number[] = [];
   // The ball's pose its members were last posed at

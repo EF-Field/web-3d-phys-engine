@@ -64,7 +64,11 @@ export class PropSimulation {
     const piled = performance.now();
     this.bodies.update(this.facts, this.models, span);
     const forced = performance.now();
-    const stepped = world.step(input.dt);
+    const lead = world.lead(input.dt);
+    const stepped = world.step(input.dt, () => {
+      this.piles.holdOn(this.facts, lead);
+      this.bodies.holdOn(this.facts, lead);
+    });
     const phases = {
       piles: piled - before,
       bodies: forced - piled,
