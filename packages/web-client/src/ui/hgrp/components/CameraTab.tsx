@@ -31,6 +31,7 @@ export function CameraTab() {
   const [selectedView, setSelectedView] = useState('');
   const [bodyType, setBodyType] = useState('');
   const t = useMessages().camera;
+  const bodyTypeNames = useMessages().clips.bodyTypes;
   const tx = useText();
 
   // Pull live orbit values only while the Camera tab is mounted
@@ -62,7 +63,10 @@ export function CameraTab() {
         controlled ? (
           <div className="hgrp-field-list">
             <div className="hgrp-readout-pill">
-              {t.locomotion(tx(controlled.name), controlled.bodyType)}
+              {t.locomotion(
+                tx(controlled.name),
+                bodyTypeNames[controlled.bodyType] ?? controlled.bodyType,
+              )}
             </div>
             <div className="hgrp-readout-pill">{t.controlHelp}</div>
             <SwitchField
@@ -83,7 +87,10 @@ export function CameraTab() {
                 value={bodyType}
                 options={[
                   { value: '', label: t.chooseBodyType },
-                  ...controlMode.bodyTypes.map((type) => ({ value: type, label: type })),
+                  ...controlMode.bodyTypes.map((type) => ({
+                    value: type,
+                    label: bodyTypeNames[type] ?? type,
+                  })),
                 ]}
                 onValueChange={setBodyType}
               />
