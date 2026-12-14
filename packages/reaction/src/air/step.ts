@@ -552,6 +552,8 @@ export function airStableStep(air: Air, lead = 0, gain = 0): number {
   for (const field of [air.u, air.v, air.w]) {
     for (let i = 0; i < field.length; i++) fastest = Math.max(fastest, Math.abs(field[i]));
   }
+  // A flow that is no number has no stable step (every comparison below would read it as still)
+  if (!Number.isFinite(fastest)) return NaN;
   fastest += growth + gain;
   // Each cell's outflow rate, bounded by the speeds of all six of its faces
   let draining = 0;
@@ -601,7 +603,8 @@ function fillVoids(air: Air): boolean {
   const enthalpy = air.enthalpy.slice();
   const droplets = air.condensed.slice();
   const dropletEnthalpy = air.condensedEnthalpy.slice();
-  const pressure = air.cellPressure;
+  // A cell lacks at most all the air of the floor
+  const pressure = air.cellPressure.map((value) => Math.max(0, value));
   const move = (from: number, to: number) => {
     if (!(pressure[to] < floor)) return;
     const deficit = ((floor - pressure[to]) / reservoir.pressure) * atmosphere * volume;

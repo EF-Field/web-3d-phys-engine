@@ -399,34 +399,64 @@ describe('the air on the GPU', () => {
     expect(low(mirror) / low(reference)).toBeLessThan(1.4);
   });
 
-  it('starts over as the atmosphere once its state is no number, and steps on', async () => {
+  it.each([NaN, Infinity])(
+    'starts over as the atmosphere once a face is %d, and steps on',
+    async (bad) => {
+      const id = ++entity;
+      const open = { open: { sides: true, top: true } };
+      const mirror = room(open);
+      const field = new AirField(rules, mirror);
+      const errors: string[] = [];
+      const error = console.error;
+      console.error = (message: string) => errors.push(message);
+      try {
+        for (let i = 0; i < 6; i++) {
+          // A face past what f32 holds, as a copy of a step that blew up brings it
+          if (i === 2) mirror.u[40] = bad;
+          field.owed += 0.02;
+          const job = field.frame(id);
+          if (job) await compute.run({ fields: [job] });
+          await new Promise((resolve) => setTimeout(resolve));
+        }
+        await bringBack(field, id);
+      } finally {
+        console.error = error;
+      }
+
+      expect(errors.some((message) => message.startsWith('[air]'))).toBe(true);
+      for (const values of [mirror.u, mirror.v, mirror.w, mirror.density, mirror.masses]) {
+        expect(values.every(Number.isFinite)).toBe(true);
+      }
+      const { mass } = books(mirror);
+      expect(Math.abs(mass - books(room(open)).mass)).toBeLessThan(1e-5);
+    },
+  );
+
+  it('gives up no more heat than a cell holds, and books what it did not', async () => {
     const id = ++entity;
     const open = { open: { sides: true, top: true } };
     const mirror = room(open);
     const field = new AirField(rules, mirror);
-    const errors: string[] = [];
-    const error = console.error;
-    console.error = (message: string) => errors.push(message);
-    try {
-      for (let i = 0; i < 6; i++) {
-        // A face past what f32 holds, as a copy of a step that blew up brings it
-        if (i === 2) mirror.u[40] = Infinity;
-        field.owed += 0.02;
-        const job = field.frame(id);
-        if (job) await compute.run({ fields: [job] });
-        await new Promise((resolve) => setTimeout(resolve));
-      }
-      await bringBack(field, id);
-    } finally {
-      console.error = error;
+    field.watchAll = true;
+    const start = books(mirror).energy;
+    // A body's take worked out on a copy that held far more than the cell does by now
+    const c = cellOf(mirror, 3, 2, 3);
+    heat(mirror, c, -1e6);
+    for (let i = 0; i < 6; i++) {
+      field.owed += 1 / 60;
+      const job = field.frame(id);
+      if (job) await compute.run({ fields: [job] });
+      await new Promise((resolve) => setTimeout(resolve));
     }
+    await bringBack(field, id);
 
-    expect(errors.some((message) => message.startsWith('[air]'))).toBe(true);
-    for (const values of [mirror.u, mirror.v, mirror.w, mirror.density, mirror.masses]) {
-      expect(values.every(Number.isFinite)).toBe(true);
+    let fastest = 0;
+    for (const values of [mirror.u, mirror.v, mirror.w]) {
+      for (const value of values) fastest = Math.max(fastest, Math.abs(value));
     }
-    const { mass } = books(mirror);
-    expect(Math.abs(mass - books(room(open)).mass)).toBeLessThan(1e-5);
+    expect(fastest).toBeLessThan(5);
+    for (let k = 0; k < mirror.cells; k++) expect(mirror.temperature[k]).toBeGreaterThan(0);
+    expect(Math.abs(books(mirror).energy - start) / 1e6).toBeLessThan(1e-3);
   });
 
   it('raises a heated closed box as a whole and keeps its books', async () => {

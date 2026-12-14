@@ -45,9 +45,16 @@ const PER_GAS = [
 
 /**
  * Sums since last read: what crossed the boundary and fell to the ground, J the ties gave the
- * cells and ∫(T − T_ref) dt over them.
+ * cells and ∫(T − T_ref) dt over them, J a deposit took that the cell did not hold.
  */
-export const AIR_TOTALS = ['edgeHeat', 'fallen', 'fallenHeat', 'tieHeat', 'tieTime'] as const;
+export const AIR_TOTALS = [
+  'edgeHeat',
+  'fallen',
+  'fallenHeat',
+  'tieHeat',
+  'tieTime',
+  'shortHeat',
+] as const;
 
 const FIELDS = [
   'heat',

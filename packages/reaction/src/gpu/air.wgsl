@@ -210,7 +210,30 @@ fn deposit(@builtin(global_invocation_id) id: vec3<u32>) {
             give(i, s, change);
         }
     }
-    add_field(F_HEAT, i, field(F_RATE_HEAT, i));
+    // Nor more heat than it holds: the deposit was worked out against a copy that may hold more
+    // than the cell does by now, and a cell below 0 K would hold a negative pressure. What it did
+    // not hold is summed into `shortHeat`
+    let heat = field(F_HEAT, i) + field(F_RATE_HEAT, i);
+    let least = -heat_capacity(i) * p.reference - field(F_DROP_HEAT, i);
+    if (heat < least) {
+        add_field(F_SHORT_HEAT, i, least - heat);
+        set_field(F_HEAT, i, least);
+    } else {
+        set_field(F_HEAT, i, heat);
+    }
+}
+
+// J/K: what the cell holds of every gas, the droplets with their vapour, on the gas line
+fn heat_capacity(i: u32) -> f32 {
+    var capacity = 0.0;
+    for (var s = 0u; s < GASES; s++) {
+        var mass = field(F_MASS0 + s, i);
+        if (HAS_VAPOUR && s == VAPOUR) {
+            mass += field(F_DROPS, i);
+        }
+        capacity += mass * GAS_CP[s];
+    }
+    return capacity;
 }
 
 // The step's share of the frame's draws
@@ -756,7 +779,8 @@ fn held_before(i: u32) -> f32 {
 // What a cell lacks below the floor pressure, kg, as air of the atmosphere's
 fn lacking(i: u32, atmosphere: f32) -> f32 {
     let floor_pressure = THIN * p.reservoir_pressure;
-    let pressure = field(F_PRESSURE, i);
+    // A cell lacks at most all the air of the floor
+    let pressure = max(field(F_PRESSURE, i), 0.0);
     if (!(pressure < floor_pressure)) {
         return 0.0;
     }
@@ -767,7 +791,7 @@ fn lacking(i: u32, atmosphere: f32) -> f32 {
 // halfway to each other
 fn spare(i: u32, to: u32) -> f32 {
     let pressure = field(F_PRESSURE, i);
-    let other = field(F_PRESSURE, to);
+    let other = max(field(F_PRESSURE, to), 0.0);
     if (!(pressure > other)) {
         return 0.0;
     }

@@ -122,6 +122,7 @@ export class AirField<K = unknown> {
       'tieHeat',
       'fallen',
       'fallenHeat',
+      'shortHeat',
     ];
     this.heatFields = [
       ...perGas('mass'),
@@ -164,6 +165,20 @@ export class AirField<K = unknown> {
     this.tieTiles.clear();
     this.owed = 0;
     this.epoch++;
+  }
+
+  // As the deposit kernel leaves it: a cell holds no less than its gases at 0 K on their lines
+  private leastHeat(c: number): void {
+    const { air, rules } = this;
+    const { cells } = air;
+    let least = 0;
+    for (const s of air.gases) {
+      const substance = rules.substances[s];
+      const mass = air.masses[s * cells + c] + air.condensed[s * cells + c];
+      least += mass * substance.base[substance.gas];
+    }
+    const held = air.enthalpy[c] + air.condensedEnthalpy[c];
+    if (held < least) air.enthalpy[c] += least - held;
   }
 
   /**
@@ -846,6 +861,7 @@ export class AirField<K = unknown> {
         }
       });
     }
+    for (const c of here) this.leastHeat(c);
 
     const sum = (name: string) => copy.sums[this.sumFields.indexOf(name)];
     const booked = this.receiveLog(value, frame);
@@ -876,6 +892,8 @@ export class AirField<K = unknown> {
       ledger.depositedEnthalpy += short * references[k];
     });
     ledger.boundaryEnthalpy += edgeEnthalpy;
+    // A deposit took heat the cell did not hold: the air holds that much more than the books
+    ledger.depositedEnthalpy += sum('shortHeat');
     if (water >= 0) {
       // Droplets that fell under the cells the copy holds wait there for the ground or a body;
       // those under cells the window left went out with them, and those elsewhere are the
