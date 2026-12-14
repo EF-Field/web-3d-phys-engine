@@ -7,6 +7,7 @@ import type { GeometryData } from '@renderer/geometry/GeometryFactory';
 import type { Entity } from '../core/ecs/Entity';
 import type { World } from '../core/ecs/World';
 import { createSceneryPieces } from './scenery';
+import { GLTF_VERTEX_FLOATS, GLTF_VERTEX_ATTRIBUTES } from '@renderer/geometry/gltfVertex';
 
 /**
  * A landscape about a flat middle, in metres: the middle (`flat` across) stays at the ground's
@@ -84,8 +85,6 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-// The glTF vertex layout (renderer pipeline/vertexLayouts createGltfVertexBufferLayout), floats
-const GLTF_VERTEX_FLOATS = 26;
 const SEGMENTS = 256;
 const RINGS = 112;
 
@@ -178,7 +177,7 @@ export function createTerrainGeometry(
     vertexFormat: 'gltf',
     primitiveType: 'triangle-list',
     bounds: { min: [-params.radius, 0, -params.radius], max: [params.radius, top, params.radius] },
-    vertexAttributes: 0x01 | 0x02 | 0x04 | 0x40 | 0x08 | 0x10 | 0x80,
+    vertexAttributes: GLTF_VERTEX_ATTRIBUTES,
   };
 }
 

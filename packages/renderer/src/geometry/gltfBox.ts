@@ -1,8 +1,6 @@
 import type { ReadonlyVec3 } from 'gl-matrix';
 import type { GeometryData } from './GeometryFactory';
-
-// The glTF vertex layout (pipeline/vertexLayouts createGltfVertexBufferLayout), in floats
-const GLTF_VERTEX_FLOATS = 26;
+import { GLTF_VERTEX_FLOATS, GLTF_VERTEX_ATTRIBUTES } from './gltfVertex';
 
 // Each face: its outward normal axis and sign. Its in-face axes are the next two, cyclically
 // (u × v is the axis), with u flipped on a negative face, so the corners run counter-clockwise
@@ -78,6 +76,6 @@ export function createGltfBox(halfExtents: ReadonlyVec3): GeometryData {
       min: [-halfExtents[0], -halfExtents[1], -halfExtents[2]],
       max: [halfExtents[0], halfExtents[1], halfExtents[2]],
     },
-    vertexAttributes: 0x01 | 0x02 | 0x04 | 0x40 | 0x08 | 0x10 | 0x80,
+    vertexAttributes: GLTF_VERTEX_ATTRIBUTES,
   };
 }
