@@ -3,24 +3,20 @@ import { vec3 } from 'gl-matrix';
 import { LifecycleComponent } from '../../components/core/LifecycleComponent';
 import { AirFlowComponent } from '../../components/physics/AirFlowComponent';
 import { AirWaveComponent } from '../../components/physics/AirWaveComponent';
+import { ColliderComponent } from '../../components/physics/ColliderComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
-import {
-  dealAction,
-  dealtSince,
-  WorldActionsComponent,
-} from '../../components/physics/WorldActionsComponent';
+import { dealAction, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
-import { createAirWaveEntity } from '../../entities/areaEffects/airWave';
+import { createBlastWaveEntity } from '../../entities/areaEffects/blastWave';
 import { impactBlast } from '../combat/castPushes';
 import { airFlowVelocity } from './airFlow';
-import { airWaveTube, type GroundCast, stepAirWave } from './airWave';
+import { airWaveTube, stepAirWave, type TubeCast } from './airWave';
 import { CollisionWorldSystem } from './CollisionWorldSystem';
 
 /**
- * Flies the air waves the blades' sweeps throw: each thrown (WorldActionsComponent `airWave`)
- * becomes an entity of its own (AirWaveComponent), and it moves them through the air around them by
- * the line puff law, each frame: the momentum each loses goes to the air of its tube as a push,
+ * Flies the air waves the blades' sweeps throw (AirWaveComponent, entities of their own): it
+ * moves them through the air around them by the line puff law, each frame: the momentum each loses goes to the air of its tube as a push,
  * one that meets the ground turns back off it and what that took goes to the ground there as an
  * impact, and each one's lifetime is what the law leaves it at its speed through the air now —
  * LifecycleSystem removes it once that is none.
@@ -29,9 +25,6 @@ export class AirWaveSystem extends System {
   static readonly systemName = 'AirWaveSystem';
 
   private readonly air = vec3.create();
-  // The scene's actions and the serial of the last one read: a record not read before is read
-  // from now on, so waves thrown while no one flew them stay unthrown
-  private taken: { actions: WorldActionsComponent; serial: number } | undefined;
 
   constructor() {
     super(AirWaveSystem.systemName, SystemPriorities.AIR_WAVES, 'render');
@@ -43,7 +36,6 @@ export class AirWaveSystem extends System {
       .getEntitiesWithComponents([WorldActionsComponent])[0]
       ?.tryGetComponent(WorldActionsComponent);
     if (!out) return;
-    this.throwNew(out);
     const { unit } = out;
     const flow = this.world
       .getEntitiesWithComponents([AirFlowComponent])[0]
@@ -52,21 +44,6 @@ export class AirWaveSystem extends System {
       CollisionWorldSystem.systemName,
       this.priority,
     );
-    // The ground in metres
-    const ground: GroundCast = (origin, direction, distance) => {
-      const hit = collision?.castGround(
-        [origin[0] * unit, origin[1] * unit, origin[2] * unit],
-        direction,
-        distance * unit,
-      );
-      if (!hit) return undefined;
-      const { point, normal } = hit;
-      return {
-        point: [point[0] / unit, point[1] / unit, point[2] / unit],
-        normal,
-        distance: hit.distance / unit,
-      };
-    };
     for (const entity of this.world.getEntitiesWithComponents([
       AirWaveComponent,
       Transform3DComponent,
@@ -84,7 +61,22 @@ export class AirWaveSystem extends System {
         airFlowVelocity(this.air, flow, position);
         for (let k = 0; k < 3; k++) air[k] = this.air[k] / unit;
       }
-      const step = stepAirWave(wave, anchor, air, deltaTime, ground);
+      const tube = entity.tryGetComponent(ColliderComponent)?.shape3D;
+      // The ground its collider meets, metres: as wide as the wave is once the step widened it
+      const ground: TubeCast = (direction, distance) => {
+        if (tube?.kind !== 'tube' || !collision) return undefined;
+        tube.radius = wave.radius * unit;
+        const hit = collision.castTube(entity, direction, distance * unit);
+        if (!hit) return undefined;
+        const { point, normal } = hit;
+        return {
+          point: [point[0] / unit, point[1] / unit, point[2] / unit],
+          normal,
+          distance: hit.distance / unit,
+        };
+      };
+      const step = stepAirWave(wave, air, deltaTime, ground);
+      if (tube?.kind === 'tube') tube.radius = wave.radius * unit;
       this.shed(out, wave, anchor);
       if (step.impact) {
         const blast = impactBlast(step.impact.point, step.impact.energy);
@@ -95,6 +87,13 @@ export class AirWaveSystem extends System {
             impulse: blast.impulse,
             speed: blast.speed,
           });
+          const { base, radius } = blast.shape;
+          createBlastWaveEntity(
+            this.world,
+            [base[0] * unit, base[1] * unit, base[2] * unit],
+            radius,
+            blast.speed,
+          );
         }
       }
       transform.setPosition([
@@ -112,17 +111,6 @@ export class AirWaveSystem extends System {
   destroy(): void {
     for (const entity of this.world.getEntitiesWithComponents([AirWaveComponent])) {
       this.world.removeEntity(entity);
-    }
-    this.taken = undefined;
-  }
-
-  // The waves thrown since the last update, each laid as an entity of its own
-  private throwNew(out: WorldActionsComponent): void {
-    const taken = this.taken?.actions === out ? this.taken.serial : out.serial;
-    this.taken = { actions: out, serial: out.serial };
-    for (const action of dealtSince(out, taken)) {
-      if (action.kind !== 'airWave') continue;
-      createAirWaveEntity(this.world, { ...action.wave, anchor: action.anchor });
     }
   }
 

@@ -19,11 +19,14 @@ type Rapier = typeof RAPIER;
 // Collision groups (rapier InteractionGroups: membership in the high 16 bits, filter in the low)
 const STATIC = 1 << 0;
 const CHARACTER = 1 << 1;
+const TUBE = 1 << 2;
 const groups = (membership: number, filter: number) => (membership << 16) | filter;
 // Static geometry meets everything; a character's body moves through the static world only.
 // The loose props are another world's (PropWorldSystem): a character's body pushes them there.
 const STATIC_GROUPS = groups(STATIC, 0xffff);
 const CHARACTER_GROUPS = groups(CHARACTER, STATIC);
+// A tube (an air wave) is a sensor over the static world and the characters' bodies
+const TUBE_GROUPS = groups(TUBE, STATIC | CHARACTER);
 // What a ground query sees
 const GROUND_QUERY = groups(0xffff, STATIC);
 
@@ -40,6 +43,7 @@ const MIN_SLIDE = (55 * Math.PI) / 180;
 // The least up component of a surface's normal a body stands on rather than slides off
 const MIN_SUPPORT_UP = Math.cos(MIN_SLIDE);
 const DOWN = { x: 0, y: -1, z: 0 };
+const UP = vec3.fromValues(0, 1, 0);
 // The shortest move rapier's character controller sweeps; a shorter one only depenetrates
 const CONTROLLER_MIN_MOVE = 1e-5;
 
@@ -114,13 +118,19 @@ export class CollisionWorldSystem extends System {
       if (!shape) continue;
       const body = (component.body ??= this.create(entity, shape));
       if (body.collider.isEnabled() !== component.enabled) {
-        body.collider.setEnabled(component.enabled);
+        for (const { collider } of body.parts ?? [{ collider: body.collider }]) {
+          collider.setEnabled(component.enabled);
+        }
         if (body.mirrored) {
           this.staticLog?.push({ kind: 'enable', id: body.id, enabled: component.enabled });
         }
         this.changed = true;
       }
-      if (shape.kind !== 'capsule' && this.place(body)) this.changed = true;
+      if (shape.kind === 'tube') {
+        if (this.placeTube(body)) this.changed = true;
+      } else if (shape.kind !== 'capsule' && this.place(body)) {
+        this.changed = true;
+      }
     }
     if (this.changed) physics.step();
     this.changed = false;
@@ -263,6 +273,46 @@ export class CollisionWorldSystem extends System {
     };
   }
 
+  /**
+   * Where the tube of `entity` (a tube collider), swept from where its entity stands now along
+   * the unit `direction`, first meets the static world within `maxDistance` world units: the
+   * point it touches, the surface's normal there and how far it went. Its radius is the shape's
+   * as it is now.
+   */
+  castTube(entity: Entity, direction: Vec3, maxDistance: number): GroundHit | undefined {
+    const physics = this.physics;
+    const component = entity.tryGetComponent(ColliderComponent);
+    if (!physics || component?.shape3D?.kind !== 'tube') return undefined;
+    // A tube laid since the world last caught up is built for the query
+    const body = (component.body ??= this.create(entity, component.shape3D));
+    if (!body.parts) return undefined;
+    if (!body.collider.isEnabled()) return undefined;
+    if (this.placeTube(body)) this.changed = true;
+    const toward = { x: direction[0], y: direction[1], z: direction[2] };
+    let first: GroundHit | undefined;
+    for (const { collider } of body.parts) {
+      const hit = physics.castShape(
+        collider.translation(),
+        collider.rotation(),
+        toward,
+        collider.shape,
+        0,
+        first ? first.distance : maxDistance,
+        true,
+        undefined,
+        GROUND_QUERY,
+        collider,
+      );
+      if (!hit) continue;
+      first = {
+        point: [hit.witness1.x, hit.witness1.y, hit.witness1.z],
+        normal: [hit.normal1.x, hit.normal1.y, hit.normal1.z],
+        distance: hit.time_of_impact,
+      };
+    }
+    return first;
+  }
+
   // The number of colliders in the world
   get colliderCount(): number {
     return this.physics?.colliders.len() ?? 0;
@@ -318,6 +368,8 @@ export class CollisionWorldSystem extends System {
         desc = rapier.ColliderDesc.capsule(shape.height / 2 - radius, radius);
         break;
       }
+      case 'tube':
+        return this.createTube(entity, shape);
     }
     desc.setCollisionGroups(shape.kind === 'capsule' ? CHARACTER_GROUPS : STATIC_GROUPS);
     const collider = physics.createCollider(desc);
@@ -344,6 +396,94 @@ export class CollisionWorldSystem extends System {
       body.controller = controller;
     }
     return body;
+  }
+
+  // A tube's collider for each segment of its line, sensors all
+  private createTube(
+    entity: Entity,
+    shape: Extract<Collider3DShape, { kind: 'tube' }>,
+  ): CollisionBody {
+    const rapier = this.rapier!;
+    const physics = this.physics!;
+    const { points, radius } = shape;
+    const parts: NonNullable<CollisionBody['parts']> = [];
+    for (let i = 3; i + 2 < points.length; i += 3) {
+      const from = vec3.fromValues(points[i - 3], points[i - 2], points[i - 1]);
+      const to = vec3.fromValues(points[i], points[i + 1], points[i + 2]);
+      const along = vec3.subtract(vec3.create(), to, from);
+      const length = vec3.length(along);
+      const turn = quat.create();
+      if (length > 0) quat.rotationTo(turn, UP, vec3.scale(along, along, 1 / length));
+      const desc = rapier.ColliderDesc.capsule(length / 2, radius)
+        .setSensor(true)
+        .setCollisionGroups(TUBE_GROUPS);
+      parts.push({
+        collider: physics.createCollider(desc),
+        middle: vec3.lerp(vec3.create(), from, to, 0.5),
+        turn,
+        half: length / 2,
+      });
+    }
+    if (parts.length === 0) throw new Error('tube collider: a line of no segment');
+    this.changed = true;
+    const body: CollisionBody = {
+      id: this.nextId++,
+      entity,
+      shape,
+      collider: parts[0].collider,
+      parts,
+      mirrored: false,
+      center: undefined,
+      placed: new Float32Array(8).fill(NaN),
+      release: () => this.release(body),
+    };
+    this.placeTube(body);
+    return body;
+  }
+
+  // Places a tube's colliders at its entity's transform, as thick as its shape now; whether it
+  // moved or changed
+  private placeTube(body: CollisionBody): boolean {
+    if (body.shape.kind !== 'tube' || !body.parts) return false;
+    const transform = body.entity.tryGetComponent(Transform3DComponent);
+    if (transform) {
+      transform.getWorldMatrix(this.matrix);
+      mat4.getTranslation(this.translation, this.matrix);
+      mat4.getRotation(this.rotation, this.matrix);
+    } else {
+      vec3.zero(this.translation);
+      quat.identity(this.rotation);
+    }
+    const t = this.translation;
+    const r = this.rotation;
+    const { radius } = body.shape;
+    const placed = body.placed;
+    if (
+      placed[0] === t[0] &&
+      placed[1] === t[1] &&
+      placed[2] === t[2] &&
+      placed[3] === r[0] &&
+      placed[4] === r[1] &&
+      placed[5] === r[2] &&
+      placed[6] === r[3] &&
+      placed[7] === radius
+    ) {
+      return false;
+    }
+    const widened = placed[7] !== radius;
+    placed.set([t[0], t[1], t[2], r[0], r[1], r[2], r[3], radius]);
+    const at = vec3.create();
+    const turned = quat.create();
+    for (const { collider, middle, turn, half } of body.parts) {
+      vec3.add(at, vec3.transformQuat(at, middle, r), t);
+      quat.multiply(turned, r, turn);
+      collider.setTranslation({ x: at[0], y: at[1], z: at[2] });
+      collider.setRotation({ x: turned[0], y: turned[1], z: turned[2], w: turned[3] });
+      // A new shape rather than setRadius, which leaves the collider's cached shape (what a
+      // query casts) at the old radius (rapier3d-compat 0.21)
+      if (widened) collider.setShape(new this.rapier!.Capsule(half, radius));
+    }
+    return true;
   }
 
   // Places a static collider at its entity's transform (and its box's center); whether it moved
@@ -403,7 +543,9 @@ export class CollisionWorldSystem extends System {
     const physics = this.physics!;
     if (body.controller) physics.removeCharacterController(body.controller);
     if (body.mirrored) this.staticLog?.push({ kind: 'remove', id: body.id });
-    physics.removeCollider(body.collider, false);
+    for (const { collider } of body.parts ?? [{ collider: body.collider }]) {
+      physics.removeCollider(collider, false);
+    }
     this.changed = true;
   }
 }

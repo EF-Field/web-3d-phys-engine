@@ -144,10 +144,10 @@ export class PropWorldSystem extends System {
     }
     if (actions) {
       input.wakes = actions.sources;
-      input.blasts.push(...actions.blasts);
+      input.blasts = [...actions.blasts];
       input.kicks.push(...actions.kicks);
       input.sweeps.push(...actions.sweeps);
-      input.vortices.push(...actions.vortices);
+      input.vortices = [...actions.vortices];
       input.holds = [...actions.holds];
       input.airWaves = [...actions.airWaves];
       input.strikes = [...actions.strikes];
@@ -161,8 +161,9 @@ export class PropWorldSystem extends System {
   }
 
   /**
-   * Puts a prop of a field at `position` / `rotation` (world units), at rest, `scale` times its
-   * kind's size, into the world if it was dormant.
+   * Puts a prop of a field at `position` / `rotation` (world units), at `velocity` (world units
+   * a second; at rest without one), `scale` times its kind's size, into the world if it was
+   * dormant.
    */
   placeProp(
     component: RigidPropsComponent,
@@ -170,6 +171,7 @@ export class PropWorldSystem extends System {
     position: Vec3,
     rotation: [number, number, number, number],
     scale = 1,
+    velocity?: Vec3,
   ): void {
     const prop = component.props[index];
     prop.scale = scale;
@@ -183,6 +185,7 @@ export class PropWorldSystem extends System {
       position,
       rotation,
       scale,
+      velocity,
     });
   }
 

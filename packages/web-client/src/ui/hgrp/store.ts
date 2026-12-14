@@ -66,6 +66,12 @@ import {
   setHGRPFieldView,
 } from '../../stages/hgrp/attractors';
 import {
+  addHGRPLauncher,
+  hgrpLaunchers,
+  type LauncherSettings,
+  removeHGRPLaunchers,
+} from '../../stages/hgrp/launchers';
+import {
   hgrpStrikeView,
   setHGRPStrikeView,
   STRIKE_VIEW_PARAMS,
@@ -1210,6 +1216,21 @@ export function addAttractor(settings: AttractorSettings): void {
 /** Takes the newest attractor away, or every one. */
 export function removeAttractors(all?: boolean): void {
   if (connectedWorld) removeHGRPAttractors(connectedWorld, all);
+}
+
+/** How many cube launchers are laid, and the throws they gave up. */
+export function launchers(): { count: number; missed: number } {
+  return connectedWorld ? hgrpLaunchers(connectedWorld) : { count: 0, missed: 0 };
+}
+
+/** Lays a cube launcher ahead of what the middle of the screen looks at. */
+export function addLauncher(settings: LauncherSettings): void {
+  if (connectedWorld) addHGRPLauncher(connectedWorld, settings);
+}
+
+/** Takes the newest cube launcher away, or every one. */
+export function removeLaunchers(all?: boolean): void {
+  if (connectedWorld) removeHGRPLaunchers(connectedWorld, all);
 }
 
 /** Which of the force fields' debug views are drawn (FIELD_VIEW_PARAMS). */

@@ -2,9 +2,11 @@ import type { System } from '../../core/ecs/System';
 import { systemBundle } from '../../core/ecs/SystemBundle';
 import type { IWorld } from '../../core/ecs/types';
 import { AirWaveViewSystem } from './AirWaveViewSystem';
+import { BlastWaveViewSystem } from './BlastWaveViewSystem';
 import { FieldWellViewSystem } from './FieldWellViewSystem';
 import { ForceFieldViewSystem } from './ForceFieldViewSystem';
 import { SelectionMarkerSystem } from './SelectionMarkerSystem';
+import { VortexViewSystem } from './VortexViewSystem';
 import { StrikeViewSystem, type StrikeViewOptions } from './StrikeViewSystem';
 
 /**
@@ -21,6 +23,10 @@ export const DEBUG_VIEWS = {
   strikeView: (options: StrikeViewOptions) => [new StrikeViewSystem(options)],
   // The air waves the strikes throw, each a tube along its arc
   airWaves: () => [new AirWaveViewSystem()],
+  // The blast waves the landings and impacts set off, each the sphere its front has run to
+  blastWaves: () => [new BlastWaveViewSystem()],
+  // The vortices the blades shed, each the ring their loops leave, as thick as its core
+  vortices: () => [new VortexViewSystem()],
   // Where the force fields bring things to rest, and the calm about each such place
   fieldWells: () => [new FieldWellViewSystem()],
   // The sources of the force fields, each a small star

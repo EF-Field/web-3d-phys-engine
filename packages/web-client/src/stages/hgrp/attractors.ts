@@ -1,7 +1,5 @@
 import { ForceFieldComponent } from '@ecs/components/physics/ForceFieldComponent';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
-import { ActiveCameraTag } from '@ecs/components/rendering/camera/ActiveCameraTag';
-import { Camera3DComponent } from '@ecs/components/rendering/camera/Camera3DComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createForceFieldEntity } from '@ecs/entities/areaEffects/forceField';
@@ -9,7 +7,7 @@ import { debugViewShown, hideDebugView, showDebugView } from '@ecs/systems/debug
 import { Physics } from '@physics';
 import type { ParamSchema, ParamValues } from '@renderer/params/schema';
 import { hgrpStage } from './characters';
-import { hgrpGroundUnder } from './props';
+import { hgrpGroundAhead } from './props';
 
 // Attractors laid by hand to try the props on: force fields that gather what they reach into a
 // ball floating over the ground, until taken away. Once laid, an attractor is its entity's
@@ -73,21 +71,10 @@ export function hgrpAttractorCount(world: World): number {
  * next one elsewhere.
  */
 export function addHGRPAttractor(world: World, settings: AttractorSettings): void {
-  const camera = world.getEntitiesWithComponents([ActiveCameraTag])[0];
-  const target = camera?.tryGetComponent(Camera3DComponent)?.target;
-  const eye = camera?.tryGetComponent(Transform3DComponent)?.position;
-  if (!target || !eye) return;
   const unit = hgrpStage.globalScale;
   const height = settings.height * unit;
-  const dx = target[0] - eye[0];
-  const dz = target[2] - eye[2];
-  const across = Math.hypot(dx, dz);
-  const ahead = across > 0 ? (AHEAD * unit) / across : 0;
-  const ground = hgrpGroundUnder(
-    world,
-    [target[0] + dx * ahead, target[1], target[2] + dz * ahead],
-    unit,
-  );
+  const ground = hgrpGroundAhead(world, AHEAD, unit);
+  if (!ground) return;
   // The strength a metre away, brought in to the core's edge
   const law: Physics.Field.Law = {
     kind: 'radial',

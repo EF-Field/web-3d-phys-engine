@@ -58,9 +58,7 @@ export class HGRPFurPrepassStage {
     for (const { renderable } of items) {
       const material = renderable.material as HGRPMaterialDescriptor;
       compiling.push(this.pipelines.compile(this.pipelineRequest(material)));
-      this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
-        geometryData: renderable.geometryData,
-      });
+      this.geometryManager.drawGeometry(drawGeometryId(renderable), renderable.geometryData);
       if (!bound.has(renderable.materialKey)) {
         bound.add(renderable.materialKey);
         await this.materialBinder.ensureMaterialBindings(renderable);
@@ -77,9 +75,10 @@ export class HGRPFurPrepassStage {
       item.pipeline = this.pipelines.get(
         this.pipelineRequest(renderable.material as HGRPMaterialDescriptor),
       );
-      item.geometry = this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
-        geometryData: renderable.geometryData,
-      });
+      item.geometry = this.geometryManager.drawGeometry(
+        drawGeometryId(renderable),
+        renderable.geometryData,
+      );
       let bindGroup = bound.get(renderable.materialKey);
       if (!bindGroup) {
         bindGroup = (await this.materialBinder.ensureMaterialBindings(renderable)).group2;

@@ -1,6 +1,7 @@
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import type { Collider3DShape } from '../../components/physics/ColliderComponent';
 import type { Entity } from '../../core/ecs/Entity';
+import type { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../types/types';
 import type { StaticShape } from './props/protocol';
 
@@ -16,6 +17,9 @@ export interface CollisionBody {
   // The shape the collider was built from
   shape: Collider3DShape;
   collider: RAPIER.Collider;
+  // A tube's colliders, one a segment (the first is `collider`), and each one's pose in the
+  // entity's frame: its middle, the turn that lays a capsule's y axis along it and half its length
+  parts?: { collider: RAPIER.Collider; middle: vec3; turn: quat; half: number }[];
   // What a static body is to the props' mirror, and whether the mirror has it
   mirror?: StaticShape;
   mirrored: boolean;

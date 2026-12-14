@@ -85,10 +85,6 @@ export class SimulatedAir implements PropAir {
     const cell = (this.flow.cellSize * this.flow.unit) ** 3;
     this.subgrid = this.facts.wakes.map((wake) => subgridOf(wake, cell));
     this.facts.vortices.carried(this.flow.cellSize * this.flow.unit);
-    this.facts.vortices.drift(
-      (out, point) => airFlowVelocity(out, this.flow, point),
-      this.facts.dt,
-    );
   }
 
   velocity(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Turbulence, swirl: vec3) {

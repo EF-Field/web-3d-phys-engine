@@ -7,18 +7,23 @@ import {
 } from '../../components/combat/CastEffectsComponent';
 import { MotionSourceComponent } from '../../components/combat/MotionSourceComponent';
 import { WeaponBladeComponent } from '../../components/combat/WeaponBladeComponent';
+import { AirWaveSettingsComponent } from '../../components/physics/AirWaveSettingsComponent';
 import { AirFlowComponent, type AirFlowField } from '../../components/physics/AirFlowComponent';
 import { arcLength } from '../../components/physics/AirWaveComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
+import { VortexComponent, type VortexLoop } from '../../components/physics/VortexComponent';
 import { dealAction, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
-import { airWaveOf } from '../../entities/areaEffects/airWave';
+import { airWaveOf, createAirWaveEntity } from '../../entities/areaEffects/airWave';
+import { createBlastWaveEntity } from '../../entities/areaEffects/blastWave';
+import { createVortexEntity } from '../../entities/areaEffects/vortex';
 import { airFlowVelocity } from '../physics/airFlow';
 import { CollisionWorldSystem } from '../physics/CollisionWorldSystem';
+import { shedLoop } from '../physics/vortex';
 import { castCenterOf } from './castCenter';
 import {
   impactBlast,
@@ -38,15 +43,19 @@ const SLAM_REACH = 50;
 // m/s: an air wave slower than this through the air can move nothing (a leaf lying flat needs
 // about 1.5 m/s of air to rise) and has spread into it
 const WAVE_END_SPEED = 1;
+// m: how far apart two rungs of a swing's vortex shed as the same one may be
+const SAME_RUNG = 1e-6;
 
 /**
  * Deals what the characters' bodies and blades do to the world this frame, from the frame's final
  * poses, into the scene's WorldActionsComponent: each sweeping blade's pass since the last frame,
  * both through what it hits and as the momentum it gives the air; each impact of a cast once, of its caster's
  * body's kinetic energy as it fell; and the air each character's body moves through. An impact whose center has not been found
- * goes off nowhere yet. A sweep with an aim throws off an air wave as it ends
- * (CastEffectsComponent.ended), dealt for AirWaveSystem to fly: the air its blade swept, the way
- * it aims, at the blade's fastest. Where the blades and the bodies were for that is kept on
+ * goes off nowhere yet. The vortex loops a sweep sheds frame after frame go onto its swing's
+ * vortex entity (VortexComponent), which its move keeps the id of. A sweep with an aim throws off an air wave as it ends
+ * (CastEffectsComponent.ended) where the scene throws them (AirWaveSettingsComponent), an
+ * entity of its own for AirWaveSystem to fly: the air its blade swept, the way it aims, at the
+ * blade's fastest. Where the blades and the bodies were for that is kept on
  * their components (WeaponBladeComponent, MotionSourceComponent), so a component used again
  * starts afresh, and what each sweep has done so far on its move (CastMove). The body forces of
  * a cast are ForceFieldSystem's.
@@ -355,7 +364,10 @@ export class MotionEffectSystem extends System {
         left - pushed,
       );
       move.given = given + pushed + (shed?.impulse ?? 0);
-      if (shed) this.dealVortex(out, shed.vortex);
+      if (shed) {
+        this.dealVortex(out, shed.vortex);
+        this.shedVortex(move, shed.vortex, out.unit);
+      }
     }
   }
 
@@ -372,6 +384,10 @@ export class MotionEffectSystem extends System {
     const effect = move.effect;
     const charge = move.wave;
     if (effect.kind !== 'sweep' || !effect.aim || !charge || !source) return;
+    const thrown = this.world
+      .getEntitiesWithComponents([AirWaveSettingsComponent])[0]
+      ?.tryGetComponent(AirWaveSettingsComponent)?.thrown;
+    if (!thrown) return;
     const transform = caster.tryGetComponent(Transform3DComponent);
     if (!transform) return;
     const facing = mat3.fromMat4(mat3.create(), transform.getWorldMatrix(this.placement));
@@ -397,10 +413,10 @@ export class MotionEffectSystem extends System {
     );
     if (!props) return;
     const { unit } = out;
-    dealAction(out, {
-      kind: 'airWave',
+    createAirWaveEntity(this.world, {
+      ...props,
       anchor: [anchor[0] * unit, anchor[1] * unit, anchor[2] * unit],
-      wave: props,
+      unit,
     });
   }
 
@@ -408,6 +424,29 @@ export class MotionEffectSystem extends System {
   private dealPush(out: WorldActionsComponent, push: Push | undefined): void {
     if (!push) return;
     dealAction(out, { kind: 'push', shape: inWorld(push.shape, out.unit), impulse: push.impulse });
+  }
+
+  // A loop shed onto its swing's vortex entity, or a vortex of its own where the swing's loops
+  // do not follow on (the first, or after the blade went off without shedding)
+  private shedVortex(move: CastMove, vortex: Vortex, unit: number): void {
+    const loop = vortex.loop.map((p) => [p[0] * unit, p[1] * unit, p[2] * unit]);
+    const near = SAME_RUNG * unit;
+    const entity = move.vortex === undefined ? undefined : this.world.getEntityById(move.vortex);
+    const kept = entity?.tryGetComponent(VortexComponent);
+    if (entity && kept) {
+      const at = entity.getComponent<Transform3DComponent>(Transform3DComponent.componentName);
+      const relative = relativeLoop(loop, at.position);
+      if (shedLoop(kept, relative, vortex.circulation, vortex.core, near)) return;
+    }
+    const born = createVortexEntity(this.world, loop[0]);
+    move.vortex = born.id;
+    shedLoop(
+      born.getComponent<VortexComponent>(VortexComponent.componentName),
+      relativeLoop(loop, loop[0]),
+      vortex.circulation,
+      vortex.core,
+      near,
+    );
   }
 
   private dealVortex(out: WorldActionsComponent, vortex: Vortex): void {
@@ -420,14 +459,23 @@ export class MotionEffectSystem extends System {
     });
   }
 
+  // A blast's push on the air at once, and the wave it sets running along the ground
   private dealBlast(out: WorldActionsComponent, blast: ReturnType<typeof impactBlast>): void {
     if (!blast) return;
+    const { unit } = out;
     dealAction(out, {
       kind: 'blast',
-      shape: inWorld(blast.shape, out.unit),
+      shape: inWorld(blast.shape, unit),
       impulse: blast.impulse,
       speed: blast.speed,
     });
+    const { base, radius } = blast.shape;
+    createBlastWaveEntity(
+      this.world,
+      [base[0] * unit, base[1] * unit, base[2] * unit],
+      radius,
+      blast.speed,
+    );
   }
 
   private strikeOf(move: CastMove): number {
@@ -443,4 +491,9 @@ function inWorld<S extends Physics.Volume.Shape>(shape: S, unit: number): S {
 // Whether the entity is drawn: one with nothing to draw counts as drawn
 function drawn(entity: Entity): boolean {
   return entity.tryGetComponent(MeshRenderComponent)?.visible !== false;
+}
+
+function relativeLoop(loop: number[][], origin: ArrayLike<number>): VortexLoop {
+  const from = (p: number[]) => [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+  return [from(loop[0]), from(loop[1]), from(loop[2]), from(loop[3])];
 }

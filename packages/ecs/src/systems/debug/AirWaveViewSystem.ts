@@ -7,7 +7,6 @@ import { Transform3DComponent } from '../../components/physics/Transform3DCompon
 import { WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
 import { MaterialComponent } from '../../components/rendering/render/MaterialComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
-import { VisibilityParentComponent } from '../../components/rendering/VisibilityParentComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
@@ -21,13 +20,20 @@ const OPACITY = 0.35;
 // Vertices around the tube, and on each end cap from its rim to its pole
 const AROUND = 16;
 const CAP = 4;
+// What the view puts on a wave to draw it, and takes off it again
+const DRAWN = [
+  Mesh3DComponent.componentName,
+  MeshRenderComponent.componentName,
+  MaterialComponent.componentName,
+  AirWaveViewComponent.componentName,
+];
 
 /**
- * Shows the air waves (AirWaveComponent), a debug view (DEBUG_VIEWS): a tube along each wave's arc as thick as
- * it is (tint_shader inflates a mesh laid on the arc by its radius), blue as thrown and orange
- * once it has turned back off the ground, fading as it widens. The tube belongs to its wave and
- * goes with it, and every tube goes with the view (destroy). Nothing of a wave is drawn otherwise:
- * it is air.
+ * Shows the air waves (AirWaveComponent), a debug view (DEBUG_VIEWS): each wave entity is drawn
+ * itself, as a tube along its arc as thick as it is (tint_shader inflates a mesh laid on the arc by
+ * its radius), blue as thrown and orange once it has turned back off the ground, fading as it
+ * widens. What draws it is put on the wave and goes with it, and the view takes it off every wave
+ * as it goes (destroy). Nothing of a wave is drawn otherwise: it is air.
  */
 export class AirWaveViewSystem extends System {
   static readonly systemName = 'AirWaveViewSystem';
@@ -46,63 +52,35 @@ export class AirWaveViewSystem extends System {
       Transform3DComponent,
     ])) {
       const wave = entity.getComponent<AirWaveComponent>(AirWaveComponent.componentName);
-      const { position } = entity.getComponent<Transform3DComponent>(
-        Transform3DComponent.componentName,
-      );
       let view = entity.tryGetComponent(AirWaveViewComponent);
-      if (!view) {
-        const created = this.world.createComponent<
-          AirWaveViewComponent,
-          typeof AirWaveViewComponent
-        >(AirWaveViewComponent, undefined);
-        created.tube = this.tubeOf(entity, wave, unit);
-        created.thrownRadius = wave.radius;
-        entity.addComponent(created);
-        view = created;
-      }
-      const { tube } = view;
-      if (!tube) continue;
-      const { material } = tube.getComponent<MaterialComponent>(MaterialComponent.componentName);
+      if (!view) view = this.draw(entity, wave, unit);
+      const { material } = entity.getComponent<MaterialComponent>(MaterialComponent.componentName);
       material.shaderParams = {
         color: wave.bounced > 0 ? BOUNCED : THROWN,
         opacity: OPACITY * (view.thrownRadius / wave.radius) ** 2,
         inflate: wave.radius * unit,
       };
-      tube
-        .getComponent<Transform3DComponent>(Transform3DComponent.componentName)
-        .setPosition([position[0], position[1], position[2]]);
     }
   }
 
   destroy(): void {
     for (const entity of this.world.getEntitiesWithComponents([AirWaveViewComponent])) {
-      const { tube } = entity.getComponent<AirWaveViewComponent>(
-        AirWaveViewComponent.componentName,
-      );
-      if (tube) this.world.removeEntity(tube);
-      entity.removeComponent(AirWaveViewComponent.componentName);
+      for (const name of DRAWN) entity.removeComponent(name);
     }
   }
 
-  // The wave's tube: a mesh laid on its arc (world units, about its anchor) with outward normals,
-  // its own material, so its thickness and look are its alone
-  private tubeOf(wave: Entity, component: AirWaveComponent, unit: number): Entity {
+  // Draws the wave itself: a mesh laid on its arc (world units, about its anchor, where the wave
+  // stands) with outward normals, its own material, so its thickness and look are its alone
+  private draw(wave: Entity, component: AirWaveComponent, unit: number): AirWaveViewComponent {
     const world = this.world;
-    const tube = world.createEntity('object');
-    tube.setLabel('airWaveView');
     const { vertices, indices } = tubeMesh(Array.from(component.arc, (value) => value * unit));
-    tube.addComponent(
+    wave.addComponent(
       world.createComponent(Mesh3DComponent, { descriptor: { type: 'mesh', vertices, indices } }),
     );
-    tube.addComponent(
-      world.createComponent(Transform3DComponent, {
-        position: [0, 0, 0],
-        rotation: [0, 0, 0],
-        scale: [1, 1, 1],
-      }),
+    wave.addComponent(
+      world.createComponent(MeshRenderComponent, { visible: true, castShadow: false }),
     );
-    tube.addComponent(world.createComponent(MeshRenderComponent, {}));
-    tube.addComponent(
+    wave.addComponent(
       world.createComponent(MaterialComponent, {
         material: {
           albedo: rgba('#ffffff'),
@@ -113,14 +91,18 @@ export class AirWaveViewSystem extends System {
           alphaMode: 'blend',
           materialType: 'normal',
           customShaderId: 'tint_shader',
-          uniformBufferId: `airWave_${tube.id}`,
+          uniformBufferId: `airWave_${wave.id}`,
           shaderParams: {},
         },
       }),
     );
-    tube.addComponent(world.createComponent(VisibilityParentComponent, { parent: wave.id }));
-    world.addEntity(tube);
-    return tube;
+    const view = world.createComponent<AirWaveViewComponent, typeof AirWaveViewComponent>(
+      AirWaveViewComponent,
+      undefined,
+    );
+    view.thrownRadius = component.radius;
+    wave.addComponent(view);
+    return view;
   }
 }
 

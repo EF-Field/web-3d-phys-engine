@@ -64,6 +64,11 @@ export const CUBE_PARAMS = {
 
 export type CubeSettings = ParamValues<typeof CUBE_PARAMS>;
 
+/** The cube field, built on first use: what launchers throw. */
+export function hgrpCubeField(world: World): Entity {
+  return cubesOf(world) ?? buildCubes(world);
+}
+
 function cubesOf(world: World): Entity | undefined {
   return world
     .getEntitiesWithComponents([RigidPropsComponent, PropEmitterComponent])
@@ -325,6 +330,23 @@ export function hgrpFocus(world: World): Vec3 {
   const camera = world.getEntitiesWithComponents([ActiveCameraTag])[0];
   const target = camera?.tryGetComponent(Camera3DComponent)?.target;
   return target ? [target[0], target[1], target[2]] : [0, hgrpStage.groundY, 0];
+}
+
+/**
+ * The ground `ahead` metres out along the view from what the middle of the screen looks at (the
+ * followed character, in control mode), so what is laid there stands in view beside that point
+ * rather than on it; none without a camera.
+ */
+export function hgrpGroundAhead(world: World, ahead: number, unit: number): Vec3 | undefined {
+  const camera = world.getEntitiesWithComponents([ActiveCameraTag])[0];
+  const target = camera?.tryGetComponent(Camera3DComponent)?.target;
+  const eye = camera?.tryGetComponent(Transform3DComponent)?.position;
+  if (!target || !eye) return undefined;
+  const dx = target[0] - eye[0];
+  const dz = target[2] - eye[2];
+  const across = Math.hypot(dx, dz);
+  const out = across > 0 ? (ahead * unit) / across : 0;
+  return hgrpGroundUnder(world, [target[0] + dx * out, target[1], target[2] + dz * out], unit);
 }
 
 /** The ground below `point` (the floor's height where the collision world has none). */

@@ -268,8 +268,8 @@ export function slotOwners(field: RigidPropsComponent, kind: number): number[] {
   return owners;
 }
 
-// Draws each kind's live props: they hold its first slots
-function showLive(entity: Entity): void {
+/** Draws each kind's live props of a field's entity: they hold its first slots. */
+export function showLive(entity: Entity): void {
   const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
   const live = field.liveCounts();
   entity

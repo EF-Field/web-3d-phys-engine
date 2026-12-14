@@ -1,33 +1,20 @@
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
-import type { Vec3 } from '../../../types/types';
+import { sweptVortex, VORTEX_STILL, vortexTurning } from '../vortex';
 import type { VortexInput } from './protocol';
 
-// m/s: a vortex whose fastest air is slower than this has spread into the air around; and the
-// air speed at which what it moves is too slow to reckon
-const VORTEX_STILL = 0.5;
+// m/s: the air speed at which what a vortex moves is too slow to reckon
 const VORTEX_FAINT = 0.05;
-// How far apart, as a share of a world unit, two points shed as the same one may be
-const SAME = 1e-6;
 
 /**
- * The vortex of one swing of a blade: the rungs the blade lay along frame after frame, from its
- * near end (`root`) to its far end (`tip`), world units, and between each two rungs the loop shed
- * over that frame: its circulation and core as shed (SI) and its age.
+ * A vortex as the props take it this call (VortexInput), its rungs placed in the world: what its
+ * air is worked out from (lines), the box beyond which it is too slow to reckon, and what no air
+ * of it is faster than, world units a second.
  */
 export interface VortexRibbon {
   unit: number;
-  // Three numbers a rung
   root: number[];
   tip: number[];
-  circulation: number[];
-  core: number[];
-  age: number[];
-  // The last rung as it was shed, while the next loop may still follow it: the air carries the
-  // rungs off from where the blade left them
-  open: { root: Vec3; tip: Vec3 } | undefined;
-  // What its air is worked out from (lines), the box beyond which it is too slow to reckon, and
-  // what no air of it is faster than, world units a second
   first: number;
   count: number;
   low: vec3;
@@ -44,31 +31,23 @@ interface VortexLine {
 }
 
 /**
- * The vortices the blades have shed, spreading as they age (Physics.Fluid.Vortex) and carried
- * by the air: one a swing of a blade. A blade sheds a loop a frame about the quad it swept, and
- * each shares an edge with the one before, turning the other way about it, so what a swing's
- * loops leave between them is one loop about all it swept: the rung it started at, its two
- * trails off the blade's ends and the rung it ended at. It turns with the circulation that
- * carries the loops' impulse (ρ·Γ·A) and spreads as one line.
- *
- * Where a grid carries the air (`carried`), the vortex's impulse is the grid's from the moment it
- * is shed, and the grid's own flow turns with it at the size of its cells. What is here is the
- * part of the turning finer than a cell: of a core whose cross-section is π·a², the share of a
- * cell's face it does not fill. A core spread over a whole face is the grid's alone.
+ * The air of the vortices the blades have shed (VortexComponent, sent each call as they are now):
+ * of each swing's, the one loop its frames' loops leave between them (sweptVortex) — the rung it
+ * started at, its two trails off the blade's ends and the rung it ended at — turning with what
+ * of it is finer than the cells of the grid that carries the air (vortexTurning). One gone still
+ * moves nothing.
  */
 export class ShedVortices {
-  readonly ribbons: VortexRibbon[] = [];
+  ribbons: VortexRibbon[] = [];
   private lines: VortexLine[] = [];
   private fastest = 0;
+  private shed: readonly VortexInput[] = [];
   // World units: the cells of the grid that carries the air, none without one
   private cell = Infinity;
 
-  /** Ages every loop by `dt` seconds, takes in those shed since and drops those gone still. */
-  take(shed: readonly VortexInput[], dt: number): void {
-    for (const ribbon of this.ribbons) {
-      for (let i = 0; i < ribbon.age.length; i++) ribbon.age[i] += dt;
-    }
-    for (const input of shed) this.add(input);
+  /** Takes the vortices as they are now. */
+  take(shed: readonly VortexInput[]): void {
+    this.shed = shed;
     this.lay();
   }
 
@@ -117,94 +96,37 @@ export class ShedVortices {
     return most;
   }
 
-  /**
-   * Carries every rung's ends over `dt` seconds at the air's velocity there, `at(out, point)`.
-   * The lines follow at the next take.
-   */
-  drift(at: (out: vec3, point: vec3) => vec3, dt: number): void {
-    const point = vec3.create();
-    const flow = vec3.create();
-    for (const ribbon of this.ribbons) {
-      for (const nodes of [ribbon.root, ribbon.tip]) {
-        for (let i = 0; i < nodes.length; i += 3) {
-          at(flow, vec3.set(point, nodes[i], nodes[i + 1], nodes[i + 2]));
-          for (let k = 0; k < 3; k++) nodes[i + k] += flow[k] * dt;
-        }
-      }
-    }
-  }
-
-  // A loop shed: onto the ribbon whose last rung it starts from, or the first of a new one. Its
-  // way round is the near end a frame ago, the near end now, the far end now, the far end then
-  private add(input: VortexInput): void {
-    const [rootBefore, rootNow, tipNow, tipBefore] = input.loop;
-    const near = SAME * input.unit;
-    let ribbon = this.ribbons.find(
-      ({ open, unit }) =>
-        open !== undefined &&
-        unit === input.unit &&
-        vec3.distance(open.root, rootBefore) <= near &&
-        vec3.distance(open.tip, tipBefore) <= near,
-    );
-    if (!ribbon) {
-      ribbon = {
-        unit: input.unit,
-        root: [...rootBefore],
-        tip: [...tipBefore],
-        circulation: [],
-        core: [],
-        age: [],
-        open: undefined,
-        first: 0,
+  // The lines the vortices' air is worked out from, as they are now: of each its outline, the
+  // trails as chords that stray from them by no more than the core
+  private lay(): void {
+    const { Vortex } = Physics.Fluid;
+    const lines: VortexLine[] = [];
+    const ribbons: VortexRibbon[] = [];
+    let fastest = 0;
+    for (const input of this.shed) {
+      const { unit, anchor } = input;
+      const vortex = sweptVortex(input);
+      if (!vortex) continue;
+      const turning = vortexTurning(vortex, this.cell / unit);
+      if (Vortex.peakSpeed(turning.circulation, turning.core) < VORTEX_STILL) continue;
+      const placed = (nodes: number[]) => nodes.map((value, n) => value + anchor[n % 3]);
+      const root = placed(input.root);
+      const tip = placed(input.tip);
+      const loops = input.age.length;
+      const core = turning.core * unit;
+      const turn = turning.circulation * unit * unit;
+      const peak = Vortex.peakSpeed(turn, core);
+      fastest = Math.max(fastest, peak);
+      const ribbon: VortexRibbon = {
+        unit,
+        root,
+        tip,
+        first: lines.length,
         count: 0,
         low: vec3.create(),
         high: vec3.create(),
         bound: 0,
       };
-      this.ribbons.push(ribbon);
-    }
-    ribbon.root.push(...rootNow);
-    ribbon.tip.push(...tipNow);
-    ribbon.circulation.push(input.circulation);
-    ribbon.core.push(input.core);
-    ribbon.age.push(0);
-    ribbon.open = { root: [...rootNow], tip: [...tipNow] };
-  }
-
-  // The lines the ribbons' air is worked out from, as they are now: of each its outline, the
-  // rung it started at, its two trails and the rung it ended at, the trails as chords that stray
-  // from them by no more than the core
-  private lay(): void {
-    const { Vortex } = Physics.Fluid;
-    const lines: VortexLine[] = [];
-    let fastest = 0;
-    let kept = 0;
-    for (const ribbon of this.ribbons) {
-      const { unit, root, tip } = ribbon;
-      const loops = ribbon.age.length;
-      // One vortex of the circulation that carries the loops' impulse, as old as they are
-      let area = 0;
-      let shed = 0;
-      let thick = 0;
-      let age = 0;
-      for (let i = 0; i < loops; i++) {
-        const a = areaOf(root, tip, i, i + 1);
-        area += a;
-        shed += ribbon.circulation[i] * a;
-        thick += ribbon.core[i] * a;
-        age += ribbon.age[i] * a;
-      }
-      if (!(area > 0)) continue;
-      shed /= area;
-      const spread = Vortex.spreadCore(thick / area, shed, Physics.const.AIR_VISCOSITY, age / area);
-      const core = spread * unit;
-      const fine = 1 - Math.min(1, (Math.PI * core * core) / (this.cell * this.cell));
-      if (Vortex.peakSpeed(shed * fine, spread) < VORTEX_STILL) continue;
-      this.ribbons[kept++] = ribbon;
-      const turn = shed * fine * unit * unit;
-      const peak = Vortex.peakSpeed(turn, core);
-      fastest = Math.max(fastest, peak);
-      ribbon.first = lines.length;
       const line = (a: number[], i: number, b: number[], j: number) => {
         lines.push({
           from: Float64Array.of(a[3 * i], a[3 * i + 1], a[3 * i + 2]),
@@ -233,15 +155,16 @@ export class ShedVortices {
       const size = vec3.distance(ribbon.low, ribbon.high);
       const reach =
         Math.max(
-          Math.cbrt((Math.abs(turn) * area) / (4 * Math.PI * faint)),
+          Math.cbrt((Math.abs(turn) * vortex.area) / (4 * Math.PI * faint)),
           Math.min(Vortex.reach(turn, faint), size),
         ) + core;
       for (let k = 0; k < 3; k++) {
         ribbon.low[k] -= reach;
         ribbon.high[k] += reach;
       }
+      ribbons.push(ribbon);
     }
-    this.ribbons.length = kept;
+    this.ribbons = ribbons;
     this.lines = lines;
     this.fastest = fastest;
   }
@@ -288,18 +211,4 @@ function straight(nodes: number[], i: number, j: number, within: number): boolea
     if (Math.hypot(px - t * dx, py - t * dy, pz - t * dz) > within) return false;
   }
   return true;
-}
-
-// The area of the quad between rungs i and j: half its diagonals' cross product
-function areaOf(root: number[], tip: number[], i: number, j: number): number {
-  const d1 = [0, 1, 2].map((k) => tip[3 * j + k] - root[3 * i + k]);
-  const d2 = [0, 1, 2].map((k) => tip[3 * i + k] - root[3 * j + k]);
-  return (
-    0.5 *
-    Math.hypot(
-      d1[1] * d2[2] - d1[2] * d2[1],
-      d1[2] * d2[0] - d1[0] * d2[2],
-      d1[0] * d2[1] - d1[1] * d2[0],
-    )
-  );
 }

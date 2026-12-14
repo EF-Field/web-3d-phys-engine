@@ -41,7 +41,14 @@ export class PropSimulation {
       const field = world.fields.get(command.field);
       if (!field) continue;
       if (command.kind === 'place') {
-        world.placeProp(field, command.index, command.position, command.rotation, command.scale);
+        world.placeProp(
+          field,
+          command.index,
+          command.position,
+          command.rotation,
+          command.scale,
+          command.velocity,
+        );
       } else {
         world.retireProp(field, command.index);
       }

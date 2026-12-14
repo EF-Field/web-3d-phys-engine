@@ -5,6 +5,7 @@ import {
   CastEffectsComponent,
   type CastHitShape,
 } from '../../components/combat/CastEffectsComponent';
+import { BlastWaveComponent } from '../../components/physics/BlastWaveComponent';
 import { Mesh3DComponent } from '../../components/physics/mesh/Mesh3DComponent';
 import {
   type Quat,
@@ -104,19 +105,31 @@ export class StrikeViewSystem extends System {
     for (const { region } of actions.kicks) {
       for (const shape of tracesOf(region)) this.show(shape, 'kick', KICK, KICK_OPACITY);
     }
-    for (const blast of actions.blasts) {
-      this.show(
-        { kind: 'ball', center: blast.center, radius: blast.width },
-        'blast',
-        BLAST,
-        BLAST_OPACITY,
+    this.showBlasts();
+  }
+
+  // The blast waves set off this frame (none older than nothing): how wide and how far they run
+  private showBlasts(): void {
+    const unit =
+      this.world
+        .getEntitiesWithComponents([WorldActionsComponent])[0]
+        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    for (const entity of this.world.getEntitiesWithComponents([
+      BlastWaveComponent,
+      Transform3DComponent,
+    ])) {
+      const wave = entity.getComponent<BlastWaveComponent>(BlastWaveComponent.componentName);
+      if (wave.age > 0) continue;
+      const { position } = entity.getComponent<Transform3DComponent>(
+        Transform3DComponent.componentName,
       );
-      this.show(
-        { kind: 'ball', center: blast.center, radius: blast.reach },
-        'blast',
-        BLAST,
-        BLAST_REACH_OPACITY,
-      );
+      const center: Vec3 = [position[0], position[1], position[2]];
+      for (const [radius, opacity] of [
+        [wave.radius, BLAST_OPACITY],
+        [wave.reach, BLAST_REACH_OPACITY],
+      ]) {
+        this.show({ kind: 'ball', center, radius: radius * unit }, 'blast', BLAST, opacity);
+      }
     }
   }
 

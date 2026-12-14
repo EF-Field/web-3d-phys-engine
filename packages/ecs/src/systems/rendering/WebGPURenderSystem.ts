@@ -78,6 +78,19 @@ function gltfGeometryId(assetId: string, meshIndex: number, primitiveIndex: numb
  * - Integration with ECS system
  * - Renderer instance management
  */
+// What a PMX draw hands as its geometry data: none, the renderer builds it from the model
+// (createPMXGeometry). One object for every draw, as a geometryId's data is replaced only when
+// its object is (GeometryManager.drawGeometry)
+const PMX_GEOMETRY: GeometryData = {
+  vertices: new Float32Array(0),
+  indices: new Uint16Array(0),
+  vertexCount: 0,
+  indexCount: 0,
+  primitiveType: 'triangle-list',
+  vertexFormat: 'pmx',
+  bounds: { min: [0, 0, 0], max: [0, 0, 0] },
+};
+
 export class WebGPURenderSystem extends System {
   static getInstance(): WebGPURenderSystem {
     if (!WebGPURenderSystem.instance) {
@@ -847,27 +860,12 @@ export class WebGPURenderSystem extends System {
       // Create a unique geometry ID for this material
       const geometryId = `pmx_${pmxMeshComponent.assetId}_${entity.id}_material_${materialIndex}`;
 
-      // Create a placeholder geometry data for PMX models
-      // The actual geometry will be created by the renderer when needed
-      const geometryData: GeometryData = {
-        vertices: new Float32Array(0), // Will be populated by renderer
-        indices: new Uint16Array(0), // Will be populated by renderer
-        vertexCount: 0,
-        indexCount: 0,
-        primitiveType: 'triangle-list',
-        vertexFormat: 'pmx', // PMX format with skinning data
-        bounds: {
-          min: [0, 0, 0],
-          max: [0, 0, 0],
-        },
-      };
-
       renderDataList.push({
         entityId: entity.numericId,
         type: 'pmx',
         assetId: pmxMeshComponent.assetId,
         geometryId,
-        geometryData,
+        geometryData: PMX_GEOMETRY,
         uniformKey: `pmx_${entity.id}`,
         worldMatrix: new Float32Array(worldMatrix),
         normalMatrix,

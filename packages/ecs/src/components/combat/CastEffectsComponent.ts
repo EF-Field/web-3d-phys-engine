@@ -124,7 +124,8 @@ export interface AirWaveCharge {
  * An effect of a cast going on: for how long it was opened (seconds; Infinity for one its cast
  * ends), whether a one-off effect has been dealt (a force field laid counts as dealt), and for
  * a sweep the air wave it has gathered so far, the number its strike goes by for what reads it
- * (once it has one) and the momentum (N·s) it has given the air.
+ * (once it has one), the momentum (N·s) it has given the air and the vortex entity it sheds onto
+ * (its id, once it has shed one).
  */
 export interface CastMove {
   effect: CastEffect;
@@ -133,6 +134,7 @@ export interface CastMove {
   wave?: AirWaveCharge;
   strike?: number;
   given?: number;
+  vortex?: string;
 }
 
 /**

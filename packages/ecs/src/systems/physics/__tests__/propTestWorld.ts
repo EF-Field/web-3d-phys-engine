@@ -7,6 +7,8 @@ import { World } from '../../../core/ecs/World';
 import { ForceFieldSystem } from '../../combat/ForceFieldSystem';
 import { MotionEffectSystem } from '../../combat/MotionEffectSystem';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
+import { BlastWaveSystem } from '../BlastWaveSystem';
+import { VortexSystem } from '../VortexSystem';
 import { PropActionSystem } from '../PropActionSystem';
 import { LocalPropBackend } from '../props/backend';
 import type { PropField } from '../props/PropWorld';
@@ -41,6 +43,8 @@ export async function propTestWorld(before: System[] = [], unit = 1): Promise<Pr
   world.addSystem(collision);
   for (const system of before) world.addSystem(system);
   world.addSystem(new ForceFieldSystem());
+  world.addSystem(new BlastWaveSystem());
+  world.addSystem(new VortexSystem());
   world.addSystem(new MotionEffectSystem());
   world.addSystem(new PropActionSystem());
   world.addSystem(props);

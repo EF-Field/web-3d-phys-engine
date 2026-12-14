@@ -170,7 +170,8 @@ Nine source packages plus an asset submodule:
 source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid drag (`fluid/`: the law and its exact step in `drag.ts`, one file per
   shape for its C_d·A and forces — `plate`, `box`, `sphere`, `upright` — the momentum a body
   sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`), the shapes things act on
-  (`volume/`: sphere, cylinder, capsule, box — containment, bounds, volume) and the grids
+  (`volume/`: sphere, cylinder, capsule, box — containment, bounds, volume) throws (`motion/launch.ts`: the velocity that lands a body
+  at a point, aimed through drag) and the grids
   (`grid/staggered.ts`: staggered-grid sampling; `grid/uniform.ts`: the volume of a shape in each
   cell). A formula a second package needs lives here, never as a copy; world
   units are converted at the caller. Callers import only the namespace, `import { Physics } from

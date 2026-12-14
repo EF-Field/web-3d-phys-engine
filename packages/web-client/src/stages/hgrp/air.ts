@@ -1,9 +1,14 @@
 import { Physics } from '@physics';
+import { AirWaveSettingsComponent } from '@ecs/components/physics/AirWaveSettingsComponent';
 import { SimplePhysicsComponent } from '@ecs/components/physics/SimplePhysicsComponent';
 import { WorldActionsComponent } from '@ecs/components/physics/WorldActionsComponent';
 import { HGRP_SIMPLE_PHYSICS } from '@hgrp/physique/physique';
-import { debugViewShown, hideDebugView, showDebugView } from '@ecs/systems/debug/bundle';
-import { AIR_WAVE_FLIGHT, airWaveSystems } from '@ecs/systems/physics/bundle';
+import {
+  type DebugView,
+  debugViewShown,
+  hideDebugView,
+  showDebugView,
+} from '@ecs/systems/debug/bundle';
 import type { World } from '@ecs/core/ecs/World';
 import { createAirGrid, WINDOW_ABSORB } from '@reaction/air/air';
 import { STANDARD_CONTENT } from '@reaction/content/standard';
@@ -29,11 +34,14 @@ export const AIR_PARAMS = {
 
 export type AirSettings = ParamValues<typeof AIR_PARAMS>;
 
-// The air waves the strikes throw: whether they are thrown and flown (airWaveSystems), and
-// whether they are drawn
+// The air waves the strikes throw: whether they are thrown (AirWaveSettingsComponent), and
+// whether they, the blast waves the impacts set off and the vortices the blades shed are drawn
+// (their debug views)
 export const AIR_WAVE_PARAMS = {
   airWaves: { type: 'bool', default: false },
   showAirWaves: { type: 'bool', default: false },
+  showBlastWaves: { type: 'bool', default: false },
+  showVortices: { type: 'bool', default: false },
 } as const satisfies ParamSchema;
 
 export type AirWaveSettings = ParamValues<typeof AIR_WAVE_PARAMS>;
@@ -43,11 +51,20 @@ const WORLD_ACTIONS = 'hgrp:worldActions';
 // The settings outlive the air they build: it is built anew on every change
 const settings: AirSettings = paramDefaults(AIR_PARAMS);
 
-/** Whether the stage's strikes throw air waves, and whether they are drawn. */
+// The debug view each switch shows
+const VIEWS = {
+  showAirWaves: 'airWaves',
+  showBlastWaves: 'blastWaves',
+  showVortices: 'vortices',
+} as const satisfies Record<Exclude<keyof AirWaveSettings, 'airWaves'>, DebugView>;
+
+/** Whether the stage's strikes throw air waves, and what of them is drawn. */
 export function hgrpAirWaves(world: World): AirWaveSettings {
   return {
-    airWaves: world.hasSystems(AIR_WAVE_FLIGHT),
-    showAirWaves: debugViewShown(world, 'airWaves'),
+    airWaves: airWaveSettings(world)?.thrown ?? false,
+    showAirWaves: debugViewShown(world, VIEWS.showAirWaves),
+    showBlastWaves: debugViewShown(world, VIEWS.showBlastWaves),
+    showVortices: debugViewShown(world, VIEWS.showVortices),
   };
 }
 
@@ -57,12 +74,13 @@ export function setHGRPAirWaves<K extends keyof AirWaveSettings>(
   value: AirWaveSettings[K],
 ): void {
   if (name === 'airWaves') {
-    if (value) void world.addSystems(airWaveSystems());
-    else world.removeSystems(AIR_WAVE_FLIGHT);
+    const settings = airWaveSettings(world);
+    if (settings) settings.thrown = value;
     return;
   }
-  if (value) showDebugView(world, 'airWaves');
-  else hideDebugView(world, 'airWaves');
+  const view: (typeof VIEWS)[keyof typeof VIEWS] = VIEWS[name as Exclude<K, 'airWaves'>];
+  if (value) showDebugView(world, view);
+  else hideDebugView(world, view);
 }
 
 /**
@@ -76,7 +94,14 @@ export function installHGRPWorldActions(world: World): void {
   entity.setLabel(WORLD_ACTIONS);
   entity.addComponent(actions);
   entity.addComponent(new SimplePhysicsComponent(HGRP_SIMPLE_PHYSICS));
+  entity.addComponent(new AirWaveSettingsComponent(AIR_WAVE_PARAMS.airWaves.default));
   world.addEntity(entity);
+}
+
+function airWaveSettings(world: World): AirWaveSettingsComponent | undefined {
+  return world
+    .getEntitiesWithComponents([AirWaveSettingsComponent])[0]
+    ?.tryGetComponent(AirWaveSettingsComponent);
 }
 
 export function hgrpAir(): AirSettings {

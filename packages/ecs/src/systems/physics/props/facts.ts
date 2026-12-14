@@ -19,9 +19,6 @@ const UP: Vec3 = [0, 1, 0];
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 const IDENTITY_QUAT = quat.create();
 
-/** A blast wave running: its air speed at the start, how fast its front runs and how far. */
-export type RunningWave = BlastWave & { start: number; speed: number; reach: number };
-
 /**
  * A blade's sweep under one of its wielder's sweep strikes: the shape it swept between its ends
  * a frame ago and now, placed at `at` / `rotation`.
@@ -60,7 +57,7 @@ export interface PropSweep {
  */
 export class PropFacts {
   wakes: AirSource[] = [];
-  waves: RunningWave[] = [];
+  waves: BlastWave[] = [];
   kicks: KickInput[] = [];
   // The force fields holding, as the one field the props lie in
   field: Physics.Field.Sum = Physics.Field.sum([]);
@@ -83,23 +80,13 @@ export class PropFacts {
     this.time += dt;
     this.dt = dt;
     this.wakes = input.wakes;
-    this.vortices.take(input.vortices, dt);
-    for (const wave of this.waves) {
-      wave.front += wave.speed * dt;
-      wave.peak = wave.start * Math.min(1, wave.width / wave.front);
-    }
-    this.waves = this.waves.filter((wave) => wave.front - wave.width < wave.reach);
-    for (const blast of input.blasts) {
-      this.waves.push({
-        center: vec3.clone(blast.center),
-        front: 0,
-        width: blast.width,
-        peak: blast.peak,
-        start: blast.peak,
-        speed: blast.speed,
-        reach: blast.reach,
-      });
-    }
+    this.vortices.take(input.vortices);
+    this.waves = input.blasts.map((blast) => ({
+      center: vec3.clone(blast.center),
+      front: blast.front,
+      width: blast.width,
+      peak: blast.peak * Math.min(1, blast.width / blast.front),
+    }));
     this.kicks = input.kicks;
     this.field = Physics.Field.sum(input.holds);
     this.airWaves = input.airWaves;

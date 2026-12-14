@@ -4,6 +4,8 @@ import { mat4, vec3 } from 'gl-matrix';
 import { CastEffectsComponent } from '../../components/combat/CastEffectsComponent';
 import { AirWaveComponent } from '../../components/physics/AirWaveComponent';
 import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
+import { BlastWaveComponent, blastFront } from '../../components/physics/BlastWaveComponent';
+import { VortexComponent } from '../../components/physics/VortexComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../components/physics/WakeEmitterComponent';
 import { dealtSince, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
@@ -28,14 +30,10 @@ import type {
   VortexInput,
 } from './props/protocol';
 
-// m/s: how fast a blast's front runs out along the ground, and the air speed its wave ends at
-const BLAST_FRONT = 12;
-const BLAST_STILL = 1;
-
 /**
  * What acts on the loose props this frame, for the prop simulation (PropWorldSystem): the moving
- * air — every wake point at its velocity since the last frame — the blasts set off, the kicks
- * dealt, the blades sweeping and the vortices they shed, the force fields they lie in, and the
+ * air — every wake point at its velocity since the last frame — the blast waves running, the
+ * kicks dealt, the blades sweeping and the vortices turning, the force fields they lie in, and the
  * sweep strikes going on.
  */
 export interface PropFrameActions {
@@ -52,8 +50,9 @@ export interface PropFrameActions {
 /**
  * Gathers what acts on the loose props this frame (PropFrameActions) from the frame's final
  * poses, what the casts and moves did to the world (WorldActionsComponent: the wakes' air, each
- * blast, kick and blade sweep dealt since the last frame) and the force fields laid in it
- * (ForceFieldComponent), and the air waves flying in it (AirWaveComponent).
+ * kick and blade sweep dealt since the last frame) and what is in it now: the force fields laid
+ * in it (ForceFieldComponent), the air waves flying (AirWaveComponent), the vortices turning
+ * (VortexComponent) and the blast waves running (BlastWaveComponent).
  */
 export class PropActionSystem extends System {
   static readonly systemName = 'PropActionSystem';
@@ -82,6 +81,62 @@ export class PropActionSystem extends System {
     this.gatherCasts();
     this.gatherFields();
     this.gatherAirWaves();
+    this.gatherVortices();
+    this.gatherBlasts();
+  }
+
+  // The blast waves running now: how far each has run
+  private gatherBlasts(): void {
+    const { blasts } = this.actions;
+    blasts.length = 0;
+    const unit =
+      this.world
+        .getEntitiesWithComponents([WorldActionsComponent])[0]
+        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    for (const entity of this.world.getEntitiesWithComponents([
+      BlastWaveComponent,
+      Transform3DComponent,
+    ])) {
+      const wave = entity.getComponent<BlastWaveComponent>(BlastWaveComponent.componentName);
+      const { position } = entity.getComponent<Transform3DComponent>(
+        Transform3DComponent.componentName,
+      );
+      blasts.push({
+        center: [position[0], position[1], position[2]],
+        front: blastFront(wave) * unit,
+        width: wave.radius * unit,
+        peak: wave.peak * unit,
+      });
+    }
+  }
+
+  // The vortices turning now: the air they turn
+  private gatherVortices(): void {
+    const { vortices } = this.actions;
+    vortices.length = 0;
+    const unit =
+      this.world
+        .getEntitiesWithComponents([WorldActionsComponent])[0]
+        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    for (const entity of this.world.getEntitiesWithComponents([
+      VortexComponent,
+      Transform3DComponent,
+    ])) {
+      const vortex = entity.getComponent<VortexComponent>(VortexComponent.componentName);
+      if (vortex.age.length === 0) continue;
+      const { position } = entity.getComponent<Transform3DComponent>(
+        Transform3DComponent.componentName,
+      );
+      vortices.push({
+        anchor: [position[0], position[1], position[2]],
+        root: [...vortex.root],
+        tip: [...vortex.tip],
+        circulation: [...vortex.circulation],
+        core: [...vortex.core],
+        age: [...vortex.age],
+        unit,
+      });
+    }
   }
 
   // The air waves flying now: the air of their tubes
@@ -112,11 +167,9 @@ export class PropActionSystem extends System {
 
   // What the casts and moves did to the world since the last frame
   private gatherCasts(): void {
-    const { blasts, kicks, sweeps, vortices, strikes } = this.actions;
-    blasts.length = 0;
+    const { kicks, sweeps, strikes } = this.actions;
     kicks.length = 0;
     sweeps.length = 0;
-    vortices.length = 0;
     strikes.length = 0;
     const world = this.world
       .getEntitiesWithComponents([WorldActionsComponent])[0]
@@ -127,17 +180,6 @@ export class PropActionSystem extends System {
     // A record not read before is read from now on: what was dealt before is not the props'
     for (const action of dealtSince(world, this.taken.get(world) ?? world.serial)) {
       switch (action.kind) {
-        case 'blast': {
-          const { base, radius } = action.shape;
-          blasts.push({
-            center: [...base],
-            width: radius,
-            peak: action.speed * unit,
-            speed: BLAST_FRONT * unit,
-            reach: (radius * action.speed) / BLAST_STILL,
-          });
-          break;
-        }
         case 'kick': {
           const v = action.velocity;
           kicks.push({
@@ -161,16 +203,9 @@ export class PropActionSystem extends System {
             dt: action.dt,
           });
           break;
+        case 'blast':
         case 'vortex':
-          vortices.push({
-            loop: action.loop.map((p) => [p[0], p[1], p[2]]) as VortexInput['loop'],
-            circulation: action.circulation,
-            core: action.core,
-            unit,
-          });
-          break;
         case 'push':
-        case 'airWave':
           break;
       }
     }

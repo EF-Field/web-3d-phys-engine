@@ -1,11 +1,14 @@
 import { systemBundle, type SystemBundle } from '../../core/ecs/SystemBundle';
 import { AirWaveSystem } from './AirWaveSystem';
+import { BlastWaveSystem } from './BlastWaveSystem';
 import { CollisionWorldSystem } from './CollisionWorldSystem';
 import { PropActionSystem } from './PropActionSystem';
 import { PropEmitterSystem } from './PropEmitterSystem';
+import { PropLauncherSystem } from './PropLauncherSystem';
 import type { PropBackend } from './props/backend';
 import { PropWorldSystem } from './props/PropWorldSystem';
 import { Transform3DSystem } from './Transform3DSystem';
+import { VortexSystem } from './VortexSystem';
 
 export interface PhysicsSystemsOptions {
   // Called when the prop world initializes, once the game has its worker pool
@@ -19,18 +22,11 @@ export function physicsSystems({ propBackend, propChecks }: PhysicsSystemsOption
     new Transform3DSystem(),
     new CollisionWorldSystem(),
     new PropEmitterSystem(),
+    new PropLauncherSystem(),
+    new BlastWaveSystem(),
+    new VortexSystem(),
+    new AirWaveSystem(),
     new PropActionSystem(),
     new PropWorldSystem(propBackend, propChecks),
   ]);
-}
-
-/** The name airWaveSystems' bundle goes by, to remove it. */
-export const AIR_WAVE_FLIGHT = 'airWaveFlight';
-
-/**
- * The air waves the sweeps throw off as they end, flown as long as the bundle is added, apart
- * from physicsSystems: without it, no sweep throws one, and removed, those flying are gone.
- */
-export function airWaveSystems(): SystemBundle {
-  return systemBundle(AIR_WAVE_FLIGHT, [new AirWaveSystem()]);
 }

@@ -15,12 +15,16 @@ import {
   FIELD_VIEW_PARAMS,
   type FieldViewSettings,
 } from '../../../stages/hgrp/attractors';
+import { LAUNCHER_PARAMS, type LauncherSettings } from '../../../stages/hgrp/launchers';
 import { LEAF_FALL_PARAMS, type LeafFallSettings } from '../../../stages/hgrp/leafFall';
 import { LEAF_PALETTES } from '../../../stages/hgrp/proceduralLooks';
 import { CUBE_PARAMS, type CubeSettings } from '../../../stages/hgrp/props';
 import { STRIKE_VIEW_PARAMS, type StrikeViewSettings } from '../../../stages/hgrp/strikeView';
 import {
   addAttractor,
+  addLauncher,
+  launchers as launchersLaid,
+  removeLaunchers,
   addCubes,
   addLeafPile,
   attractorCount,
@@ -77,6 +81,9 @@ export function PhysicsTab() {
   const [attractor, setAttractor] = useState<AttractorSettings>(() =>
     paramDefaults(ATTRACTOR_PARAMS),
   );
+  const { count: launchers, missed } = launchersLaid();
+  // What the next launcher is laid with: one laid is its entity's to change
+  const [launcher, setLauncher] = useState<LauncherSettings>(() => paramDefaults(LAUNCHER_PARAMS));
 
   const sections: SectionDefinition[] = [
     {
@@ -299,6 +306,68 @@ export function PhysicsTab() {
                     disabled={laid === 0}
                     onClick={() => {
                       removeAttractors(true);
+                      bump();
+                    }}
+                  >
+                    {t.removeAllAttractors}
+                  </Button>
+                </div>
+              </div>
+            ),
+          },
+          {
+            id: 'launchers',
+            title: t.launchers,
+            render: () => (
+              <div className="hgrp-field-list">
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">{t.launchersNext}</span>
+                </div>
+                <ParamFields
+                  schema={LAUNCHER_PARAMS}
+                  values={launcher}
+                  labels={t}
+                  onChange={(name, value) =>
+                    setLauncher((settings) => ({ ...settings, [name]: value }))
+                  }
+                />
+                <div className="hgrp-field-row">
+                  <span className="hgrp-field-label">{t.attractorsOut(launchers)}</span>
+                </div>
+                {missed > 0 ? (
+                  <div className="hgrp-field-row">
+                    <span className="hgrp-field-label">{t.launchersMissed(missed)}</span>
+                  </div>
+                ) : null}
+                <div className="hgrp-field-row">
+                  <Button
+                    size="1"
+                    variant="soft"
+                    onClick={() => {
+                      addLauncher(launcher);
+                      bump();
+                    }}
+                  >
+                    {t.addAttractor}
+                  </Button>
+                  <Button
+                    size="1"
+                    variant="soft"
+                    disabled={launchers === 0}
+                    onClick={() => {
+                      removeLaunchers();
+                      bump();
+                    }}
+                  >
+                    {t.removeAttractor}
+                  </Button>
+                  <Button
+                    size="1"
+                    variant="soft"
+                    color="red"
+                    disabled={launchers === 0}
+                    onClick={() => {
+                      removeLaunchers(true);
                       bump();
                     }}
                   >

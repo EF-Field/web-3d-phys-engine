@@ -287,6 +287,7 @@ export class PropWorld {
     position: Vec3,
     rotation: [number, number, number, number],
     scale: number,
+    velocity?: ArrayLike<number>,
   ): void {
     field.pile?.remove(index);
     const prop = field.props[index];
@@ -295,7 +296,8 @@ export class PropWorld {
     field.lifts(prop);
     this.leave(field, index);
     const body = this.enter(field, index, position, rotation);
-    body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    const v = velocity ?? [0, 0, 0];
+    body.setLinvel({ x: v[0], y: v[1], z: v[2] }, true);
     body.setAngvel({ x: 0, y: 0, z: 0 }, true);
   }
 

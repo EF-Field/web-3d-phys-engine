@@ -2,9 +2,12 @@ import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
 import type { AirWaveComponent } from '../../components/physics/AirWaveComponent';
 
-/** Where a ray from `origin` along unit `direction` first meets the ground within `distance`. */
-export type GroundCast = (
-  origin: Physics.Vec3,
+/**
+ * Where the wave's tube, swept from where it is along unit `direction`, first meets the ground
+ * within `distance` (metres): the point it touches, the ground's normal there and how far the
+ * tube went. Its collider's shape cast (CollisionWorldSystem.castTube).
+ */
+export type TubeCast = (
   direction: Physics.Vec3,
   distance: number,
 ) => { point: ArrayLike<number>; normal: ArrayLike<number>; distance: number } | undefined;
@@ -25,24 +28,23 @@ export interface AirWaveStep {
 }
 
 /**
- * Steps an air wave anchored at `anchor` (metres) through air moving at `flow` (m/s) for `dt`:
- * the line puff law slows and widens it and writes what the air took (`shed`); if the tube's
- * path meets the ground (`ground`, metres) it stops there and turns back at its restitution, the
+ * Steps an air wave through air moving at `flow` (m/s) for `dt`:
+ * the line puff law slows and widens it and writes what the air took (`shed`); if the tube, as
+ * wide as it is now, meets the ground on its way (`ground`, metres) it stops there and turns back at its restitution, the
  * energy that took going to the ground at the meeting point.
  */
 export function stepAirWave(
   wave: AirWaveComponent,
-  anchor: ArrayLike<number>,
   flow: Physics.Vec3,
   dt: number,
-  ground: GroundCast,
+  ground: TubeCast,
 ): AirWaveStep {
   const velocity = vec3.clone(wave.velocity);
   const moved = vec3.create();
   const { radius } = Physics.Fluid.Puff.step(velocity, moved, wave.radius, flow, dt);
   for (let k = 0; k < 3; k++) wave.shed[k] = wave.mass * (wave.velocity[k] - velocity[k]);
   wave.radius = radius;
-  const impact = meetGround(wave, anchor, velocity, moved, ground);
+  const impact = meetGround(wave, velocity, moved, ground);
   wave.velocity = [velocity[0], velocity[1], velocity[2]];
   const through = Math.hypot(velocity[0] - flow[0], velocity[1] - flow[1], velocity[2] - flow[2]);
   return {
@@ -52,35 +54,25 @@ export function stepAirWave(
   };
 }
 
-// The first point of the arc whose tube meets the ground over the step: the wave goes only as far
-// as that and turns back off it
+// Where the tube meets the ground over the step: the wave goes only as far as that and turns back
+// off it
 function meetGround(
   wave: AirWaveComponent,
-  anchor: ArrayLike<number>,
   velocity: vec3,
   moved: vec3,
-  ground: GroundCast,
+  ground: TubeCast,
 ): AirWaveImpact | undefined {
   const distance = vec3.length(moved);
   if (!(distance > 0)) return undefined;
   const direction: Physics.Vec3 = [moved[0] / distance, moved[1] / distance, moved[2] / distance];
-  let first: ReturnType<GroundCast>;
-  const { arc } = wave;
-  for (let i = 0; i + 2 < arc.length; i += 3) {
-    const hit = ground(
-      [anchor[0] + arc[i], anchor[1] + arc[i + 1], anchor[2] + arc[i + 2]],
-      direction,
-      distance + wave.radius,
-    );
-    if (hit && (!first || hit.distance < first.distance)) first = hit;
-  }
-  if (!first) return undefined;
-  const energy = Physics.Fluid.Puff.rebound(velocity, first.normal, wave.mass, wave.restitution);
+  const hit = ground(direction, distance);
+  if (!hit) return undefined;
+  const energy = Physics.Fluid.Puff.rebound(velocity, hit.normal, wave.mass, wave.restitution);
   if (!(energy > 0)) return undefined;
   // The tube's surface rests on the ground: it goes no further along the step than that
-  vec3.scale(moved, direction, Math.max(0, first.distance - wave.radius));
+  vec3.scale(moved, direction, Math.max(0, hit.distance));
   wave.bounced++;
-  return { point: first.point, energy };
+  return { point: hit.point, energy };
 }
 
 /**

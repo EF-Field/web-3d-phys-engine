@@ -89,6 +89,8 @@ export type PropCommand =
       position: Vec3;
       rotation: [number, number, number, number];
       scale: number;
+      // World units a second: what it is let go at, at rest without one
+      velocity?: Vec3;
     }
   | { kind: 'retire'; field: number; index: number };
 
@@ -115,15 +117,15 @@ export interface KickInput {
 export type HoldInput = Physics.Field.Source;
 
 /**
- * A blast's wave set off at `center` (world units): the air at its front `peak` fast, falling as
- * `width` over the distance it has run, its front running at `speed` out to `reach`.
+ * A blast's wave running now (BlastWaveComponent), world units: set off at `center`, its front
+ * `front` out, its air there `peak` fast as it set off and falling as `width` over the distance
+ * it has run.
  */
 export interface BlastInput {
   center: Vec3;
+  front: number;
   width: number;
   peak: number;
-  speed: number;
-  reach: number;
 }
 
 /**
@@ -138,14 +140,17 @@ export interface AirWaveInput {
 }
 
 /**
- * A vortex loop a blade shed: its corners in turn (world units), its circulation (m²/s,
- * right-handed about that way round) and its core when shed (m), in a world of `unit` world
- * units a metre.
+ * A vortex a blade's swing shed, as it is now (VortexComponent): its rungs (world units,
+ * relative to `anchor`) and the loops between them, each's circulation (m²/s) and core when
+ * shed (m) and its age (seconds), in a world of `unit` world units a metre.
  */
 export interface VortexInput {
-  loop: [Vec3, Vec3, Vec3, Vec3];
-  circulation: number;
-  core: number;
+  anchor: Vec3;
+  root: number[];
+  tip: number[];
+  circulation: number[];
+  core: number[];
+  age: number[];
   unit: number;
 }
 
@@ -229,6 +234,7 @@ export interface PropInput {
   zones: PlacedZone[];
   // The simple level's coefficients
   simple: SimplePhysicsConfig;
+  // The blast waves running now
   blasts: BlastInput[];
   kicks: KickInput[];
   sweeps: SweepInput[];
@@ -236,7 +242,7 @@ export interface PropInput {
   holds: HoldInput[];
   // The air waves flying now
   airWaves: AirWaveInput[];
-  // The vortices shed since the last call
+  // The vortices turning now
   vortices: VortexInput[];
   // The moves going on: what a sweep has hit is forgotten once its move ends
   strikes: number[];
