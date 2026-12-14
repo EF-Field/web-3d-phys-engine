@@ -205,7 +205,8 @@ function isFinite(value: unknown): value is number {
 // reference whatever the session changed since. Studio lights with its HDRI and shows no sky;
 // the others are outdoor times of day, each an atmosphere under its sun that both lights the
 // scene and is drawn behind it in an open-air set, so the light and the visible sky cannot
-// disagree. The
+// disagree. Outdoors the key light's color and intensity are the sun's outside the air; the
+// atmosphere dims and colours it (sceneEnvironment.KEY_LIGHT_REFERENCE). The
 // sky's level follows the ambient intensity (the shading scales the environment to it), so a
 // dark look darkens its sky with its ambient.
 let studio: HGRPLook | undefined;
@@ -236,7 +237,6 @@ function builtinPresets(): HGRPLookPreset[] {
       builtin: true,
       look: variant((look) => {
         look.lighting.lightDirection = [-0.433, 0.6, 0.67];
-        look.lighting.lightColor = [1, 0.97, 0.92];
         outdoor(look);
       }),
     },
@@ -247,8 +247,6 @@ function builtinPresets(): HGRPLookPreset[] {
       look: variant((look) => {
         // A low late-afternoon sun behind the character, in front of the default camera
         look.lighting.lightDirection = [0.3, 0.3, -0.9];
-        look.lighting.lightColor = [1, 0.82, 0.62];
-        look.lighting.lightIntensity = lightIntensity * 1.3;
         look.lighting.clearColor = [0.1, 0.1, 0.115];
         // Late-afternoon haze
         outdoor(look, { visibility: 30000 });
@@ -260,7 +258,6 @@ function builtinPresets(): HGRPLookPreset[] {
       builtin: true,
       look: variant((look) => {
         look.lighting.lightDirection = [-0.2, 0.9, 0.39];
-        look.lighting.lightIntensity = lightIntensity * 0.8;
         look.lighting.ambientIntensity = Math.min(1.5, ambientIntensity * 1.6);
         look.lighting.clearColor = [0.14, 0.14, 0.15];
         // Overcast as thick haze: the sun dimmed, the sky near even

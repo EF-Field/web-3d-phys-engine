@@ -1125,6 +1125,7 @@ export class WebGPURenderer implements IWebGPURenderer {
         },
         useTaa ? taaFrameIndex(frameData.globalUniforms.frameCount) : 0,
         this.sceneShadowPass.lookup(),
+        this.environmentBakePass.getKeyLight(),
       ),
     );
     this.device.queue.writeBuffer(

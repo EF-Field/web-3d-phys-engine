@@ -55,7 +55,11 @@ export class SkyStage {
     const procedural = effectiveEnvironmentSource() === 'procedural';
     this.uniforms[16] = procedural ? 1 : 0;
     if (procedural) {
-      packAtmosphere(sceneSettings.lightDirection, this.uniforms.subarray(20));
+      packAtmosphere(
+        sceneEnvironment.atmosphere,
+        sceneSettings.lightDirection,
+        this.uniforms.subarray(20),
+      );
     }
     this.device.queue.writeBuffer(this.ensureBindGroup(), 0, this.uniforms);
     renderPass.setPipeline(pipeline);

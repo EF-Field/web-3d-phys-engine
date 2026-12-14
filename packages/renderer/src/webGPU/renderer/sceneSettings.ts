@@ -176,12 +176,14 @@ export function packSceneLighting(
   shadow?: ShadowLookup,
   ditherFrame = 0,
   sceneShadow?: ShadowLookup,
+  // What the environment lets through of the key light, per channel
+  keyLight: ArrayLike<number> = [1, 1, 1],
 ): Float32Array {
   const [dx, dy, dz] = sceneSettings.lightDirection;
   const len = Math.hypot(dx, dy, dz) || 1;
   out.set([dx / len, dy / len, dz / len, 0], 0);
   for (let i = 0; i < 3; i++) {
-    out[4 + i] = sceneSettings.lightColor[i] * sceneSettings.lightIntensity;
+    out[4 + i] = sceneSettings.lightColor[i] * keyLight[i] * sceneSettings.lightIntensity;
   }
   out[7] = sceneSettings.ambientIntensity;
   const yaw = (sceneEnvironment.yaw * Math.PI) / 180;

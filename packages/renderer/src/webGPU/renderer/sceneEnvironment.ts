@@ -76,12 +76,23 @@ export function effectiveEnvironmentSource(): EnvironmentSource {
 // struct Atmosphere: seven vec4s
 export const ATMOSPHERE_FLOATS = 28;
 
-/** The atmosphere as struct Atmosphere lays it out: kilometres and coefficients per km. */
+/**
+ * The key light the shading is calibrated for (lightIntensity 1, white): the sun 30° high on a
+ * clear day. Outdoors the key light is the sunlight the atmosphere lets through divided by this
+ * one's, so the calibrated picture holds under the reference sun, and a lower sun or a hazier
+ * sky dims and colours the key light by the same air the sky is drawn from.
+ */
+export const KEY_LIGHT_REFERENCE = {
+  atmosphere: paramDefaults(ATMOSPHERE_PARAMS),
+  sunDirection: [0, Math.sin(Math.PI / 6), Math.cos(Math.PI / 6)] as Rgb,
+};
+
+/** An atmosphere as struct Atmosphere lays it out: kilometres and coefficients per km. */
 export function packAtmosphere(
+  p: AtmosphereParams,
   sunDirection: readonly [number, number, number],
   out: Float32Array = new Float32Array(ATMOSPHERE_FLOATS),
 ): Float32Array {
-  const p = sceneEnvironment.atmosphere;
   const km = 1000;
   const rayleigh = EARTH.rayleighScattering;
   // The aerosols take what the visibility leaves of the extinction after the molecules' (at the

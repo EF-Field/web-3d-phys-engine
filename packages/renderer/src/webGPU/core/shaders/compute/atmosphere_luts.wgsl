@@ -1,9 +1,9 @@
 // The atmosphere's look-up tables (renderer/passes/AtmosphereLUTs.ts), each a compute pass over
 // its texels, in order: the transmittance, the multiple scattering (reads the transmittance) and
-// the sky from the observer (reads both). One binding layout for all three kernels
-// (bindings/atmosphere_lut_bindings.wgsl); each reads what it needs and writes its own table.
+// the sky from the observer (reads both); and the key light the atmosphere lets through. One
+// binding layout for all the kernels (bindings/atmosphere_lut_bindings.wgsl); each reads what it
+// needs and writes its own output.
 
-const TRANSMITTANCE_STEPS: u32 = 40u;
 const MULTISCATTERING_STEPS: u32 = 20u;
 // Directions the multiple scattering integrates over: one per thread of its workgroup
 const MULTISCATTERING_DIRECTIONS: u32 = 64u;
@@ -51,17 +51,19 @@ fn cs_transmittance(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let r_mu = transmittance_r_mu(atmosphere, texel_uv(id.xy));
-    let r = r_mu.x;
-    let mu = r_mu.y;
-    let distance = max(ray_to_sphere(r, mu, atmosphere.radii.y), 0.0);
-    let dt = distance / f32(TRANSMITTANCE_STEPS);
-    var depth = vec3<f32>(0.0);
-    for (var i = 0u; i < TRANSMITTANCE_STEPS; i++) {
-        let t = (f32(i) + 0.5) * dt;
-        let radius = sqrt(r * r + t * t + 2.0 * r * mu * t);
-        depth += atmosphere_medium(atmosphere, radius - atmosphere.radii.x).extinction * dt;
-    }
-    textureStore(output, id.xy, vec4<f32>(exp(-depth), 1.0));
+    let transmittance = atmosphere_transmittance(atmosphere, r_mu.x, r_mu.y);
+    textureStore(output, id.xy, vec4<f32>(transmittance, 1.0));
+}
+
+// --- Key light --------------------------------------------------------------------------------
+// The sunlight at the observer through this atmosphere, and through the reference one under the
+// reference sun, which the CPU divides by: the reference sun is the key light the shading is
+// calibrated for.
+
+@compute @workgroup_size(1)
+fn cs_key_light() {
+    key_light[0] = vec4<f32>(atmosphere_sunlight(atmosphere), 1.0);
+    key_light[1] = vec4<f32>(atmosphere_sunlight(reference_atmosphere), 1.0);
 }
 
 // --- Multiple scattering ----------------------------------------------------------------------
