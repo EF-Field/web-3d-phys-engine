@@ -26,7 +26,29 @@ const TUMBLE = 4;
 const LANDING_TILT = 0.3;
 // How steep a heap stands: the most a cell's top may rise over a neighbour's, in cell widths
 // (about 35°, a loose heap's angle of repose); a prop that would stand higher slides down
-const REPOSE = 0.7;
+export const REPOSE = 0.7;
+// A cluster's slots: how far from an empty one, in slot spacings, a member drops into it; how
+// much further out than it, in spacings, that member lies at least; and the ranks a shell
+// counts as holding at least, where the ball is too small for shells
+const NEIGHBOUR = 2.5;
+const OUTWARD = 0.25;
+const SHELL_LEAST = 16;
+// The most dent and member pairs looked at to fill each dent by the nearest
+const PAIRING_MOST = 4e6;
+// How many ranks on from a slot the slots near it in direction lie: the steps of the R2 sequence
+// that come back to within about two slots of where they started, among as many slots as a
+// sphere of that many holds. The same for every slot, the sequence being a lattice
+const ACROSS = (() => {
+  const steps: number[] = [];
+  for (let d = 1; d < 1 << 17; d++) {
+    const u = (d * R2_U) % 1;
+    const v = (d * R2_V) % 1;
+    const down = 2 * Math.min(u, 1 - u);
+    const round = 2 * Math.PI * Math.min(v, 1 - v);
+    if ((down * down + round * round) * d <= 16 * Math.PI) steps.push(d);
+  }
+  return steps;
+})();
 // Neighbouring cells, a step each way
 const AROUND = [
   [1, 0],
@@ -799,24 +821,104 @@ export class PropPile {
   }
 
   /**
-   * Fills the slots of a cluster's members `ranks` that left: each that is not among the last
-   * slots taken by the outermost member left, which moves in (so a ball that lost members
-   * anywhere is whole again, moving no more members than it lost), and the members drop to as
-   * many.
+   * Fills the slots of a cluster's members `ranks` that left, as what is drawn to a centre closes
+   * a hole in it: the nearest member further out drops into an empty slot, the nearest beyond
+   * that into the one it left, and so on out to the surface, where the members beside the hole
+   * slide in likewise until it lies among the last slots, which go: the ball is whole again and
+   * as much smaller, no member having moved further than to a slot near its own. A hole no
+   * member lies near is filled by the nearest of the outermost left. The members drop to as many
+   * as stay.
    */
   private vacate(cluster: PropCluster, ranks: number[]): void {
     const members = cluster.members;
-    const n = members.length - ranks.length;
-    const gone = new Set(ranks);
-    ranks.sort((a, b) => a - b);
-    let last = members.length - 1;
-    for (const k of ranks) {
-      while (last > k && gone.has(last)) last--;
-      if (last <= k) break;
-      members[k] = members[last];
-      gone.add(last);
-      this.assign(cluster, members[k], k, n);
-      last--;
+    const total = members.length;
+    const n = total - ranks.length;
+    if (n > 0) {
+      const slot = this.slot;
+      const gone = new Uint8Array(total);
+      for (const k of ranks) gone[k] = 1;
+      ranks.sort((a, b) => a - b);
+      // How far apart neighbouring slots lie
+      const spacing = Math.cbrt(cluster.volume / n);
+      const near = (NEIGHBOUR * spacing) ** 2;
+      // The holes no member lies near: rank, x, y, z of each
+      const dents: number[] = [];
+      for (let hole of ranks) {
+        let t = members[hole] * 3;
+        let x = slot[t];
+        let y = slot[t + 1];
+        let z = slot[t + 2];
+        for (;;) {
+          const r = Math.hypot(x, y, z);
+          // Slots a shell at this radius holds: the next one out starts as many ranks on
+          const shell = (4 * Math.PI * r * r) / (spacing * spacing);
+          const beyond = (r + OUTWARD * spacing) ** 2;
+          let next = -1;
+          let nearest = near;
+          // With none further out to drop in, the hole is at the surface: one beside it slides in
+          let beside = -1;
+          let nearestBeside = near;
+          for (const d of ACROSS) {
+            const k = hole + d;
+            if (k >= total || d > 2 * shell + SHELL_LEAST) break;
+            if (gone[k]) continue;
+            const c = members[k] * 3;
+            const cx = slot[c];
+            const cy = slot[c + 1];
+            const cz = slot[c + 2];
+            const far = (cx - x) ** 2 + (cy - y) ** 2 + (cz - z) ** 2;
+            if (cx * cx + cy * cy + cz * cz < beyond) {
+              if (far < nearestBeside) {
+                nearestBeside = far;
+                beside = k;
+              }
+            } else if (far < nearest) {
+              nearest = far;
+              next = k;
+            }
+          }
+          if (next < 0) next = beside;
+          if (next < 0) break;
+          const index = members[next];
+          t = index * 3;
+          x = slot[t];
+          y = slot[t + 1];
+          z = slot[t + 2];
+          members[hole] = index;
+          this.assign(cluster, index, hole, n);
+          gone[hole] = 0;
+          gone[next] = 1;
+          hole = next;
+        }
+        if (hole < n) dents.push(hole, x, y, z);
+      }
+      const left: number[] = [];
+      for (let k = n; k < total; k++) if (!gone[k]) left.push(k);
+      // Each dent by the nearest of the outermost left, while there are few enough to look
+      const paired = (dents.length / 4) * left.length <= PAIRING_MOST;
+      for (let at = 0; at < dents.length; at += 4) {
+        const hole = dents[at];
+        let pick = left.length - 1;
+        if (paired) {
+          let nearest = Infinity;
+          for (let i = 0; i < left.length; i++) {
+            const c = members[left[i]] * 3;
+            const far =
+              (slot[c] - dents[at + 1]) ** 2 +
+              (slot[c + 1] - dents[at + 2]) ** 2 +
+              (slot[c + 2] - dents[at + 3]) ** 2;
+            if (far < nearest) {
+              nearest = far;
+              pick = i;
+            }
+          }
+        }
+        const index = members[left[pick]];
+        left[pick] = left[left.length - 1];
+        left.pop();
+        members[hole] = index;
+        this.assign(cluster, index, hole, n);
+      }
     }
     members.length = n;
   }
@@ -824,13 +926,16 @@ export class PropPile {
   /**
    * Moves a cluster's members on their way to their slots (`moving`) by `dt`, each as fast as it
    * would come to rest there from a standstill under `pull` (world units a second²): no faster
-   * than it can stop, so it arrives without overshooting. Each moved is posed and told to
+   * than it can stop, so it arrives without overshooting, nor faster than packed props give way
+   * to one another (`flow`, world units a second: a gap in the ball closes at that, not as a
+   * fall), and round the ball's centre at the depth it is at, not through the ball. Each moved is posed and told to
    * `moved(index)`, unless the whole cluster is posed after (`moved` undefined).
    */
   seat(
     cluster: PropCluster,
     dt: number,
     pull: number,
+    flow: number,
     moved: ((index: number) => void) | undefined,
   ): void {
     const turn = quat.create();
@@ -847,16 +952,32 @@ export class PropPile {
       const dx = this.slot[t] - this.local[s];
       const dy = this.slot[t + 1] - this.local[s + 1];
       const dz = this.slot[t + 2] - this.local[s + 2];
-      const far = Math.hypot(dx, dy, dz);
-      const step = Math.sqrt(2 * pull * far) * dt;
+      const far = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const step = Math.min(Math.sqrt(2 * pull * far), flow) * dt;
       if (step >= far) {
-        this.local.set(this.slot.subarray(t, t + 3), s);
+        this.local[s] = this.slot[t];
+        this.local[s + 1] = this.slot[t + 1];
+        this.local[s + 2] = this.slot[t + 2];
         this.movingIn[index] = undefined;
       } else {
         const f = step / far;
-        this.local[s] += dx * f;
-        this.local[s + 1] += dy * f;
-        this.local[s + 2] += dz * f;
+        const lx = this.local[s];
+        const ly = this.local[s + 1];
+        const lz = this.local[s + 2];
+        const sx = this.slot[t];
+        const sy = this.slot[t + 1];
+        const sz = this.slot[t + 2];
+        const from = Math.sqrt(lx * lx + ly * ly + lz * lz);
+        const to = Math.sqrt(sx * sx + sy * sy + sz * sz);
+        const x = lx + dx * f;
+        const y = ly + dy * f;
+        const z = lz + dz * f;
+        // Round the ball, not through it: at the radius that far between its own and its slot's
+        const straight = Math.sqrt(x * x + y * y + z * z);
+        const out = straight > 0 ? (from + (to - from) * f) / straight : 1;
+        this.local[s] = x * out;
+        this.local[s + 1] = y * out;
+        this.local[s + 2] = z * out;
         moving[kept++] = index;
       }
       if (moved) {
@@ -885,11 +1006,48 @@ export class PropPile {
   // A member's world pose from its pose in the cluster's frame, into `pose`
   private place(cluster: PropCluster, index: number, at: vec3, turn: quat): void {
     const s = index * 7;
-    vec3.transformQuat(at, this.local.subarray(s, s + 3) as vec3, cluster.rotation);
-    vec3.add(at, at, cluster.position);
-    quat.multiply(turn, cluster.rotation, this.local.subarray(s + 3, s + 7) as quat);
-    this.pose.set(at, s);
-    this.pose.set(turn, s + 3);
+    const local = this.local;
+    const pose = this.pose;
+    const [qx, qy, qz, qw] = cluster.rotation;
+    const x = local[s];
+    const y = local[s + 1];
+    const z = local[s + 2];
+    // v + 2w(q × v) + 2 q × (q × v)
+    const ux = qy * z - qz * y;
+    const uy = qz * x - qx * z;
+    const uz = qx * y - qy * x;
+    at[0] = x + 2 * (qw * ux + qy * uz - qz * uy) + cluster.position[0];
+    at[1] = y + 2 * (qw * uy + qz * ux - qx * uz) + cluster.position[1];
+    at[2] = z + 2 * (qw * uz + qx * uy - qy * ux) + cluster.position[2];
+    const lx = local[s + 3];
+    const ly = local[s + 4];
+    const lz = local[s + 5];
+    const lw = local[s + 6];
+    turn[0] = qx * lw + qw * lx + qy * lz - qz * ly;
+    turn[1] = qy * lw + qw * ly + qz * lx - qx * lz;
+    turn[2] = qz * lw + qw * lz + qx * ly - qy * lx;
+    turn[3] = qw * lw - qx * lx - qy * ly - qz * lz;
+    pose[s] = at[0];
+    pose[s + 1] = at[1];
+    pose[s + 2] = at[2];
+    pose[s + 3] = turn[0];
+    pose[s + 4] = turn[1];
+    pose[s + 5] = turn[2];
+    pose[s + 6] = turn[3];
+  }
+
+  /** Visits a cluster's members, each with where it is in the world. */
+  visit(cluster: PropCluster, each: (position: Vec3, index: number) => void): void {
+    const turn = quat.create();
+    const at = vec3.create();
+    const position: Vec3 = [0, 0, 0];
+    for (const index of cluster.members) {
+      this.place(cluster, index, at, turn);
+      position[0] = at[0];
+      position[1] = at[1];
+      position[2] = at[2];
+      each(position, index);
+    }
   }
 
   /**

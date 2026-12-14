@@ -8,6 +8,7 @@ import {
   lands,
   type LiftFlight,
   type PropPile,
+  REPOSE,
 } from '../../../components/physics/PropPile';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
@@ -22,6 +23,10 @@ import type { PropField, PropWorld } from './PropWorld';
 const DOWN: Vec3 = [0, -1, 0];
 const UP: Vec3 = [0, 1, 0];
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
+// How far to the side a load on packed grains reaches for each unit of depth it is passed on:
+// the slope of the wedge that gives way under it, 45° less half the grains' angle of friction,
+// which is the angle a heap of them stands at (REPOSE)
+const SPREAD = Math.tan(Math.PI / 4 - Math.atan(REPOSE) / 2);
 // A pile's props put back into the world a frame, at most: a strike on a large heap spreads its
 // cost over frames
 const RELEASE_BUDGET = 200;
@@ -36,9 +41,9 @@ const LANDING_TILT = 0.3;
 // ground, on a box or on another plate — and goes into its pile then rather than waiting to sleep
 // (a crowd of plates lying on each other keeps waking each other, and would never sleep)
 const SETTLED = 0.05;
-// A cluster is held together only by what gathers it: it falls apart into the heaps the moment
-// its gathering ends, its members sliding down the heap's slope at this many metres a
-// second
+// Metres a second packed plates slide over one another at. A cluster is held together only by
+// what gathers it: it falls apart into the heaps the moment its gathering ends, its members
+// sliding down the heap's slope that fast; and its members close a gap in it that fast
 const SLUMP = 0.6;
 // m/s: a prop slower than this, lying against a cluster's ball or held in the air by the fields,
 // has come to rest
@@ -77,6 +82,9 @@ export class PropPiles {
   private readonly wind = vec3.create();
   private readonly offset = vec3.create();
   private readonly lean = quat.create();
+  private readonly along = vec3.create();
+  private readonly way = vec3.create();
+  private readonly normal = vec3.create();
   private readonly gained = new Float32Array(3);
   // The grids a step lays over what it works on, each filled anew where it is used: the cells
   // near something a plate can run into and those about it (embody), the plates in the air by
@@ -584,7 +592,13 @@ export class PropPiles {
     const still = this.thinnest(field);
     for (const cluster of pile.clusters) {
       const whole = cluster.drift > still;
-      pile.seat(cluster, deltaTime, this.pullOn(cluster, unit), whole ? undefined : posed);
+      pile.seat(
+        cluster,
+        deltaTime,
+        this.pullOn(cluster, unit),
+        SLUMP * unit,
+        whole ? undefined : posed,
+      );
       if (whole) pile.carry(cluster, posed);
     }
   }
@@ -1013,7 +1027,10 @@ export class PropPiles {
     // which a body answers
     for (const cluster of [...pile.clusters]) {
       if (vec3.distance(cluster.position, center) >= cluster.radius + bound + radius) continue;
-      pile.strip(cluster, inside, struck, { individual: 0 }, field.unit);
+      const blown =
+        models.at(cluster.position).level === 'simulated' &&
+        this.blow(field, pile, cluster, sweep, reach);
+      if (!blown) pile.strip(cluster, inside, struck, { individual: 0 }, field.unit);
     }
     pile.lift(
       center,
@@ -1030,6 +1047,101 @@ export class PropPiles {
       field.unit,
     );
     pile.strikeFlying(center, bound + radius, inside, flying, field.unit);
+  }
+
+  // A blade's blow on a cluster, whose members lie packed against one another: what the blade
+  // meets cannot give way but by driving what lies behind it, so the blow goes on through the
+  // ball in a wedge that opens ahead of the blade as wide as packed grains pass a load on (SPREAD).
+  // The blade and all it drives go on as one (an inelastic blow: leaves do not bounce), each
+  // driven member away from the blade, so they leave as a jet that fans out. That puts the
+  // energy of the driven into the ball, which holds together by what draws its members in
+  // (pullOn): where the blow's energy is more than it takes to bring every member out to the
+  // ball's surface against that, m·a·R / 5 for a ball drawn evenly, the ball does not hold, and
+  // the rest flies apart from the line of the blow with what energy is over. Where it is less,
+  // the ball loses the jet and stays. A blow too slow for that either — the driven have less
+  // energy than it takes to bring them out — drives nothing out: false, and the blade moves
+  // only what it meets.
+  private blow(
+    field: PropField,
+    pile: PropPile,
+    cluster: PropCluster,
+    sweep: PropSweep,
+    reach: number,
+  ): boolean {
+    const center = vec3.clone(cluster.position);
+    const target = this.target;
+    const velocity = this.velocity;
+    const along = this.along;
+    const massOf = (index: number) => {
+      const prop = field.props[index];
+      return field.kinds[prop.kind].mass * prop.scale ** 3;
+    };
+    // Where a member lies from the blade: how far ahead of it the way the blade goes (across
+    // its length: what goes along it slides), and how far off to the side. Into `way`, the
+    // direction from the blade to it; whether the blow drives it
+    const way = this.way;
+    const normal = this.normal;
+    const point = vec3.create();
+    const driven = (position: Vec3): boolean => {
+      sweep.bladeAt(vec3.copy(point, position), target, velocity, along);
+      vec3.scaleAndAdd(normal, velocity, along, -vec3.dot(velocity, along));
+      const speed = vec3.length(normal);
+      if (!(speed > 0)) return false;
+      vec3.scale(normal, normal, 1 / speed);
+      vec3.subtract(way, position, target);
+      const ahead = vec3.dot(way, normal);
+      const aside = Math.sqrt(Math.max(0, vec3.squaredLength(way) - ahead * ahead));
+      if (ahead < -(sweep.radius + reach)) return false;
+      if (aside > sweep.radius + reach + Math.max(0, ahead) * SPREAD) return false;
+      // What the blade has in it goes the blade's way
+      vec3.scaleAndAdd(way, way, normal, Math.max(0, sweep.radius + reach - ahead));
+      vec3.normalize(way, way);
+      return true;
+    };
+    let drivenMass = 0;
+    let mass = 0;
+    pile.visit(cluster, (position, index) => {
+      const m = massOf(index);
+      mass += m;
+      if (driven(position)) drivenMass += m;
+    });
+    if (!(drivenMass > 0)) return false;
+    // The blade's speed across itself where it comes nearest the ball's middle
+    sweep.bladeAt(vec3.copy(point, center), target, velocity, along);
+    vec3.scaleAndAdd(normal, velocity, along, -vec3.dot(velocity, along));
+    const struck = vec3.length(normal);
+    const shared = (sweep.mass * struck) / (sweep.mass + drivenMass);
+    const energy = 0.5 * drivenMass * shared * shared;
+    const binding = (mass * this.pullOn(cluster, field.unit) * cluster.radius) / 5;
+    if (energy * mass <= binding * drivenMass) return false;
+    const apart = energy > binding ? Math.sqrt((2 * (energy - binding)) / mass) : 0;
+    const axis = vec3.scale(vec3.create(), normal, 1 / (struck || 1));
+    const from = vec3.clone(target);
+    pile.strip(
+      cluster,
+      (position) => apart > 0 || driven(position),
+      (out, offset, position, index) => {
+        if (driven(position)) {
+          // Each as fast across the blade as the blade there goes, shared likewise
+          const here = vec3.length(normal) > 0 ? shared : 0;
+          out[offset] = way[0] * here;
+          out[offset + 1] = way[1] * here;
+          out[offset + 2] = way[2] * here;
+        } else {
+          vec3.subtract(way, position, from);
+          vec3.scaleAndAdd(way, way, axis, -vec3.dot(way, axis));
+          if (vec3.length(way) > 0) vec3.normalize(way, way);
+          else vec3.copy(way, axis);
+          out[offset] = way[0] * apart;
+          out[offset + 1] = way[1] * apart;
+          out[offset + 2] = way[2] * apart;
+        }
+        field.struck[index] = Infinity;
+      },
+      { individual: 0 },
+      field.unit,
+    );
+    return true;
   }
 
   // The air over a pile's heaps peels their top props off (propAir.peel: its lift on a plate
