@@ -29,7 +29,7 @@ function clustered(count: number) {
 
 // Moves every member of a cluster on its way to its slot all the way there
 function seated(pile: PropPile, cluster: PropCluster): void {
-  pile.seat(cluster, 1, 1e9, undefined);
+  pile.seat(cluster, 1, 1e9, Infinity, undefined);
   expect(cluster.moving).toHaveLength(0);
 }
 
@@ -62,6 +62,86 @@ describe('PropCluster', () => {
     expect(outside).toBe(0);
     // A ball's inner half radius holds an eighth of its volume
     expect(inner / 2000).toBeCloseTo(1 / 8, 1);
+  });
+
+  it('closes a cut through it from beside the cut: what fills it comes from the slots near', () => {
+    const count = 20000;
+    const { pile, cluster } = clustered(count);
+    const spacing = Math.cbrt(cluster.volume / count);
+    pile.carry(cluster, () => {});
+    const before = new Float32Array(pile.pose);
+    // A blade's width through the middle
+    const left = pile.strip(
+      cluster,
+      (position) => Math.abs(position[0]) < spacing,
+      (out, offset) => out.set([0, 1, 0], offset),
+      { individual: 0 },
+      1,
+    );
+    expect(left).toBeGreaterThan(count * 0.05);
+    const moving = [...cluster.moving];
+    // Part of the way there, no member is inside the ball deeper than it started or is going
+    pile.seat(cluster, 1 / 60, 1, Infinity, undefined);
+    pile.carry(cluster, () => {});
+    for (const i of moving) {
+      const from = Math.hypot(before[i * 7], before[i * 7 + 1], before[i * 7 + 2]);
+      const now = Math.hypot(pile.pose[i * 7], pile.pose[i * 7 + 1], pile.pose[i * 7 + 2]);
+      expect(now).toBeGreaterThan(from - 3 * spacing);
+    }
+    seated(pile, cluster);
+    pile.carry(cluster, () => {});
+    // Most of what now lies where the cut went came from beside it, a few slots off; the rest
+    // slid further down the cut or came over the surface to its rim
+    let filled = 0;
+    let near = 0;
+    for (const i of moving) {
+      if (Math.abs(pile.pose[i * 7]) >= spacing) continue;
+      filled++;
+      const came = Math.hypot(
+        pile.pose[i * 7] - before[i * 7],
+        pile.pose[i * 7 + 1] - before[i * 7 + 1],
+        pile.pose[i * 7 + 2] - before[i * 7 + 2],
+      );
+      if (came < 4 * spacing) near++;
+    }
+    expect(filled).toBeGreaterThan(left * 0.9);
+    expect(near / filled).toBeGreaterThan(0.6);
+    // The ball is whole: as full where the cut went as it was
+    let within = 0;
+    for (const i of cluster.members) if (Math.abs(pile.pose[i * 7]) < spacing) within++;
+    expect(within).toBeGreaterThan(left * 0.9);
+    expect(cluster.members).toHaveLength(count - left);
+  });
+
+  it('closes a gap no faster than packed props give way, however hard they are drawn in', () => {
+    const { pile, cluster } = clustered(4000);
+    pile.carry(cluster, () => {});
+    const left = pile.strip(
+      cluster,
+      (position) => position[0] > 0,
+      (out, offset) => out.set([0, 1, 0], offset),
+      { individual: 0 },
+      1,
+    );
+    expect(left).toBeGreaterThan(1000);
+    pile.carry(cluster, () => {});
+    const before = new Float32Array(pile.pose);
+    const moving = [...cluster.moving];
+    expect(moving.length).toBeGreaterThan(100);
+    const flow = 0.5;
+    pile.seat(cluster, 0.1, 1e9, flow, undefined);
+    pile.carry(cluster, () => {});
+    // Half the ball is gone: the rest has further to go than a tenth of a second takes it
+    expect(cluster.moving.length).toBeGreaterThan(moving.length / 2);
+    for (const i of moving) {
+      const moved = Math.hypot(
+        pile.pose[i * 7] - before[i * 7],
+        pile.pose[i * 7 + 1] - before[i * 7 + 1],
+        pile.pose[i * 7 + 2] - before[i * 7 + 2],
+      );
+      // A step is taken straight and then brought to its depth: a little over, on a bend
+      expect(moved).toBeLessThan(flow * 0.1 * 1.1);
+    }
   });
 
   it('strips its outer shell and moves the rest into a smaller whole ball', () => {
