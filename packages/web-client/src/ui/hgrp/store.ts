@@ -358,6 +358,7 @@ export interface WorkbenchState {
   cameraLocked: boolean;
   hidden: boolean;
   shortcutsOpen: boolean;
+  settingsOpen: boolean;
   aboutOpen: boolean;
   layout: WorkbenchLayoutState;
   loads: WorkbenchLoad[];
@@ -420,6 +421,7 @@ export const workbench = createStore<WorkbenchState>()(() => ({
   cameraLocked: false,
   hidden: false,
   shortcutsOpen: false,
+  settingsOpen: false,
   aboutOpen: false,
   layout: readLayoutMemory(),
   loads: [],
@@ -814,6 +816,10 @@ export function setAboutOpen(
 
 export function setShortcutsOpen(open: boolean): void {
   patch({ shortcutsOpen: open });
+}
+
+export function setSettingsOpen(open: boolean): void {
+  patch({ settingsOpen: open });
 }
 
 export function toggleShortcuts(): void {

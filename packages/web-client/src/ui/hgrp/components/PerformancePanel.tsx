@@ -1,22 +1,12 @@
-import { SegmentedControl, Select, Tooltip } from '@radix-ui/themes';
+import { Tooltip } from '@radix-ui/themes';
 import { gpuTimingSettings } from '@renderer/frame/gpuTimings';
 import { useEffect } from 'react';
 import type { TickTime } from '../../../game/tickWindow';
 import { healthOf, LOGIC_BUDGET_MS } from '../performance';
-import { PROP_RATES, type PropRate } from '@ecs/systems/physics/props/protocol';
-import {
-  FRAME_CAPS,
-  type FrameCap,
-  PIXEL_RATIOS,
-  type PixelRatio,
-  setFrameCap,
-  setPhysicsRate,
-  setPixelRatio,
-} from '../store';
-import { usePerformance, useWorkbench } from './hooks';
+import { usePerformance } from './hooks';
 import { useMessages } from './messages';
 
-/** The frame rate, its cap, and how long each tick takes against its budget. */
+/** The frame rate, and how long each tick takes against its budget. */
 export function PerformancePanel() {
   // GPU pass timing resolves and maps a buffer every frame: on only while the panel shows
   useEffect(() => {
@@ -30,9 +20,7 @@ export function PerformancePanel() {
     <div className="hgrp-performance hgrp-glass-panel">
       <div className="hgrp-performance-head">
         <FrameRate />
-        <FrameCapSwitch />
       </div>
-      <PixelRatioSwitch />
       <RenderRows />
       <LogicRow />
       <PhysicsRow />
@@ -44,59 +32,6 @@ function FrameRate() {
   const t = useMessages().performance;
   const fps = usePerformance((view) => view.fps);
   return <span className="hgrp-performance-fps">{t.fps(fps)}</span>;
-}
-
-function FrameCapSwitch() {
-  const t = useMessages().performance;
-  const cap = useWorkbench((state) => state.layout.frameCap);
-  return (
-    <Tooltip content={t.cap}>
-      <SegmentedControl.Root
-        size="1"
-        value={String(cap)}
-        onValueChange={(value) => setFrameCap(Number(value) as FrameCap)}
-        aria-label={t.cap}
-      >
-        {FRAME_CAPS.map((option) => (
-          <SegmentedControl.Item
-            key={option}
-            value={String(option)}
-            title={option === 0 ? t.capDisplayHint : undefined}
-          >
-            {option === 0 ? t.capDisplay : option}
-          </SegmentedControl.Item>
-        ))}
-      </SegmentedControl.Root>
-    </Tooltip>
-  );
-}
-
-function PixelRatioSwitch() {
-  const t = useMessages().performance;
-  const ratio = useWorkbench((state) => state.layout.pixelRatio);
-  const label = (option: PixelRatio) =>
-    option === 0 ? t.pixelRatioDevice(window.devicePixelRatio || 1) : `${option}×`;
-  return (
-    <Tooltip content={t.pixelRatioHint}>
-      <div className="hgrp-performance-row">
-        <span className="hgrp-performance-label">{t.pixelRatio}</span>
-        <Select.Root
-          size="1"
-          value={String(ratio)}
-          onValueChange={(value) => setPixelRatio(Number(value) as PixelRatio)}
-        >
-          <Select.Trigger aria-label={t.pixelRatio} />
-          <Select.Content position="popper">
-            {PIXEL_RATIOS.map((option) => (
-              <Select.Item key={option} value={String(option)}>
-                {label(option)}
-              </Select.Item>
-            ))}
-          </Select.Content>
-        </Select.Root>
-      </div>
-    </Tooltip>
-  );
 }
 
 function RenderRows() {
@@ -125,40 +60,13 @@ function PhysicsRow() {
   const physics = usePerformance((view) => view.physics);
   if (!physics) return null;
   return (
-    <>
-      <PhysicsRateSwitch />
-      <TickRow
-        label={t.physics}
-        hint={t.physicsHint(physics.piles, physics.bodies, physics.world, physics.droppedMs)}
-        ms={physics.callMs}
-        budget={physics.budgetMs}
-        idle={physics.idle ? t.physicsIdle : undefined}
-      />
-    </>
-  );
-}
-
-function PhysicsRateSwitch() {
-  const t = useMessages().performance;
-  const rate = useWorkbench((state) => state.layout.physicsRate);
-  return (
-    <Tooltip content={t.physicsRateHint}>
-      <div className="hgrp-performance-row">
-        <span className="hgrp-performance-label">{t.physicsRate}</span>
-        <SegmentedControl.Root
-          size="1"
-          value={String(rate)}
-          onValueChange={(value) => setPhysicsRate(Number(value) as PropRate)}
-          aria-label={t.physicsRate}
-        >
-          {PROP_RATES.map((option) => (
-            <SegmentedControl.Item key={option} value={String(option)}>
-              {t.hz(option)}
-            </SegmentedControl.Item>
-          ))}
-        </SegmentedControl.Root>
-      </div>
-    </Tooltip>
+    <TickRow
+      label={t.physics}
+      hint={t.physicsHint(physics.piles, physics.bodies, physics.world, physics.droppedMs)}
+      ms={physics.callMs}
+      budget={physics.budgetMs}
+      idle={physics.idle ? t.physicsIdle : undefined}
+    />
   );
 }
 

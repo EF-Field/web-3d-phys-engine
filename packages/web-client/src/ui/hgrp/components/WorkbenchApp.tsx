@@ -7,6 +7,7 @@ import { InspectorDrawer } from './InspectorDrawer';
 import { LoadToast } from './LoadProgress';
 import { RosterPanel } from './RosterPanel';
 import { SequenceEditor } from './SequenceEditor';
+import { SettingsDialog } from './SettingsDialog';
 import { SiteCorner } from './SiteCorner';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { SquadBar } from './SquadBar';
@@ -46,6 +47,7 @@ export function WorkbenchApp() {
         <SquadBar />
         <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
         <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
+        <SettingsDialog />
       </div>
     </Theme>
   );
