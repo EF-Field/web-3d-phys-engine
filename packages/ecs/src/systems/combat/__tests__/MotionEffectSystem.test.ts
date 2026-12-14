@@ -115,6 +115,18 @@ describe('MotionEffectSystem', () => {
     expect(total()).toBeCloseTo(90, 3);
   });
 
+  it('sweeps nothing with a blade carried slower than a swing, however long its sweep is on', () => {
+    world.updateRender(dt);
+    cast(sweep('attack', 0.6));
+    // 2 m/s, a weapon carried at a walk
+    for (let i = 1; i < 10; i++) {
+      weapon.setPosition([(2 / 60) * i, 1, 0]);
+      world.updateRender(dt);
+    }
+    expect(of('sweep')).toHaveLength(0);
+    expect(of('push')).toHaveLength(0);
+  });
+
   it('meets the air with the blade’s thickness when it cuts edge first', () => {
     world.updateRender(dt);
     cast(sweep('attack', 0.6));

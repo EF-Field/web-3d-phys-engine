@@ -555,7 +555,7 @@ const KEY_TIERS: Readonly<Record<SkillKey, MoveTier>> = {
 };
 
 // What the moves do to the world around by their momentum: every hit of an attack or of a key's
-// skill (bladeHits) is a sweep of the blade for as long as the hit lasts, as heavy as its move (a blade that
+// skill (bladeSwings) is a sweep of the blade over the swing it lands in, as heavy as its move (a blade that
 // strikes the ground sets off an impact of its own, MotionEffectSystem), and the plunging
 // attack's landing is an impact of the caster's body. A hit that throws its targets up throws
 // what lies in its volumes (launches), and a hit that burns lays heat in its (fireHits), as
@@ -580,8 +580,8 @@ function castHooks(
   const sweeps = attacks.flat().flatMap((id) => {
     const skill = battle.skills[id];
     if (!skill || id === landing) return [];
-    return bladeHits(skill).map((hit) =>
-      hook(id, aimed(skill, HGRP_SWEEP, hit), hit.start, hit.end),
+    return bladeSwings(battle, skill).map(({ hit, start, end }) =>
+      hook(id, aimed(skill, HGRP_SWEEP, hit), start, end),
     );
   });
   const keySweeps = (Object.keys(keys) as SkillKey[]).flatMap((key) =>
@@ -589,7 +589,9 @@ function castHooks(
       const skill = battle.skills[id];
       if (!skill || id === landing || written.has(id)) return [];
       const sweep: CastEffect = { ...HGRP_SWEEP, tier: KEY_TIERS[key] };
-      return bladeHits(skill).map((hit) => hook(id, aimed(skill, sweep, hit), hit.start, hit.end));
+      return bladeSwings(battle, skill).map(({ hit, start, end }) =>
+        hook(id, aimed(skill, sweep, hit), start, end),
+      );
     }),
   );
   const landed =
@@ -948,6 +950,31 @@ function hitShapeOf(shape: HGRPHitShape): CastHitShape | undefined {
       return radius === undefined ? undefined : { ...place, shape: 'sphere', radius };
     }
   }
+}
+
+// s a blade's swing goes on past the frames it hits in (ours: the data times its hits, not the
+// swing that lands them)
+const FOLLOW_THROUGH = 0.2;
+
+// The swings of a skill's blade, frames: each of its hits (bladeHits) with all of the swing that
+// lands it, from where the swing before it ended (the played timeline's start for the first)
+// to FOLLOW_THROUGH past it, no further than the next hit's start. The data's hits are a frame or
+// none long, a moment of a swing the clip draws over many: the blade sweeps whatever it passes
+// through, and MotionEffectSystem keeps a sweep to the frames its blade is swinging fast
+function bladeSwings(
+  battle: HGRPBattle,
+  skill: HGRPSkill,
+): { start: number; end: number; hit: { start: number; end: number } }[] {
+  const { from, to } = playedTimeline(battle, skill);
+  const hits = bladeHits(skill).filter((hit) => hit.end >= from && hit.start < to);
+  const follow = FOLLOW_THROUGH * skill.frameRate;
+  const swings: { start: number; end: number; hit: { start: number; end: number } }[] = [];
+  hits.forEach((hit, k) => {
+    const start = swings.length > 0 ? swings[swings.length - 1].end : from;
+    const end = Math.min(hit.end + follow, k + 1 < hits.length ? hits[k + 1].start : to);
+    swings.push({ hit, start, end: Math.max(start, end) });
+  });
+  return swings;
 }
 
 // The frames a skill's blade hits in: its damage actions and the searches of its weapon's hit

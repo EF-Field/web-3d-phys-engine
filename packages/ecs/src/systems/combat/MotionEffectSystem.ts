@@ -39,6 +39,9 @@ const DOWN: [number, number, number] = [0, -1, 0];
 const GROUND_PROBE = 0.5;
 // Metres: how far under its center a slam finds the ground it hits
 const SLAM_REACH = 50;
+// m/s: a blade whose middle moves slower than this is carried, not swung: it sweeps nothing (a
+// swing's middle runs at 10 m/s and more, a weapon carried at a walk at 1 to 2)
+const SWINGING = 3;
 // m: how far apart two rungs of a swing's vortex shed as the same one may be
 const SAME_RUNG = 1e-6;
 
@@ -200,8 +203,8 @@ export class MotionEffectSystem extends System {
     }
   }
 
-  // Each blade whose wielder has a sweep on, between its ends last frame and now: what it hits,
-  // and the momentum it gives the air it goes through
+  // Each blade whose wielder has a sweep on and that is swinging (SWINGING), between its ends
+  // last frame and now: what it hits, and the momentum it gives the air it goes through
   private sweepBlades(deltaTime: number, out: WorldActionsComponent): void {
     const { unit } = out;
     for (const entity of this.world.getEntitiesWithComponents([
@@ -232,9 +235,17 @@ export class MotionEffectSystem extends System {
           ?.tryGetComponent(CastEffectsComponent)
           ?.active.filter((move) => move.effect.kind === 'sweep') ?? [];
       const wielder = host?.tryGetComponent(MotionSourceComponent);
-      if (shown && blade.primed && sweeps.length > 0) {
+      const p = blade.previous;
+      // m/s its middle moved at since the last frame
+      const swing =
+        Math.hypot(
+          from[0] + to[0] - p[0] - p[3],
+          from[1] + to[1] - p[1] - p[4],
+          from[2] + to[2] - p[2] - p[5],
+        ) /
+        (2 * unit * deltaTime);
+      if (shown && blade.primed && sweeps.length > 0 && swing >= SWINGING) {
         const scale = Math.hypot(placement[0], placement[1], placement[2]);
-        const p = blade.previous;
         const before: [number, number, number, number, number, number] = [
           p[0],
           p[1],

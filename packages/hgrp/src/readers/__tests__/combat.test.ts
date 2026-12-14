@@ -867,7 +867,7 @@ describe('cast effects', () => {
     ).toBe(false);
   });
 
-  it('sweeps with the blade at each hit of an attack', () => {
+  it('sweeps with the blade over the swing of each hit of an attack, on past it', () => {
     const swinging = {
       ...battle,
       skills: {
@@ -886,13 +886,40 @@ describe('cast effects', () => {
     );
     expect(sweeps).toEqual([
       {
-        on: { kind: 'marker', skill: 'a1', at: 0.2 },
+        on: { kind: 'marker', skill: 'a1', at: 0 },
         action: {
           kind: 'effect',
           effect: HGRP_SWEEP,
-          lifetime: { kind: 'window', until: 0.3 },
+          lifetime: { kind: 'window', until: 0.5 },
         },
       },
+    ]);
+  });
+
+  it('sweeps each hit’s swing from where the one before ended, to the next hit’s start', () => {
+    const swinging = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        a1: skill(60, 10, [
+          animation(0, 60, 'Attack01'),
+          { kind: 'damage', start: 9, end: 9, types: [] },
+          { kind: 'damage', start: 12, end: 13, types: [] },
+          { kind: 'damage', start: 30, end: 30, types: [] },
+        ]),
+      },
+    } as unknown as HGRPBattle;
+    const windows = hgrpCombatPlan(swinging, {})
+      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
+      .flatMap(({ on, action }) =>
+        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'sweep'
+          ? [[on.at * 30, action.lifetime.kind === 'window' ? action.lifetime.until * 30 : -1]]
+          : [],
+      );
+    expect(windows.map((w) => w.map((frame) => Math.round(frame)))).toEqual([
+      [0, 12],
+      [12, 19],
+      [19, 36],
     ]);
   });
 
@@ -919,7 +946,7 @@ describe('cast effects', () => {
           ? [[on.at, action.lifetime.kind === 'window' ? action.lifetime.until : -1]]
           : [],
       );
-    expect(windows).toEqual([[0.4, 0.5]]);
+    expect(windows).toEqual([[0, 0.7]]);
   });
 
   it('aims a sweep flat the way its hit volumes on the caster reach, and none without them', () => {
