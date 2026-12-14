@@ -1,6 +1,5 @@
 import { systemBundle, type SystemBundle } from '../../core/ecs/SystemBundle';
 import { AirWaveSystem } from './AirWaveSystem';
-import { BlastWaveSystem } from './BlastWaveSystem';
 import { CollisionWorldSystem } from './CollisionWorldSystem';
 import { PropActionSystem } from './PropActionSystem';
 import { PropEmitterSystem } from './PropEmitterSystem';
@@ -9,6 +8,7 @@ import type { PropBackend } from './props/backend';
 import { PropWorldSystem } from './props/PropWorldSystem';
 import { Transform3DSystem } from './Transform3DSystem';
 import { VortexSystem } from './VortexSystem';
+import { WaveSystem } from './WaveSystem';
 
 export interface PhysicsSystemsOptions {
   // Called when the prop world initializes, once the game has its worker pool
@@ -23,7 +23,7 @@ export function physicsSystems({ propBackend, propChecks }: PhysicsSystemsOption
     new CollisionWorldSystem(),
     new PropEmitterSystem(),
     new PropLauncherSystem(),
-    new BlastWaveSystem(),
+    new WaveSystem(),
     new VortexSystem(),
     new AirWaveSystem(),
     new PropActionSystem(),

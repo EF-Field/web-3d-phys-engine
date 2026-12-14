@@ -6,3 +6,4 @@ export * as Fluid from './fluid';
 export * as Grid from './grid';
 export * as Motion from './motion';
 export * as Volume from './volume';
+export * as Wave from './wave';

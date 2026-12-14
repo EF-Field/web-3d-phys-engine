@@ -10,6 +10,7 @@ import {
 } from '../../../components/combat/MotionSourceComponent';
 import { WeaponBladeComponent } from '../../../components/combat/WeaponBladeComponent';
 import { AirFlowComponent } from '../../../components/physics/AirFlowComponent';
+import { WaveComponent } from '../../../components/physics/WaveComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { WorldActionsComponent } from '../../../components/physics/WorldActionsComponent';
 import { System } from '../../../core/ecs/System';
@@ -244,14 +245,25 @@ describe('MotionEffectSystem', () => {
     // Half into the air, half into the ground (the real gain's share)
     const air = Physics.const.AIR_DENSITY * Math.PI * radius * radius * height;
     expect(0.5 * air * blasts[0].speed ** 2).toBeCloseTo(energy / 2, 2);
-    const jolts = of('kick');
-    expect(jolts).toHaveLength(1);
-    const jolt = jolts[0];
-    expect(jolt.jolt).toEqual({ outward: 0.3 });
-    expect(jolt.shape).toMatchObject({ kind: 'cylinder', radius });
-    // A 2 cm layer of 1500 kg/m³ over the disc, its speed falling off linearly from the middle
-    const layer = 1500 * Math.PI * radius * radius * 0.02;
-    expect((layer * jolt.velocity[1] ** 2) / 12).toBeCloseTo(energy / 2, 2);
+    // The ground's half sets a wave running over it from there, an entity of its own
+    expect(of('kick')).toHaveLength(0);
+    // and the air's a wave through the air, as wide as the blast
+    const waves = world.getEntitiesWithComponents([WaveComponent]);
+    const ofMedium = (medium: string) =>
+      waves
+        .map((entity) => ({
+          wave: entity.getComponent<WaveComponent>(WaveComponent.componentName),
+          at: entity
+            .getComponent<Transform3DComponent>(Transform3DComponent.componentName)
+            .getPosition(),
+        }))
+        .filter(({ wave }) => wave.medium === medium);
+    expect(waves).toHaveLength(2);
+    expect(ofMedium('ground')[0].wave.energy).toBeCloseTo(energy / 2, 6);
+    expect(ofMedium('ground')[0].at).toEqual([1, 0, 0]);
+    expect(ofMedium('air')[0].wave.energy).toBeCloseTo(energy / 2, 6);
+    expect(ofMedium('air')[0].wave.law.width).toBeCloseTo(radius, 9);
+    expect(ofMedium('air')[0].at).toEqual([1, 0, 0]);
   });
 
   it('sets off no impact where a blade comes down onto the ground: only a cast’s impact does', async () => {

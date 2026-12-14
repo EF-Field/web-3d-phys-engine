@@ -496,7 +496,7 @@ const en = {
   physics: {
     air: 'Physics level',
     airMomentum: 'Simulated (air grid)',
-    showBlastWaves: 'Show blast waves',
+    showWaves: 'Show waves',
     showVortices: 'Show vortices',
     airCell: 'Cell size (m)',
     airExtent: 'Extent (m)',
@@ -1106,7 +1106,7 @@ const zh: Messages = {
   physics: {
     air: '物理级别',
     airMomentum: '仿真级（空气气格）',
-    showBlastWaves: '显示冲击波',
+    showWaves: '显示波',
     showVortices: '显示涡',
     airCell: '气格边长（米）',
     airExtent: '范围（米）',

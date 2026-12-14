@@ -85,7 +85,8 @@ export class PropFacts {
       center: vec3.clone(blast.center),
       front: blast.front,
       width: blast.width,
-      peak: blast.peak * Math.min(1, blast.width / blast.front),
+      peak: blast.peak,
+      depth: blast.depth,
     }));
     this.kicks = input.kicks;
     this.field = Physics.Field.sum(input.holds);

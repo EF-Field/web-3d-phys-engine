@@ -99,7 +99,7 @@ export const SystemPriorities = {
   SKILL_EFFECTS: base(SystemGroup.SKILLS) + 30, // Spawn and place what the cast skill's timeline brings
   ANIMATION_DRIVEN: base(SystemGroup.SKILLS) + 40, // Decide state from what the clips wrote this frame (parameters): visibility, toggles
   SOCKETS: base(SystemGroup.SKILLS) + 50, // Place carried entities on their host's composed pose
-  BLAST_WAVES: base(SystemGroup.SKILLS) + 51, // Run the blast waves on along the ground, remove those run past their reach; before this frame's impacts set new ones off
+  WAVES: base(SystemGroup.SKILLS) + 51, // Run the waves on through the ground and the air, throw what rests where a ground wave's front passes, remove those run past their reach; before this frame's impacts set new ones off
   FORCE_FIELDS: base(SystemGroup.SKILLS) + 52, // Lay the force fields the casts open in the world (kick, accelerate, damp, draw) about where they center
   VORTICES: base(SystemGroup.SKILLS) + 53, // Age the vortices the blades shed, carry them on the air, remove those gone still; before this frame's loops are shed
   MOTION_EFFECTS: base(SystemGroup.SKILLS) + 54, // Deal what the bodies and blades do to the world (sweeps, blasts, landings, the walk's wake) from the frame's final poses
@@ -111,7 +111,7 @@ export const SystemPriorities = {
   PROP_EMITTERS: base(SystemGroup.SKILLS) + 60, // Let the weather's props fall (leaves) at the rate the prop simulation just moved on
   FIELD_WELL_VIEW: base(SystemGroup.SKILLS) + 61, // Show where the force fields bring things to rest and how calm it is there, when asked to
   FORCE_FIELD_VIEW: base(SystemGroup.SKILLS) + 62, // Show the sources of the force fields, when asked to
-  BLAST_WAVE_VIEW: base(SystemGroup.SKILLS) + 63, // Show the blast waves' fronts where they have run to, when asked to
+  WAVE_VIEW: base(SystemGroup.SKILLS) + 63, // Show the waves' fronts where they have run to, when asked to
   PROP_LAUNCHERS: base(SystemGroup.SKILLS) + 64, // Throw the launchers' props at the controlled character at the rate the prop simulation just moved on
   VORTEX_VIEW: base(SystemGroup.SKILLS) + 65, // Show the vortices the blades shed where their air turns now, when asked to
 

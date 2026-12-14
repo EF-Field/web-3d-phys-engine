@@ -105,7 +105,7 @@ export interface KickInput {
   velocity: Vec3;
   spread: number;
   ballistic: boolean;
-  // The ground's: only what rests in the region, at a velocity falling off from its axis
+  // The ground's: only what rests in the region, turned partly away from where it set off
   jolt?: KickJolt;
 }
 
@@ -117,15 +117,15 @@ export interface KickInput {
 export type HoldInput = Physics.Field.Source;
 
 /**
- * A blast's wave running now (BlastWaveComponent), world units: set off at `center`, its front
- * `front` out, its air there `peak` fast as it set off and falling as `width` over the distance
- * it has run.
+ * A wave through the air running now (WaveComponent), world units: set off at `center`, its
+ * front `front` out, its pulse `width` wide, its air there `peak` fast in a layer `depth` deep.
  */
 export interface BlastInput {
   center: Vec3;
   front: number;
   width: number;
   peak: number;
+  depth: number;
 }
 
 /**

@@ -4,7 +4,7 @@ import { Transform3DComponent } from '../../../components/physics/Transform3DCom
 import { WorldActionsComponent } from '../../../components/physics/WorldActionsComponent';
 import { World } from '../../../core/ecs/World';
 import { airBladeOf, createAirWaveEntity } from '../../../entities/areaEffects/airWave';
-import { BlastWaveComponent } from '../../../components/physics/BlastWaveComponent';
+import { WaveComponent } from '../../../components/physics/WaveComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
 import { PropState, ROW_FLOATS } from '../props/protocol';
 import type { RegisteredField } from '../props/registeredField';
@@ -70,11 +70,13 @@ describe('the air blades', () => {
     const thrown = component.energy;
     for (let i = 0; i < 30 && waves().length > 0; i++) await world.updateRender(dt);
     expect(waves()).toHaveLength(0);
-    const blasts = world.getEntitiesWithComponents([BlastWaveComponent]);
+    const blasts = world.getEntitiesWithComponents([WaveComponent]);
     expect(blasts).toHaveLength(1);
-    const blast = blasts[0].getComponent<BlastWaveComponent>(BlastWaveComponent.componentName);
-    // ½·M·u² of the disc's air is the energy it was given: under what it was thrown with
-    expect(blast.peak).toBeGreaterThan(0);
+    const blast = blasts[0].getComponent<WaveComponent>(WaveComponent.componentName);
+    // A wave through the air, with what it had left, under what it was thrown with
+    expect(blast.medium).toBe('air');
+    expect(blast.energy).toBeGreaterThan(0);
+    expect(blast.energy).toBeLessThan(thrown);
     const { position } = blasts[0].getComponent<Transform3DComponent>(
       Transform3DComponent.componentName,
     );

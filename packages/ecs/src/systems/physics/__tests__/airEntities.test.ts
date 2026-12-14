@@ -1,14 +1,15 @@
+import { Physics } from '@physics';
 import { describe, expect, it } from 'vitest';
-import { BlastWaveComponent } from '../../../components/physics/BlastWaveComponent';
 import { VortexComponent } from '../../../components/physics/VortexComponent';
+import { WaveComponent } from '../../../components/physics/WaveComponent';
 import { World } from '../../../core/ecs/World';
-import { createBlastWaveEntity } from '../../../entities/areaEffects/blastWave';
 import { createVortexEntity } from '../../../entities/areaEffects/vortex';
-import { BlastWaveSystem } from '../BlastWaveSystem';
+import { createWaveEntity } from '../../../entities/areaEffects/wave';
 import { shedLoop } from '../vortex';
 import { VortexSystem } from '../VortexSystem';
+import { WaveSystem } from '../WaveSystem';
 
-function worldWith(...systems: (BlastWaveSystem | VortexSystem)[]): World {
+function worldWith(...systems: (WaveSystem | VortexSystem)[]): World {
   (World as unknown as { instance: World | null }).instance = null;
   const world = new World();
   for (const system of systems) world.addSystem(system);
@@ -16,16 +17,21 @@ function worldWith(...systems: (BlastWaveSystem | VortexSystem)[]): World {
 }
 
 describe('the air’s disturbances as entities of their own', () => {
-  it('a blast wave runs out at its front’s speed and is gone once its front has passed its reach', async () => {
-    const world = worldWith(new BlastWaveSystem());
+  it('a wave through the air runs out at its front’s speed and is gone once it has run its reach', async () => {
+    const world = worldWith(new WaveSystem());
     await world.initSystems();
-    const entity = createBlastWaveEntity(world, [0, 0, 0], 2, 3);
-    const wave = entity.getComponent<BlastWaveComponent>(BlastWaveComponent.componentName);
-    // Still once it has run its width times its speed over 1 m/s, its front's back past that
-    expect(wave.reach).toBeCloseTo(6, 9);
-    const seconds = (wave.reach + wave.radius) / wave.speed;
+    const entity = createWaveEntity(world, {
+      center: [0, 0, 0],
+      medium: 'air',
+      energy: 50,
+      width: 1,
+    })!;
+    const wave = entity.getComponent<WaveComponent>(WaveComponent.componentName);
+    // Still where its air has slowed to 1 m/s: ½·ρ·u²·2πr·(r/4)·w = E, its pulse 1 m wide
+    expect(wave.reach).toBeCloseTo(Math.sqrt(50 / (0.25 * Math.PI * Physics.const.AIR_DENSITY)), 3);
+    const seconds = wave.reach / wave.speed;
     let elapsed = 0;
-    while (world.getEntitiesWithComponents([BlastWaveComponent]).length > 0 && elapsed < 10) {
+    while (world.getEntitiesWithComponents([WaveComponent]).length > 0 && elapsed < 10) {
       world.updateRender(1 / 60);
       elapsed += 1 / 60;
     }

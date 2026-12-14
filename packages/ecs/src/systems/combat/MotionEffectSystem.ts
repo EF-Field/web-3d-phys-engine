@@ -16,9 +16,10 @@ import { MeshRenderComponent } from '../../components/rendering/render/MeshRende
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
+import type { World } from '../../core/ecs/World';
 import { System } from '../../core/ecs/System';
 import { airBladeOf, createAirWaveEntity } from '../../entities/areaEffects/airWave';
-import { createBlastWaveEntity } from '../../entities/areaEffects/blastWave';
+import { createWaveEntity } from '../../entities/areaEffects/wave';
 import { createVortexEntity } from '../../entities/areaEffects/vortex';
 import { airFlowVelocity } from '../physics/airFlow';
 import { CollisionWorldSystem } from '../physics/CollisionWorldSystem';
@@ -26,7 +27,6 @@ import { shedLoop } from '../physics/vortex';
 import { castCenterOf } from './castCenter';
 import {
   impactBlast,
-  impactJolt,
   type Push,
   sweepPush,
   sweepVortex,
@@ -139,28 +139,22 @@ export class MotionEffectSystem extends System {
     this.dealImpact(out, metres, energy, source.gain.ground);
   }
 
-  // An impact's energy, `ground` of it into the ground, jolting what lies on it, the rest into
-  // the air, running out along the ground; both as far as the air's wave reaches
+  // An impact's energy, `ground` of it into the ground, the rest into the air: a push on the air
+  // at once, and a wave through each running out from it (wave entities), the ground's throwing
+  // what lies on it, the air's blowing out along the ground
   private dealImpact(
     out: WorldActionsComponent,
     center: Physics.Vec3,
     energy: number,
     ground: number,
   ): void {
-    const { unit } = out;
     const share = Math.min(1, Math.max(0, ground));
-    const blast = impactBlast(center, energy * (1 - share));
-    this.dealBlast(out, blast);
-    const radius = blast?.shape.radius ?? impactBlast(center, energy)?.shape.radius ?? 0;
-    const jolt = impactJolt(center, energy * share, radius);
-    if (!jolt) return;
-    dealAction(out, {
-      kind: 'kick',
-      shape: inWorld(jolt.shape, unit),
-      velocity: [0, jolt.speed, 0],
-      spread: 0,
-      ballistic: false,
-      jolt: { outward: jolt.outward },
+    dealBlast(this.world, out, center, energy * (1 - share));
+    const { unit } = out;
+    createWaveEntity(this.world, {
+      center: [center[0] * unit, center[1] * unit, center[2] * unit],
+      medium: 'ground',
+      energy: energy * share,
     });
   }
 
@@ -291,6 +285,7 @@ export class MotionEffectSystem extends System {
       blade.primed = shown;
     }
   }
+
 
   // What a blade's pass gives the air, metres: each sweep's share of the blade's speed, never
   // more than the weapon's own momentum over the sweep
@@ -451,24 +446,6 @@ export class MotionEffectSystem extends System {
   }
 
   // A blast's push on the air at once, and the wave it sets running along the ground
-  private dealBlast(out: WorldActionsComponent, blast: ReturnType<typeof impactBlast>): void {
-    if (!blast) return;
-    const { unit } = out;
-    dealAction(out, {
-      kind: 'blast',
-      shape: inWorld(blast.shape, unit),
-      impulse: blast.impulse,
-      speed: blast.speed,
-    });
-    const { base, radius } = blast.shape;
-    createBlastWaveEntity(
-      this.world,
-      [base[0] * unit, base[1] * unit, base[2] * unit],
-      radius,
-      blast.speed,
-    );
-  }
-
   private strikeOf(move: CastMove): number {
     move.strike ??= ++this.struck;
     return move.strike;
@@ -477,6 +454,34 @@ export class MotionEffectSystem extends System {
 
 function inWorld<S extends Physics.Volume.Shape>(shape: S, unit: number): S {
   return Physics.Volume.rescale(shape, [0, 0, 0], 1 / unit) as S;
+}
+
+/**
+ * A blast of `energy` J on the ground at `center` (metres): its push on the air at once, and the
+ * wave through the air it sets running out along the ground, as wide as the blast.
+ */
+export function dealBlast(
+  world: World,
+  out: WorldActionsComponent,
+  center: ArrayLike<number>,
+  energy: number,
+): void {
+  const blast = impactBlast(center, energy);
+  if (!blast) return;
+  const { unit } = out;
+  dealAction(out, {
+    kind: 'blast',
+    shape: inWorld(blast.shape, unit),
+    impulse: blast.impulse,
+    speed: blast.speed,
+  });
+  const { base, radius } = blast.shape;
+  createWaveEntity(world, {
+    center: [base[0] * unit, base[1] * unit, base[2] * unit],
+    medium: 'air',
+    energy,
+    width: radius,
+  });
 }
 
 // Whether the entity is drawn: one with nothing to draw counts as drawn

@@ -57,12 +57,14 @@ export type DealtAction = { serial: number } & (
 );
 
 /**
- * A kick the ground gives what lies on it (an impact jolting it), its shape a cylinder over the
- * ground: what rests there gains `velocity` at the cylinder's axis, falling linearly to none at
- * its rim, turned away from the axis by `outward` of it; what flies over it and the air take none.
+ * A kick the ground gives what lies on it (a wave through the ground, its front passing: WaveComponent):
+ * what rests within the kick's shape gains its velocity's speed, `outward` of it turned away from
+ * `center` (world units) along the ground and the rest the velocity's own way; what flies over it
+ * and the air take none.
  */
 export interface KickJolt {
   outward: number;
+  center: Physics.Vec3;
 }
 
 /**

@@ -8,7 +8,7 @@ import { Transform3DComponent } from '../../components/physics/Transform3DCompon
 import { dealAction, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
-import { createBlastWaveEntity } from '../../entities/areaEffects/blastWave';
+import { dealBlast } from '../combat/MotionEffectSystem';
 import { impactBlast } from '../combat/castPushes';
 import { airFlowVelocity } from './airFlow';
 import {
@@ -167,22 +167,7 @@ export class AirWaveSystem extends System {
 
   // What a blade had left when it met the ground, the ground's at `point` (metres): a blast
   private blast(out: WorldActionsComponent, point: ArrayLike<number>, energy: number): void {
-    const blast = impactBlast(point, energy);
-    if (!blast) return;
-    const { unit } = out;
-    dealAction(out, {
-      kind: 'blast',
-      shape: inWorld(blast.shape, unit),
-      impulse: blast.impulse,
-      speed: blast.speed,
-    });
-    const { base, radius } = blast.shape;
-    createBlastWaveEntity(
-      this.world,
-      [base[0] * unit, base[1] * unit, base[2] * unit],
-      radius,
-      blast.speed,
-    );
+    dealBlast(this.world, out, point, energy);
   }
 }
 

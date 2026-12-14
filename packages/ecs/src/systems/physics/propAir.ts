@@ -17,22 +17,20 @@ export interface AirSource {
 }
 
 /**
- * A blast's air: a ring running out along the ground from `center`, its front `front` from it.
- * Behind the front the air flows away from the center along the ground, at `peak` right at the
- * front and dying away to still air `width` behind it (the pressure pulse of a blast wave: a
- * sharp rise, then a fall). A blow down onto the ground turns its air out along it, a wall jet:
- * the flow keeps to a layer BLAST_LAYER of its width deep, fastest at the ground and still at the
- * layer's top, and never turns up.
+ * A blast's air (a wave through the air, WaveComponent): a ring running out along the ground
+ * from `center`, its front `front` from it. Behind the front the air flows away from the center
+ * along the ground, at `peak` right at the front and dying away to still air `width` behind it
+ * (the pressure pulse of a blast wave: a sharp rise, then a fall). A blow down onto the ground
+ * turns its air out along it, a wall jet: the flow keeps to a layer `depth` deep, fastest at the
+ * ground and still at the layer's top, and never turns up.
  */
 export interface BlastWave {
   center: vec3;
   front: number;
   width: number;
   peak: number;
+  depth: number;
 }
-
-// Of a blast wave's width, how deep the layer over the ground its air flows out in
-const BLAST_LAYER = 0.5;
 
 /** A vector field of zero mean, about unit size, that varies smoothly over space and time. */
 export type Turbulence = (out: vec3, point: ReadonlyVec3) => vec3;
@@ -67,7 +65,7 @@ export function airAt(
     const dz = point[2] - wave.center[2];
     const d = Math.hypot(dx, dz);
     const behind = (wave.front - d) / wave.width;
-    const above = Math.max(0, point[1] - wave.center[1]) / (BLAST_LAYER * wave.width);
+    const above = Math.max(0, point[1] - wave.center[1]) / wave.depth;
     if (behind < 0 || behind >= 1 || above >= 1 || d === 0) continue;
     const speed = wave.peak * (1 - behind) * (1 - above);
     out[0] += (dx / d) * speed;

@@ -34,11 +34,11 @@ export const AIR_PARAMS = {
 
 export type AirSettings = ParamValues<typeof AIR_PARAMS>;
 
-// Whether the blast waves the impacts set off and the vortices the blades shed are drawn (their
+// Whether the waves the impacts set off through the ground and the air and the vortices the blades shed are drawn (their
 // debug views). The stage's strikes throw no air blades (AirWaveSettingsComponent): their sweeps
 // do not yet reach where the weapon is seen to strike, and a blade thrown off them flies wrong
 export const AIR_WAVE_PARAMS = {
-  showBlastWaves: { type: 'bool', default: false },
+  showWaves: { type: 'bool', default: false },
   showVortices: { type: 'bool', default: false },
 } as const satisfies ParamSchema;
 
@@ -51,14 +51,14 @@ const settings: AirSettings = paramDefaults(AIR_PARAMS);
 
 // The debug view each switch shows
 const VIEWS = {
-  showBlastWaves: 'blastWaves',
+  showWaves: 'waves',
   showVortices: 'vortices',
 } as const satisfies Record<keyof AirWaveSettings, DebugView>;
 
 /** What of the air the strikes stir is drawn. */
 export function hgrpAirWaves(world: World): AirWaveSettings {
   return {
-    showBlastWaves: debugViewShown(world, VIEWS.showBlastWaves),
+    showWaves: debugViewShown(world, VIEWS.showWaves),
     showVortices: debugViewShown(world, VIEWS.showVortices),
   };
 }

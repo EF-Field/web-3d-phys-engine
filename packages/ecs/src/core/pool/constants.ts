@@ -24,11 +24,11 @@ import { PhysicsZoneComponent } from '../../components/physics/PhysicsZoneCompon
 import { SimplePhysicsComponent } from '../../components/physics/SimplePhysicsComponent';
 import { AirWaveComponent } from '../../components/physics/AirWaveComponent';
 import { AirWaveViewComponent } from '../../components/physics/AirWaveViewComponent';
-import { BlastWaveViewComponent } from '../../components/physics/BlastWaveViewComponent';
+import { WaveViewComponent } from '../../components/physics/WaveViewComponent';
 import { PropLauncherComponent } from '../../components/physics/PropLauncherComponent';
 import { VortexViewComponent } from '../../components/physics/VortexViewComponent';
 import { VortexComponent } from '../../components/physics/VortexComponent';
-import { BlastWaveComponent } from '../../components/physics/BlastWaveComponent';
+import { WaveComponent } from '../../components/physics/WaveComponent';
 import { AirWaveSettingsComponent } from '../../components/physics/AirWaveSettingsComponent';
 import { FieldWellViewComponent } from '../../components/physics/FieldWellViewComponent';
 import { ForceFieldViewComponent } from '../../components/physics/ForceFieldViewComponent';
@@ -221,11 +221,11 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   FieldSimulationComponent,
   AirWaveComponent,
   AirWaveViewComponent,
-  BlastWaveViewComponent,
+  WaveViewComponent,
   PropLauncherComponent,
   VortexViewComponent,
   VortexComponent,
-  BlastWaveComponent,
+  WaveComponent,
   AirWaveSettingsComponent,
   FieldWellViewComponent,
   ForceFieldViewComponent,

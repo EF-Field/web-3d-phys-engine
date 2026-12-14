@@ -4,7 +4,7 @@ import { mat4, vec3 } from 'gl-matrix';
 import { CastEffectsComponent } from '../../components/combat/CastEffectsComponent';
 import { AirWaveComponent } from '../../components/physics/AirWaveComponent';
 import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
-import { BlastWaveComponent, blastFront } from '../../components/physics/BlastWaveComponent';
+import { WaveComponent, waveFront, waveSpeed } from '../../components/physics/WaveComponent';
 import { VortexComponent } from '../../components/physics/VortexComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../components/physics/WakeEmitterComponent';
@@ -52,7 +52,7 @@ export interface PropFrameActions {
  * poses, what the casts and moves did to the world (WorldActionsComponent: the wakes' air, each
  * kick and blade sweep dealt since the last frame) and what is in it now: the force fields laid
  * in it (ForceFieldComponent), the air waves flying (AirWaveComponent), the vortices turning
- * (VortexComponent) and the blast waves running (BlastWaveComponent).
+ * (VortexComponent) and the waves through the air running (WaveComponent).
  */
 export class PropActionSystem extends System {
   static readonly systemName = 'PropActionSystem';
@@ -85,7 +85,7 @@ export class PropActionSystem extends System {
     this.gatherBlasts();
   }
 
-  // The blast waves running now: how far each has run
+  // The waves through the air running now: how far each has run, and how its air moves there
   private gatherBlasts(): void {
     const { blasts } = this.actions;
     blasts.length = 0;
@@ -94,18 +94,21 @@ export class PropActionSystem extends System {
         .getEntitiesWithComponents([WorldActionsComponent])[0]
         ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
     for (const entity of this.world.getEntitiesWithComponents([
-      BlastWaveComponent,
+      WaveComponent,
       Transform3DComponent,
     ])) {
-      const wave = entity.getComponent<BlastWaveComponent>(BlastWaveComponent.componentName);
+      const wave = entity.getComponent<WaveComponent>(WaveComponent.componentName);
+      if (wave.medium !== 'air') continue;
       const { position } = entity.getComponent<Transform3DComponent>(
         Transform3DComponent.componentName,
       );
+      const front = waveFront(wave);
       blasts.push({
         center: [position[0], position[1], position[2]],
-        front: blastFront(wave) * unit,
-        width: wave.radius * unit,
-        peak: wave.peak * unit,
+        front: front * unit,
+        width: wave.law.width * unit,
+        peak: waveSpeed(wave) * unit,
+        depth: Physics.Wave.depth(wave.law, front) * unit,
       });
     }
   }
@@ -188,7 +191,9 @@ export class PropActionSystem extends System {
             velocity: [v[0] * unit, v[1] * unit, v[2] * unit],
             spread: action.spread,
             ballistic: action.ballistic,
-            ...(action.jolt && { jolt: { ...action.jolt } }),
+            ...(action.jolt && {
+              jolt: { outward: action.jolt.outward, center: [...action.jolt.center] },
+            }),
           });
           break;
         }
