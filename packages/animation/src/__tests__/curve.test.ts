@@ -51,3 +51,32 @@ describe('hermiteCurve', () => {
     ).toThrow();
   });
 });
+
+describe('weighted curve keys', () => {
+  const plain = [
+    { time: 0, value: 1, inSlope: 0, outSlope: -3 },
+    { time: 0.5, value: 0.2, inSlope: 1, outSlope: 1 },
+  ];
+
+  it('is the Hermite spline when every weight is 1/3', () => {
+    const hermite = hermiteCurve(plain);
+    const weighted = hermiteCurve([
+      { ...plain[0], outWeight: 1 / 3 },
+      { ...plain[1], inWeight: 1 / 3 },
+    ]);
+    for (const t of [0.05, 0.17, 0.3, 0.45]) expect(weighted(t)).toBeCloseTo(hermite(t), 6);
+  });
+
+  it('follows the Bézier its handles make', () => {
+    // A zero out handle and a full-span in handle, flat slopes
+    const curve = hermiteCurve([
+      { time: 0, value: 0, inSlope: 0, outSlope: 0, outWeight: 0 },
+      { time: 1, value: 1, inSlope: 0, outSlope: 0, inWeight: 1 },
+    ]);
+    // Handles at x 0 and 0: x(u) = u³, y(u) = 3u²(1-u) + u³ = 3u² - 2u³
+    const u = Math.cbrt(0.5);
+    expect(curve(0.5)).toBeCloseTo(3 * u * u - 2 * u * u * u, 6);
+    expect(curve(0)).toBe(0);
+    expect(curve(1)).toBe(1);
+  });
+});

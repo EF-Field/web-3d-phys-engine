@@ -10,12 +10,20 @@ import {
   type SkillSpawnAction,
   SkillSpawnsComponent,
 } from '@ecs/components/combat/SkillSpawnsComponent';
+import {
+  TimeDilationComponent,
+  type TimeDilationWindow,
+} from '@ecs/components/combat/TimeDilationComponent';
 import { SkillCameraComponent } from '@ecs/components/rendering/camera/SkillCameraComponent';
 import {
   type LoadedSkillEffect,
   type SkillEffectAction,
   SkillEffectsComponent,
 } from '@ecs/components/rendering/SkillEffectsComponent';
+import {
+  SkillVisibilityComponent,
+  type SkillVisibilityWindow,
+} from '@ecs/components/rendering/SkillVisibilityComponent';
 import {
   UltimateShowComponent,
   type UltimateShowWindow,
@@ -28,9 +36,11 @@ import type { HGRPContent } from '../content';
 import { type HGRPCharacter, hgrpCharacterModel, hgrpPoolClipName } from './character';
 import { hgrpClipCasts, hgrpCombatCasts } from '../readers/combat';
 import { type HGRPSkillCameras, loadHGRPSkillCameras } from '../readers/skillCamera';
-import { characterMounts } from '../readers/context';
+import { characterMounts, Skips } from '../readers/context';
 import { EffectActionReader, SELF_TARGETS } from '../readers/effectActions';
 import { type HGRPSkillSpawns, resolveHGRPSkillSpawns } from '../readers/skillSpawns';
+import { skillVisibility } from '../readers/skillVisibility';
+import { skillTimeDilations } from '../readers/timeDilation';
 import type { HGRPEntityLibrary } from './entityModels';
 import { attachHGRPWorldWeapons, type HGRPWorldWeapon, loadHGRPWorldWeapons } from './worldWeapons';
 
@@ -68,6 +78,10 @@ export interface HGRPSkillVfx {
   worldWeapons: HGRPWorldWeapon[];
   // Where on each skill's timeline only the caster is seen (UltimateShowAction), in seconds
   ultimateShows: Map<string, UltimateShowWindow[]>;
+  // What each skill's timeline shows and hides of the caster (ShowHideActorAction), in seconds
+  visibility: Map<string, SkillVisibilityWindow[]>;
+  // The slow motions and hit stops each skill's timeline sets off on the caster, in seconds
+  dilations: Map<string, TimeDilationWindow[]>;
   // The character's blackboard as its template starts it (battle.json entityBlackboard)
   blackboard: Record<string, number>;
   // Each effect (`effect:<name>`) and entity model (`model:<entity>`) asked for, loaded or under way
@@ -297,9 +311,15 @@ async function loadHGRPSkillVfx(
     mounts.root,
   );
   const worldWeapons = loadHGRPWorldWeapons(character, battle, mounts, skillIds);
+  const visibilitySkips = new Skips();
+  const visibility = skillVisibility(battle, skillIds, visibilitySkips);
+  const dilationSkips = new Skips();
+  const dilations = skillTimeDilations(battle, skillIds, dilationSkips);
   for (const [what, skips] of [
     ['skill effect actions', reader.skips],
     ['skill spawns', resolved.skips],
+    ['skill shows / hides', visibilitySkips],
+    ['skill time dilations', dilationSkips],
   ] as const) {
     if (skips.counts.size > 0) {
       console.log(
@@ -317,6 +337,8 @@ async function loadHGRPSkillVfx(
     cameras: await cameras,
     worldWeapons: await worldWeapons,
     ultimateShows,
+    visibility,
+    dilations,
     blackboard: battle.entityBlackboard,
     loads: new Map(),
     entityLibrary,
@@ -369,6 +391,20 @@ export function attachHGRPSkillVfx(
   else {
     entity.addComponent(
       world.createComponent(UltimateShowComponent, { bySkill: skills.ultimateShows }),
+    );
+  }
+  const hides = entity.tryGetComponent(SkillVisibilityComponent);
+  if (hides) hides.bySkill = skills.visibility;
+  else {
+    entity.addComponent(
+      world.createComponent(SkillVisibilityComponent, { bySkill: skills.visibility }),
+    );
+  }
+  const dilation = entity.tryGetComponent(TimeDilationComponent);
+  if (dilation) dilation.bySkill = skills.dilations;
+  else {
+    entity.addComponent(
+      world.createComponent(TimeDilationComponent, { bySkill: skills.dilations }),
     );
   }
   const casting = entity.tryGetComponent(StateSkillsComponent);

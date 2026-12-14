@@ -801,8 +801,11 @@ export class ParticleEffectSimulation {
     );
   }
 
-  /** Writes this frame's instances into the batches. */
-  write(camera: vec3 | undefined): void {
+  /**
+   * Writes this frame's instances into the batches. `unit`: world units per unit of the frame
+   * the effect is authored in, its host's scale (ParticleWriteInput.unit).
+   */
+  write(camera: vec3 | undefined, unit = 1): void {
     const drawn = this.onStage;
     const alpha = this.alpha;
     for (const system of this.systems) {
@@ -825,6 +828,7 @@ export class ParticleEffectSimulation {
         matrix: this.systemMatrix,
         remainder: this.remainder,
         camera,
+        unit,
       });
       // The clips' material curves on the system's renderer reach both its materials
       const override = this.materialAt(system.node);

@@ -18,6 +18,7 @@ import { rootFrameOf, rootMotionOf } from '@animation/locomotion/rootMotion';
 import type { AnimationClip } from '@animation/clip/types';
 import type { AnimatedModel } from '@animation/rig';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
+import { entityTimeScale } from '../combat/TimeDilationSystem';
 import { resolveGLTFModel } from './skeletonModel';
 import { vec3 } from 'gl-matrix';
 
@@ -85,9 +86,11 @@ export class SkeletalAnimationSystem extends System {
       motion?.clear();
       const frame = entity.tryGetComponent(RootFrameComponent);
       if (frame) rootFrameOf([], frame);
+      // A sequence plays on its own clock; the graph on its host's, dilated by its skills
+      const step = sequence?.run ? deltaTime : deltaTime * entityTimeScale(this.world, entity);
       if (clock && graph) {
         const clips = clipSourceOf(posing);
-        if (clock.playing) graph.advance(deltaTime * clock.speed, clips);
+        if (clock.playing) graph.advance(step * clock.speed, clips);
         const contributions = graph.evaluate(clips);
         for (const { clip, time, weight, overlays } of contributions) {
           this.warnUnbound(accumulator.add(clip, time, weight, overlays), posing, clip);
@@ -122,7 +125,7 @@ export class SkeletalAnimationSystem extends System {
         : { pose, active: skeleton.nodeActive!, weights: skeleton.morphWeights, curves };
       accumulator.finalize(target);
       if (clock && graph) {
-        const played = clock.playing ? deltaTime * clock.speed : 0;
+        const played = clock.playing ? step * clock.speed : 0;
         this.inertializerOf(skeleton, accumulator).apply(
           target.pose,
           played,

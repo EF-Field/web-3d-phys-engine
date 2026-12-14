@@ -38,6 +38,10 @@ export interface ParticleWriteInput {
   // extrapolated by it, so a frame between two steps does not show the older one)
   remainder: number;
   camera: vec3 | undefined;
+  // World units per unit of the frame the effect is authored in (its host's scale): the one
+  // scale above the system that 'local' and 'shape' scaling still size particles by, being no
+  // transform of the effect's own
+  unit: number;
 }
 
 // Scratch, shared by every system: the simulation is single-threaded and never re-entrant
@@ -1045,8 +1049,8 @@ export class ParticleSystemSimulation {
       def.scalingMode === 'hierarchy'
         ? axisScale(m)
         : def.scalingMode === 'local'
-          ? this.sizeScaleLocal
-          : 1;
+          ? this.sizeScaleLocal * input.unit
+          : input.unit;
     const sol = def.sizeOverLifetime;
     const col = def.colorOverLifetime;
     const sheet = def.textureSheet;

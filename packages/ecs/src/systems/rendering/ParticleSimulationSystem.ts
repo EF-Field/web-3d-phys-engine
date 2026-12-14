@@ -1,6 +1,8 @@
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
+import { entityTimeScale } from '../combat/TimeDilationSystem';
 import { ParticleEffectComponent } from '../../components/rendering/ParticleEffectComponent';
 import { ParticleRenderComponent } from '../../components/rendering/ParticleRenderComponent';
+import { VisibilityParentComponent } from '../../components/rendering/VisibilityParentComponent';
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
 import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
@@ -24,6 +26,7 @@ export class ParticleSimulationSystem extends System {
   private readonly identity = mat4.create();
   private readonly root = mat4.create();
   private readonly emitterHostWorld = mat4.create();
+  private readonly hostWorld = mat4.create();
   private readonly poses = new HostEmitterPoses();
 
   constructor() {
@@ -58,7 +61,8 @@ export class ParticleSimulationSystem extends System {
 
       let target: number;
       if (fx.clock.kind === 'free') {
-        fx.elapsed = freeClockTime(fx.clock.paused, fx.elapsed, deltaTime);
+        const step = deltaTime * entityTimeScale(this.world, entity);
+        fx.elapsed = freeClockTime(fx.clock.paused, fx.elapsed, step);
         target = fx.elapsed;
       } else {
         const host = this.world.getEntityById(fx.clock.host);
@@ -70,11 +74,26 @@ export class ParticleSimulationSystem extends System {
       const root =
         entity.tryGetComponent(Transform3DComponent)?.getWorldMatrix(this.root) ?? this.identity;
       fx.simulation.advance(target, root, fx.stopEmittingAt, this.emitterPoses(fx));
-      fx.simulation.write(camera);
+      fx.simulation.write(camera, this.unitOf(entity));
       fx.finished = fx.simulation.finished(fx.stopEmittingAt);
       if (fx.finished && fx.removeWhenFinished) done.push(entity);
     }
     for (const entity of done) this.world.removeEntity(entity);
+  }
+
+  // World units per unit of the frame the effect is authored in: the scale of the host at the
+  // top of its VisibilityParentComponent chain, the frame its placement is measured in
+  // (SkillEffectSystem's unit); 1 for an effect drawn on its own
+  private unitOf(entity: Entity): number {
+    let host: Entity | undefined;
+    for (let link = entity.tryGetComponent(VisibilityParentComponent); link;) {
+      const parent = this.world.getEntityById(link.parent);
+      if (!parent) break;
+      host = parent;
+      link = parent.tryGetComponent(VisibilityParentComponent);
+    }
+    const world = host?.tryGetComponent(Transform3DComponent)?.getWorldMatrix(this.hostWorld);
+    return world ? Math.hypot(world[0], world[1], world[2]) : 1;
   }
 
   // The emitter's past, when the effect rides an animated host that can tell it

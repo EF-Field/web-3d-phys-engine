@@ -89,6 +89,7 @@ export const SystemPriorities = {
   SKELETON_POSE: base(SystemGroup.POSE) + 30, // Compose the local pose into world matrices and joint palettes
 
   SKILL_CAST: base(SystemGroup.SKILLS) + 0, // Report the skill the action just played casts (SkillCastComponent)
+  TIME_DILATION: base(SystemGroup.SKILLS) + 1, // Start the time dilations the casts reach; resolve each host's time scale for what advances its clocks
   // The cameras are placed on the frame's final poses before anything is placed on them
   FOLLOW_CAMERA: base(SystemGroup.SKILLS) + 2, // Place follow cameras on their targets' final transforms
   SKILL_CAMERA: base(SystemGroup.SKILLS) + 4, // Let a followed character's skill camera take over (or blend back to) the follow camera's view

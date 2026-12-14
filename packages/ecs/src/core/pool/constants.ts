@@ -12,6 +12,7 @@ import { CastEffectsComponent } from '../../components/combat/CastEffectsCompone
 import { CombatStatesComponent } from '../../components/combat/CombatStatesComponent';
 import { EntityBlackboardComponent } from '../../components/combat/EntityBlackboardComponent';
 import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
+import { TimeDilationComponent } from '../../components/combat/TimeDilationComponent';
 import { SkillMovesComponent } from '../../components/combat/SkillMovesComponent';
 import { SkillSlotsComponent } from '../../components/combat/SkillSlotsComponent';
 import { SkillSpawnsComponent } from '../../components/combat/SkillSpawnsComponent';
@@ -85,6 +86,7 @@ import { PoseSourceComponent } from '../../components/rendering/PoseSourceCompon
 import { ClothComponent } from '../../components/rendering/ClothComponent';
 import { ModeModelsComponent } from '../../components/rendering/ModeModelsComponent';
 import { ModelBoundsComponent } from '../../components/rendering/ModelBoundsComponent';
+import { SkillVisibilityComponent } from '../../components/rendering/SkillVisibilityComponent';
 import { UltimateShowComponent } from '../../components/rendering/UltimateShowComponent';
 import { SelectionMarkerComponent } from '../../components/rendering/SelectionMarkerComponent';
 import { VisibilityParentComponent } from '../../components/rendering/VisibilityParentComponent';
@@ -176,6 +178,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   SkillCameraComponent,
   CameraShakeComponent,
   UltimateShowComponent,
+  SkillVisibilityComponent,
   AnimatorStateComponent,
   AnimCurvesComponent,
   AnimEventsComponent,
@@ -198,6 +201,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   CastEffectsComponent,
   EntityBlackboardComponent,
   SkillCastComponent,
+  TimeDilationComponent,
   SkillMovesComponent,
   SkillSlotsComponent,
   SkillSpawnsComponent,

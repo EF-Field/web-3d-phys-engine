@@ -61,7 +61,9 @@ number; producer and engine move together.
 A skill's `actions` are sorted by start frame. Each has `start` and `end` frames and a `kind`:
 
 - **animation and the body**: `animation` (a montage), `animatorParam`, `receiveMoveInput`,
-  `ultimateShow`
+  `ultimateShow`, `showHide` (the target's model, effects or a mesh group of its model shown or
+  hidden for the action's window), `timeDilation` and `hitStop` (time slowed or frozen for the
+  world or for the entities they name, by a curve over their duration)
 - **flow of the cast**: `comboCache`, `allowNext`, `canInterrupt`, `changeSkill`, `branch`,
   `jump`, `listen`, `finishOwner`
 - **weapons**: `weaponVisible`, `weaponAnimation`, `weaponMount`

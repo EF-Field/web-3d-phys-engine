@@ -1,4 +1,5 @@
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
+import { entityTimeScale } from '../combat/TimeDilationSystem';
 import { Mesh3DComponent } from '../../components/physics/mesh/Mesh3DComponent';
 import { AfterImageGhostComponent } from '../../components/rendering/AfterImageGhostComponent';
 import type { EntityRenderVfxAsset } from '@renderer/assets/vfx/resources';
@@ -152,7 +153,7 @@ export class EntityRenderVfxSystem extends System {
       const vfx = entity.getComponent<EntityRenderVfxComponent>(
         EntityRenderVfxComponent.componentName,
       );
-      vfx.time = this.clockTime(vfx, deltaTime);
+      vfx.time = this.clockTime(vfx, deltaTime * entityTimeScale(this.world, entity));
       vfx.contributions = this.contributions(entity, vfx);
       this.wantedGhosts(entity, vfx, ghosts);
     }

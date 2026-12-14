@@ -2,6 +2,10 @@ import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
 import { SquadMemberComponent } from '../../components/movement/SquadMemberComponent';
 import { ParameterVisibilityComponent } from '../../components/rendering/ParameterVisibilityComponent';
 import { ParticleRenderComponent } from '../../components/rendering/ParticleRenderComponent';
+import {
+  SkillVisibilityComponent,
+  type SkillHidden,
+} from '../../components/rendering/SkillVisibilityComponent';
 import { UltimateShowComponent } from '../../components/rendering/UltimateShowComponent';
 import { VisibilityParentComponent } from '../../components/rendering/VisibilityParentComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
@@ -17,14 +21,30 @@ function ownVisible(entity: Entity): boolean {
   return true;
 }
 
+// What the skill an entity is casting hides of it now (SkillVisibilityComponent)
+function hiddenBySkill(entity: Entity): SkillHidden | undefined {
+  const visibility = entity.tryGetComponent(SkillVisibilityComponent);
+  if (!visibility) return undefined;
+  const cast = entity.tryGetComponent(SkillCastComponent);
+  return cast ? visibility.hidden(cast.skill, cast.elapsed) : undefined;
+}
+
 /**
  * Whether an entity is drawn this frame: its own switch, and its visibility parent's
  * (VisibilityParentComponent), up the chain, and the parent's part it hangs on. An entity whose
- * parent is gone is not drawn.
+ * parent is gone is not drawn. A skill that hides a host's model (SkillVisibilityComponent)
+ * hides the host's meshes and the models drawn with it (its weapons); one that hides its effects
+ * hides whatever hangs on it through an effect entity.
  */
 export function isDrawn(world: World, entity: Entity): boolean {
+  // A model is what draws meshes; a light the host carries is neither model nor effect
+  const model = !!entity.tryGetComponent(MeshRenderComponent);
+  let viaEffect = entity.type === 'effect';
   for (let current: Entity | undefined = entity; current;) {
     if (!ownVisible(current)) return false;
+    const hidden = hiddenBySkill(current);
+    if (hidden && (viaEffect ? hidden.effects : model && hidden.model)) return false;
+    if (current.type === 'effect') viaEffect = true;
     const link = current.tryGetComponent(VisibilityParentComponent);
     if (!link) return true;
     current = world.getEntityById(link.parent);

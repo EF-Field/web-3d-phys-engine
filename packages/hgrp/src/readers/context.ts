@@ -122,7 +122,6 @@ export const keyOf = (value: HGRPValue): string | undefined =>
 
 /** The curve, or why it cannot be evaluated. */
 export function curveOf(curve: HGRPCurve, name: string): Curve | Skip {
-  if (curve.weighted) return `${name}: weighted curve keys are not supported`;
   try {
     return curveFromKeys(curve, name);
   } catch (error) {
