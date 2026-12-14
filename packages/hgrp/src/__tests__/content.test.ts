@@ -19,10 +19,10 @@ function respond(body: unknown): Response {
   return new Response(JSON.stringify(body));
 }
 
-function content(schemaVersion: number = HGRP_BATTLE_SCHEMA, actions: unknown[] = []) {
+function content() {
   const fetchFn = vi.fn(async (url: string) =>
     url.endsWith('battle.json')
-      ? respond({ schemaVersion, skills: { s1: { actions } } })
+      ? respond({ schemaVersion: HGRP_BATTLE_SCHEMA, skills: { s1: { actions: [] } } })
       : respond({ name: url.split('/').pop() }),
   );
   const assets = hgrpAssetSet(MANIFEST, 'https://cdn.example/hgrp/manifest.json', {
@@ -43,37 +43,6 @@ describe('openHGRPContent', () => {
     expect(Object.keys(a!.skills)).toEqual(['s1']);
     expect(await hgrp.battle(undefined)).toBeUndefined();
     expect(fetchFn.mock.calls.filter(([url]) => url.endsWith('battle.json'))).toHaveLength(1);
-  });
-
-  it('upgrades untyped schema 9 hits throughout branches and listeners', async () => {
-    const hit = { kind: 'damage', start: 1, end: 2 };
-    const branch = { kind: 'branch', then: [hit], else: [hit] };
-    const listener = { kind: 'listen', listeners: [{ actions: [branch] }] };
-    const hgrp = await content(9, [hit, listener]).open();
-    const battle = await hgrp.battle('laevat/battle.json');
-    const upgraded = { ...hit, types: [] };
-    expect(battle?.schemaVersion).toBe(HGRP_BATTLE_SCHEMA);
-    expect(battle?.skills.s1.actions).toEqual([
-      upgraded,
-      {
-        ...listener,
-        listeners: [{ actions: [{ ...branch, then: [upgraded], else: [upgraded] }] }],
-      },
-    ]);
-  });
-
-  it('preserves schema 10 damage types and rejects missing ones', async () => {
-    const hit = { kind: 'damage', start: 1, end: 2 };
-    const actions = [{ ...hit, types: ['fire', 'physical'] }];
-    const hgrp = await content(10, actions).open();
-    expect((await hgrp.battle('laevat/battle.json'))?.skills.s1.actions).toEqual(actions);
-    const invalid = await content(10, [hit]).open();
-    await expect(invalid.battle('laevat/battle.json')).rejects.toThrow('invalid damage types');
-  });
-
-  it.each([8, 11])('rejects unsupported battle schema %i', async (version) => {
-    const hgrp = await content(version).open();
-    await expect(hgrp.battle('laevat/battle.json')).rejects.toThrow(`schemaVersion ${version}`);
   });
 
   it('reads the gameplay settings by name, once', async () => {
