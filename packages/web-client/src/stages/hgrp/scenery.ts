@@ -2,6 +2,7 @@ import { mat4, quat } from 'gl-matrix';
 import { InstanceRenderComponent } from '@ecs/components/rendering/InstanceRenderComponent';
 import type { World } from '@ecs/core/ecs/World';
 import { createScenery, createSceneryPieces, type SceneryGround } from '@ecs/entities/scenery';
+import { createTerrain, type TerrainParams } from '@ecs/entities/terrain';
 import { loadHGRPScene, readHGRPSceneList } from '@hgrp/prefabs/scene';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
@@ -58,6 +59,8 @@ function groundGrid(tile: number, tilesPerSide: number): ScenePlacement[] {
 }
 
 const FOREST_GROUND_METRES = 3.15;
+// How far the land's flat middle lies below a set's ground that covers it
+const TERRAIN_DROP_METRES = 0.02;
 
 export const HGRP_SCENERY = [
   {
@@ -87,6 +90,20 @@ export const HGRP_SCENERY = [
     id: 'meadow',
     sky: true,
     look: 'day',
+    // Hills beyond the ground patch and mountains on the horizon; the mesh begins under the
+    // patch, its flat middle reaching past the patch's corners
+    terrain: {
+      params: {
+        seed: 7,
+        flat: 30,
+        ramp: 60,
+        radius: 8000,
+        hill: 25,
+        mountain: 700,
+        feature: 120,
+      },
+      inner: 17,
+    },
     parts: [
       {
         name: 'ground_forest_ground_04',
@@ -118,6 +135,8 @@ export const HGRP_SCENERY = [
   sky: boolean;
   look?: string;
   parts: readonly ScenePart[];
+  // The land about the set (createTerrain): its shape, and where its mesh begins, metres
+  terrain?: { params: TerrainParams; inner: number };
 }[];
 
 // A catalog set, or a static scene the asset set publishes (`scene:<id>`)
@@ -227,6 +246,16 @@ async function showHGRPScenery(world: World, id: HGRPSceneryId | 'none'): Promis
       ),
       ground: part.ground,
       ...stageSceneryProps(globalScale),
+    });
+  }
+  if ('terrain' in scenery) {
+    createTerrain(world, {
+      label: LABEL_PREFIX + id,
+      params: scenery.terrain.params,
+      inner: scenery.terrain.inner,
+      unit: globalScale,
+      // Just below the set's own ground where the two overlap
+      groundY: groundY - TERRAIN_DROP_METRES * globalScale,
     });
   }
 }
