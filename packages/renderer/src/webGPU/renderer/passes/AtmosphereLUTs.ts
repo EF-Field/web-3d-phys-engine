@@ -1,7 +1,7 @@
-import lutShader from '../../core/shaders/passes/atmosphere_luts.wgsl';
 import { Inject, ServiceTokens } from '../../core/decorators';
 import { GPUPassTimer } from '../../core/GPUPassTimer';
-import { resolveShaderFragment } from '../../core/shaders/registry';
+import { ATMOSPHERE_LUTS_SHADER } from '../../core/shaders/create';
+import { ShaderManager } from '../../core/shaders/ShaderManager';
 import { ATMOSPHERE_FLOATS } from '../sceneEnvironment';
 
 const TRANSMITTANCE_SIZE: [number, number] = [256, 64];
@@ -10,7 +10,7 @@ const SKY_VIEW_SIZE: [number, number] = [192, 108];
 const FORMAT: GPUTextureFormat = 'rgba16float';
 
 /**
- * The physical atmosphere's look-up tables (shaders/passes/atmosphere_luts.wgsl): transmittance,
+ * The physical atmosphere's look-up tables (shaders/compute/atmosphere_luts.wgsl): transmittance,
  * multiple scattering and the sky from the observer. They hold one packed atmosphere
  * (sceneEnvironment.packAtmosphere) at a time; the environment bake encodes them anew with the
  * atmosphere it bakes, and the sky stage reads the same tables, so the sky drawn and the sky
@@ -19,6 +19,7 @@ const FORMAT: GPUTextureFormat = 'rgba16float';
 export class AtmosphereLUTs {
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
   @Inject(ServiceTokens.GPU_PASS_TIMER) private accessor gpuPassTimer!: GPUPassTimer;
+  @Inject(ServiceTokens.SHADER_MANAGER) private accessor shaderManager!: ShaderManager;
 
   private uniformBuffer?: GPUBuffer;
   private sampler?: GPUSampler;
@@ -110,10 +111,7 @@ export class AtmosphereLUTs {
   // writes, so no table is bound for reading and writing in one dispatch
   private ensureKernels(): NonNullable<AtmosphereLUTs['kernels']> {
     if (this.kernels) return this.kernels;
-    const module = this.device.createShaderModule({
-      label: 'atmosphere_luts',
-      code: `${resolveShaderFragment('lighting/atmosphere.wgsl')}\n${lutShader}`,
-    });
+    const module = this.shaderManager.getShaderModule(ATMOSPHERE_LUTS_SHADER);
     const uniforms = { binding: 0, resource: { buffer: this.uniformBuffer! } };
     const sampler = { binding: 1, resource: this.sampler! };
     const transmittance = { binding: 2, resource: this.transmittanceView! };

@@ -1,4 +1,3 @@
-import bakeShader from '../../core/shaders/passes/environment_bake.wgsl';
 import { Inject, ServiceTokens } from '../../core/decorators';
 import {
   ATMOSPHERE_FLOATS,
@@ -6,7 +5,8 @@ import {
   packAtmosphere,
   sceneEnvironment,
 } from '../sceneEnvironment';
-import { resolveShaderFragment } from '../../core/shaders/registry';
+import { ENVIRONMENT_BAKE_SHADER } from '../../core/shaders/create';
+import { ShaderManager } from '../../core/shaders/ShaderManager';
 import { sceneSettings } from '../sceneSettings';
 import type { EquirectImage } from '../../../assets/hdr';
 import { GPUPassTimer } from '../../core/GPUPassTimer';
@@ -34,6 +34,7 @@ export const ENVIRONMENT_SH_BYTE_SIZE = 64;
 export class EnvironmentBakePass {
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
   @Inject(ServiceTokens.GPU_PASS_TIMER) private accessor gpuPassTimer!: GPUPassTimer;
+  @Inject(ServiceTokens.SHADER_MANAGER) private accessor shaderManager!: ShaderManager;
 
   private sourceTexture?: GPUTexture;
   private iblTexture?: GPUTexture;
@@ -265,10 +266,7 @@ export class EnvironmentBakePass {
     if (this.pipelines) {
       return this.pipelines;
     }
-    const module = this.device.createShaderModule({
-      label: 'environment_bake',
-      code: `${resolveShaderFragment('lighting/atmosphere.wgsl')}\n${bakeShader}`,
-    });
+    const module = this.shaderManager.getShaderModule(ENVIRONMENT_BAKE_SHADER);
     const render = (entryPoint: string): GPURenderPipeline =>
       this.device.createRenderPipeline({
         label: `environment_${entryPoint}`,

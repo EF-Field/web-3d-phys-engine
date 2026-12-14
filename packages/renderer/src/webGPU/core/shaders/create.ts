@@ -715,7 +715,46 @@ export function createSkyShaderModule(): ShaderModule {
       'core/uniforms.wgsl',
       'bindings/shading_frame_bindings.wgsl',
       'lighting/scene_light.wgsl',
+      'core/atmosphere_types.wgsl',
       'lighting/atmosphere.wgsl',
+      'core/sky_types.wgsl',
+      'bindings/sky_bindings.wgsl',
+    ],
+    compilationOptions: { vertexFormat: [] },
+  };
+}
+
+export const ATMOSPHERE_LUTS_SHADER = 'atmosphere_luts';
+
+export function createAtmosphereLUTsShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    ATMOSPHERE_LUTS_SHADER,
+    'compute/atmosphere_luts.wgsl',
+    [
+      'core/constants.wgsl',
+      'core/atmosphere_types.wgsl',
+      'lighting/atmosphere.wgsl',
+      'bindings/atmosphere_lut_bindings.wgsl',
+    ],
+    "The physical atmosphere's transmittance, multiple-scattering and sky-view tables",
+  );
+}
+
+export const ENVIRONMENT_BAKE_SHADER = 'environment_bake';
+
+export function createEnvironmentBakeShaderModule(): ShaderModule {
+  return {
+    id: ENVIRONMENT_BAKE_SHADER,
+    name: 'Environment bake',
+    description: 'The environment source into the IBL cubemap and the probe harmonics',
+    type: 'render',
+    fileName: 'passes/environment_bake.wgsl',
+    sourceCode: shaderFragmentRegistry.get('passes/environment_bake.wgsl') || '',
+    includes: [
+      'core/constants.wgsl',
+      'core/atmosphere_types.wgsl',
+      'lighting/atmosphere.wgsl',
+      'bindings/environment_bake_bindings.wgsl',
     ],
     compilationOptions: { vertexFormat: [] },
   };
@@ -744,5 +783,7 @@ export function createShaderModules(): ShaderModule[] {
     createPalettePatchShaderModule(),
     createInstanceCullShaderModule(),
     createSkyShaderModule(),
+    createAtmosphereLUTsShaderModule(),
+    createEnvironmentBakeShaderModule(),
   ];
 }

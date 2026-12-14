@@ -10,12 +10,10 @@
 //      dot(SHA_c, float4(N, 1)) is the radiance a white Lambertian surface facing N reflects,
 //      plus the peak the shading normalizes the environment's level with (cs_sh).
 //
-// Imported by the pass with lighting/atmosphere.wgsl prepended, otherwise standalone (same
-// rule as tonemap.wgsl). Every face/mip draw is
+// Bindings: bindings/environment_bake_bindings.wgsl, each entry point binding its own. Every
+// face/mip draw is
 // a fullscreen triangle; the instance index carries face + 6 x mip, so no per-draw uniform is
 // written (queue writes all land before the submit, which would make one buffer last-write-wins).
-
-const PI: f32 = 3.14159265;
 
 struct BakeVertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -57,8 +55,6 @@ fn face_direction(face: u32, uv: vec2<f32>) -> vec3<f32> {
 
 // rgba32float is not filterable without an optional feature, so the bilinear filter is done
 // by hand from four loads: u wraps around the horizon, v clamps at the poles.
-@group(0) @binding(0) var equirect: texture_2d<f32>;
-
 fn sample_equirect(dir: vec3<f32>) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(equirect));
     let uv = vec2<f32>(atan2(dir.z, dir.x) / (2.0 * PI) + 0.5, acos(clamp(dir.y, -1.0, 1.0)) / PI);
@@ -89,12 +85,7 @@ fn fs_equirect(in: BakeVertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(sample_equirect(face_direction(in.face, in.uv)), 1.0);
 }
 
-// The atmosphere (lighting/atmosphere.wgsl, prepended by the pass) as its sky-view table holds
-// it, without the sun's disc
-@group(0) @binding(1) var<uniform> atmosphere: Atmosphere;
-@group(0) @binding(2) var sky_view_lut: texture_2d<f32>;
-@group(0) @binding(3) var lut_sampler: sampler;
-
+// The atmosphere as its sky-view table holds it, without the sun's disc
 @fragment
 fn fs_procedural(in: BakeVertexOutput) -> @location(0) vec4<f32> {
     let uv = sky_view_uv(atmosphere, face_direction(in.face, in.uv));
@@ -102,9 +93,6 @@ fn fs_procedural(in: BakeVertexOutput) -> @location(0) vec4<f32> {
 }
 
 // --- Mip chain of the source ------------------------------------------------------------------
-
-@group(0) @binding(0) var source_cube: texture_cube<f32>;
-@group(0) @binding(1) var linear_sampler: sampler;
 
 // Bound with the previous level only, so the bilinear tap at the texel's center averages the
 // 2x2 texels beneath it
@@ -177,9 +165,6 @@ fn fs_prefilter(in: BakeVertexOutput) -> @location(0) vec4<f32> {
 // --- 3. L1 spherical harmonics ---------------------------------------------------------------
 
 // One level of the source (a few thousand texels) is plenty for L1: a single workgroup sums it.
-@group(0) @binding(0) var sh_source: texture_2d_array<f32>;
-@group(0) @binding(1) var<storage, read_write> sh_out: array<vec4<f32>, 4>;
-
 const SH_THREADS: u32 = 64u;
 // Per thread: L00 and the three L1 coefficients for r, g, b
 var<workgroup> partial: array<array<vec4<f32>, 3>, SH_THREADS>;

@@ -1,0 +1,9 @@
+// The sky stage's uniforms (renderer/passes/SkyStage.ts). Needs core/atmosphere_types.wgsl.
+
+struct SkyUniforms {
+    // Clip space to world: the frame camera's inverse view-projection
+    inv_view_proj: mat4x4<f32>,
+    // x: 1 when the environment is the atmosphere, 0 for the HDRI's cubemap
+    mode: vec4<f32>,
+    atmosphere: Atmosphere,
+}

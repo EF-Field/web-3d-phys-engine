@@ -5,21 +5,6 @@
 // cubemap of the HDRI. Both are rotated and scaled as the shading reads the environment
 // (lighting/scene_light.wgsl), so the sky and the light it casts agree.
 
-struct SkyUniforms {
-    // Clip space to world: the frame camera's inverse view-projection
-    inv_view_proj: mat4x4<f32>,
-    // x: 1 when the environment is the atmosphere, 0 for the HDRI's cubemap
-    mode: vec4<f32>,
-    atmosphere: Atmosphere,
-}
-
-@group(0) @binding(0) var<uniform> sky: SkyUniforms;
-// Mip 0 of the bake's source cubemap, before the IBL's prefiltering
-@group(0) @binding(1) var sky_map: texture_cube<f32>;
-@group(0) @binding(2) var sky_view_lut: texture_2d<f32>;
-@group(0) @binding(3) var transmittance_lut: texture_2d<f32>;
-@group(0) @binding(4) var lut_sampler: sampler;
-
 struct SkyVertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) ndc: vec2<f32>,

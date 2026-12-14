@@ -1,41 +1,15 @@
-// The physical atmosphere (renderer/sceneEnvironment.ts `procedural`): a planet's air as
+// The physical atmosphere (renderer/sceneEnvironment.ts `atmosphere`): a planet's air as
 // Rayleigh scattering by molecules, Mie scattering by aerosols and ozone absorption, each with
 // its own density profile over altitude, lit by the sun (the key light). Its look-up tables
 // follow Hillaire 2020, "A Scalable and Production Ready Sky and Atmosphere Rendering
 // Technique": the transmittance to the top of the atmosphere, the multiple scattering as an
-// isotropic transfer, and the sky as seen from the observer (passes/atmosphere_luts.wgsl). One
+// isotropic transfer, and the sky as seen from the observer (compute/atmosphere_luts.wgsl). One
 // definition for every reader: the LUT kernels, the environment bake and the sky stage.
+// Needs core/constants.wgsl and core/atmosphere_types.wgsl.
 //
 // Lengths are kilometres and coefficients per kilometre here; the CPU packs them from SI.
 // The sun's irradiance is 1 outside the atmosphere: the level is only relative, the shading
 // scales the baked environment to the requested ambient intensity.
-
-struct Atmosphere {
-    // x: the ground's radius, y: the top's radius, z: the observer's radius, w: Mie's
-    // asymmetry g
-    radii: vec4<f32>,
-    // rgb: Rayleigh scattering at the ground; w: -1 / its scale height
-    rayleigh: vec4<f32>,
-    // x: Mie scattering at the ground, y: its extinction; w: -1 / its scale height
-    mie: vec4<f32>,
-    // rgb: ozone absorption at the peak of its layer; w: unused
-    ozone: vec4<f32>,
-    // x: the altitude of the ozone layer's peak, y: its half width
-    ozone_layer: vec4<f32>,
-    // rgb: the ground's albedo
-    ground_albedo: vec4<f32>,
-    // xyz: toward the sun; w: cos of the disc's angular radius
-    sun: vec4<f32>,
-}
-
-const ATMOSPHERE_PI: f32 = 3.14159265;
-
-struct AtmosphereMedium {
-    scattering: vec3<f32>,
-    extinction: vec3<f32>,
-    rayleigh: vec3<f32>,
-    mie: f32,
-}
 
 fn atmosphere_medium(a: Atmosphere, altitude: f32) -> AtmosphereMedium {
     let h = max(altitude, 0.0);
@@ -51,14 +25,14 @@ fn atmosphere_medium(a: Atmosphere, altitude: f32) -> AtmosphereMedium {
 }
 
 fn rayleigh_phase(cos_theta: f32) -> f32 {
-    return 3.0 / (16.0 * ATMOSPHERE_PI) * (1.0 + cos_theta * cos_theta);
+    return 3.0 / (16.0 * PI) * (1.0 + cos_theta * cos_theta);
 }
 
 // Cornette-Shanks: Henyey-Greenstein with Rayleigh's (1 + cos²) shape folded in
 fn mie_phase(cos_theta: f32, g: f32) -> f32 {
     let g2 = g * g;
     let denom = max(1.0 + g2 - 2.0 * g * cos_theta, 1e-4);
-    return 3.0 / (8.0 * ATMOSPHERE_PI) * ((1.0 - g2) * (1.0 + cos_theta * cos_theta)) /
+    return 3.0 / (8.0 * PI) * ((1.0 - g2) * (1.0 + cos_theta * cos_theta)) /
         ((2.0 + g2) * denom * sqrt(denom));
 }
 
@@ -125,7 +99,7 @@ fn multiscattering_uv(a: Atmosphere, r: f32, mu_sun: f32) -> vec2<f32> {
 // toward the sun.
 
 fn sky_view_horizon_zenith(a: Atmosphere) -> f32 {
-    return ATMOSPHERE_PI - asin(clamp(a.radii.x / a.radii.z, -1.0, 1.0));
+    return PI - asin(clamp(a.radii.x / a.radii.z, -1.0, 1.0));
 }
 
 fn sky_view_uv(a: Atmosphere, dir: vec3<f32>) -> vec2<f32> {
@@ -135,7 +109,7 @@ fn sky_view_uv(a: Atmosphere, dir: vec3<f32>) -> vec2<f32> {
     if zenith < horizon {
         v = 0.5 * (1.0 - sqrt(max(1.0 - zenith / horizon, 0.0)));
     } else {
-        v = 0.5 + 0.5 * sqrt((zenith - horizon) / max(ATMOSPHERE_PI - horizon, 1e-4));
+        v = 0.5 + 0.5 * sqrt((zenith - horizon) / max(PI - horizon, 1e-4));
     }
     let to_sun = normalize(a.sun.xyz);
     let flat_dir = vec2<f32>(dir.x, dir.z);
@@ -157,7 +131,7 @@ fn sky_view_direction(a: Atmosphere, uv: vec2<f32>) -> vec3<f32> {
         zenith = horizon * (1.0 - c * c);
     } else {
         let c = 2.0 * uv.y - 1.0;
-        zenith = horizon + c * c * (ATMOSPHERE_PI - horizon);
+        zenith = horizon + c * c * (PI - horizon);
     }
     let cos_azimuth = 1.0 - 2.0 * uv.x * uv.x;
     let sin_azimuth = sqrt(max(1.0 - cos_azimuth * cos_azimuth, 0.0));
@@ -178,7 +152,7 @@ fn atmosphere_sun_disc(a: Atmosphere, dir: vec3<f32>, transmittance: vec3<f32>) 
     let cos_angle = dot(dir, normalize(a.sun.xyz));
     let edge = fwidth(cos_angle);
     let disc = smoothstep(a.sun.w - edge, a.sun.w + edge, cos_angle);
-    let solid_angle = 2.0 * ATMOSPHERE_PI * (1.0 - a.sun.w);
+    let solid_angle = 2.0 * PI * (1.0 - a.sun.w);
     let r = a.radii.z;
     let visible = select(1.0, 0.0, ray_to_ground(r, dir.y, a.radii.x) > 0.0);
     return transmittance * (disc * visible / solid_angle);
