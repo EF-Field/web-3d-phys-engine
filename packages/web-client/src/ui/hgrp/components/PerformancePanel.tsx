@@ -40,11 +40,21 @@ function RenderRows() {
   const render = usePerformance((view) => view.render);
   const submitMs = usePerformance((view) => view.submitMs);
   const gpuMs = usePerformance((view) => view.gpuMs);
+  const passes = usePerformance((view) =>
+    view.gpuPasses.map(([pass, ms]) => `${pass} ${ms.toFixed(1)}`).join(', '),
+  );
   return (
     <>
       <TickRow label={t.render} hint={t.renderHint} time={render} budget={budget} />
       <TickRow label={t.submit} hint={t.submitHint} ms={submitMs} budget={budget} />
-      {gpuMs !== undefined && <TickRow label={t.gpu} hint={t.gpuHint} ms={gpuMs} budget={budget} />}
+      {gpuMs !== undefined && (
+        <TickRow
+          label={t.gpu}
+          hint={passes ? `${t.gpuHint} (${passes} ms)` : t.gpuHint}
+          ms={gpuMs}
+          budget={budget}
+        />
+      )}
     </>
   );
 }

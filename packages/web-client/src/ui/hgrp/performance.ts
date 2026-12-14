@@ -25,8 +25,9 @@ export interface PerformanceView {
   render: TickTime;
   // render() to its submit: the passes' prepare and encode
   submitMs: number;
-  // GPU time of the passes, first begin to last end
+  // GPU time of the passes, first begin to last end, and each pass's, slowest first
   gpuMs: number | undefined;
+  gpuPasses: readonly (readonly [string, number])[];
   logic: TickTime;
   // The prop worker's last call, and its parts; undefined without the prop simulation
   physics:
@@ -69,6 +70,11 @@ function read(): PerformanceView {
     render: time(loop?.renderTime.take()),
     submitMs: round(renderer?.submitMs ?? 0),
     gpuMs: gpu ? round(gpu.span) : undefined,
+    gpuPasses: gpu
+      ? Object.entries(gpu.passes)
+          .map(([pass, ms]) => [pass, round(ms)] as const)
+          .sort((a, b) => b[1] - a[1])
+      : [],
     logic: time(loop?.logicTime.take()),
     physics: props
       ? {

@@ -718,6 +718,36 @@ describe('the plunge', () => {
       },
     ]);
   });
+
+  it('sweeps the blade all the way down, and over the swing of its landing’s hits', () => {
+    const landing = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        pl_end: skill(90, 20, [
+          animation(0, 90, 'Attack02'),
+          { kind: 'damage', start: 3, end: 5, types: [] },
+        ]),
+      },
+    } as unknown as HGRPBattle;
+    const sweeps = hgrpCombatPlan(landing, {}).hooks.filter(
+      ({ action }) => action.kind === 'effect' && action.effect.kind === 'sweep',
+    );
+    expect(sweeps).toEqual([
+      {
+        on: { kind: 'marker', skill: 'pl', at: 0 },
+        action: { kind: 'effect', effect: HGRP_SWEEP, lifetime: { kind: 'window', until: 50 } },
+      },
+      {
+        on: { kind: 'marker', skill: 'pl_end', at: 0 },
+        action: {
+          kind: 'effect',
+          effect: HGRP_SWEEP,
+          lifetime: { kind: 'window', until: (5 + 6) / 30 },
+        },
+      },
+    ]);
+  });
 });
 
 describe('cast effects', () => {
@@ -920,6 +950,34 @@ describe('cast effects', () => {
       [0, 12],
       [12, 19],
       [19, 36],
+    ]);
+  });
+
+  it('sweeps each hit over the burst of the hands’ speed it lands in, or the nearest it trails', () => {
+    const swinging = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        a1: skill(60, 10, [
+          animation(0, 60, 'Attack01'),
+          { kind: 'damage', start: 12, end: 13, types: [] },
+          { kind: 'damage', start: 30, end: 30, types: [] },
+        ]),
+      },
+    } as unknown as HGRPBattle;
+    // The hands come to a stop every 10 frames of the clip; the second hit falls on a stop, after
+    // the burst before it and before the one after
+    const swing = (_: unknown, time: number) => Math.abs(Math.sin((Math.PI * time * 30) / 10));
+    const windows = hgrpCombatPlan(swinging, {}, swing)
+      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
+      .flatMap(({ on, action }) =>
+        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'sweep'
+          ? [[on.at * 30, action.lifetime.kind === 'window' ? action.lifetime.until * 30 : -1]]
+          : [],
+      );
+    expect(windows.map((w) => w.map((frame) => Math.round(frame)))).toEqual([
+      [10, 20],
+      [20, 40],
     ]);
   });
 

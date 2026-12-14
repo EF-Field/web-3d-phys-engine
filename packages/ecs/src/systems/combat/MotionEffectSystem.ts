@@ -1,3 +1,4 @@
+import { HUMAN_BONES, type HumanBone } from '@animation/humanoid/humanoid';
 import { Physics } from '@physics';
 import { mat3, mat4, vec3 } from 'gl-matrix';
 import {
@@ -6,6 +7,7 @@ import {
   type CastMove,
 } from '../../components/combat/CastEffectsComponent';
 import { MotionSourceComponent } from '../../components/combat/MotionSourceComponent';
+import { StrikingLimbsComponent } from '../../components/combat/StrikingLimbsComponent';
 import { WeaponBladeComponent } from '../../components/combat/WeaponBladeComponent';
 import { AirWaveSettingsComponent } from '../../components/physics/AirWaveSettingsComponent';
 import { AirFlowComponent, type AirFlowField } from '../../components/physics/AirFlowComponent';
@@ -14,6 +16,7 @@ import { VortexComponent, type VortexLoop } from '../../components/physics/Vorte
 import { dealAction, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
+import { SocketComponent } from '../../components/rendering/SocketComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import type { World } from '../../core/ecs/World';
@@ -21,6 +24,7 @@ import { System } from '../../core/ecs/System';
 import { airBladeOf, createAirWaveEntity } from '../../entities/areaEffects/airWave';
 import { createWaveEntity } from '../../entities/areaEffects/wave';
 import { createVortexEntity } from '../../entities/areaEffects/vortex';
+import { resolveGLTFModel } from '../animation/skeletonModel';
 import { airFlowVelocity } from '../physics/airFlow';
 import { CollisionWorldSystem } from '../physics/CollisionWorldSystem';
 import { shedLoop } from '../physics/vortex';
@@ -67,6 +71,8 @@ export class MotionEffectSystem extends System {
   private readonly placement = mat4.create();
   private readonly centerScratch = mat4.create();
   private readonly basis = mat3.create();
+  // The hosts of the blades drawn this frame: they strike with those, not their limbs
+  private readonly armed = new Set<string>();
   private readonly air = vec3.create();
 
   constructor() {
@@ -98,6 +104,7 @@ export class MotionEffectSystem extends System {
       ?.tryGetComponent(AirFlowComponent)?.field;
     this.moveBodies(deltaTime, out, flow);
     this.sweepBlades(deltaTime, out);
+    this.sweepLimbs(deltaTime, out);
   }
 
   // An impact of a cast, once, about where it centers: the caster's body hitting the ground sets
@@ -201,6 +208,8 @@ export class MotionEffectSystem extends System {
   // last frame and now: what it hits, and the momentum it gives the air it goes through
   private sweepBlades(deltaTime: number, out: WorldActionsComponent): void {
     const { unit } = out;
+    const armed = this.armed;
+    armed.clear();
     for (const entity of this.world.getEntitiesWithComponents([
       WeaponBladeComponent,
       Transform3DComponent,
@@ -222,7 +231,9 @@ export class MotionEffectSystem extends System {
       }
       const from = vec3.transformMat4(vec3.create(), blade.from, placement);
       const to = vec3.transformMat4(vec3.create(), blade.to, placement);
-      const shown = drawn(entity);
+      // A weapon put away on its holder's back is drawn but not held: it strikes nothing
+      const shown = drawn(entity) && !entity.tryGetComponent(SocketComponent)?.stowed;
+      if (shown) armed.add(blade.host);
       const host = this.world.getEntityById(blade.host);
       const sweeps =
         host
@@ -248,6 +259,7 @@ export class MotionEffectSystem extends System {
           p[4],
           p[5],
         ];
+        const radius = this.bladeReach(blade, placement, before, from, to, scale);
         for (const move of sweeps) {
           const effect = move.effect as Extract<CastEffect, { kind: 'sweep' }>;
           dealAction(out, {
@@ -260,7 +272,7 @@ export class MotionEffectSystem extends System {
             before,
             from: [from[0], from[1], from[2]],
             to: [to[0], to[1], to[2]],
-            radius: blade.radius * scale,
+            radius,
             dt: deltaTime,
           });
         }
@@ -286,6 +298,116 @@ export class MotionEffectSystem extends System {
     }
   }
 
+  // Each body striking with its limbs (StrikingLimbsComponent) that has a sweep on and holds
+  // no drawn weapon (`armed`, filled by sweepBlades): each limb swinging fast (SWINGING), between
+  // its ends last frame and now, hits what it passes through as a blade does
+  private sweepLimbs(deltaTime: number, out: WorldActionsComponent): void {
+    const { unit } = out;
+    for (const entity of this.world.getEntitiesWithComponents([
+      StrikingLimbsComponent,
+      Transform3DComponent,
+    ])) {
+      const limbs = entity.getComponent<StrikingLimbsComponent>(
+        StrikingLimbsComponent.componentName,
+      );
+      const pose = entity.tryGetComponent(SkeletonComponent)?.worldMatrices;
+      const nodes = limbNodes(entity, limbs);
+      if (!pose || !nodes || this.armed.has(entity.id) || !drawn(entity)) {
+        limbs.primed = false;
+        continue;
+      }
+      const placement = entity
+        .getComponent<Transform3DComponent>(Transform3DComponent.componentName)
+        .getWorldMatrix(this.placement);
+      const scale = Math.hypot(placement[0], placement[1], placement[2]);
+      const sweeps =
+        entity
+          .tryGetComponent(CastEffectsComponent)
+          ?.active.filter((move) => move.effect.kind === 'sweep') ?? [];
+      const source = entity.tryGetComponent(MotionSourceComponent);
+      const from = vec3.create();
+      const to = vec3.create();
+      limbs.limbs.forEach((limb, i) => {
+        const a = nodes[2 * i];
+        const b = nodes[2 * i + 1];
+        if (a < 0 || b < 0) return;
+        vec3.set(from, pose[a * 16 + 12], pose[a * 16 + 13], pose[a * 16 + 14]);
+        vec3.set(to, pose[b * 16 + 12], pose[b * 16 + 13], pose[b * 16 + 14]);
+        vec3.scaleAndAdd(to, to, vec3.subtract(vec3.create(), to, from), limb.reach);
+        vec3.transformMat4(from, from, placement);
+        vec3.transformMat4(to, to, placement);
+        const p = limbs.previous.subarray(6 * i, 6 * i + 6);
+        const swing =
+          Math.hypot(
+            from[0] + to[0] - p[0] - p[3],
+            from[1] + to[1] - p[1] - p[4],
+            from[2] + to[2] - p[2] - p[5],
+          ) /
+          (2 * unit * deltaTime);
+        if (limbs.primed && sweeps.length > 0 && swing >= SWINGING) {
+          const before: [number, number, number, number, number, number] = [
+            p[0],
+            p[1],
+            p[2],
+            p[3],
+            p[4],
+            p[5],
+          ];
+          for (const move of sweeps) {
+            const effect = move.effect as Extract<CastEffect, { kind: 'sweep' }>;
+            dealAction(out, {
+              kind: 'sweep',
+              strike: this.strikeOf(move),
+              mass: source
+                ? source.mass * limbs.share * source.gain.strike * source.gain.tier[effect.tier]
+                : 0,
+              tier: effect.tier,
+              before,
+              from: [from[0], from[1], from[2]],
+              to: [to[0], to[1], to[2]],
+              radius: limb.radius * unit,
+              dt: deltaTime,
+            });
+          }
+        }
+        p.set(from, 0);
+        p.set(to, 3);
+      });
+      limbs.primed = true;
+    }
+  }
+
+  // How far the blade reaches out of the surface its axis sweeps over this frame, world units:
+  // its width and its thickness, each as much as it stands across that surface. A blade cutting
+  // edge first sweeps a sheet as thin as it is; one swung flat first, as thick as it is wide
+  private bladeReach(
+    blade: WeaponBladeComponent,
+    placement: mat4,
+    before: ArrayLike<number>,
+    from: vec3,
+    to: vec3,
+    scale: number,
+  ): number {
+    const axis = vec3.subtract(vec3.create(), to, from);
+    const moved = vec3.fromValues(
+      0.5 * (from[0] + to[0] - before[0] - before[3]),
+      0.5 * (from[1] + to[1] - before[1] - before[4]),
+      0.5 * (from[2] + to[2] - before[2] - before[5]),
+    );
+    const out = vec3.cross(vec3.create(), axis, moved);
+    const half = blade.radius * scale;
+    if (!(vec3.length(out) > 0)) return half;
+    vec3.normalize(out, out);
+    const normal = vec3.normalize(
+      vec3.create(),
+      vec3.transformMat3(vec3.create(), blade.normal, mat3.fromMat4(this.basis, placement)),
+    );
+    const across = vec3.normalize(vec3.create(), vec3.cross(vec3.create(), axis, normal));
+    return (
+      half * Math.abs(vec3.dot(out, across)) +
+      0.5 * blade.thickness * scale * Math.abs(vec3.dot(out, normal))
+    );
+  }
 
   // What a blade's pass gives the air, metres: each sweep's share of the blade's speed, never
   // more than the weapon's own momentum over the sweep
@@ -482,6 +604,20 @@ export function dealBlast(
     energy,
     width: radius,
   });
+}
+
+// The skeleton nodes of each limb's bones (2 a limb, -1 for none), from its model's humanoid
+// binding; undefined before it has one
+function limbNodes(entity: Entity, limbs: StrikingLimbsComponent): Int32Array | undefined {
+  if (limbs.nodes) return limbs.nodes;
+  const binding = resolveGLTFModel(entity)?.humanoid;
+  if (!binding) return undefined;
+  const node = (bone: HumanBone) => {
+    const rig = binding.rig.bones[HUMAN_BONES.indexOf(bone)];
+    return rig >= 0 ? binding.nodes[rig] : -1;
+  };
+  limbs.nodes = Int32Array.from(limbs.limbs.flatMap((limb) => [node(limb.from), node(limb.to)]));
+  return limbs.nodes;
 }
 
 // Whether the entity is drawn: one with nothing to draw counts as drawn

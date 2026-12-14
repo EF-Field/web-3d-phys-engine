@@ -36,7 +36,8 @@ import {
 } from '@hgrp/readers/locomotion';
 import type { HGRPLocomotionSlot } from '@hgrp/formats/clips';
 import type { HGRPMontageClip } from '@hgrp/formats/battle';
-import { type HGRPCombat, hgrpCombat } from '@hgrp/readers/combat';
+import { type HGRPCombat, hgrpCombat, type HGRPSwingSpeed } from '@hgrp/readers/combat';
+import { handSpeedAt } from '@animation/humanoid/hands';
 import { hgrpMotionSource } from '@hgrp/physique/physique';
 import { hgrpBody, hgrpMovementTuning } from '@hgrp/readers/movement';
 import { attachHGRPModeModels } from '@hgrp/prefabs/modeModels';
@@ -297,6 +298,15 @@ async function controlOptions(
       byName.set(name, model.animations![index]);
     }),
   );
+  // The blades' sweeps keep to the swings the loaded clips draw: the combat read again, now
+  // that it can measure them
+  const swing: HGRPSwingSpeed = (clip, time) => {
+    const played = byName.get(poolClipName(character, clip));
+    return played && handSpeedAt(played, time);
+  };
+  const hooks = battle
+    ? hgrpCombat(battle, (clip) => poolClipName(character, clip), undefined, swing).hooks
+    : undefined;
   const locomotion = hgrpLocomotionSet(bodyType, (slot) => loaded.get(slot), named);
   const movement = hgrpMovementTuning(settings.movement, battle, { follower: false });
   return {
@@ -319,7 +329,7 @@ async function controlOptions(
     combat: combat && {
       slots: { ...combat.slots, allows: combat.allows },
       modes: combat.modes,
-      hooks: combat.hooks,
+      hooks: hooks ?? combat.hooks,
       moves: combat.moves,
       dives: combat.plunge && new Map([[combat.plunge.skill, combat.plunge.dive]]),
       body: { ...hgrpMotionSource(character), jumpHeight: movement.jumpHeight },

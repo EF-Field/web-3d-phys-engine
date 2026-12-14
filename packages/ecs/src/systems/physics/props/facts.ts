@@ -140,11 +140,15 @@ export class PropFacts {
   }
 }
 
+// Of a blade's length, how far a part of its sweep may cut short of the arc it swept
+const CHORD = 0.02;
+
 /**
  * A frame's sweep as the blade went: turning as it moved, its far end ran on an arc, which the
  * quad between its ends then and now cuts across as a chord. The blade turned from its direction
  * then to its direction now, about the shortest axis, as its near end went straight: the sweep is
- * cut into steps over which the chord strays from the arc by no more than the blade's thickness.
+ * cut into steps over which the chord strays from the arc by no more than the blade's thickness
+ * or CHORD of its length, the larger.
  */
 export function arcOf(sweep: SweepInput): SweepInput[] {
   const { before, from, to, radius } = sweep;
@@ -162,8 +166,10 @@ export function arcOf(sweep: SweepInput): SweepInput[] {
   vec3.scale(along0, along0, 1 / length0);
   vec3.scale(along1, along1, 1 / length1);
   const turned = vec3.angle(along0, along1);
-  // A chord over the angle φ strays from its arc by length·(1 − cos(φ/2))
-  const most = 2 * Math.acos(1 - radius / length);
+  // A chord over the angle φ strays from its arc by length·(1 − cos(φ/2)), within the plane it
+  // sweeps: short of the arc's far edge, not across the blade, so it may stray by CHORD of the
+  // blade's length however thin the blade is
+  const most = 2 * Math.acos(1 - Math.max(radius / length, CHORD));
   const steps = Math.ceil(turned / most);
   if (steps <= 1) return [sweep];
   const turn = quat.rotationTo(quat.create(), along0, along1);

@@ -38,6 +38,7 @@ import { HeatFieldComponent } from '../../components/physics/HeatFieldComponent'
 import { SpatialGridComponent } from '../../components/physics/SpatialGridComponent';
 import { StateSkillsComponent } from '../../components/combat/StateSkillsComponent';
 import { WeaponBladeComponent } from '../../components/combat/WeaponBladeComponent';
+import { StrikingLimbsComponent } from '../../components/combat/StrikingLimbsComponent';
 import { MoveIntentComponent } from '../../components/movement/MoveIntentComponent';
 import { SquadComponent } from '../../components/movement/SquadComponent';
 import { SquadFollowerComponent } from '../../components/movement/SquadFollowerComponent';
@@ -232,6 +233,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   StrikeTraceComponent,
   StateSkillsComponent,
   WeaponBladeComponent,
+  StrikingLimbsComponent,
   SquadComponent,
   SquadFollowerComponent,
   SquadMemberComponent,

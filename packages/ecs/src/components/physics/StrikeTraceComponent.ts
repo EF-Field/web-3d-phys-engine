@@ -33,7 +33,9 @@ export type StrikeCategory = (typeof STRIKE_CATEGORIES)[number];
 
 /**
  * A strike volume left drawn in the world (StrikeViewSystem): what it is and what drew it, how
- * long ago it was dealt (seconds), and how opaque it was drawn when new.
+ * long ago it was dealt (seconds), and how opaque it was drawn when new. A blade's sweep is one
+ * trail for its whole strike (`strike`, the sweep's number): every frame's slabs join its mesh,
+ * and it is as old as its last.
  */
 export class StrikeTraceComponent extends Component {
   static componentName = 'StrikeTrace';
@@ -42,6 +44,7 @@ export class StrikeTraceComponent extends Component {
   category: StrikeCategory = 'sweep';
   age = 0;
   opacity = 0;
+  strike: number | undefined = undefined;
 
   constructor(props: { volume: StrikeVolume; category: StrikeCategory; opacity: number }) {
     super(StrikeTraceComponent.componentName);
@@ -63,5 +66,6 @@ export class StrikeTraceComponent extends Component {
     this.category = 'sweep';
     this.age = 0;
     this.opacity = 0;
+    this.strike = undefined;
   }
 }

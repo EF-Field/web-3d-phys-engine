@@ -52,6 +52,10 @@ import { SquadMemberComponent, type SquadRoles } from '../components/movement/Sq
 import { AnimGraphComponent } from '../components/rendering/AnimGraphComponent';
 import { FootIKComponent } from '../components/rendering/FootIKComponent';
 import { WakeEmitterComponent, type WakePoint } from '../components/physics/WakeEmitterComponent';
+import {
+  StrikingLimbsComponent,
+  type StrikingLimbsProps,
+} from '../components/combat/StrikingLimbsComponent';
 import { RootMotionComponent } from '../components/rendering/RootMotionComponent';
 import type { Entity } from '../core/ecs/Entity';
 import type { World } from '../core/ecs/World';
@@ -66,6 +70,16 @@ const HUMANOID_WAKE: WakePoint[] = [
   { bone: 'RightHand', local: [0, 0, 0], radius: 0.2 },
   { bone: 'Hips', local: [0, 0, 0], radius: 0.6 },
 ];
+
+// A humanoid's fists: the forearm on past the wrist by about a hand, a fist's half width thick;
+// each with the forearm and hand's share of the body's mass (Winter's segment tables, ~2.2%)
+const HUMANOID_FISTS = {
+  limbs: [
+    { from: 'LeftLowerArm', to: 'LeftHand', reach: 0.35, radius: 0.05 },
+    { from: 'RightLowerArm', to: 'RightHand', reach: 0.35, radius: 0.05 },
+  ],
+  share: 0.022,
+} satisfies StrikingLimbsProps;
 
 export interface ControlledCharacterOptions {
   // The graph's name, for its errors
@@ -113,6 +127,7 @@ export type ControlledPlayback = Pick<AnimGraphComponent, 'graph' | 'pick' | 'pl
 const CONTROL_COMPONENTS = [
   FootIKComponent,
   WakeEmitterComponent,
+  StrikingLimbsComponent,
   MoveIntentComponent,
   ColliderComponent,
   PlayerControlComponent,
@@ -209,6 +224,8 @@ export function takeCharacterControl(
     entity.addComponent(world.createComponent(FootIKComponent, {}));
     // and stirs the air around it as it moves
     entity.addComponent(world.createComponent(WakeEmitterComponent, { points: HUMANOID_WAKE }));
+    // and strikes with its fists in a sweep that no drawn weapon of its makes
+    entity.addComponent(world.createComponent(StrikingLimbsComponent, HUMANOID_FISTS));
   }
   if (roles) entity.addComponent(world.createComponent(SquadMemberComponent, roles));
   entity.addComponent(

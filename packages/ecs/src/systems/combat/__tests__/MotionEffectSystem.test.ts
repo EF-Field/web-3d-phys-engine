@@ -8,7 +8,10 @@ import {
   MotionSourceComponent,
   realMotionGain,
 } from '../../../components/combat/MotionSourceComponent';
+import { StrikingLimbsComponent } from '../../../components/combat/StrikingLimbsComponent';
 import { WeaponBladeComponent } from '../../../components/combat/WeaponBladeComponent';
+import { MeshRenderComponent } from '../../../components/rendering/render/MeshRenderComponent';
+import { SkeletonComponent } from '../../../components/rendering/SkeletonComponent';
 import { AirFlowComponent } from '../../../components/physics/AirFlowComponent';
 import { WaveComponent } from '../../../components/physics/WaveComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
@@ -126,6 +129,19 @@ describe('MotionEffectSystem', () => {
     }
     expect(of('sweep')).toHaveLength(0);
     expect(of('push')).toHaveLength(0);
+  });
+
+  it('sweeps as thin a sheet as the blade is where it cuts edge first, as wide as it is flat first', () => {
+    world.updateRender(dt);
+    cast(sweep('attack', 0.6));
+    // Along y: its 1 cm edge goes first
+    weapon.setPosition([0, 1.25, 0]);
+    world.updateRender(dt);
+    expect(of('sweep')[0].radius).toBeCloseTo(0.005, 9);
+    // Along x: its 15 cm flat side does
+    weapon.setPosition([0.25, 1.25, 0]);
+    world.updateRender(dt);
+    expect(of('sweep')[1].radius).toBeCloseTo(0.075, 9);
   });
 
   it('meets the air with the blade’s thickness when it cuts edge first', () => {
@@ -290,6 +306,61 @@ describe('MotionEffectSystem', () => {
     weapon.setPosition([0, 0, 0]);
     await world.updateRender(dt);
     expect(out.dealt.filter((action) => action.kind === 'blast')).toHaveLength(0);
+  });
+
+  describe('a body striking with its fists', () => {
+    // Two nodes, elbow and wrist, 0.3 m apart along z at shoulder height; the wrist's fist on
+    // past it by a third of that
+    const fists = (armed: boolean) => {
+      const skeleton = new SkeletonComponent();
+      const pose = new Float32Array(32);
+      const place = (node: number, x: number, z: number) => {
+        pose.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 1.4, z, 1], node * 16);
+      };
+      place(0, 0, 0);
+      place(1, 0, 0.3);
+      skeleton.worldMatrices = pose;
+      const host = world.getEntitiesWithComponents([CastEffectsComponent])[0];
+      host.addComponent(skeleton);
+      const limbs = new StrikingLimbsComponent({
+        limbs: [{ from: 'RightLowerArm', to: 'RightHand', reach: 1 / 3, radius: 0.05 }],
+        share: 0.022,
+      });
+      limbs.nodes = Int32Array.from([0, 1]);
+      host.addComponent(limbs);
+      if (!armed) {
+        const held = world.getEntitiesWithComponents([WeaponBladeComponent])[0];
+        held.addComponent(new MeshRenderComponent({ visible: false, castShadow: false }));
+      }
+      return place;
+    };
+
+    it('sweeps the fist through what it swings past while no weapon of its is drawn', () => {
+      const place = fists(false);
+      world.updateRender(dt);
+      cast(sweep('attack', 0.6));
+      // The arm swung 0.25 m along x in a frame: 15 m/s
+      place(0, 0.25, 0);
+      place(1, 0.25, 0.3);
+      world.updateRender(dt);
+      const [fist] = of('sweep');
+      fist.from.forEach((x, k) => expect(x).toBeCloseTo([0.25, 1.4, 0][k], 6));
+      expect(fist.to[2]).toBeCloseTo(0.4, 6);
+      expect(fist.radius).toBeCloseTo(0.05, 9);
+      expect(fist.mass).toBeCloseTo(60 * 0.022, 9);
+    });
+
+    it('sweeps nothing with its fists while it holds a drawn weapon: the weapon strikes', () => {
+      const place = fists(true);
+      world.updateRender(dt);
+      cast(sweep('attack', 0.6));
+      place(0, 0.25, 0);
+      place(1, 0.25, 0.3);
+      weapon.setPosition([0.25, 1, 0]);
+      world.updateRender(dt);
+      expect(of('sweep')).toHaveLength(1);
+      expect(of('sweep')[0].radius).not.toBeCloseTo(0.05, 3);
+    });
   });
 
   it('takes a reused source for a body it has not seen, not the last one’s motion', () => {

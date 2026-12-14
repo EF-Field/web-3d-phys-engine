@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CastEffectsComponent } from '../../../components/combat/CastEffectsComponent';
+import { Mesh3DComponent } from '../../../components/physics/mesh/Mesh3DComponent';
 import { StrikeTraceComponent } from '../../../components/physics/StrikeTraceComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { World } from '../../../core/ecs/World';
@@ -58,6 +59,24 @@ describe('StrikeViewSystem', () => {
     update(0.5);
     expect(traces()).toHaveLength(1);
     update(0.6);
+    expect(traces()).toHaveLength(0);
+  });
+
+  it('draws a strike’s sweep frame after frame as one trail, fading once it stops', () => {
+    show();
+    options.fade = 1;
+    for (let i = 0; i < 10; i++) {
+      sweep();
+      update(dt);
+      actions.actions.sweeps.length = 0;
+    }
+    expect(traces()).toHaveLength(1);
+    const trail = world.getEntitiesWithComponents([StrikeTraceComponent])[0];
+    const mesh = trail.getComponent<Mesh3DComponent>(Mesh3DComponent.componentName).descriptor;
+    expect(mesh.type === 'mesh' && mesh.vertices.length).toBe(10 * 24);
+    update(0.9);
+    expect(traces()).toHaveLength(1);
+    update(0.2);
     expect(traces()).toHaveLength(0);
   });
 

@@ -14,7 +14,7 @@ import { gatherPushes, type Push } from '../air/momentum';
 import { type CellForces, forcedSpeed } from '../air/forces';
 import { AIR_TILE, AIR_TILE_CELLS, type AirChanges, movedCell, TileSet } from '../air/tiles';
 import type { AirTie } from '../air/ties';
-import { moveOrigin, slideAir, slideFallen, slideFlow } from '../air/window';
+import { moveCells, moveOrigin, slideAir, slideFallen, slideFlow } from '../air/window';
 import { evenStep } from '../solver/pipes';
 import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
 
@@ -71,9 +71,11 @@ export class AirField<K = unknown> {
   // Draws not sent yet, and what the read-backs say the bodies got and they have not taken
   private draws: [K, AirDraw][] = [];
   private pushes: Push[] = [];
-  // The most a face gained (m/s) from the pushes sent, by the frame they went with, until a
-  // copy holds them
-  private pushed: { frame: number; gain: number }[] = [];
+  // What each cell's faces gained at most (m/s) from the pushes sent, by the frame they went
+  // with, until a copy holds them. Pushes of different frames land on different cells, so the
+  // bound on what they add to a face is the most any one cell gained from all of them together,
+  // not the sum of each frame's most.
+  private pushed: { frame: number; gained: Float32Array }[] = [];
   private drawn = new Map<K, AirDrawn>();
   // Cells the window moved by since the last frame, and the moves sent by the frame they went
   // with, until a copy holds them
@@ -231,6 +233,7 @@ export class AirField<K = unknown> {
     for (const { changes } of this.pending) changes.move(dx, dz);
     slideAir(air, dx, dz);
     slideFallen(air, dx, dz);
+    for (const { gained } of this.pushed) moveCells(gained, air.nx, air.ny, air.nz, dx, dz, 0);
     moveOrigin(air, dx, dz);
     const tied = (ties: ReadonlyMap<K, AirTie>) =>
       new Map([...ties].map(([key, tie]) => [key, this.movedTie(tie, dx, dz)]));
@@ -331,9 +334,15 @@ export class AirField<K = unknown> {
       ['pushX', 'pushY', 'pushZ'].forEach((name, axis) => {
         write.set(name, Float32Array.from(gained.subarray(axis * cells, (axis + 1) * cells)));
       });
-      let gain = 0;
-      for (let i = 0; i < gained.length; i++) gain = Math.max(gain, Math.abs(gained[i]));
-      this.pushed.push({ frame, gain });
+      const most = new Float32Array(cells);
+      for (let c = 0; c < cells; c++) {
+        most[c] = Math.max(
+          Math.abs(gained[c]),
+          Math.abs(gained[cells + c]),
+          Math.abs(gained[2 * cells + c]),
+        );
+      }
+      this.pushed.push({ frame, gained: most });
       this.pushes = [];
     }
 
@@ -364,8 +373,7 @@ export class AirField<K = unknown> {
       let lead = this.owed;
       for (const { time } of this.stepped) lead += time;
       const gain =
-        this.pushed.reduce((sum, push) => sum + push.gain, 0) +
-        (this.forces ? forcedSpeed(air, this.forces, lead) : 0);
+        pushedGain(this.pushed, cells) + (this.forces ? forcedSpeed(air, this.forces, lead) : 0);
       const stable = airStableStep(air, lead, gain);
       // A face of the mirror that is no number, or past any, gives no step: the GPU's air the
       // copy came from is lost
@@ -923,4 +931,17 @@ export class AirField<K = unknown> {
     this.loadFlow((name) => fieldOf(program, cells, copy.state, name, copy.first));
     for (const { dx, dz } of this.shifts) slideFlow(air, dx, dz);
   }
+}
+
+// The most any cell's faces gained (m/s) from all the pushes on their way together
+function pushedGain(pushed: readonly { gained: Float32Array }[], cells: number): number {
+  if (pushed.length === 0) return 0;
+  if (pushed.length === 1) return pushed[0].gained.reduce((most, v) => Math.max(most, v), 0);
+  let most = 0;
+  for (let c = 0; c < cells; c++) {
+    let sum = 0;
+    for (const { gained } of pushed) sum += gained[c];
+    most = Math.max(most, sum);
+  }
+  return most;
 }
