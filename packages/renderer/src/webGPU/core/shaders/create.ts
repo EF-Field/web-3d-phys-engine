@@ -719,6 +719,7 @@ export function createSkyShaderModule(): ShaderModule {
       'lighting/atmosphere.wgsl',
       'core/sky_types.wgsl',
       'bindings/sky_bindings.wgsl',
+      'core/fullscreen.wgsl',
     ],
     compilationOptions: { vertexFormat: [] },
   };
@@ -735,9 +736,53 @@ export function createAtmosphereLUTsShaderModule(): ShaderModule {
       'core/atmosphere_types.wgsl',
       'lighting/atmosphere.wgsl',
       'bindings/atmosphere_lut_bindings.wgsl',
+      'lighting/atmosphere_scattering.wgsl',
     ],
     "The physical atmosphere's transmittance, multiple-scattering and sky-view tables",
   );
+}
+
+export const AERIAL_PERSPECTIVE_VOLUME_SHADER = 'aerial_perspective_volume';
+
+export function createAerialPerspectiveVolumeShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    AERIAL_PERSPECTIVE_VOLUME_SHADER,
+    'compute/aerial_perspective.wgsl',
+    [
+      'core/constants.wgsl',
+      'core/atmosphere_types.wgsl',
+      'core/aerial_perspective_types.wgsl',
+      'lighting/atmosphere.wgsl',
+      'bindings/aerial_perspective_volume_bindings.wgsl',
+      'lighting/atmosphere_scattering.wgsl',
+      'core/fullscreen.wgsl',
+    ],
+    "The air's in-scattering and transmittance over the camera's view, per froxel",
+  );
+}
+
+export const AERIAL_PERSPECTIVE_SHADER = 'aerial_perspective';
+
+export function createAerialPerspectiveShaderModule(): ShaderModule {
+  return {
+    id: AERIAL_PERSPECTIVE_SHADER,
+    name: 'Aerial perspective',
+    description: 'The air between the camera and the opaque scene, over the scene',
+    type: 'render',
+    fileName: 'passes/aerial_perspective.wgsl',
+    sourceCode: shaderFragmentRegistry.get('passes/aerial_perspective.wgsl') || '',
+    includes: [
+      'core/constants.wgsl',
+      'core/uniforms.wgsl',
+      'bindings/shading_frame_bindings.wgsl',
+      'lighting/scene_light.wgsl',
+      'core/atmosphere_types.wgsl',
+      'core/aerial_perspective_types.wgsl',
+      'bindings/aerial_perspective_bindings.wgsl',
+      'core/fullscreen.wgsl',
+    ],
+    compilationOptions: { vertexFormat: [] },
+  };
 }
 
 export const ENVIRONMENT_BAKE_SHADER = 'environment_bake';
@@ -784,6 +829,8 @@ export function createShaderModules(): ShaderModule[] {
     createInstanceCullShaderModule(),
     createSkyShaderModule(),
     createAtmosphereLUTsShaderModule(),
+    createAerialPerspectiveVolumeShaderModule(),
+    createAerialPerspectiveShaderModule(),
     createEnvironmentBakeShaderModule(),
   ];
 }

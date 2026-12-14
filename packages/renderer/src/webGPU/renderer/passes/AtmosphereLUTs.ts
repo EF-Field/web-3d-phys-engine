@@ -35,6 +35,7 @@ export class AtmosphereLUTs {
   private skyView?: GPUTexture;
   private transmittanceView?: GPUTextureView;
   private skyViewView?: GPUTextureView;
+  private multiscatteringView?: GPUTextureView;
   private kernels?: {
     transmittance: { pipeline: GPUComputePipeline; group: GPUBindGroup };
     multiscattering: { pipeline: GPUComputePipeline; group: GPUBindGroup };
@@ -50,6 +51,11 @@ export class AtmosphereLUTs {
   getTransmittance(): GPUTextureView {
     this.ensureResources();
     return this.transmittanceView!;
+  }
+
+  getMultiscattering(): GPUTextureView {
+    this.ensureResources();
+    return this.multiscatteringView!;
   }
 
   getSampler(): GPUSampler {
@@ -163,6 +169,7 @@ export class AtmosphereLUTs {
     this.skyView = table('atmosphere_sky_view', SKY_VIEW_SIZE);
     this.transmittanceView = this.transmittance.createView();
     this.skyViewView = this.skyView.createView();
+    this.multiscatteringView = this.multiscattering.createView();
   }
 
   // Layouts are the kernels' own ('auto'): each binds only what it reads and the table it
@@ -173,7 +180,7 @@ export class AtmosphereLUTs {
     const uniforms = { binding: 0, resource: { buffer: this.uniformBuffer! } };
     const sampler = { binding: 1, resource: this.sampler! };
     const transmittance = { binding: 2, resource: this.transmittanceView! };
-    const multiscattering = { binding: 3, resource: this.multiscattering!.createView() };
+    const multiscattering = { binding: 3, resource: this.multiscatteringView! };
     const kernel = (entryPoint: string, entries: GPUBindGroupEntry[]) => {
       const pipeline = this.device.createComputePipeline({
         label: `atmosphere_${entryPoint}`,

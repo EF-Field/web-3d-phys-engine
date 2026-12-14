@@ -71,8 +71,8 @@ fn atmosphere_transmittance(a: Atmosphere, r: f32, mu: f32) -> vec3<f32> {
 }
 
 // The sun's light reaching the observer (the key light), relative to its irradiance outside
-// the atmosphere: nothing once the planet stands in the way
-fn atmosphere_sunlight(a: Atmosphere) -> vec3<f32> {
+// the atmosphere, integrated without the tables: nothing once the planet stands in the way
+fn atmosphere_observer_sunlight(a: Atmosphere) -> vec3<f32> {
     let mu = a.sun.y;
     if ray_to_ground(a.radii.z, mu, a.radii.x) > 0.0 {
         return vec3<f32>(0.0);

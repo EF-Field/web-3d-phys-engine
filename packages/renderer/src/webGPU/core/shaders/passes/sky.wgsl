@@ -5,28 +5,14 @@
 // cubemap of the HDRI. Both are rotated and scaled as the shading reads the environment
 // (lighting/scene_light.wgsl), so the sky and the light it casts agree.
 
-struct SkyVertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) ndc: vec2<f32>,
-}
-
 @vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> SkyVertexOutput {
-    let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
-    let ndc = uv * 2.0 - 1.0;
-    var output: SkyVertexOutput;
-    output.position = vec4<f32>(ndc, 1.0, 1.0);
-    output.ndc = ndc;
-    return output;
+fn vs_main(@builtin(vertex_index) index: u32) -> FullscreenVertex {
+    return fullscreen_vertex(index, 1.0);
 }
 
 @fragment
-fn fs_main(input: SkyVertexOutput) -> @location(0) vec4<f32> {
-    let near = sky.inv_view_proj * vec4<f32>(input.ndc, 0.0, 1.0);
-    // A point before the far plane: an infinite projection maps z = 1 to w = 0
-    let ahead = sky.inv_view_proj * vec4<f32>(input.ndc, 0.5, 1.0);
-    let dir = normalize(ahead.xyz / ahead.w - near.xyz / near.w);
-    let env = env_dir(dir);
+fn fs_main(input: FullscreenVertex) -> @location(0) vec4<f32> {
+    let env = env_dir(ndc_view_direction(sky.inv_view_proj, input.ndc));
     var radiance = textureSampleLevel(sky_map, env_sampler, env, 0.0).rgb;
     if sky.mode.x > 0.5 {
         let a = sky.atmosphere;
