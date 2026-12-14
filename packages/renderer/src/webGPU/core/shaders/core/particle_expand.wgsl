@@ -96,7 +96,9 @@ fn particle_sheet_cell(index: f32, tiles: vec2<f32>) -> vec2<f32> {
 }
 
 // A billboard's size held within the batch's screen-size bounds: its larger side scaled into
-// [min, max] fractions of the viewport height at the particle's depth, the aspect kept
+// [min, max] fractions of the viewport's larger extent at the particle's depth, the aspect kept.
+// The larger extent, not the height: effects author full-screen backdrops as a billboard with
+// min size 1, which must cover a landscape viewport edge to edge.
 fn particle_screen_clamp(size: vec2<f32>, position: vec3<f32>) -> vec2<f32> {
     let bounds = particle_batch.screen_size;
     let major = max(abs(size.x), abs(size.y));
@@ -104,10 +106,11 @@ fn particle_screen_clamp(size: vec2<f32>, position: vec3<f32>) -> vec2<f32> {
         return size;
     }
     let p = mvp.projection_matrix;
-    // Perspective: the view height grows with depth; orthographic: it is fixed
+    // Perspective: the view extent grows with depth; orthographic: it is fixed
     let depth = max(dot(position - mvp.camera_pos, mvp.camera_forward), 0.0);
     let view_height = select(2.0 / p[1][1], 2.0 * depth / p[1][1], p[2][3] != 0.0);
-    let clamped = clamp(major, bounds.x * view_height, max(bounds.x, bounds.y) * view_height);
+    let view_extent = view_height * max(1.0, p[1][1] / p[0][0]);
+    let clamped = clamp(major, bounds.x * view_extent, max(bounds.x, bounds.y) * view_extent);
     return size * (clamped / major);
 }
 

@@ -29,7 +29,7 @@ struct ParticleBatchUniforms {
     flip_alignment: vec4<f32>,
     // x: lengthScale, y: velocityScale (stretched); zw: texture-sheet tiles
     stretch_sheet: vec4<f32>,
-    // Billboards: x min, y max size in fractions of the viewport height; z 1 when clamped
+    // Billboards: x min, y max size in fractions of the viewport's larger extent; z 1 when clamped
     screen_size: vec4<f32>,
 }
 
