@@ -19,7 +19,7 @@ export interface TextAtlasLook {
 export function createTextAtlas(
   lines: readonly string[],
   look: TextAtlasLook,
-): Promise<ImageBitmap> {
+): ImageData {
   const { cellWidth, cellHeight } = look;
   const canvas = new OffscreenCanvas(cellWidth, cellHeight * Math.max(1, lines.length));
   const context = canvas.getContext('2d');
@@ -41,5 +41,5 @@ export function createTextAtlas(
     context.fillStyle = look.fill;
     context.fillText(line, x, y, maxWidth);
   });
-  return createImageBitmap(canvas, { premultiplyAlpha: 'none' });
+  return context.getImageData(0, 0, canvas.width, canvas.height);
 }

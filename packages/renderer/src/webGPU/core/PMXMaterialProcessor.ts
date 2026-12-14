@@ -416,8 +416,8 @@ export class PMXMaterialProcessor {
               GPUTextureUsage.RENDER_ATTACHMENT,
             initialData: imageBitmap,
           });
-        } else if (textureData instanceof ImageBitmap) {
-          // if already ImageBitmap, create texture
+        } else if (textureData instanceof ImageData) {
+          // if already decoded, create texture
           gpuTexture = this.textureManager.createTexture(persistent(texturePath), {
             id: texturePath,
             width: textureData.width,

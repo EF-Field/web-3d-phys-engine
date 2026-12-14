@@ -382,7 +382,7 @@ export class MaterialBinder {
     if (textureId) {
       // A GPU texture's format is fixed when it is created, and the exported materials do assign
       // one image to a color slot on one material and a data slot on another (Typhoea's
-      // cloth_06 _E map). So the GPU cache id carries the role while the decoded ImageBitmap in
+      // cloth_06 _E map). So the GPU cache id carries the role while the decoded ImageData in
       // the AssetRegistry stays shared: one upload per role, each sampled as its slot means it.
       const gpuId = scoped(ownedKey(assetRoot(textureId)), srgb ? 'srgb' : 'raw');
       const cached = this.textureManager.getTexture(gpuId);
@@ -397,7 +397,7 @@ export class MaterialBinder {
       if (textureData && isRawTexture(textureData)) {
         return this.textureManager.createRawTexture(gpuId, textureData);
       }
-      if (textureData instanceof ImageBitmap) {
+      if (textureData instanceof ImageData) {
         return this.textureManager.createTexture(gpuId, {
           id: gpuId.id,
           width: textureData.width,

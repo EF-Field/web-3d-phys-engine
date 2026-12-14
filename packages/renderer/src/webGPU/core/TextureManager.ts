@@ -248,7 +248,7 @@ export class TextureManager {
    */
   createArrayTexture(
     label: string,
-    images: readonly ImageBitmap[],
+    images: readonly ImageData[],
     format: GPUTextureFormat,
   ): GPUTexture {
     const { width, height } = images[0];

@@ -39,7 +39,7 @@ export interface AssetDescriptor<T extends AssetType = AssetType> {
 export interface AssetRawDataTypeMap {
   pmx_model: PMXModel;
   pmx_material: PMXModel;
-  texture: HTMLImageElement | ImageBitmap | CompressedTexture | RawTexture;
+  texture: HTMLImageElement | ImageData | CompressedTexture | RawTexture;
   material: WebGPUMaterialDescriptor;
   mesh: GeometryData;
   geometry: GeometryData;

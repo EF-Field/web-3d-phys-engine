@@ -244,7 +244,7 @@ export function installRecordingGPU(gpu: RecordingGPU): HTMLCanvasElement {
     ]),
     GPUColorWrite: { RED: 1, GREEN: 2, BLUE: 4, ALPHA: 8, ALL: 15 },
     GPUMapMode: { READ: 1, WRITE: 2 },
-    ImageBitmap: class ImageBitmap {},
+    ImageData: class ImageData {},
     window: globalThis,
     devicePixelRatio: 1,
   });

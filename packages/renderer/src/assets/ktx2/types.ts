@@ -1,5 +1,5 @@
 // A texture whose GPU blocks were transcoded on the CPU side, ready to upload as is: the
-// registry's texture entry for a KTX2 file, as an ImageBitmap is for a PNG.
+// registry's texture entry for a KTX2 file, as an ImageData is for a PNG.
 
 // The block formats a UASTC file transcodes to without loss of its own encoding (UASTC LDR 4x4
 // is a subset of both): BC7 on desktop GPUs, ASTC 4x4 on Apple silicon and mobile.
