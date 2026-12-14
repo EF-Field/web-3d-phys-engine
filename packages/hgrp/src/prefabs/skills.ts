@@ -6,7 +6,10 @@ import {
   type StateSkill,
   StateSkillsComponent,
 } from '@ecs/components/combat/StateSkillsComponent';
-import { SkillSpawnsComponent } from '@ecs/components/combat/SkillSpawnsComponent';
+import {
+  type SkillSpawnAction,
+  SkillSpawnsComponent,
+} from '@ecs/components/combat/SkillSpawnsComponent';
 import { SkillCameraComponent } from '@ecs/components/rendering/camera/SkillCameraComponent';
 import {
   type LoadedSkillEffect,
@@ -46,7 +49,11 @@ import { attachHGRPWorldWeapons, type HGRPWorldWeapon, loadHGRPWorldWeapons } fr
 // by which character casts (CheckMainCharacterCondition). What the skills spawn — ability
 // entities, projectiles — is read by @hgrp/readers/skillSpawns.ts and shares the loaded effects.
 
-/** A character's skill effects, resolved on its model and loaded. */
+/**
+ * A character's skill effects, resolved on its model. What they play is known; the effects and
+ * the entity models are loaded, and their GPU resources built, only for the skills a caller asks
+ * for (loadHGRPSkillEffects): `effects` holds those loaded so far.
+ */
 export interface HGRPSkillVfx {
   byState: Record<string, StateSkill>;
   // The skills the pool's clips play, for a clip played by hand (the preview)
@@ -63,6 +70,10 @@ export interface HGRPSkillVfx {
   ultimateShows: Map<string, UltimateShowWindow[]>;
   // The character's blackboard as its template starts it (battle.json entityBlackboard)
   blackboard: Record<string, number>;
+  // Each effect (`effect:<name>`) and entity model (`model:<entity>`) asked for, loaded or under way
+  loads: Map<string, Promise<void>>;
+  // The entity library the spawned entities' models come from
+  entityLibrary: HGRPEntityLibrary | undefined;
 }
 
 /**
@@ -85,30 +96,15 @@ function skillsByState(battle: HGRPBattle): Record<string, StateSkill> {
 }
 
 /**
- * `character`'s skill effects, loaded and compiled (so the first cast of each does not stall).
- * They load once per load of the character (reset() forgets them), the first time something
- * asks; every caller shares that set. `progress` and `compiling` hear the load that does the
- * work, not a later call that shares it.
+ * `character`'s skills, resolved once per load of the character (reset() forgets them), the first
+ * time something asks; every caller shares them. Nothing of their effects is loaded here.
  */
 export function hgrpCharacterSkills(
   content: HGRPContent,
   character: HGRPCharacter,
-  hooks: {
-    progress?: { add(count: number): void; done(): void };
-    compiling?: () => void;
-  } = {},
 ): Promise<HGRPSkillVfx | undefined> {
   if (!character.skills) {
-    const load = loadHGRPSkillVfx(
-      content,
-      character,
-      hgrpCharacterModel(character),
-      hooks.progress,
-    ).then(async (skills) => {
-      hooks.compiling?.();
-      if (skills) await preloadHGRPSkillVfx(skills);
-      return skills;
-    });
+    const load = loadHGRPSkillVfx(content, character, hgrpCharacterModel(character));
     // A failed load must not stay memoised, or the character never gets its effects
     load.catch(() => {
       if (character.skills === load) character.skills = undefined;
@@ -119,15 +115,130 @@ export function hgrpCharacterSkills(
 }
 
 /**
- * Loads the effects of the skills `character`'s actions cast, resolved on `model`. Never
- * rejects: without battle data or a model there are none, an effect that fails to load is
- * logged and left out. `progress` hears how many effects there are and each one that settles.
+ * Loads what the casts of `skillIds` play (every skill of the character without them) and builds
+ * its GPU resources, so the first cast of each does not stall: the effects of the skills and of
+ * everything they spawn, down the chain, and the spawned entities' models. What an earlier call
+ * loaded is not loaded again. `progress` hears how many effects there are to load and each one
+ * that settles; `compiling`, when they are all in and their pipelines are being built.
  */
-export async function loadHGRPSkillVfx(
+export async function loadHGRPSkillEffects(
+  content: HGRPContent,
+  character: HGRPCharacter,
+  skills: HGRPSkillVfx,
+  skillIds?: Iterable<string>,
+  hooks: {
+    progress?: { add(count: number): void; done(): void };
+    compiling?: () => void;
+  } = {},
+): Promise<void> {
+  const needs = skillNeeds(skills, skillIds ?? skills.bySkill.keys());
+  const fresh: { effects: string[]; models: string[] } = { effects: [], models: [] };
+  const waits: Promise<void>[] = [];
+  const newEffects = [...needs.effects].filter((name) => !skills.loads.has(`effect:${name}`));
+  hooks.progress?.add(newEffects.length);
+  for (const name of needs.effects) {
+    const key = `effect:${name}`;
+    let load = skills.loads.get(key);
+    if (!load) {
+      fresh.effects.push(name);
+      load = content.effects
+        .load(name)
+        .then(({ effect, resources }) => void skills.effects.set(name, { effect, resources }))
+        .catch((error: unknown) => {
+          console.error(`[hgrp] ${character.label}: skill effect ${name} failed to load`, error);
+        })
+        .finally(() => hooks.progress?.done());
+      skills.loads.set(key, load);
+    }
+    waits.push(load);
+  }
+  const { library } = skills.spawns;
+  for (const entity of needs.models) {
+    const key = `model:${entity}`;
+    let load = skills.loads.get(key);
+    if (!load) {
+      const id = skills.spawns.entityModels.get(entity)!;
+      const entities = skills.entityLibrary;
+      fresh.models.push(entity);
+      load = (async () => {
+        if (!entities) return;
+        try {
+          const model = await entities.model(id);
+          const scale = entities.file.entities[entity]?.scale ?? 1;
+          library.models.set(entity, { ...model, scale });
+        } catch (error) {
+          console.error(`[hgrp] ${character.label}: entity model ${id} failed to load`, error);
+        }
+      })();
+      skills.loads.set(key, load);
+    }
+    waits.push(load);
+  }
+  await Promise.all(waits);
+  if (fresh.effects.length === 0 && fresh.models.length === 0) return;
+  hooks.compiling?.();
+  const effects = fresh.effects.flatMap((name) => {
+    const loaded = skills.effects.get(name);
+    return loaded ? [loaded] : [];
+  });
+  const models = fresh.models.flatMap((entity) => {
+    const model = library.models.get(entity);
+    return model ? [model.assetId] : [];
+  });
+  await preloadEntities([], effects, [...new Set(models)]);
+}
+
+/**
+ * The effects and spawned entity models the casts of `skillIds` play: their own effect actions,
+ * and those of every skill what they spawn casts, transitively.
+ */
+function skillNeeds(
+  skills: HGRPSkillVfx,
+  skillIds: Iterable<string>,
+): { effects: Set<string>; models: Set<string> } {
+  const { library, entityModels } = skills.spawns;
+  const effects = new Set<string>();
+  const models = new Set<string>();
+  const visited = new Set<string>();
+  const pending: string[] = [];
+  const queue = (skill: string) => {
+    if (visited.has(skill)) return;
+    visited.add(skill);
+    pending.push(skill);
+  };
+  const visit = (actions: readonly SkillSpawnAction[]) => {
+    for (const action of actions) {
+      if (action.kind === 'entity') {
+        if (entityModels.has(action.entity.id)) models.add(action.entity.id);
+        if (action.skill) queue(action.skill);
+      } else if (action.kind === 'projectile') {
+        queue(action.projectile.skill);
+      } else if (action.kind === 'branch') {
+        visit(action.then);
+        visit(action.else);
+      }
+    }
+  };
+  for (const id of skillIds) {
+    for (const action of skills.bySkill.get(id) ?? []) effects.add(action.effect);
+    visit(skills.spawns.bySkill.get(id) ?? []);
+  }
+  while (pending.length > 0) {
+    const skill = pending.pop()!;
+    for (const action of library.effects.get(skill) ?? []) effects.add(action.effect);
+    visit(library.spawns.get(skill) ?? []);
+  }
+  return { effects, models };
+}
+
+/**
+ * Resolves the skills `character`'s actions cast on `model`: what each plays and spawns, its
+ * cameras and world weapons. Never rejects: without battle data or a model there are none.
+ */
+async function loadHGRPSkillVfx(
   content: HGRPContent,
   character: HGRPCharacter,
   model: GLTFModel | undefined,
-  progress?: { add(count: number): void; done(): void },
 ): Promise<HGRPSkillVfx | undefined> {
   let battle: HGRPBattle | undefined;
   try {
@@ -178,21 +289,6 @@ export async function loadHGRPSkillVfx(
   }
   const resolved = resolveHGRPSkillSpawns(battle, skillIds, mounts, effects, entityLibrary?.file);
   const { spawns } = resolved;
-  const entityModels = [...spawns.entityModels].map(async ([entity, id]) => {
-    try {
-      const model = await entityLibrary!.model(id);
-      const scale = entityLibrary!.file.entities[entity]?.scale ?? 1;
-      spawns.library.models.set(entity, { ...model, scale });
-    } catch (error) {
-      console.error(`[hgrp] ${character.label}: entity model ${id} failed to load`, error);
-    }
-  });
-  const names = new Set(
-    [...bySkill.values(), ...spawns.library.effects.values()].flatMap((actions) =>
-      actions.map((a) => a.effect),
-    ),
-  );
-  progress?.add(names.size);
   const cameras = loadHGRPSkillCameras(
     content.assets,
     character.label,
@@ -201,18 +297,6 @@ export async function loadHGRPSkillVfx(
     mounts.root,
   );
   const worldWeapons = loadHGRPWorldWeapons(character, battle, mounts, skillIds);
-  await Promise.all(
-    [...names].map((name) =>
-      content.effects
-        .load(name)
-        .then(({ effect, resources }) => void effects.set(name, { effect, resources }))
-        .catch((error: unknown) => {
-          console.error(`[hgrp] ${character.label}: skill effect ${name} failed to load`, error);
-        })
-        .finally(() => progress?.done()),
-    ),
-  );
-  await Promise.all(entityModels);
   for (const [what, skips] of [
     ['skill effect actions', reader.skips],
     ['skill spawns', resolved.skips],
@@ -234,17 +318,9 @@ export async function loadHGRPSkillVfx(
     worldWeapons: await worldWeapons,
     ultimateShows,
     blackboard: battle.entityBlackboard,
+    loads: new Map(),
+    entityLibrary,
   };
-}
-
-/**
- * Builds the GPU resources of every skill effect and spawned entity model
- * (WebGPURenderSystem.preload) before the first cast shows one: one drawn first on the frame its
- * skill spawns it stalls the frames that compile its pipelines.
- */
-export function preloadHGRPSkillVfx(skills: HGRPSkillVfx): Promise<void> {
-  const models = new Set([...skills.spawns.library.models.values()].map((m) => m.assetId));
-  return preloadEntities([], [...skills.effects.values()], [...models]);
 }
 
 /** Whether `character`'s entity casts its skills (attachHGRPSkillVfx). */

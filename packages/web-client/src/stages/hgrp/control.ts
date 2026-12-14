@@ -40,7 +40,7 @@ import { hgrpMotionSource } from '@hgrp/physique/physique';
 import { hgrpBody, hgrpMovementTuning } from '@hgrp/readers/movement';
 import { attachHGRPModeModels } from '@hgrp/prefabs/modeModels';
 import { attachHGRPSkillVfx, hasHGRPSkillVfx, setHGRPSkillCamera } from '@hgrp/prefabs/skills';
-import { hgrpCharacterSkills } from '@hgrp/prefabs/skills';
+import { hgrpCharacterSkills, loadHGRPSkillEffects } from '@hgrp/prefabs/skills';
 import { ensureHGRPClip, hasHGRPAvatar, hgrpPoolClipName } from '@hgrp/prefabs/character';
 import { hgrpFollowSpeeds, hgrpSquadSetting } from '@hgrp/readers/squad';
 
@@ -391,9 +391,15 @@ export async function enterHGRPControl(
       const memberBodyType = leads ? bodyType : await bodyTypeOf(member, undefined, bodyType);
       const [options, skills] = await Promise.all([
         controlOptions(member, memberBodyType, leads ? undefined : entity, tracker.clips(index)),
-        hgrpCharacterSkills(hgrpContent(), member, {
-          progress: tracker.effects(index),
-          compiling: () => tracker.set(index, { compiling: true }),
+        // Control mode casts any skill on a key: every effect is loaded and compiled first
+        hgrpCharacterSkills(hgrpContent(), member).then(async (skills) => {
+          if (skills) {
+            await loadHGRPSkillEffects(hgrpContent(), member, skills, undefined, {
+              progress: tracker.effects(index),
+              compiling: () => tracker.set(index, { compiling: true }),
+            });
+          }
+          return skills;
         }),
         // The models its modes draw it with, hidden until a mode is on
         hgrpContent()
@@ -555,9 +561,20 @@ function squadUnit(character: HGRPStageCharacter): number {
 export async function previewHGRPSkills(
   world: World,
   character: HGRPStageCharacter,
+  clip: string,
 ): Promise<void> {
   const skills = await hgrpCharacterSkills(hgrpContent(), character);
   if (!hasHGRPSkillVfx(character)) attachHGRPSkillVfx(world, character, skills);
+  // Only the skills the clip casts: a character's whole set of effects is hundreds of textures
+  const casts = skills?.byClip[clip];
+  if (skills && casts?.length) {
+    await loadHGRPSkillEffects(
+      hgrpContent(),
+      character,
+      skills,
+      casts.map((part) => part.skill),
+    );
+  }
 }
 
 /**

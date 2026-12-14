@@ -163,7 +163,7 @@ async function applyRequest(world: World, request: HGRPSceneRequest): Promise<vo
       // Attached first so a failed fetch surfaces here, not as a log line of the panel action,
       // and so a skill's clip shows its effects from its first frame on
       await ensureHGRPClip(hgrpContent(), character, clip.name);
-      await previewHGRPSkills(world, character);
+      await previewHGRPSkills(world, character, clip.name);
       await selectClipForCharacter(character, clip.name);
     }
   }

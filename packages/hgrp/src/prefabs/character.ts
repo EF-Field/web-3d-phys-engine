@@ -149,7 +149,8 @@ export class HGRPCharacter {
   anchor: readonly [number, number, number] = [0, 0, 0];
   // Lights its rig holds
   lights = 0;
-  // Its skill effects, loaded the first time something asks (hgrpCharacterSkills)
+  // Its skills, resolved the first time something asks (hgrpCharacterSkills); their effects
+  // load per skill (loadHGRPSkillEffects)
   skills: Promise<HGRPSkillVfx | undefined> | undefined = undefined;
   // The load under way, shared by every caller that asks while it runs; undefined once it
   // settles (the entity then says whether it succeeded). The load sets and clears it itself.
