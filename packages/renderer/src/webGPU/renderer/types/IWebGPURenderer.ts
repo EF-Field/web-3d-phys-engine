@@ -161,6 +161,11 @@ export abstract class IWebGPURenderer implements IRenderer, IRenderBackend {
   // can hold a reference to it (see WebGPURenderer.create).
   abstract destroy(): void;
   abstract onResize(): void;
+  /**
+   * Render pixels per canvas pixel: the scene and its post chain are drawn at the canvas size
+   * times this, and the finished image is resampled to the canvas.
+   */
+  abstract setRenderScale(scale: number): void;
   /** Releases what the renderer holds for an entity removed from the world. */
   abstract releaseEntity(entityId: number): void;
   abstract updateContextConfig(config: ContextConfig): void;

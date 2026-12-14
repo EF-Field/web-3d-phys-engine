@@ -60,6 +60,7 @@ import { FieldStage } from './compute/fields/FieldStage';
 import { ComputePass } from './compute/ComputePass';
 import { EnvironmentBakePass } from './passes/EnvironmentBakePass';
 import { SharpenPass, sharpenSettings } from './passes/SharpenPass';
+import { UpscalePass } from './passes/UpscalePass';
 import {
   CHARACTER_RAIN_TEXTURE_LAYERS,
   type CharacterRainTextures,
@@ -94,6 +95,7 @@ interface FramePasses {
   computePass: ComputePass;
   environmentBakePass: EnvironmentBakePass;
   sharpenPass: SharpenPass;
+  upscalePass: UpscalePass;
   characterShadowPass: CharacterShadowPass;
   sceneShadowPass: SceneShadowPass;
   depthPrepass: DepthPrepass;
@@ -180,6 +182,7 @@ export class WebGPURenderer implements IWebGPURenderer {
   private readonly computePass: ComputePass;
   private readonly environmentBakePass: EnvironmentBakePass;
   private readonly sharpenPass: SharpenPass;
+  private readonly upscalePass: UpscalePass;
   private readonly characterShadowPass: CharacterShadowPass;
   private readonly sceneShadowPass: SceneShadowPass;
   private readonly depthPrepass: DepthPrepass;
@@ -222,7 +225,7 @@ export class WebGPURenderer implements IWebGPURenderer {
   private characterRainSampler?: GPUSampler;
   // Character snow texture (group 3 binding 13), built from sceneWeather.snowTexture
   private characterSnowTexture?: GPUTexture;
-  private characterSnowSource?: ImageBitmap;
+  private characterSnowSource?: ImageData;
 
   // batch rendering
   private readonly renderBatches: Map<string, RenderBatch>;
@@ -232,6 +235,8 @@ export class WebGPURenderer implements IWebGPURenderer {
   // lifetime: every one of them is recreated together on resize, and nothing recreates one
   // alone — a fact the type now carries instead of four comments saying "same lifetime rules".
   private sizedTextures: SizedTextures;
+  // Render pixels per canvas pixel (setRenderScale)
+  private renderScale = 1;
 
   private get device(): GPUDevice {
     return this.context.getDevice();
@@ -327,6 +332,7 @@ export class WebGPURenderer implements IWebGPURenderer {
     this.computePass = passes.computePass;
     this.environmentBakePass = passes.environmentBakePass;
     this.sharpenPass = passes.sharpenPass;
+    this.upscalePass = passes.upscalePass;
     this.characterShadowPass = passes.characterShadowPass;
     this.sceneShadowPass = passes.sceneShadowPass;
     this.depthPrepass = passes.depthPrepass;
@@ -503,6 +509,7 @@ export class WebGPURenderer implements IWebGPURenderer {
       ]),
       environmentBakePass,
       sharpenPass: new SharpenPass(),
+      upscalePass: new UpscalePass(),
       characterShadowPass,
       sceneShadowPass,
       depthPrepass,
@@ -522,7 +529,7 @@ export class WebGPURenderer implements IWebGPURenderer {
    * directly (no definite-assignment assertion) while onResize just reassigns.
    */
   private createSizedTextures(): SizedTextures {
-    const canvas = this.context.getContext().canvas;
+    const canvas = this.renderSize();
     const depth = this.device.createTexture({
       size: {
         width: canvas.width,
@@ -1013,7 +1020,7 @@ export class WebGPURenderer implements IWebGPURenderer {
       {
         name: 'camera',
         viewProj: camera.viewProjectionMatrix,
-        pixelScale: (camera.projectionMatrix[5] * this.context.getContext().canvas.height) / 2,
+        pixelScale: (camera.projectionMatrix[5] * this.renderSize().height) / 2,
       },
     ];
     const shadow = this.sceneShadowPass.cullView();
@@ -1073,7 +1080,7 @@ export class WebGPURenderer implements IWebGPURenderer {
     const useFxaa = aaMode === 'fxaa' || aaMode === 'taa+fxaa';
 
     // TAA jitter: sub-pixel offsets in NDC, applied to every draw's projection this frame
-    const canvas = this.context.getContext().canvas;
+    const canvas = this.renderSize();
     const [jitterX, jitterY] = useTaa
       ? taaJitterPixels(frameData.globalUniforms.frameCount)
       : [0, 0];
@@ -1158,6 +1165,12 @@ export class WebGPURenderer implements IWebGPURenderer {
     }
     if (useFxaa) {
       presented = this.fxaaPass.execute(commandEncoder, presented);
+    }
+    // Resampled to the canvas before the sharpen: sharpened first, the stretch would magnify the
+    // edges' stair steps and the highlights' speckle the sharpen brought out
+    const output = this.context.getContext().canvas;
+    if (presented.width !== output.width || presented.height !== output.height) {
+      presented = this.upscalePass.execute(commandEncoder, presented, output.width, output.height);
     }
     // The reference look sharpens the anti-aliased image before it is presented
     // (passes/SharpenPass.ts); after every AA stage, or the AA would soften what the sharpen
@@ -1401,5 +1414,20 @@ export class WebGPURenderer implements IWebGPURenderer {
    */
   onResize(): void {
     this.sizedTextures = this.createSizedTextures();
+  }
+
+  setRenderScale(scale: number): void {
+    if (scale === this.renderScale) return;
+    this.renderScale = scale;
+    this.sizedTextures = this.createSizedTextures();
+  }
+
+  // The size every scene and post target is drawn at
+  private renderSize(): { width: number; height: number } {
+    const canvas = this.context.getContext().canvas;
+    return {
+      width: Math.max(Math.round(canvas.width * this.renderScale), 1),
+      height: Math.max(Math.round(canvas.height * this.renderScale), 1),
+    };
   }
 }

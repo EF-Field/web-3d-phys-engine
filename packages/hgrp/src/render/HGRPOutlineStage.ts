@@ -247,7 +247,17 @@ export class HGRPOutlineStage {
           fragment: {
             module: shaderModule,
             entryPoint: 'fs_main',
-            targets: [{ format: this.context.getSceneColorFormat() }],
+            // Blended by the stroke's coverage (hgrp_outline.wgsl): a sub-pixel stroke drawn
+            // one pixel wide
+            targets: [
+              {
+                format: this.context.getSceneColorFormat(),
+                blend: {
+                  color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+                  alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+                },
+              },
+            ],
           },
           // Inverted hull: cull the front faces so only the extruded back-facing shell shows
           primitive: { topology: 'triangle-list', cullMode: 'front', frontFace: 'ccw' },

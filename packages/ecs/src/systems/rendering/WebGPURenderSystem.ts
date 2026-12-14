@@ -104,7 +104,7 @@ export class WebGPURenderSystem extends System {
   private skippedTime = 0;
   /** Milliseconds the last frame took from render() to its submit. */
   submitMs = 0;
-  // Canvas pixels per CSS pixel; undefined follows the device's own ratio
+  // Render pixels per CSS pixel; undefined follows the device's own ratio
   private pixelRatio: number | undefined;
   private resizeObserver?: ResizeObserver;
 
@@ -205,7 +205,7 @@ export class WebGPURenderSystem extends System {
    * same pair, so the picture cannot disagree with the surface it is drawn on.
    */
   private applyCanvasSize(canvas: HTMLCanvasElement): boolean {
-    const dpr = this.getDPR();
+    const dpr = window.devicePixelRatio || 1;
     const cssWidth = Math.max(this.rootElement.clientWidth, 1);
     const cssHeight = Math.max(this.rootElement.clientHeight, 1);
     const width = Math.max(Math.round(cssWidth * dpr), 1);
@@ -223,7 +223,13 @@ export class WebGPURenderSystem extends System {
   }
 
   private getDPR(): number {
-    return this.pixelRatio ?? (window.devicePixelRatio || 1);
+    return window.devicePixelRatio || 1;
+  }
+
+  // Render pixels per canvas pixel: the canvas is always at the device's ratio, so a lower
+  // density is resampled by the renderer's own filter, never stretched by the browser
+  private renderScale(): number {
+    return (this.pixelRatio ?? this.dpr) / this.dpr;
   }
 
   setActiveCamera(entity: Entity): void {
@@ -253,6 +259,7 @@ export class WebGPURenderSystem extends System {
 
   setRenderer(renderer: IWebGPURenderer): void {
     this.renderer = renderer;
+    renderer.setRenderScale(this.renderScale());
   }
 
   getRenderer(): IWebGPURenderer {
@@ -277,6 +284,7 @@ export class WebGPURenderSystem extends System {
     this.setViewport([0, 0, this.canvas.width, this.canvas.height]);
     this.globalUniforms.screenSize = [this.canvas.width / this.dpr, this.canvas.height / this.dpr];
     // Absent until the async init has built it; the canvas it will read is already correct.
+    this.renderer?.setRenderScale(this.renderScale());
     this.renderer?.onResize();
   }
 
@@ -291,17 +299,17 @@ export class WebGPURenderSystem extends System {
   private readonly onWindowResize = (): void => this.onResize();
 
   /**
-   * The canvas's pixels per CSS pixel, undefined for the device's own. Fragment work scales with
+   * The rendered pixels per CSS pixel, undefined for the device's own. Fragment work scales with
    * its square, so a high-density phone screen at its native ratio draws more pixels than a
-   * desktop 1080p one. Below 1 the browser upscales the canvas.
+   * desktop 1080p one. The canvas stays at the device's ratio; the renderer resamples to it.
    */
   setPixelRatio(ratio: number | undefined): void {
     this.pixelRatio = ratio;
-    this.onResize();
+    this.renderer?.setRenderScale(this.renderScale());
   }
 
   getPixelRatio(): number {
-    return this.dpr;
+    return this.pixelRatio ?? this.dpr;
   }
 
   getViewport(): RectArea {

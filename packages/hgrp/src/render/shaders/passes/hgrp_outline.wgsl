@@ -4,8 +4,9 @@
 // asset stores it in a second UV set), so the hull stays closed across hard edges and UV seams; a
 // mesh without the bake falls back to its shading normal. The offset is an NDC displacement that is
 // constant in WORLD size beyond a short distance — about 2 mm per _OutlineWidth unit — with a
-// half-pixel floor per axis so a far stroke never vanishes, and screen-constant only very close to
-// the camera. _OutlineMask scales the width per texel (white = full stroke). _OutlineOffsetZ pushes
+// one-pixel floor per axis, and screen-constant only very close to the camera. A stroke thinner
+// than a pixel cannot be rasterized whole — it lands on some pixels of its run and misses the
+// next, a dotted line — so it is drawn one pixel wide with its width as its opacity. _OutlineMask scales the width per texel (white = full stroke). _OutlineOffsetZ pushes
 // the hull 0.1 m per unit down the view ray, changing its depth alone, so inner lines (nose, face
 // creases) recede behind the surface while true silhouettes survive. The stroke color is the base
 // color at _OutlineColorBrightness with its saturation scaled by _OutlineColorSaturation, then lit
@@ -41,6 +42,8 @@ struct OutlineVertexOutput {
     @location(1) world_normal: vec3<f32>,
     @location(2) uv1: vec2<f32>,
     @location(3) world_position: vec3<f32>,
+    // The stroke's width in pixels, up to 1: its opacity
+    @location(4) coverage: f32,
 }
 
 // The outline width: normalize(viewN.xy) x (h/w, 1) x (_OutlineWidth x (pi/8) / halfFov)
@@ -83,9 +86,10 @@ fn vs_main(input: GLTFVertexInput) -> OutlineVertexOutput {
     let magnitude = hgrp_material.outline_width * mask * (HGRP_OUTLINE_PI_OVER_8 / half_fov) *
         min(1.0, HGRP_OUTLINE_NEAR_KNEE * depth * half_fov) * HGRP_OUTLINE_NDC_SCALE / depth;
     var ndc_offset = dir * vec2<f32>(aspect_fix, 1.0) * magnitude;
-    // Half-pixel floor: 1 NDC unit per axis is half the framebuffer, so 1/size is half a pixel
-    let half_pixel = vec2<f32>(1.0) / vec2<f32>(textureDimensions(scene_depth));
-    ndc_offset = sign(ndc_offset) * max(abs(ndc_offset), half_pixel);
+    // 1 NDC unit per axis is half the framebuffer, so 2/size is one pixel
+    let size = vec2<f32>(textureDimensions(scene_depth));
+    output.coverage = min(length(ndc_offset * size * 0.5), 1.0);
+    ndc_offset = sign(ndc_offset) * max(abs(ndc_offset), vec2<f32>(2.0) / size);
 
     let clip = mvp.projection_matrix * view_pos;
     let ndc_xy = clip.xy / clip.w + ndc_offset;
@@ -137,6 +141,6 @@ fn fs_main(input: OutlineVertexOutput) -> @location(0) vec4<f32> {
 
     return vec4<f32>(
         hgrp_bright_saturation(light * blend.col) + dissolve_edge,
-        clamp(2.0 * base.a, 0.0, 1.0),
+        input.coverage,
     );
 }

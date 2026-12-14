@@ -101,7 +101,8 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> vec3<f32> {
 
 @fragment
 fn fs_main(input: DebugVertexOutput) -> @location(0) vec4<f32> {
-    let coord = vec2<i32>(input.position.xy);
+    // The targets are at the render resolution, the output at the canvas's
+    let coord = vec2<i32>(input.uv * vec2<f32>(textureDimensions(scene_color)));
     let mode = settings.params.x;
 
     if mode == MODE_MATERIAL {
