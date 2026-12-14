@@ -16,11 +16,15 @@ export interface SocketFollow {
   offsetSpace?: 'socket' | 'host';
 }
 
-/** A socket the carried entity takes while its host plays a clip of `tags` (AnimationClip.tags). */
-export interface ClipSocket {
-  tags: readonly string[];
+/** A place on the host: a node of its pose (its model origin when undefined) and a transform below it. */
+export interface SocketPlace {
   node: number | undefined;
   local: ReadonlyMat4;
+}
+
+/** A socket the carried entity takes while its host plays a clip of `tags` (AnimationClip.tags). */
+export interface ClipSocket extends SocketPlace {
+  tags: readonly string[];
 }
 
 export interface SocketComponentProps {
@@ -35,6 +39,8 @@ export interface SocketComponentProps {
   follow?: SocketFollow;
   // Sockets by the host's clip, first match first; a clip none matches keeps node / local
   byClip?: readonly ClipSocket[];
+  // Where it rests while put away (`stowed`): a weapon on its holder's back
+  stow?: SocketPlace;
 }
 
 /**
@@ -52,6 +58,10 @@ export class SocketComponent extends Component implements EntityOwnerLink {
   local: Float32Array;
   follow: SocketFollow | undefined;
   byClip: readonly ClipSocket[];
+  stow: SocketPlace | undefined;
+  // Set by whatever puts the entity away (ParameterToggleSystem): it then sits on `stow`, over
+  // every other socket
+  stowed = false;
 
   constructor(props: SocketComponentProps) {
     super(SocketComponent.componentName);
@@ -60,6 +70,7 @@ export class SocketComponent extends Component implements EntityOwnerLink {
     this.local = Float32Array.from(props.local);
     this.follow = props.follow;
     this.byClip = props.byClip ?? [];
+    this.stow = props.stow;
   }
 
   get ownerEntityId(): string {
@@ -73,6 +84,7 @@ export class SocketComponent extends Component implements EntityOwnerLink {
     this.local = Float32Array.from(props.local);
     this.follow = props.follow;
     this.byClip = props.byClip ?? [];
+    this.stow = props.stow;
   }
 
   reset(): void {
@@ -82,5 +94,7 @@ export class SocketComponent extends Component implements EntityOwnerLink {
     this.local = new Float32Array(16);
     this.follow = undefined;
     this.byClip = [];
+    this.stow = undefined;
+    this.stowed = false;
   }
 }

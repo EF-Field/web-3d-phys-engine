@@ -11,6 +11,7 @@ import { ModelBoundsComponent } from '@ecs/components/rendering/ModelBoundsCompo
 import { ParameterVisibilityComponent } from '@ecs/components/rendering/ParameterVisibilityComponent';
 import { SkeletonComponent } from '@ecs/components/rendering/SkeletonComponent';
 import { MeshRenderComponent } from '@ecs/components/rendering/render/MeshRenderComponent';
+import type { CastVisibility } from '@ecs/components/rendering/ParameterToggleComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { preloadEntities } from '@ecs/systems/rendering/preload';
@@ -85,6 +86,9 @@ export interface HGRPWeaponSlot {
   }[];
   // Whether the world shows the weapon outside a fight and in one; absent without battle data
   show?: { idle: boolean; fight: boolean };
+  // What the skills' timelines say of its visibility (CharWeaponVisibleAction on the equipped
+  // weapon), by skill; empty until the skills are attached
+  castVisibility: ReadonlyMap<string, readonly CastVisibility[]>;
   // The weapon mounted now, and the entities that draw it, one per socket
   id: string | undefined;
   // Whether the weapon shows its max-refinement variant, where it has one
@@ -367,6 +371,7 @@ function resolveWeaponSlot(
     sockets,
     id: undefined,
     refined,
+    castVisibility: new Map(),
     entities: [],
     effects: [],
   };

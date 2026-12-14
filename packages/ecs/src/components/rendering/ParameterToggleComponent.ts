@@ -13,6 +13,14 @@ export interface ParameterToggleComponentProps {
   // Clip tags in which it shows while the parameter does not drive it; elsewhere it hides
   shownUndrivenIn?: readonly string[];
   enabled?: boolean;
+  // What the driver's casts say of it, by skill (ParameterToggleComponent.bySkill)
+  bySkill?: ReadonlyMap<string, readonly CastVisibility[]>;
+}
+
+/** From `start` seconds into a cast on, the entity is wanted shown or put away, until the cast ends. */
+export interface CastVisibility {
+  start: number;
+  visible: boolean;
 }
 
 /**
@@ -32,6 +40,9 @@ export class ParameterToggleComponent extends Component {
   shownUndrivenIn: readonly string[] = [];
   // The owner's switch: off keeps the entity hidden whatever the clip wants
   enabled = true;
+  // What the driver's casts (SkillCastComponent) say of it, by skill, in timeline order: while a
+  // cast plays, the last entry it has reached decides over the clip's parameter
+  bySkill: ReadonlyMap<string, readonly CastVisibility[]> = new Map();
   // The transition effects, and how long the disappear one keeps the entity drawn
   appear: readonly string[] = [];
   disappear: readonly string[] = [];
@@ -56,6 +67,7 @@ export class ParameterToggleComponent extends Component {
     this.ignoredIn = [];
     this.shownUndrivenIn = [];
     this.enabled = true;
+    this.bySkill = new Map();
     this.appear = [];
     this.disappear = [];
     this.disappearDuration = 0;
@@ -69,5 +81,6 @@ export class ParameterToggleComponent extends Component {
     this.ignoredIn = props.ignoredIn ?? [];
     this.shownUndrivenIn = props.shownUndrivenIn ?? [];
     this.enabled = props.enabled ?? true;
+    this.bySkill = props.bySkill ?? new Map();
   }
 }

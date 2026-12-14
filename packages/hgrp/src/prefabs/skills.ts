@@ -42,6 +42,8 @@ import { type HGRPSkillSpawns, resolveHGRPSkillSpawns } from '../readers/skillSp
 import { skillVisibility } from '../readers/skillVisibility';
 import { skillTimeDilations } from '../readers/timeDilation';
 import type { HGRPEntityLibrary } from './entityModels';
+import { hgrpWeaponCastVisibility, setHGRPWeaponCastVisibility } from './weapon';
+import type { CastVisibility } from '@ecs/components/rendering/ParameterToggleComponent';
 import { attachHGRPWorldWeapons, type HGRPWorldWeapon, loadHGRPWorldWeapons } from './worldWeapons';
 
 // The effects of a character's skills (`<actor>/battle.json`, hgrp-cook battle):
@@ -74,6 +76,8 @@ export interface HGRPSkillVfx {
   effects: Map<string, LoadedSkillEffect>;
   // The views the skills take over (@hgrp/readers/skillCamera.ts)
   cameras: HGRPSkillCameras;
+  // What the skills say of the equipped weapon's visibility (weapon.ts)
+  weaponVisibility: Map<string, readonly CastVisibility[]>;
   // The world model's own weapons the skills show and animate (worldWeapons.ts)
   worldWeapons: HGRPWorldWeapon[];
   // Where on each skill's timeline only the caster is seen (UltimateShowAction), in seconds
@@ -335,6 +339,7 @@ async function loadHGRPSkillVfx(
     spawns,
     effects,
     cameras: await cameras,
+    weaponVisibility: hgrpWeaponCastVisibility(battle, skillIds),
     worldWeapons: await worldWeapons,
     ultimateShows,
     visibility,
@@ -431,6 +436,7 @@ export function attachHGRPSkillVfx(
     );
   }
   attachHGRPWorldWeapons(world, character, skills.worldWeapons);
+  setHGRPWeaponCastVisibility(character, skills.weaponVisibility);
 }
 
 /**

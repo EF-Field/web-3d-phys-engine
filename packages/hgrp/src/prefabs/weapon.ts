@@ -1,7 +1,7 @@
 import { readJson } from '@renderer/assets/download';
 import { ParameterToggleComponent } from '@ecs/components/rendering/ParameterToggleComponent';
 import type { World } from '@ecs/core/ecs/World';
-import type { ClipSocket } from '@ecs/components/rendering/SocketComponent';
+import type { ClipSocket, SocketPlace } from '@ecs/components/rendering/SocketComponent';
 import { createSocketedModel } from '@ecs/entities/socketedModel';
 import { attachWeaponBlade, weaponBladeOf } from '@ecs/entities/weaponBlade';
 import { mat4 } from 'gl-matrix';
@@ -15,6 +15,9 @@ import type { HGRPContent } from '../content';
 import type { HGRPClipTag } from '../formats/clips';
 import type { HGRPWeaponRefined } from '../formats/weapons';
 import { characterMounts } from '../readers/context';
+import { weaponTimelines } from '../readers/weaponTimelines';
+import type { HGRPBattle } from '../formats/battle';
+import type { CastVisibility } from '@ecs/components/rendering/ParameterToggleComponent';
 import { type HGRPCharacter, HGRP_TEAM_CLIPS } from './character';
 import { attachHGRPWeaponVfx, playHGRPWeaponChangeEffects } from './displayEffects';
 import { removeHGRPWeaponEffects, spawnHGRPWeaponEffects } from './weaponEffects';
@@ -23,14 +26,20 @@ import { hgrpWorldMount } from './worldWeapons';
 const FIGHT_CLIPS: readonly HGRPClipTag[] = ['battle'];
 const WORLD_CLIPS: readonly HGRPClipTag[] = ['world'];
 
+// The weapon types that float beside their holder rather than hang on the back: the arts units,
+// whose fight mounts are points around the body (Custom1–5) rather than a hand
+const FLOATING_TYPES: readonly string[] = ['funnel'];
+
 // Per copy of the weapon, where the world carries it: on its fight MountPoint in the battle
 // clips and its idle one in the open world's. The Character Info and team clips keep the
 // slot's socket, the display config's: endminf holds her sword in the left hand there, in the
-// right in battle and on her back in between. Empty where the battle data or a mount is missing.
+// right in battle and on her back in between. Where a clip puts it away it rests at `stow`: an
+// arts unit at its fight mount, floating beside its holder, any other weapon at its idle one,
+// on the back. Empty where the battle data or a mount is missing.
 async function worldSockets(
   content: HGRPContent,
   character: HGRPCharacter,
-): Promise<{ fight?: ClipSocket; idle?: ClipSocket }[]> {
+): Promise<{ fight?: ClipSocket; idle?: ClipSocket; stow?: SocketPlace }[]> {
   const slot = character.weapon!;
   const none = slot.sockets.map(() => ({}));
   if (!slot.sockets.some((socket) => socket.mount)) return none;
@@ -45,8 +54,9 @@ async function worldSockets(
     console.error(`[hgrp] ${character.label}: battle.json failed to load`, error);
   }
   if (!mounts) return none;
+  const floating = FLOATING_TYPES.includes(slot.type);
   return slot.sockets.map((socket) => {
-    const at = (state: 'idle' | 'fight', tags: readonly string[]): ClipSocket | undefined => {
+    const at = (state: 'idle' | 'fight'): SocketPlace | undefined => {
       const target = socket.mount?.[state];
       if (!target) return undefined;
       const mount = hgrpWorldMount(mounts, target);
@@ -59,9 +69,15 @@ async function worldSockets(
         socket.scale,
         socket.scale,
       ]);
-      return { tags, node: mount.node, local };
+      return { node: mount.node, local };
     };
-    return { fight: at('fight', FIGHT_CLIPS), idle: at('idle', WORLD_CLIPS) };
+    const fight = at('fight');
+    const idle = at('idle');
+    return {
+      fight: fight && { ...fight, tags: FIGHT_CLIPS },
+      idle: idle && { ...idle, tags: WORLD_CLIPS },
+      stow: floating ? (fight ?? idle) : idle,
+    };
   });
 }
 
@@ -130,7 +146,7 @@ export async function equipHGRPWeapon(
   removeHGRPWeaponEffects(world, slot);
   for (const entity of slot.entities) world.removeEntity(entity);
   slot.entities = slot.sockets.map((socket, i) => {
-    const { fight, idle } = carried[i];
+    const { fight, idle, stow } = carried[i];
     // Drawn with the character, and with the prop whose prefab holds its socket; a skinned
     // weapon (the funnels) is posed from its own skeleton, in its bind pose
     const entity = createSocketedModel(world, {
@@ -140,13 +156,15 @@ export async function equipHGRPWeapon(
       node: socket.node,
       local: socket.local,
       byClip: [fight, idle].filter((entry): entry is ClipSocket => entry !== undefined),
+      stow,
       visibilityPart: socket.host,
       skinned: model?.nodes !== undefined,
     });
     // The weapon follows the show / hide state machine over the clip's WeaponHide
     // (parameterToggle.ts): shown once the parameter falls to 0.01, and still drawn for the display
     // config's disappear duration after it rises, while its disappear effect plays
-    // (attachHGRPWeaponVfx sets those). Its Character Info clips (`ui_*`, 813 of 863) all carry
+    // (attachHGRPWeaponVfx sets those); put away, it rests at its stow place where it has one
+    // rather than vanish. Its Character Info clips (`ui_*`, 813 of 863) all carry
     // WeaponHide. A clip that does not drive it shows it as the world's WeaponComponent does:
     // in the battle clips by showWhenFight, in the open world's by showWhenIdle where the copy
     // has an idle mount (on the back); without the battle data in the battle clips only. The
@@ -167,6 +185,7 @@ export async function equipHGRPWeapon(
           ...(slot.show?.idle && idle ? WORLD_CLIPS : []),
         ],
         enabled: character.weaponVisible,
+        bySkill: slot.castVisibility,
       }),
     );
     if (blade) attachWeaponBlade(world, entity, host.id, blade);
@@ -180,6 +199,45 @@ export async function equipHGRPWeapon(
   // character loads with is no change
   if (previous !== undefined && previous !== weapon.id) {
     await playHGRPWeaponChangeEffects(world, content, character);
+  }
+}
+
+// The index the skills' timelines address the equipped weapon by; the world weapons are 10 on
+const EQUIPPED_WEAPON_INDEX = 0;
+
+/**
+ * What the skills `skillIds` say of the equipped weapon's visibility, by skill: a weapon its
+ * holder carries only while striking (mifu's) is shown by her attacks' timelines.
+ */
+export function hgrpWeaponCastVisibility(
+  battle: HGRPBattle,
+  skillIds: Iterable<string>,
+): Map<string, readonly CastVisibility[]> {
+  const timelines = weaponTimelines(
+    battle,
+    skillIds,
+    EQUIPPED_WEAPON_INDEX,
+    () => undefined,
+    () => undefined,
+  );
+  const bySkill = new Map<string, readonly CastVisibility[]>();
+  for (const [skill, { visibility }] of timelines) {
+    if (visibility.length > 0) bySkill.set(skill, visibility);
+  }
+  return bySkill;
+}
+
+/** Lets the skills' timelines show and hide the character's equipped weapon as they play. */
+export function setHGRPWeaponCastVisibility(
+  character: HGRPCharacter,
+  bySkill: ReadonlyMap<string, readonly CastVisibility[]>,
+): void {
+  const slot = character.weapon;
+  if (!slot) return;
+  slot.castVisibility = bySkill;
+  for (const entity of slot.entities) {
+    const toggle = entity.tryGetComponent(ParameterToggleComponent);
+    if (toggle) toggle.bySkill = bySkill;
   }
 }
 
