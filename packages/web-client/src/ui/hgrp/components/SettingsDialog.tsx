@@ -33,6 +33,8 @@ const GROUP_ICONS: Record<SettingsGroupId, ReactNode> = {
 };
 
 const GROUPS: readonly SettingsGroupId[] = ['display', 'camera', 'interface', 'debug'];
+// A phone has no keyboard and no use for the shading debug views
+const COMPACT_GROUPS: readonly SettingsGroupId[] = ['display', 'camera', 'interface'];
 
 /**
  * How the workbench draws and answers, apart from what the scene shows: quality and
@@ -40,7 +42,6 @@ const GROUPS: readonly SettingsGroupId[] = ['display', 'camera', 'interface', 'd
  */
 export function SettingsDialog() {
   const open = useWorkbench((state) => state.settingsOpen);
-  const [group, setGroup] = useState<SettingsGroupId>('display');
   const t = useMessages().settings;
   return (
     <Dialog.Root open={open} onOpenChange={setSettingsOpen}>
@@ -55,33 +56,45 @@ export function SettingsDialog() {
             </IconButton>
           </Dialog.Close>
         </div>
-        <div className="hgrp-settings-body">
-          <nav className="hgrp-settings-nav" aria-label={t.title}>
-            {GROUPS.map((id) => (
-              <button
-                key={id}
-                type="button"
-                className={`hgrp-settings-nav-item${id === group ? ' is-active' : ''}`}
-                onClick={() => setGroup(id)}
-              >
-                {GROUP_ICONS[id]}
-                <span>{t.groups[id]}</span>
-              </button>
-            ))}
-          </nav>
-          <div className="hgrp-settings-content">
-            {group === 'display' && <DisplaySettings />}
-            {group === 'camera' && <CameraSettings />}
-            {group === 'interface' && <InterfaceSettings />}
-            {group === 'debug' && (
-              <section className="hgrp-settings-group">
-                <DebugViewFields />
-              </section>
-            )}
-          </div>
-        </div>
+        <SettingsBody />
       </Dialog.Content>
     </Dialog.Root>
+  );
+}
+
+/**
+ * The groups and the chosen group's fields. The dialog lays them side by side; `compact` (a
+ * phone's sheet) puts the groups in a row above.
+ */
+export function SettingsBody({ compact = false }: { compact?: boolean }) {
+  const [group, setGroup] = useState<SettingsGroupId>('display');
+  const t = useMessages().settings;
+  return (
+    <div className={`hgrp-settings-body${compact ? ' hgrp-settings-body--compact' : ''}`}>
+      <nav className="hgrp-settings-nav" aria-label={t.title}>
+        {(compact ? COMPACT_GROUPS : GROUPS).map((id) => (
+          <button
+            key={id}
+            type="button"
+            className={`hgrp-settings-nav-item${id === group ? ' is-active' : ''}`}
+            onClick={() => setGroup(id)}
+          >
+            {GROUP_ICONS[id]}
+            <span>{t.groups[id]}</span>
+          </button>
+        ))}
+      </nav>
+      <div className="hgrp-settings-content">
+        {group === 'display' && <DisplaySettings />}
+        {group === 'camera' && <CameraSettings />}
+        {group === 'interface' && <InterfaceSettings compact={compact} />}
+        {group === 'debug' && (
+          <section className="hgrp-settings-group">
+            <DebugViewFields />
+          </section>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -139,7 +152,7 @@ function DisplaySettings() {
   );
 }
 
-function InterfaceSettings() {
+function InterfaceSettings({ compact }: { compact: boolean }) {
   const m = useMessages();
   const locale = useLocale();
   return (
@@ -152,16 +165,18 @@ function InterfaceSettings() {
           onValueChange={(value) => setLocale(value as Locale)}
         />
         <div className="hgrp-action-grid">
-          <Button
-            size="1"
-            variant="soft"
-            onClick={() => {
-              setSettingsOpen(false);
-              setShortcutsOpen(true);
-            }}
-          >
-            {m.corner.shortcutsLabel}
-          </Button>
+          {!compact && (
+            <Button
+              size="1"
+              variant="soft"
+              onClick={() => {
+                setSettingsOpen(false);
+                setShortcutsOpen(true);
+              }}
+            >
+              {m.corner.shortcutsLabel}
+            </Button>
+          )}
           <Button
             size="1"
             variant="soft"

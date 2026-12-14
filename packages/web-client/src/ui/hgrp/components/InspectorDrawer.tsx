@@ -1,4 +1,4 @@
-import { Button, IconButton, Tabs, Tooltip } from '@radix-ui/themes';
+import { IconButton, Tabs } from '@radix-ui/themes';
 import { Sliders, X } from 'lucide-react';
 import { InspectorTabId, setInspectorOpen, setInspectorTab } from '../store';
 import { CameraTab } from './CameraTab';
@@ -14,20 +14,7 @@ export function InspectorDrawer() {
   const open = useWorkbench((state) => state.layout.inspectorOpen);
   const activeTab = useWorkbench((state) => state.layout.inspectorTab);
   const t = useMessages().inspector;
-  if (!open) {
-    return (
-      <div className="hgrp-inspector-corner">
-        <div className="hgrp-corner-pill hgrp-glass-panel">
-          <Tooltip content={t.open}>
-            <Button size="1" variant="ghost" color="gray" onClick={() => setInspectorOpen(true)}>
-              <Sliders size={13} />
-              <span>{t.title}</span>
-            </Button>
-          </Tooltip>
-        </div>
-      </div>
-    );
-  }
+  if (!open) return null;
 
   return (
     <aside className="hgrp-inspector hgrp-glass-panel" aria-label={t.ariaLabel}>

@@ -1,0 +1,402 @@
+/* The page itself never scrolls or bounces: a scrolled page pushes the canvas off screen with no
+   way back, the scene's own surface takes every touch */
+html.hgrp-mobile-page,
+html.hgrp-mobile-page body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* The phone workbench: the scene fills the screen, round buttons sit on its edges, one sheet
+   at a time rises from the bottom. Sizes keep every target at least 44px (a fingertip). */
+
+.hgrp-mobile {
+  --hgrp-mobile-safe-top: env(safe-area-inset-top, 0px);
+  --hgrp-mobile-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --hgrp-mobile-safe-right: env(safe-area-inset-right, 0px);
+  --hgrp-mobile-round: 44px;
+}
+
+.hgrp-mobile-round {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--hgrp-mobile-round);
+  height: var(--hgrp-mobile-round);
+  padding: 0;
+  border: 1px solid var(--hgrp-border);
+  border-radius: 50%;
+  background: var(--hgrp-surface);
+  backdrop-filter: var(--hgrp-blur);
+  -webkit-backdrop-filter: var(--hgrp-blur);
+  box-shadow: var(--hgrp-shadow);
+  color: var(--hgrp-text);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hgrp-mobile-round.is-active {
+  background: var(--hgrp-accent-soft);
+  border-color: var(--hgrp-accent);
+  color: var(--hgrp-accent);
+}
+
+.hgrp-mobile-status {
+  position: fixed;
+  top: calc(var(--hgrp-mobile-safe-top) + 10px);
+  left: 12px;
+  right: calc(var(--hgrp-mobile-safe-right) + 12px);
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--hgrp-text-muted);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.hgrp-mobile-status-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--hgrp-text);
+  font-weight: 600;
+}
+
+/* Under the status line on either edge: what is on stage on the left, how it is seen on the right */
+.hgrp-mobile-rail {
+  position: fixed;
+  z-index: 2;
+  top: calc(var(--hgrp-mobile-safe-top) + 40px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.hgrp-mobile-rail--left {
+  left: 12px;
+}
+
+.hgrp-mobile-rail--right {
+  right: calc(var(--hgrp-mobile-safe-right) + 12px);
+}
+
+/* A group's buttons, folded under the button that opens them */
+.hgrp-mobile-rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.hgrp-mobile-round--small {
+  --hgrp-mobile-round: 38px;
+}
+
+.hgrp-mobile-play {
+  position: fixed;
+  left: 12px;
+  bottom: calc(var(--hgrp-mobile-safe-bottom) + 16px);
+}
+
+.hgrp-mobile-unhide {
+  position: fixed;
+  right: calc(var(--hgrp-mobile-safe-right) + 12px);
+  bottom: calc(var(--hgrp-mobile-safe-bottom) + 16px);
+  opacity: 0.45;
+}
+
+/* Under the rails, so another rail button switches the sheet in one tap; a sheet dragged to
+   full height covers them */
+.hgrp-mobile-sheet-scrim {
+  position: fixed;
+  z-index: 1;
+  inset: 0;
+  background: transparent;
+}
+
+.hgrp-mobile-sheet {
+  position: fixed;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  transition: height 0.18s ease-out;
+  padding-bottom: var(--hgrp-mobile-safe-bottom);
+  border-radius: 16px 16px 0 0;
+  border-bottom: 0;
+}
+
+.hgrp-mobile-sheet.is-dragging {
+  transition: none;
+}
+
+/* The drag handle: the whole header, which takes no browser gesture */
+.hgrp-mobile-sheet-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 12px 8px 16px;
+  touch-action: none;
+}
+
+.hgrp-mobile-sheet-handle {
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  width: 40px;
+  height: 4px;
+  margin-left: -20px;
+  border-radius: 2px;
+  background: var(--hgrp-border-strong);
+}
+
+.hgrp-mobile-sheet-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--hgrp-surface-hover);
+  color: var(--hgrp-text);
+}
+
+.hgrp-mobile-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 4px 12px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.hgrp-mobile-roster {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 8px;
+}
+
+.hgrp-mobile-roster-tile {
+  position: relative;
+}
+
+.hgrp-mobile-roster-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 6px 2px;
+  border: 1px solid transparent;
+  border-radius: var(--hgrp-radius-sm);
+  background: var(--hgrp-surface-hover);
+  color: var(--hgrp-text);
+  font: inherit;
+  font-size: 11px;
+}
+
+.hgrp-mobile-roster-tile.on-stage .hgrp-mobile-roster-pick {
+  border-color: var(--hgrp-border-strong);
+}
+
+.hgrp-mobile-roster-tile.focused .hgrp-mobile-roster-pick {
+  border-color: var(--hgrp-accent);
+  background: var(--hgrp-accent-soft);
+}
+
+.hgrp-mobile-roster-portrait {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+}
+
+.hgrp-mobile-roster-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hgrp-mobile-roster-load {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+}
+
+.hgrp-mobile-roster-remove {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--hgrp-border);
+  border-radius: 50%;
+  background: var(--hgrp-surface-strong);
+  color: var(--hgrp-text);
+}
+
+.hgrp-mobile-clips .hgrp-clip-browser,
+.hgrp-mobile-clips [cmdk-root] {
+  width: 100%;
+  max-width: none;
+}
+
+.hgrp-mobile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hgrp-mobile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.hgrp-mobile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--hgrp-border);
+  border-radius: 999px;
+  background: var(--hgrp-surface-hover);
+  color: var(--hgrp-text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.hgrp-mobile-list-item {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--hgrp-radius-sm);
+  background: transparent;
+  color: var(--hgrp-text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+}
+
+.hgrp-mobile-list-item.is-active {
+  background: var(--hgrp-accent-soft);
+  color: var(--hgrp-accent);
+}
+
+/* Settings in a sheet: the groups as a row of chips that stays on top while the fields scroll */
+.hgrp-settings-body--compact {
+  flex-direction: column;
+  height: auto;
+}
+
+.hgrp-settings-body--compact .hgrp-settings-nav {
+  position: sticky;
+  top: -4px;
+  z-index: 1;
+  flex: 0 0 auto;
+  flex-direction: row;
+  gap: 6px;
+  padding: 4px 0 8px;
+  overflow-x: auto;
+  border-right: 0;
+  background: var(--hgrp-surface-strong);
+  scrollbar-width: none;
+}
+
+.hgrp-settings-body--compact .hgrp-settings-nav-item {
+  flex: 0 0 auto;
+  min-height: 36px;
+  white-space: nowrap;
+  border: 1px solid var(--hgrp-border);
+  border-radius: 999px;
+}
+
+.hgrp-settings-body--compact .hgrp-settings-content {
+  padding: 8px 0 0;
+  overflow: visible;
+}
+
+/* Fingertip-sized fields in a sheet; 16px text keeps iOS from zooming the page on focus */
+.hgrp-mobile-sheet .rt-TextFieldRoot,
+.hgrp-mobile-sheet .hgrp-cmdk-input-wrap {
+  min-height: 42px;
+}
+
+.hgrp-mobile-sheet .rt-TextFieldInput,
+.hgrp-mobile-sheet .hgrp-cmdk-input {
+  font-size: 16px;
+}
+
+.hgrp-mobile-sheet .rt-SelectTrigger {
+  min-height: 36px;
+  font-size: 14px;
+}
+
+.hgrp-mobile-sheet .hgrp-field-row,
+.hgrp-mobile-sheet .hgrp-field-header {
+  min-height: 36px;
+  font-size: 14px;
+}
+
+.hgrp-mobile-sheet .rt-SliderRoot {
+  min-height: 28px;
+}
+
+.hgrp-mobile-chip--accent {
+  min-height: 44px;
+  padding: 0 18px;
+  border-color: var(--hgrp-accent);
+  background: var(--hgrp-accent-soft);
+  color: var(--hgrp-accent);
+  font-weight: 600;
+}
+
+.hgrp-mobile-notice {
+  position: fixed;
+  z-index: 6;
+  top: calc(var(--hgrp-mobile-safe-top) + 36px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* A phone on its side: the sheet comes from the right edge at a fixed width, full height,
+   since half of a landscape screen is too short to list anything */
+@media (orientation: landscape) and (max-height: 540px) {
+  .hgrp-mobile-sheet {
+    top: 0;
+    left: auto;
+    width: min(380px, 60vw);
+    height: auto !important;
+    padding-right: var(--hgrp-mobile-safe-right);
+    border-radius: 16px 0 0 16px;
+    border-bottom: 1px solid var(--hgrp-border);
+  }
+  .hgrp-mobile-sheet-handle {
+    display: none;
+  }
+  .hgrp-mobile-sheet-header {
+    padding-top: 10px;
+  }
+}

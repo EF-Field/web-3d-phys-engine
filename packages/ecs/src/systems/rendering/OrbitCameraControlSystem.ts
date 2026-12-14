@@ -126,6 +126,14 @@ export class OrbitCameraControlSystem extends System {
     // Handle mouse input for rotation and zoom
     this.handleMouseInput(entity, control, input, config, state, lock !== undefined);
 
+    const pinch = input.takePinch();
+    if (pinch !== 1 && config.enableZoom) {
+      state.goalDistance = Math.max(
+        config.minDistance,
+        Math.min(config.maxDistance, state.goalDistance * pinch),
+      );
+    }
+
     if (lock) {
       const point = lock();
       if (point) {
@@ -351,7 +359,15 @@ export class OrbitCameraControlSystem extends System {
   frame(
     entity: Entity,
     sphere: BoundingSphere,
-    options: { azimuth?: number; elevation?: number; padding?: number; animate?: boolean } = {},
+    options: {
+      azimuth?: number;
+      elevation?: number;
+      padding?: number;
+      // Aims above the sphere's centre by this share of its radius: the subject sits lower on
+      // screen, under whatever covers the top of it
+      lift?: number;
+      animate?: boolean;
+    } = {},
   ): void {
     const camera = entity.getComponent<Camera3DComponent>(Camera3DComponent.componentName);
     if (!camera) return;
@@ -361,7 +377,11 @@ export class OrbitCameraControlSystem extends System {
     this.setView(
       entity,
       {
-        target: [sphere.center[0], sphere.center[1], sphere.center[2]],
+        target: [
+          sphere.center[0],
+          sphere.center[1] + (options.lift ?? 0) * sphere.radius,
+          sphere.center[2],
+        ],
         distance,
         azimuth: options.azimuth,
         elevation: options.elevation,

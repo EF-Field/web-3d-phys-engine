@@ -854,6 +854,16 @@ export async function showCharacter(assetId: string): Promise<void> {
   focusHGRPCharacter(assetId);
 }
 
+/** The character alone on stage: the others are taken off (and unloaded) before it loads. */
+export async function showCharacterAlone(assetId: string): Promise<void> {
+  for (const other of hgrpStage.characters) {
+    if (other.assetId !== assetId && hgrpOnStage(other)) {
+      await toggleCharacterOnStage(other.assetId, false);
+    }
+  }
+  await showCharacter(assetId);
+}
+
 export async function toggleCharacterOnStage(assetId: string, visible: boolean): Promise<void> {
   const character = hgrpStage.characters.find((entry) => entry.assetId === assetId);
   if (!character || !connectedWorld) return;
@@ -1254,28 +1264,62 @@ export function hideWorkbenchUI(): void {
   setUIHidden(true);
 }
 
-export function captureScreenshot(): void {
+export type ScreenshotOutcome = 'saved' | 'shared' | 'cancelled' | 'failed';
+
+/**
+ * Saves the scene canvas as a PNG. `share` hands it to the system share sheet where there is
+ * one for files (a phone, where a download lands nowhere the user looks), else downloads it.
+ */
+export function captureScreenshot({
+  share = false,
+}: { share?: boolean } = {}): Promise<ScreenshotOutcome> {
   const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-scene-surface]');
   if (!canvas) {
     console.warn('[hgrp-ui] no scene canvas to capture');
-    return;
+    return Promise.resolve('failed');
   }
   const snap = workbench.getState();
   const subject = snap.subjectLabel || 'stage';
   const clip = snap.playback.clip.replace(/[\\/]/g, '_') || 'bind-pose';
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  canvas.toBlob((blob) => {
-    if (!blob) {
-      console.warn('[hgrp-ui] the canvas gave no image');
-      return;
-    }
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `hgrp-${subject}-${clip}-${stamp}.png`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-  }, 'image/png');
+  const name = `hgrp-${subject}-${clip}-${stamp}.png`;
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        console.warn('[hgrp-ui] the canvas gave no image');
+        resolve('failed');
+        return;
+      }
+      const file = new File([blob], name, { type: 'image/png' });
+      if (share && navigator.canShare?.({ files: [file] })) {
+        // Refused once the press is too long ago for the browser to count it a gesture: then the
+        // image is downloaded instead. A share the user cancels is an AbortError and ends there.
+        navigator.share({ files: [file] }).then(
+          () => resolve('shared'),
+          (error: unknown) => {
+            if (error instanceof DOMException && error.name === 'AbortError') {
+              resolve('cancelled');
+              return;
+            }
+            downloadBlob(blob, name);
+            resolve('saved');
+          },
+        );
+        return;
+      }
+      downloadBlob(blob, name);
+      resolve('saved');
+    }, 'image/png');
+  });
+}
+
+function downloadBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
 
 // ---- Stage & Post settings helpers ----

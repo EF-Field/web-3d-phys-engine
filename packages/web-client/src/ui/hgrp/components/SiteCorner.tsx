@@ -1,5 +1,5 @@
 import { IconButton, Tooltip } from '@radix-ui/themes';
-import { Gamepad2, LogOut, Settings } from 'lucide-react';
+import { Gamepad2, LogOut, Settings, Sliders } from 'lucide-react';
 import { useMessages } from './messages';
 import {
   enterControl,
@@ -13,7 +13,7 @@ import { ToggleIconButton } from './ToggleIconButton';
 
 /**
  * The page's own controls in the top-right corner, apart from the tools that act on the scene:
- * control mode in and out, and the settings. The inspector sits under it.
+ * control mode in and out, the inspector and the settings. The inspector opens under it.
  */
 export function SiteCorner() {
   const m = useMessages();
@@ -21,6 +21,7 @@ export function SiteCorner() {
   const tx = useText();
   const control = useWorkbench((state) => state.control);
   const subjectName = useWorkbench((state) => state.subjectName);
+  const inspectorOpen = useWorkbench((state) => state.layout.inspectorOpen);
   const controlLabel = control.controlled
     ? m.camera.exitControl
     : m.camera.controlSubject(subjectName ? tx(subjectName) : '');
@@ -47,6 +48,16 @@ export function SiteCorner() {
         </ToggleIconButton>
       </Tooltip>
       <span className="hgrp-divider-v" />
+      <Tooltip content={t.inspector}>
+        <ToggleIconButton
+          size="1"
+          pressed={inspectorOpen}
+          onClick={() => setInspectorOpen(!inspectorOpen)}
+          aria-label={t.inspectorLabel}
+        >
+          <Sliders size={13} />
+        </ToggleIconButton>
+      </Tooltip>
       <Tooltip content={t.settings}>
         <IconButton
           size="1"

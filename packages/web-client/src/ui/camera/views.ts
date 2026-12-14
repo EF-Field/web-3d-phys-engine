@@ -85,6 +85,8 @@ export class CameraViews {
   // close-up must stay on the face, not snap back to the body's centre
   private subject: keyof FocusProvider = 'body';
   private readonly listeners = new Set<() => void>();
+  // The whole-figure views aim this share of the body's radius above its centre
+  private lift = 0;
 
   constructor(
     world: World,
@@ -96,6 +98,11 @@ export class CameraViews {
     );
   }
 
+  // A layout whose controls cover the top of the screen frames the figure lower
+  setFramingLift(lift: number): void {
+    this.lift = lift;
+  }
+
   preset(id: string, { animate }: CameraMoveOptions = {}): boolean {
     const preset = CAMERA_VIEW_PRESETS.find((entry) => entry.id === id);
     if (!preset) return false;
@@ -104,7 +111,7 @@ export class CameraViews {
     const angles = { azimuth: preset.azimuth, elevation: preset.elevation };
     const sphere = provider?.body();
     if (sphere) {
-      this.orbit.frame(this.camera, sphere, { ...angles, animate });
+      this.orbit.frame(this.camera, sphere, { ...angles, lift: this.lift, animate });
     } else {
       this.orbit.setView(this.camera, angles, { animate });
     }
@@ -128,7 +135,9 @@ export class CameraViews {
     this.orbit?.frame(
       this.camera,
       sphere,
-      home ? { azimuth: home.azimuth, elevation: home.elevation, animate } : { animate },
+      home
+        ? { azimuth: home.azimuth, elevation: home.elevation, lift: this.lift, animate }
+        : { lift: this.lift, animate },
     );
   }
 

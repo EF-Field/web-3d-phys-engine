@@ -54,6 +54,8 @@ export class Input3DComponent extends Component {
   // The presses the events delivered, until taken: a frame that samples the held state alone
   // misses a press let go before it
   private presses = new Set<Input3DPress>();
+  // The factor a pinch scales the camera's distance by since it was last taken
+  private pinch = 1;
 
   private state: Input3DState = {
     forward: false,
@@ -137,6 +139,17 @@ export class Input3DComponent extends Component {
     return presses;
   }
 
+  addPinch(factor: number): void {
+    this.pinch *= factor;
+  }
+
+  /** The distance factor pinched since the last call: below 1 brings the camera closer. */
+  takePinch(): number {
+    const pinch = this.pinch;
+    this.pinch = 1;
+    return pinch;
+  }
+
   getMoveSpeedMultiplier(): number {
     return this.state.sprint ? 4.0 : 1.0;
   }
@@ -144,6 +157,7 @@ export class Input3DComponent extends Component {
   reset(): void {
     super.reset();
     this.presses.clear();
+    this.pinch = 1;
     this.state = {
       forward: false,
       backward: false,

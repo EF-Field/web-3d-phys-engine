@@ -168,7 +168,7 @@ export function TopBar() {
               size="1"
               variant="ghost"
               color="gray"
-              onClick={captureScreenshot}
+              onClick={() => captureScreenshot()}
               aria-label={t.screenshotLabel}
             >
               <Camera size={14} />

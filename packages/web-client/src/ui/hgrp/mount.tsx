@@ -3,7 +3,9 @@ import '@radix-ui/themes/styles.css';
 import { createRoot } from 'react-dom/client';
 import { registerShortcut } from '../shortcuts';
 import { installUIVisibility } from '../visibility';
+import { MobileWorkbenchApp } from './components/MobileWorkbenchApp';
 import { WorkbenchApp } from './components/WorkbenchApp';
+import { isMobileDevice } from '@ecs/utils/platform';
 import { HGRP_SQUAD_SIZE } from '../../stages/hgrp/control';
 import { connectEditor } from './editor';
 import {
@@ -22,6 +24,15 @@ import {
 import './styles/controls.css';
 import './styles/tokens.css';
 import './styles/workbench.css';
+import './styles/mobile.css';
+
+// `?layout=mobile` / `?layout=desktop` pick a workbench regardless of the device (`ui` is the scene request's)
+function usesMobileUI(): boolean {
+  const layout = new URLSearchParams(location.search).get('layout');
+  if (layout === 'mobile') return true;
+  if (layout === 'desktop') return false;
+  return isMobileDevice();
+}
 
 export function mountHGRPWorkbench(world: World): () => void {
   installUIVisibility();
@@ -33,7 +44,7 @@ export function mountHGRPWorkbench(world: World): () => void {
   const disconnect = connectHGRPWorkbench(world);
   const disconnectEditor = connectEditor();
   const root = createRoot(host);
-  root.render(<WorkbenchApp />);
+  root.render(usesMobileUI() ? <MobileWorkbenchApp /> : <WorkbenchApp />);
 
   const offInspector = registerShortcut({
     code: 'KeyP',

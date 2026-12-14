@@ -435,13 +435,6 @@
   z-index: 920;
 }
 
-.hgrp-inspector-corner {
-  position: fixed;
-  top: calc(var(--hgrp-edge) + var(--hgrp-corner-row));
-  right: var(--hgrp-edge);
-  z-index: 920;
-}
-
 .hgrp-inspector {
   position: fixed;
   top: calc(var(--hgrp-edge) + var(--hgrp-corner-row));
@@ -508,9 +501,6 @@
   }
   .hgrp-site-corner {
     top: 62px;
-  }
-  .hgrp-inspector-corner {
-    top: calc(62px + var(--hgrp-corner-row));
   }
   .hgrp-inspector {
     top: calc(106px + var(--hgrp-corner-row));
@@ -1360,8 +1350,6 @@
   font-size: 12px;
   font-weight: 600;
   color: var(--hgrp-text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
 .hgrp-settings-hint {
