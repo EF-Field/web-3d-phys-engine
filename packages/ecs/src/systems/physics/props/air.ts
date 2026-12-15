@@ -59,6 +59,7 @@ const FLOW_ROWS = { point: 3, air: 3, swirl: 3 } as const;
 abstract class BatchedAir {
   protected readonly at = new Float64Array(3);
   protected readonly air = vec3.create();
+  protected readonly waveAir = vec3.create();
   private readonly onePosition = new Float64Array(3);
   private readonly oneVelocity = new Float32Array(3);
 
@@ -104,6 +105,24 @@ abstract class BatchedAir {
       out[s + 1] = air[1];
       out[s + 2] = air[2];
     }
+  }
+
+  // A bound on the speed the frame's actions add to the air at `point`, world units a second:
+  // what each wake whose sphere holds the point, each blast wave whose ring runs under it and the
+  // vortices about it can add (an air blade's air is all there is, and is not added)
+  protected stirredAt(point: Vec3 | vec3, wakes: readonly AirSource[]): number {
+    const { facts } = this;
+    let bound = facts.vortices.bound(point);
+    for (const wake of wakes) {
+      if (vec3.distance(point, wake.center) < wake.radius) bound += vec3.length(wake.velocity);
+    }
+    for (const wave of facts.waves) {
+      const d = Math.hypot(point[0] - wave.center[0], point[2] - wave.center[2]);
+      const behind = (wave.front - d) / wave.width;
+      const above = Math.max(0, point[1] - wave.center[1]) / wave.depth;
+      if (behind >= 0 && behind < 1 && above < 1) bound += wave.peak;
+    }
+    return bound;
   }
 
   // Leaves each slot that lies in an air blade that blade's air alone
@@ -165,6 +184,10 @@ export class SimpleAir extends BatchedAir implements PropAir {
 
   mayReach(speed: number, point?: Vec3 | vec3): boolean {
     const { facts } = this;
+    if (point) {
+      if (facts.airWaveAt(this.waveAir, point)) return vec3.length(this.waveAir) >= speed;
+      return this.stirredAt(point, facts.wakes) >= speed;
+    }
     if (facts.airWaveSpeed() >= speed || facts.waves.length > 0) return true;
     let fastest = 0;
     for (const wake of facts.wakes) fastest = Math.max(fastest, vec3.length(wake.velocity));
@@ -355,15 +378,13 @@ export class SimulatedAir extends BatchedAir implements PropAir {
     return rows;
   }
 
-  // The flow's only in the cell the point lies in (FlowPeaks), the vortices' only within their
-  // reach, the wakes' and the waves' wherever they are
+  // The flow's only in the cell the point lies in (FlowPeaks); the wakes' finer parts, the
+  // waves' and the vortices' only where they reach (stirredAt)
   mayReach(speed: number, point?: Vec3 | vec3): boolean {
     const { facts } = this;
-    if (facts.airWaveSpeed() >= speed || facts.waves.length > 0) return true;
     if (!point) return true;
-    let local = 0;
-    for (const wake of this.subgrid) local = Math.max(local, vec3.length(wake.velocity));
-    return this.peaks.at(point) + local + facts.vortices.bound(point) >= speed;
+    if (facts.airWaveAt(this.waveAir, point)) return vec3.length(this.waveAir) >= speed;
+    return this.peaks.at(point) + this.stirredAt(point, this.subgrid) >= speed;
   }
 
   density(point: Vec3 | vec3): number {
