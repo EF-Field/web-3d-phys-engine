@@ -286,25 +286,19 @@ export class PropPiles {
     const unit = field.unit;
     const size = CONTACT_RANGE * unit;
     const { where } = this;
-    const near = this.solids(size);
+    const near = this.solids(size, 1);
+    const about = this.solids(size, 2);
     where.clear();
     this.world.solids((center, radius) => {
       // `near` is held by whole cells, so up to one further out
       where.sphere(center.x, center.y, center.z, radius + 2 * size);
     });
-    // One cell further out than `near` reaches: what is about it
-    let about = false;
-    const seen = () => {
-      about = true;
-    };
     for (const index of [...field.live]) {
       const kind = field.kinds[field.props[index].kind];
       if (kind.air !== 'plate') continue;
       const body = field.bodies[index]!;
       const t = body.translation();
-      about = false;
-      near.around(t.x, t.y, t.z, size, seen);
-      if (about) continue;
+      if (about.occupied(t.x, t.y, t.z)) continue;
       const v = body.linvel();
       if (Math.hypot(v.x, v.y, v.z) > BROADSIDE * unit) continue;
       const at: Vec3 = [t.x, t.y, t.z];
@@ -331,17 +325,18 @@ export class PropPiles {
     );
   }
 
-  // The cells, `size` wide, within `size` of what a plate can run into: one grid a step for the
-  // fields of one unit
-  private solids(size: number): SpatialGrid {
+  // The cells, `size` wide, within `reach` of them of what a plate can run into: one grid a step
+  // for the fields of one unit. Each reach has a grid of its own, for every plate with a body
+  // asks whether it is within
+  private solids(size: number, reach: number): SpatialGrid {
     const { index } = this.world;
-    const name = `solids:${size}`;
+    const name = `solids:${size}:${reach}`;
     if (!index.has(name)) {
       index.define(name, {
         cellSize: size,
         fill: (grid) =>
           this.world.solids((center, radius) =>
-            grid.insertSphere(0, center.x, center.y, center.z, radius + size),
+            grid.insertSphere(0, center.x, center.y, center.z, radius + reach * size),
           ),
       });
     }
