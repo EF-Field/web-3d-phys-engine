@@ -53,6 +53,21 @@ export const simplexNoise4 = defineKernel('noise_simplex4', {
 });
 
 /**
+ * A vector of three noises of one function (`simplexNoise4`) at each row's point: component k
+ * at the point times `frequency` plus `offset[k]` (nine numbers, an offset after another), at
+ * `w` in the fourth dimension, into `out[k]`.
+ */
+export const simplexNoise4Vector = defineKernel('noise_simplex4_vector', {
+  frequency: 'f32',
+  offset: ['f32', 9],
+  w: 'f32',
+  perm: 'address',
+  grad: ['address', 4],
+  point: ['address', 3],
+  out: ['address', 3],
+});
+
+/**
  * Physics.Fluid.flyThroughAir for each row: its `position` and `velocity` moved on by `dt`
  * under `gravity` (down) and the drag of the fluid moving at `flow` past it, drag rate `rate`.
  */

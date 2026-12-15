@@ -35,6 +35,21 @@ export interface BlastWave {
 /** A vector field of zero mean, about unit size, that varies smoothly over space and time. */
 export type Turbulence = (out: vec3, point: ReadonlyVec3) => vec3;
 
+type Offset = readonly [number, number, number];
+
+/**
+ * A turbulent field that is noise of a known make, so that it can be worked out a point at a
+ * time (`at`) or for many points at once by whoever holds the noise's tables: component k is
+ * the noise at the point times `frequency` plus `offsets[k]`, at `phase` in its fourth
+ * dimension.
+ */
+export interface Eddies {
+  at: Turbulence;
+  frequency: number;
+  phase: number;
+  offsets: readonly [Offset, Offset, Offset];
+}
+
 /**
  * The air's velocity at `point`, world units a second: each source's velocity weighted by how
  * near its center the point is (smoothstep from the center out to its radius), plus a

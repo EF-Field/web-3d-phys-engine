@@ -54,11 +54,9 @@ export class KernelModule {
     this.quad = this.exports.kernels_quad();
   }
 
-  /** The module of `source`: the bytes of the prebuilt file, or the module compiled from them. */
-  static async instantiate(source: BufferSource | WebAssembly.Module): Promise<KernelModule> {
-    const module =
-      source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
-    return new KernelModule(await WebAssembly.instantiate(module, {}));
+  /** The kernels of an instance of the module, which they keep to themselves. */
+  static of(instance: WebAssembly.Instance): KernelModule {
+    return new KernelModule(instance);
   }
 
   /** `bytes` bytes of the module's memory, zeroed. */

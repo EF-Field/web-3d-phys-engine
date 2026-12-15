@@ -1,3 +1,5 @@
+import type { KernelModule } from '@kernels/module';
+import { type SimplexTables, simplexTables } from '@kernels/noise';
 import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, vec3 } from 'gl-matrix';
@@ -6,13 +8,20 @@ import type { MoveTier } from '../../../components/combat/CastEffectsComponent';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { inAirWave } from '../airWave';
-import type { AirSource, BlastWave, Turbulence } from '../propAir';
+import type { AirSource, BlastWave, Eddies } from '../propAir';
 import type { AirWaveInput, KickInput, PropInput, SweepInput } from './protocol';
 import { ShedVortices } from './vortices';
 
 // The size of the air's eddies (metres) and how fast they turn over (a second)
 const EDDY_SIZE = 0.3;
 const EDDY_RATE = 2;
+// The one noise the eddies are made of, and where in it each component of their velocity is read
+const EDDY_SEED = 0xa1e;
+const EDDY_OFFSETS = [
+  [0, 0, 0],
+  [31.4, 0, 0],
+  [0, 47.2, 0],
+] as const;
 /** How strongly a wake swirls, as a share of its speed. */
 export const WAKE_TURBULENCE = 0.6;
 const UP: Vec3 = [0, 1, 0];
@@ -69,8 +78,7 @@ export class PropFacts {
   // Seconds the last call took the world on
   dt = 0;
   private readonly hits = new Map<number, Set<number>>();
-  private readonly random = new ParticleRandom(0xa1e);
-  private readonly noise = createNoise4D(() => this.random.next());
+  private readonly noise = createNoise4D(eddyRandom());
 
   constructor(private readonly rapier: typeof RAPIER) {}
 
@@ -126,17 +134,27 @@ export class PropFacts {
   }
 
   /** The turbulent field of eddies EDDY_SIZE metres across, turning over at EDDY_RATE. */
-  eddies(unit: number): Turbulence {
+  eddies(unit: number): Eddies {
     const size = EDDY_SIZE * unit;
     const s = this.time * EDDY_RATE;
     const noise = this.noise;
-    return (out, p) =>
-      vec3.set(
-        out,
-        noise(p[0] / size, p[1] / size, p[2] / size, s),
-        noise(p[0] / size + 31.4, p[1] / size, p[2] / size, s),
-        noise(p[0] / size, p[1] / size + 47.2, p[2] / size, s),
-      );
+    return {
+      at: (out, p) =>
+        vec3.set(
+          out,
+          noise(p[0] / size, p[1] / size, p[2] / size, s),
+          noise(p[0] / size + 31.4, p[1] / size, p[2] / size, s),
+          noise(p[0] / size, p[1] / size + 47.2, p[2] / size, s),
+        ),
+      frequency: 1 / size,
+      phase: s,
+      offsets: EDDY_OFFSETS,
+    };
+  }
+
+  /** The tables of the eddies' noise in `kernels`' memory, for its noise kernels. */
+  eddyTables(kernels: KernelModule): SimplexTables {
+    return simplexTables(kernels, eddyRandom());
   }
 }
 
@@ -291,4 +309,10 @@ function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): P
       if (along) vec3.normalize(along, axis);
     },
   };
+}
+
+// The eddies' noise is one function wherever it is worked out: the same numbers seed its tables
+function eddyRandom(): () => number {
+  const random = new ParticleRandom(EDDY_SEED);
+  return () => random.next();
 }

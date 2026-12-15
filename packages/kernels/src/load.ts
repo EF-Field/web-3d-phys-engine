@@ -1,10 +1,10 @@
+import init from '../wasm/kernels.wasm?init';
 import { KernelModule } from './module';
-import { PREBUILT } from './prebuilt';
 
 /**
- * An instance of the prebuilt module. Its bytes travel in the script that imports this, so a
- * worker, a page and a test load it alike, with no file of its own to fetch.
+ * A new instance of the prebuilt module (`wasm/kernels.wasm`), by Vite's own WebAssembly
+ * import: fetched and compiled in a page or a worker, read from the file under Vitest.
  */
 export async function loadKernels(): Promise<KernelModule> {
-  return KernelModule.instantiate(Uint8Array.from(atob(PREBUILT), (c) => c.charCodeAt(0)));
+  return KernelModule.of(await init());
 }

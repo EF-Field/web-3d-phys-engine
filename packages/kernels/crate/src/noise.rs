@@ -127,3 +127,51 @@ pub unsafe extern "C" fn noise_simplex4(params: *const Simplex4Params, from: u32
         row += crate::QUAD;
     }
 }
+
+/// `noise_simplex4_vector`: for each row, a vector of three noises of one function, each at the
+/// row's point times `frequency` plus its own offset, at `w` in the fourth dimension.
+#[repr(C)]
+pub struct Simplex4VectorParams {
+    frequency: f32,
+    offset: [[f32; 3]; 3],
+    w: f32,
+    perm: *const u8,
+    grad: [*const f32; 4],
+    point: [In; 3],
+    out: [Out; 3],
+}
+
+#[no_mangle]
+pub extern "C" fn noise_simplex4_vector_words() -> u32 {
+    (core::mem::size_of::<Simplex4VectorParams>() / 4) as u32
+}
+
+/// # Safety
+/// `params` must point at a filled block whose planes hold the rows `from .. to` and whose
+/// tables hold 512 values each.
+#[no_mangle]
+pub unsafe extern "C" fn noise_simplex4_vector(
+    params: *const Simplex4VectorParams,
+    from: u32,
+    to: u32,
+) {
+    let p = &*params;
+    let tables = Tables {
+        perm: core::slice::from_raw_parts(p.perm, 512),
+        grad: p.grad.map(|g| core::slice::from_raw_parts(g, 512)),
+    };
+    let w = f32x4::splat(p.w);
+    let mut row = from as usize;
+    while row < to as usize {
+        let x = p.point[0].quad(row) * p.frequency;
+        let y = p.point[1].quad(row) * p.frequency;
+        let z = p.point[2].quad(row) * p.frequency;
+        for (out, offset) in p.out.iter().zip(p.offset.iter()) {
+            out.set_quad(
+                row,
+                tables.at(x + offset[0], y + offset[1], z + offset[2], w),
+            );
+        }
+        row += crate::QUAD;
+    }
+}

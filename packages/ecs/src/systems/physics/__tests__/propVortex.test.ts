@@ -3,13 +3,20 @@ import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { VortexComponent, type VortexLoop } from '../../../components/physics/VortexComponent';
+import type { Eddies } from '../propAir';
 import { SimpleAir } from '../props/air';
 import { PropFacts } from '../props/facts';
 import { emptyInput, type VortexInput } from '../props/protocol';
 import { driftVortex, shedLoop } from '../vortex';
 
 const UNIT = 4;
-const still = () => vec3.create();
+const NOWHERE = [0, 0, 0] as const;
+const still: Eddies = {
+  at: () => vec3.create(),
+  frequency: 1,
+  phase: 0,
+  offsets: [NOWHERE, NOWHERE, NOWHERE],
+};
 
 interface Shed {
   loop: VortexLoop;

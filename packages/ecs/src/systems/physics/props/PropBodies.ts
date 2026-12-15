@@ -3,7 +3,7 @@ import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
-import { aeroForce, quatOf, type Turbulence } from '../propAir';
+import { aeroForce, type Eddies, quatOf } from '../propAir';
 import { type PropFacts, type PropSweep, WAKE_TURBULENCE } from './facts';
 import { kickVelocity } from './kick';
 import type { PropModels } from './models';
@@ -244,7 +244,7 @@ export class PropBodies {
     kind: FieldKind,
     unit: number,
     scale: number,
-    eddies: Turbulence,
+    eddies: Eddies,
     deltaTime: number,
   ): void {
     // A force applied off the center leaves a torque too, which resetForces keeps

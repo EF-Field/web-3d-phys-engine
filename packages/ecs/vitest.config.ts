@@ -4,7 +4,7 @@ import { aliasesOf, sourcePlugins } from '../../scripts/vite-sources.ts';
 export default defineConfig({
   plugins: sourcePlugins(),
   test: {
-    environment: 'jsdom',
+    environment: 'node',
     globals: true,
 
     include: ['src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],

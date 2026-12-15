@@ -38,7 +38,7 @@ pnpm dev
 
 **Vitest is the only test runner** (Jest was removed 2026-12-03). There is **no root `test`
 script** and no root vitest config — tests run per package. Five packages have a Vitest setup:
-ecs (`packages/ecs/vitest.config.ts`, jsdom + setup file), renderer
+ecs (`packages/ecs/vitest.config.ts`, node environment + setup file), renderer
 (`packages/renderer/vitest.config.ts`, node environment, mirrors the ecs aliases/loaders),
 animation (`packages/animation/vitest.config.ts`, node environment, its own alias only) and
 web-client (`packages/web-client/vitest.config.ts`, node environment, the renderer's aliases;
@@ -183,10 +183,12 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   (`kernel.ts`: a kernel is an exported name and a params layout, `KernelCall` its params
   block; `library.ts` declares the ones the module holds — staggered-grid and cell-field
   sampling, 4D simplex noise matching `simplex-noise`, flight through air). The module is Rust
-  (`crate/`, `wide` over simd128, no wasm-bindgen) and is checked in prebuilt as base64
-  (`src/prebuilt.ts`, generated; `pnpm --filter @web-3d-phys-engine/kernels build:wasm`
-  rebuilds it, the only step that needs cargo), so `loadKernels` (`load.ts`) gives an instance
-  in a worker, a page and a test alike. No row's result depends on another's, so a run of rows
+  (`crate/`, `wide` over simd128, no wasm-bindgen) and is checked in prebuilt
+  (`wasm/kernels.wasm`; `pnpm --filter @web-3d-phys-engine/kernels build:wasm` rebuilds it,
+  the only step that needs cargo) and `loadKernels` (`load.ts`) instantiates it through Vite's
+  `.wasm?init` import: fetched in a page or a worker, read from the file in a test — one in
+  the `node` environment, since under jsdom Vitest transforms as for a browser and the import
+  fetches a URL no server answers. No row's result depends on another's, so a run of rows
   is a unit of work (`cutRows`). A kernel repeats a formula of `packages/physics` in `f32` and
   its test holds it to that formula. It imports no package; ecs's prop simulation runs the
   flying props' step and the air grid's velocity on it (`PropWorld.kernels`). Design: the

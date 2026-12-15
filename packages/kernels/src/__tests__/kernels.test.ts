@@ -2,7 +2,7 @@ import { Physics } from '@physics';
 import { createNoise4D } from 'simplex-noise';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { cutRows, KernelCall } from '../kernel';
-import { fluidFly, gridScalar, gridVelocity, simplexNoise4 } from '../library';
+import { fluidFly, gridScalar, gridVelocity, simplexNoise4, simplexNoise4Vector } from '../library';
 import { loadKernels } from '../load';
 import type { KernelModule } from '../module';
 import { simplexTables } from '../noise';
@@ -143,6 +143,36 @@ describe('the noise kernel', () => {
     }
     expect(span).toBeGreaterThan(0.5);
   });
+  it('gives a vector of three noises of one function, each at its own offset', () => {
+    const noise = createNoise4D(seeded(7));
+    const tables = simplexTables(kernels, seeded(7));
+    const table = new Table(kernels, { point: 3, value: 3 }, ROWS);
+    scatter(table, seeded(5));
+    const frequency = 1 / 0.3;
+    const offsets = [
+      [0, 0, 0],
+      [31.4, 0, 0],
+      [0, 47.2, 0],
+    ];
+    new KernelCall(kernels, simplexNoise4Vector)
+      .set({
+        frequency,
+        offset: offsets.flat(),
+        w: 2.5,
+        perm: tables.perm.address,
+        grad: tables.grad.map((block) => block.address),
+        point: table.addresses('point'),
+        out: table.addresses('value'),
+      })
+      .run(0, table.rows);
+    for (let row = 0; row < ROWS; row++) {
+      const [x, y, z] = [0, 1, 2].map((k) => table.plane('point', k)[row] * frequency);
+      for (let k = 0; k < 3; k++) {
+        const [ox, oy, oz] = offsets[k];
+        expect(table.plane('value', k)[row]).toBeCloseTo(noise(x + ox, y + oy, z + oz, 2.5), 3);
+      }
+    }
+  });
 });
 
 describe('the flight kernel', () => {
@@ -219,6 +249,7 @@ describe('the module', () => {
     expect(() => new KernelCall(kernels, gridVelocity)).not.toThrow();
     expect(() => new KernelCall(kernels, gridScalar)).not.toThrow();
     expect(() => new KernelCall(kernels, simplexNoise4)).not.toThrow();
+    expect(() => new KernelCall(kernels, simplexNoise4Vector)).not.toThrow();
     expect(() => new KernelCall(kernels, fluidFly)).not.toThrow();
     expect(() => new KernelCall(kernels, { name: 'fluid_fly', layout: { dt: 'f32' } })).toThrow(
       /declared with 1 words/,
