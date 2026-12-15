@@ -4,6 +4,7 @@ import { quat, vec3 } from 'gl-matrix';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   type CastCenter,
+  type CastEffect,
   CastEffectsComponent,
 } from '../../../components/combat/CastEffectsComponent';
 import {
@@ -309,7 +310,7 @@ describe('prop air', () => {
     world.addEntity(caster);
     await land(caster, [0, 0, 0]);
     strikes.active.push({
-      effect: { kind: 'impact', center: 'caster' },
+      effect: landing('caster'),
       seconds: Infinity,
       dealt: false,
     });
@@ -345,7 +346,7 @@ describe('prop air', () => {
     world.addEntity(caster);
     await land(caster, [0, 0, 0]);
     strikes.active.push({
-      effect: { kind: 'impact', center: 'caster' },
+      effect: landing('caster'),
       seconds: Infinity,
       dealt: false,
     });
@@ -360,6 +361,14 @@ describe('prop air', () => {
     expect(bodies()[0].translation().x - start.x).toBeGreaterThan(0);
   });
 
+  // The caster's body hitting the ground at `center`
+  const landing = (center: CastCenter): CastEffect => ({
+    kind: 'lay',
+    center,
+    ground: 0.5,
+    effect: { kind: 'blast', energy: { of: 'fall' } },
+  });
+
   // The caster comes down onto `at` from IMPACT_DROP over its last frames
   const land = async (caster: Entity, at: [number, number, number]) => {
     const transform = caster.getComponent<Transform3DComponent>(Transform3DComponent.componentName);
@@ -370,11 +379,11 @@ describe('prop air', () => {
   };
 
   // A blast struck by a caster landing at `at`, centered on `center`; its cast keeps a point
-  // `landing` under the name `triggerpos`
+  // `kept` under the name `triggerpos`
   const blastFrom = async (
     at: [number, number, number],
     center: CastCenter,
-    landing?: [number, number, number],
+    kept?: [number, number, number],
   ) => {
     const caster = world.createEntity('object');
     caster.addComponent(
@@ -393,13 +402,13 @@ describe('prop air', () => {
         values: new Map(),
       },
     });
-    if (landing) spawns.context.set('triggerpos', [{ point: vec3.fromValues(...landing) }]);
+    if (kept) spawns.context.set('triggerpos', [{ point: vec3.fromValues(...kept) }]);
     caster.addComponent(spawns);
     caster.addComponent(new MotionSourceComponent(IMPACTOR));
     world.addEntity(caster);
     await land(caster, at);
     strikes.active.push({
-      effect: { kind: 'impact', center },
+      effect: landing(center),
       seconds: Infinity,
       dealt: false,
     });

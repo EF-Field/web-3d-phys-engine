@@ -236,10 +236,10 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   and settle with those: `sampleAir` / `depositIntoAir` / `giveToAir`, then `advanceAir`; its flow is the scene's medium
   field: `air/momentum.ts` gives it impulses, `Push`, and reads its velocity at a point, and
   `core/drag.ts` is the force it puts on what it flows past; `air/window.ts` moves the grid by whole cells as a window on an atmosphere without end, what it leaves and what it comes to cover crossing the boundary, and `AirWindowSystem` keeps it on the player's character (`air.absorb`: a layer along the open boundary where the flow is brought to the atmosphere's); `ecs/worldFlow.ts` lays the air in the scene and `AirMomentumSystem` runs it: its flow goes out as ecs's
-  `AirFlowComponent`, and what the characters' moves do to the world by their momentum (sweeps, impacts: ecs's
-  `WorldActionsComponent`, written by the combat `MotionEffectSystem`) comes in as pushes; the body forces of the
+  `AirFlowComponent`, and what the characters' moves do to the world by their momentum (sweeps: ecs's
+  `WorldActionsComponent`, written by the combat `MotionEffectSystem`; blasts, by `BurstSystem`) comes in as pushes; the body forces of the
   casts — magic: pulls, kicks, and the force fields laid in the world as entities of their own
-  (`ForceFieldComponent`, type `areaEffect`, laid by `ForceFieldSystem`, removed by `LifecycleSystem` when their
+  (`ForceFieldComponent`, type `areaEffect`, laid by `createWorldEffect`, removed by `LifecycleSystem` when their
   time is up) — reach the loose props, through `PropActionSystem`, and of them only a field's damping the air,
   a force over a body of still air being held by the pressure it raises).
   `world/` holds a scene's reactions with no ECS in them: the step over carriers (`step.ts`), the
@@ -357,6 +357,13 @@ any new renderer→ecs import as a layering violation, not a convenience.
   population: components, types, how an entity is placed; `near` / `grid` / `members` read the
   step's grid) and `SpatialGridSystem` (SPATIAL_GRID: starts each step); the dormant 2D gameplay
   systems search the screen-plane populations of `systems/screenPopulations.ts`.
+- **A physical effect is an entity, laid through one entry**: `createWorldEffect`
+  (`entities/areaEffects/worldEffect.ts`; `WorldEffect`: blast, impulse, field, heat, wave, air
+  blade, in SI) is what a cast, a projectile's hit or a stage calls; each effect's own system runs
+  it and none knows who set it off. A move lays one through a cast's `lay` effect
+  (`CastEffectSystem`), and which move lays what is a row of hgrp's `HGRP_MOVE_EFFECTS`
+  (`readers/castEffects.ts`): giving a move an explosion is a row there, never new code. Design:
+  the kb's `design/physics/area-effects.md`.
 - `World` (`packages/ecs/src/core/ecs/World.ts`) is the coordinator — there is no separate
   SystemManager. Systems register with a `SystemPriorities` value (lower = earlier;
   per-group ranges `group * 1000`, step 10 inside a group, so a new system takes a free value

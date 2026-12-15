@@ -1,11 +1,12 @@
+import { Physics } from '@physics';
 import type { Vec3 } from '../../../types/types';
 import type { ParticleRandom } from '../../rendering/particles/random';
 import type { KickInput } from './protocol';
 
 /**
- * The velocity `kick` gives one prop at `position`, into `out` at `offset`: the kick's own, plus
- * a part drawn uniformly from the ball `spread` times its speed across, so no two props fly
- * alike. A jolt's is turned, `outward` of its speed, away from where it set off along the ground.
+ * The velocity `kick` gives one prop at `position`, into `out` at `offset`: the kick's own, or
+ * its throw's from there (LobInput), plus a part drawn uniformly from the ball `spread` times its
+ * speed across, so no two props fly alike. A jolt's is turned, `outward` of its speed, away from where it set off along the ground.
  */
 export function kickVelocity(
   out: { [k: number]: number },
@@ -15,7 +16,9 @@ export function kickVelocity(
   position: Vec3,
 ): void {
   const { spread, jolt } = kick;
-  let [vx, vy, vz] = kick.velocity;
+  const given = kick.velocity;
+  let [vx, vy, vz] =
+    'to' in given ? Physics.Motion.lob(position, given.to, given.rise, given.gravity) : given;
   if (jolt) {
     const dx = position[0] - jolt.center[0];
     const dz = position[2] - jolt.center[2];

@@ -1,34 +1,24 @@
 import type { Physics } from '@physics';
 import { Component } from '../../core/ecs/Component';
+import type { WorldEffect } from '../../entities/areaEffects/worldEffect';
 
 /** How heavy a move is: an attack's, a skill's or an ultimate's. */
 export type MoveTier = 'attack' | 'skill' | 'ultimate';
 
 /**
  * Where a cast's effect centers: on the caster, on the entity its cast spawned last (where the
- * skill was released), or on the first target its cast keeps under a context name
- * (SkillSpawnsComponent.context: where a skill lands).
+ * skill was released), on the first target its cast keeps under a context name
+ * (SkillSpawnsComponent.context: where a skill lands), or at a place in the caster's frame (its
+ * root's, metres).
  */
-export type CastCenter = 'caster' | 'spawned' | { context: string };
+export type CastCenter = 'caster' | 'spawned' | { context: string } | { onCaster: Physics.Vec3 };
 
 /**
- * The place a cast's effect fills, metres: an upright cylinder `radius` around and `height`
- * tall, standing `above` metres over the center.
+ * An impulse's throw of each thing to one place (KickLob), by where that is from its cast.
  */
-export interface CastArea {
-  center: CastCenter;
-  radius: number;
-  height: number;
-  above: number;
-}
-
-/**
- * The volumes a move's hits land in (CastHitShape, their places all taken as `known`), placed
- * about where the cast centers and turned as the caster faces.
- */
-export interface CastVolumes {
-  center: CastCenter;
-  shapes: CastHitShape[];
+export interface CastLob {
+  to: CastCenter;
+  rise: number;
 }
 
 /**
@@ -49,64 +39,85 @@ export type CastHitShape = {
   | { shape: 'sphere'; radius: number }
 );
 
+/** The space a move's hits land in, in the frame of its caster's root (metres). */
+export function hitVolumes(shapes: readonly CastHitShape[]): Physics.Volume.Compound {
+  return {
+    kind: 'compound',
+    at: [0, 0, 0],
+    rotation: [0, 0, 0, 1],
+    parts: shapes.map((shape) => ({
+      at: shape.offset,
+      rotation: shape.rotation,
+      solid: solidOf(shape),
+    })),
+  };
+}
+
+function solidOf(shape: CastHitShape): Physics.Volume.Solid {
+  switch (shape.shape) {
+    case 'box':
+      return { kind: 'box', size: shape.size };
+    case 'cylinder': {
+      const { radius, inner, height, angle } = shape;
+      return {
+        kind: 'sector',
+        radius,
+        inner,
+        height,
+        angle: angle === undefined ? undefined : (angle * Math.PI) / 180,
+      };
+    }
+    case 'sphere':
+      return { kind: 'ball', radius: shape.radius };
+  }
+}
+
 /**
- * What a cast does to the world around it (SI units, metres). What the bodies and blades do by
- * their momentum — sweep, impact — MotionEffectSystem deals, to the air and the props alike; the
- * body forces — kick, field — ForceFieldSystem: a kick at once, a field as a
- * force field of its own (ForceFieldComponent) that lasts the effect's seconds, however the cast
- * goes on. A body force reaches every prop in its area, characters excepted:
- * - `sweep`: the caster's weapon blade sweeps: it leaves the air it goes through `share` of its
- *   speed, up to the momentum the weapon has, and strikes what it hits as the level of physics
- *   there has it (SimplePhysicsConfig by its `tier`, or the blade's mass); with an `aim` (a unit direction in the caster's frame: the
- *   way the move's hit volumes reach) it throws an air wave that way as it ends;
- * - `impact`: once, the caster's body hits the ground at `center` with the kinetic energy of
- *   its fall, which sets how far and how fast the air runs out along the ground; a `slam` (a hit
- *   the move's data puts on the ground) hits the ground under `center` instead, with the energy
- *   `slam` times that of a plunging attack from the top of the caster's jump;
- * - `kick`: once, everything within the area (or the hit volumes) gains `velocity`, scattered about it by up to
- *   `spread` of its speed, each its own way; a `ballistic` kick carries what it lifts clear of
- *   the air, on its velocity and gravity alone, until it lands or a field takes it;
- * - `field`: from `delay` seconds on, for the effect's seconds, everything within the area is
- *   accelerated by `law`, and its motion dies away at `rate` per second; the field is laid `at`
- *   metres over the center (the area's foot unless given), where a radial law has its source.
- *   Fields add up: a cast that both draws and lifts lays two.
- * - `heat`: for the effect's seconds, the area (or the hit volumes) is filled with matter held
- *   at `temperature` K, which every carrier of heat in it exchanges heat with through its
- *   surface, `conductance` W per m² per K: laid as heat of its own (HeatFieldComponent), however
- *   the cast goes on.
+ * The energy of a cast's blast by its caster (MotionSourceComponent): of its body's fall as it
+ * hits the ground, or `times` that of its plunging attack from the top of its jump, by its gain
+ * for the move's `tier` when given. Either by its impact gain.
+ */
+export type CastEnergy = { of: 'fall' } | { of: 'plunge'; times: number; tier?: MoveTier };
+
+/**
+ * A world effect as a cast gives it: a blast's energy may be its caster's (and goes into the
+ * ground by its caster's share when none is given), an impulse's throw may be to a place of the
+ * cast.
+ */
+export type CastWorldEffect =
+  | Exclude<WorldEffect, { kind: 'blast' | 'impulse' }>
+  | { kind: 'blast'; energy: number | CastEnergy; ground?: number }
+  | (Omit<Extract<WorldEffect, { kind: 'impulse' }>, 'velocity'> & {
+      velocity: Physics.Vec3 | CastLob;
+    });
+
+/**
+ * What a cast does to the world around it:
+ * - `lay`: once, a physical effect (WorldEffect) is laid where the cast centers, `above` metres
+ *   over it, turned as the caster faces, and is an entity of its own from then on, however the
+ *   cast goes on (CastEffectSystem). With `ground`, it is laid on the ground found no further
+ *   than that many metres under the center, and not at all over none;
+ * - `sweep`: the caster's weapon blade sweeps (MotionEffectSystem): it leaves the air it goes
+ *   through `share` of its speed, up to the momentum the weapon has, and strikes what it hits as
+ *   the level of physics there has it (SimplePhysicsConfig by its `tier`, or the blade's mass);
+ *   with an `aim` (a unit direction in the caster's frame: the way the move's hit volumes reach)
+ *   it throws an air wave that way as it ends;
  * - `hitArea`: the volumes the move's hits land in by its data (CastHitShape), which nothing
  *   deals: they are drawn when asked (StrikeViewSystem), beside what the blade really sweeps.
- * A sweep is as heavy as its `tier`, an impact as its caster (MotionSourceComponent's gains).
  */
 export type CastEffect =
+  | {
+      kind: 'lay';
+      center: CastCenter;
+      above?: number;
+      ground?: number;
+      effect: CastWorldEffect;
+    }
   | {
       kind: 'sweep';
       tier: MoveTier;
       share: number;
       aim?: Physics.Vec3;
-    }
-  | { kind: 'impact'; center: CastCenter; slam?: number }
-  | {
-      kind: 'kick';
-      area: CastArea | CastVolumes;
-      velocity: Physics.Vec3;
-      spread?: number;
-      ballistic?: boolean;
-    }
-  | {
-      kind: 'field';
-      area: CastArea;
-      at?: number;
-      law: Physics.Field.Law;
-      rate: number;
-      delay?: number;
-    }
-  | {
-      kind: 'heat';
-      area: CastArea | CastVolumes;
-      temperature: number;
-      conductance: number;
-      seconds: number;
     }
   | { kind: 'hitArea'; shapes: CastHitShape[] };
 
@@ -120,7 +131,7 @@ export interface AirWaveCharge {
 
 /**
  * An effect of a cast going on: for how long it was opened (seconds; Infinity for one its cast
- * ends), whether a one-off effect has been dealt (a force field laid counts as dealt), and for
+ * ends), whether it has been dealt (laid in the world, or drawn), and for
  * a sweep the air wave it has gathered so far, the number its strike goes by for what reads it
  * (once it has one), the momentum (N·s) it has given the air and the vortex entity it sheds onto
  * (its id, once it has shed one).
@@ -138,8 +149,8 @@ export interface CastMove {
 /**
  * The effects of a character's casts going on now. A combat hook opens each as a state of the
  * cast (CombatAction `effect`) and its end takes it away, into `ended` — what ended since
- * MotionEffectSystem last took them (a sweep's end throws its air wave); a force field it laid
- * stays for its own time.
+ * MotionEffectSystem last took them (a sweep's end throws its air wave); what it laid in the
+ * world stays for its own time.
  */
 export class CastEffectsComponent extends Component {
   static componentName = 'CastEffects';

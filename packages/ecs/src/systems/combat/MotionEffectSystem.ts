@@ -19,30 +19,14 @@ import { SkeletonComponent } from '../../components/rendering/SkeletonComponent'
 import { SocketComponent } from '../../components/rendering/SocketComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
-import type { World } from '../../core/ecs/World';
 import { System } from '../../core/ecs/System';
 import { airBladeOf, createAirWaveEntity } from '../../entities/areaEffects/airWave';
-import { createWaveEntity } from '../../entities/areaEffects/wave';
 import { createVortexEntity } from '../../entities/areaEffects/vortex';
 import { resolveGLTFModel } from '../animation/skeletonModel';
 import { airFlowVelocity } from '../physics/airFlow';
-import { CollisionWorldSystem } from '../physics/CollisionWorldSystem';
 import { shedLoop } from '../physics/vortex';
-import { castCenterOf } from './castCenter';
-import {
-  impactBlast,
-  type Push,
-  sweepPush,
-  sweepVortex,
-  type Vortex,
-  wakePush,
-} from './castPushes';
+import { type Push, sweepPush, sweepVortex, type Vortex, wakePush } from './castPushes';
 
-const DOWN: [number, number, number] = [0, -1, 0];
-// Metres: how near the ground an impact's center lies for its wave to run along it
-const GROUND_PROBE = 0.5;
-// Metres: how far under its center a slam finds the ground it hits
-const SLAM_REACH = 50;
 // m/s: a blade whose middle moves slower than this is carried, not swung: it sweeps nothing (a
 // swing's middle runs at 10 m/s and more, a weapon carried at a walk at 1 to 2)
 const SWINGING = 3;
@@ -52,16 +36,14 @@ const SAME_RUNG = 1e-6;
 /**
  * Deals what the characters' bodies and blades do to the world this frame, from the frame's final
  * poses, into the scene's WorldActionsComponent: each sweeping blade's pass since the last frame,
- * both through what it hits and as the momentum it gives the air; each impact of a cast once, of its caster's
- * body's kinetic energy as it fell; and the air each character's body moves through. An impact whose center has not been found
- * goes off nowhere yet. The vortex loops a sweep sheds frame after frame go onto its swing's
+ * both through what it hits and as the momentum it gives the air; and the air each character's body moves through. The vortex loops a sweep sheds frame after frame go onto its swing's
  * vortex entity (VortexComponent), which its move keeps the id of. A sweep with an aim throws off an air wave as it ends
  * (CastEffectsComponent.ended) where the scene throws them (AirWaveSettingsComponent), an
  * entity of its own for AirWaveSystem to fly: the air its blade swept, the way it aims, at the
  * blade's fastest. Where the blades and the bodies were for that is kept on
  * their components (WeaponBladeComponent, MotionSourceComponent), so a component used again
- * starts afresh, and what each sweep has done so far on its move (CastMove). The body forces of
- * a cast are ForceFieldSystem's.
+ * starts afresh, and what each sweep has done so far on its move (CastMove). What a cast
+ * lays in the world is CastEffectSystem's.
  */
 export class MotionEffectSystem extends System {
   static readonly systemName = 'MotionEffectSystem';
@@ -69,7 +51,6 @@ export class MotionEffectSystem extends System {
   // The last number a sweep strike was given
   private struck = 0;
   private readonly placement = mat4.create();
-  private readonly centerScratch = mat4.create();
   private readonly basis = mat3.create();
   // The hosts of the blades drawn this frame: they strike with those, not their limbs
   private readonly armed = new Set<string>();
@@ -85,16 +66,11 @@ export class MotionEffectSystem extends System {
       ?.tryGetComponent(WorldActionsComponent);
     if (!out) return;
     out.sweeping.length = 0;
-    const collision = this.world.getSystem<CollisionWorldSystem>(
-      CollisionWorldSystem.systemName,
-      this.priority,
-    );
     for (const caster of this.world.getEntitiesWithComponents([CastEffectsComponent])) {
       const casts = caster.getComponent<CastEffectsComponent>(CastEffectsComponent.componentName);
       const source = caster.tryGetComponent(MotionSourceComponent);
       for (const move of casts.active) {
         if (move.effect.kind === 'sweep') out.sweeping.push(this.strikeOf(move));
-        if (move.effect.kind === 'impact') this.impact(out, caster, move, source, collision);
       }
       for (const move of casts.ended.splice(0)) this.throwWave(out, caster, move, source);
     }
@@ -105,64 +81,6 @@ export class MotionEffectSystem extends System {
     this.moveBodies(deltaTime, out, flow);
     this.sweepBlades(deltaTime, out);
     this.sweepLimbs(deltaTime, out);
-  }
-
-  // An impact of a cast, once, about where it centers: the caster's body hitting the ground sets
-  // the air moving out along it with the kinetic energy of its fall, the weight of body and weapon
-  // over the height it came down from. Its speed as its clip moves it is not that: a clip may
-  // dive faster than anything falls
-  private impact(
-    out: WorldActionsComponent,
-    caster: Entity,
-    move: CastMove,
-    source: MotionSourceComponent | undefined,
-    collision: CollisionWorldSystem | null,
-  ): void {
-    const effect = move.effect as Extract<CastEffect, { kind: 'impact' }>;
-    if (move.dealt) return;
-    const { unit } = out;
-    const center = castCenterOf(this.world, caster, effect.center, this.centerScratch);
-    if (!center) return;
-    move.dealt = true;
-    // A body of no physique has no energy to set free
-    if (!source) return;
-    const mass = source.mass + source.weaponMass;
-    if (effect.slam !== undefined) {
-      const above: Physics.Vec3 = [center[0], center[1] + GROUND_PROBE * unit, center[2]];
-      const ground = collision?.castGround(above, DOWN, SLAM_REACH * unit)?.point ?? center;
-      const metres: Physics.Vec3 = [ground[0] / unit, ground[1] / unit, ground[2] / unit];
-      const energy =
-        effect.slam * mass * Physics.const.GRAVITY * source.jumpHeight * source.gain.impact;
-      this.dealImpact(out, metres, energy, source.gain.ground);
-      return;
-    }
-    // The wave runs along the ground: an impact in the air sets none off
-    const probe = GROUND_PROBE * unit;
-    const above: Physics.Vec3 = [center[0], center[1] + probe, center[2]];
-    if (collision && !collision.castGround(above, DOWN, 2 * probe)) return;
-    const metres: Physics.Vec3 = [center[0] / unit, center[1] / unit, center[2] / unit];
-    const drop = Math.max(0, source.fallFrom - metres[1]);
-    const energy = mass * Physics.const.GRAVITY * drop * source.gain.impact;
-    this.dealImpact(out, metres, energy, source.gain.ground);
-  }
-
-  // An impact's energy, `ground` of it into the ground, the rest into the air: a push on the air
-  // at once, and a wave through each running out from it (wave entities), the ground's throwing
-  // what lies on it, the air's blowing out along the ground
-  private dealImpact(
-    out: WorldActionsComponent,
-    center: Physics.Vec3,
-    energy: number,
-    ground: number,
-  ): void {
-    const share = Math.min(1, Math.max(0, ground));
-    dealBlast(this.world, out, center, energy * (1 - share));
-    const { unit } = out;
-    createWaveEntity(this.world, {
-      center: [center[0] * unit, center[1] * unit, center[2] * unit],
-      medium: 'ground',
-      energy: energy * share,
-    });
   }
 
   // The characters' own motion: the air each walks through
@@ -567,7 +485,6 @@ export class MotionEffectSystem extends System {
     });
   }
 
-  // A blast's push on the air at once, and the wave it sets running along the ground
   private strikeOf(move: CastMove): number {
     move.strike ??= ++this.struck;
     return move.strike;
@@ -576,34 +493,6 @@ export class MotionEffectSystem extends System {
 
 function inWorld<S extends Physics.Volume.Shape>(shape: S, unit: number): S {
   return Physics.Volume.rescale(shape, [0, 0, 0], 1 / unit) as S;
-}
-
-/**
- * A blast of `energy` J on the ground at `center` (metres): its push on the air at once, and the
- * wave through the air it sets running out along the ground, as wide as the blast.
- */
-export function dealBlast(
-  world: World,
-  out: WorldActionsComponent,
-  center: ArrayLike<number>,
-  energy: number,
-): void {
-  const blast = impactBlast(center, energy);
-  if (!blast) return;
-  const { unit } = out;
-  dealAction(out, {
-    kind: 'blast',
-    shape: inWorld(blast.shape, unit),
-    impulse: blast.impulse,
-    speed: blast.speed,
-  });
-  const { base, radius } = blast.shape;
-  createWaveEntity(world, {
-    center: [base[0] * unit, base[1] * unit, base[2] * unit],
-    medium: 'air',
-    energy,
-    width: radius,
-  });
 }
 
 // The skeleton nodes of each limb's bones (2 a limb, -1 for none), from its model's humanoid

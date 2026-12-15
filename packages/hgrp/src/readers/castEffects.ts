@@ -1,16 +1,13 @@
 import { Physics } from '@physics';
-import type { SkillKey } from '@animation/locomotion/graph';
-import type { CastCenter, CastEffect } from '@ecs/components/combat/CastEffectsComponent';
+import type { CastCenter, CastEffect, MoveTier } from '@ecs/components/combat/CastEffectsComponent';
 import type { CombatHook } from '@ecs/components/combat/CombatStatesComponent';
 import type { HGRPBattle } from '../formats/battle';
 
-// What a character's moves and skills do to the world around them (CastEffectsComponent): the
-// air and the loose props alike. The skill data says when a skill hits and how far a hit
-// reaches, not what it does to the air or to loose objects: the effects and their tuning are the
-// engine's own, written here. Every attack's hit sweeps the weapon's blade, a plunging attack's
-// landing is an impact of the caster's body by its fall, and a skill on a key does what its
-// character's entry says, by template id and key. What a move does by its momentum (a sweep, an impact) is aerodynamic; what a skill does by magic (a pull, a
-// lift, a damping) is a body force on what lies in its area.
+// What a character's moves do to the world around them (CastEffectsComponent). The skill data says
+// when a move hits and how far a hit reaches, not what it does to the air or to loose objects:
+// that is the engine's own. Every attack's hit sweeps the weapon's blade and a plunging attack's
+// landing is a blast of the caster's fall; anything else a move does is a row of HGRP_MOVE_EFFECTS,
+// one of the engine's physical effects (WorldEffect) laid at a moment of the move.
 
 // A blade leaves the air it sweeps C_d / 2 of a flat plate's share of its speed. A character's
 // gain makes its strikes stronger than real ones (HGRP_GAIN_PARAMS); what a strike does to what
@@ -25,18 +22,48 @@ export const HGRP_SWEEP: Extract<CastEffect, { kind: 'sweep' }> = {
 // launches one target, not a heap of leaves)
 export const HGRP_LAUNCH_SPREAD = 0.3;
 
-/** A plunging attack's landing: the caster's body hits the ground with what speed it falls at. */
-export const HGRP_LANDING: CastEffect = { kind: 'impact', center: 'caster' };
+// m under a landing's or a slam's center the ground it hits is found: a body lands on the ground it
+// is at (one hitting in the air sets nothing off), a slam strikes down from wherever the caster is
+const LANDING_REACH = 0.5;
+const SLAM_REACH = 50;
 
-/**
- * An effect at some hits of a skill: `hits` picks them by their place among the skill's damage
- * actions (all of them when absent), `effect` makes it from the skill's blackboard (metres), and
- * it lasts `seconds` from the hit: a number, a blackboard value, or until a later hit.
- */
-export interface HGRPEffectRule {
-  hits?: readonly number[];
-  seconds: number | { blackboard: string } | { untilHit: number };
-  effect: (blackboard: (key: string) => number) => CastEffect;
+/** A plunging attack's landing: the caster's body hits the ground with what speed it falls at. */
+export const HGRP_LANDING: CastEffect = {
+  kind: 'lay',
+  center: 'caster',
+  ground: LANDING_REACH,
+  effect: { kind: 'blast', energy: { of: 'fall' } },
+};
+
+/** A hit on the ground under `center`, `times` as hard as a plunging attack's landing. */
+export function groundSlam(center: CastCenter, times: number, tier?: MoveTier): CastEffect {
+  return {
+    kind: 'lay',
+    center,
+    ground: SLAM_REACH,
+    effect: { kind: 'blast', energy: { of: 'plunge', times, ...(tier && { tier }) } },
+  };
+}
+
+/** The upright column of a place: `radius` m round and `height` m tall, its foot `foot` m over it. */
+function column(radius: number, height: number, foot = 0): Physics.Volume.Cylinder {
+  return { kind: 'cylinder', base: [0, foot, 0], radius, height };
+}
+
+/** A row of HGRP_MOVE_EFFECTS: what is laid, and when. */
+export interface HGRPMoveEffect {
+  // At a frame of the move's timeline, or at its hits: those picked by their place among its
+  // damage actions, or all
+  at: { frame: number } | { hits: 'all' | readonly number[] };
+  // Laid as it is, or made from the move's blackboard (metres)
+  effect: CastEffect | ((blackboard: (key: string) => number) => CastEffect);
+}
+
+export interface HGRPMoveEffects {
+  // Whether the rows are all the move does to the world: it then sweeps, slams and launches
+  // nothing besides (a pull is not also a blast)
+  only?: boolean;
+  effects: readonly HGRPMoveEffect[];
 }
 
 // The combo skill's launch: m the leaves are thrown up to against gravity alone, how far apart
@@ -47,6 +74,8 @@ const COMBO_FLOAT_SECONDS = 3;
 const COMBO_LAUNCH_SPEED = Math.sqrt(2 * Physics.const.GRAVITY * COMBO_LAUNCH_HEIGHT);
 // s the launch takes to spend its speed on gravity: when the field takes over
 const COMBO_LAUNCH_RISE = COMBO_LAUNCH_SPEED / Physics.const.GRAVITY;
+// m over its ground the combo skill reaches: what rests there and what already flies over it
+const COMBO_REACH_HEIGHT = 5;
 
 // m over where the skill was released its ball hangs: node qiu001_xishou of
 // P_aglina_normal_skill_start_02 (1.5 under its Internal, scaled 0.95), where the burst
@@ -62,139 +91,162 @@ const SKILL_CORE_RADIUS = 0.5;
 // s each pulse of the skill draws for (ours: the data times the pulses, not how long each lasts)
 const SKILL_PULSE_SECONDS = 0.4;
 
-export const HGRP_SKILL_EFFECTS: Readonly<
-  Record<string, Partial<Record<SkillKey, readonly HGRPEffectRule[]>>>
-> = {
-  chr_0013_aglina: {
-    // Each of the skill's four pulses (its hits before the burst) makes its ball a core for
-    // SKILL_PULSE_SECONDS, drawing everything in its reach toward it, harder than gravity holds
-    // it down everywhere in the reach: what it lifts gathers into a ball about the core, which
-    // falls apart between the pulses and after the last
-    skill: [
+// mifu's pull: m ahead of the caster it throws things to, and how far apart they fly (a share of the
+// throw's speed)
+const PULL_AHEAD = 2;
+const PULL_SPREAD = 0.15;
+
+/** What moves do to the world besides their blades, by skill id: to give a move an effect, add a row. */
+export const HGRP_MOVE_EFFECTS: Readonly<Record<string, HGRPMoveEffects>> = {
+  // The rope lands at its target and throws all that lies there or flies over it back to the
+  // caster's feet, each thing on its own arc against gravity alone
+  chr_0031_mifu_normalskill_1: {
+    only: true,
+    effects: [
       {
-        hits: [0, 1, 2, 3],
-        seconds: SKILL_PULSE_SECONDS,
+        at: { hits: [0] },
         effect: (bb) => ({
-          kind: 'field',
-          area: {
-            center: 'spawned',
-            radius: bb('radius'),
-            height: 2 * SKILL_CORE_HEIGHT,
-            above: 0,
+          kind: 'lay',
+          center: { context: 'targetpos' },
+          effect: {
+            kind: 'impulse',
+            region: column(bb('radius'), bb('height')),
+            velocity: { to: { onCaster: [0, 0, PULL_AHEAD] }, rise: COMBO_LAUNCH_HEIGHT },
+            spread: PULL_SPREAD,
+            ballistic: true,
           },
-          at: SKILL_CORE_HEIGHT,
-          law: {
-            kind: 'radial',
-            strength:
-              (-SKILL_CORE_LIFT_MARGIN *
-                Physics.const.GRAVITY *
-                Math.hypot(bb('radius'), SKILL_CORE_HEIGHT)) /
-              SKILL_CORE_HEIGHT,
-            core: SKILL_CORE_RADIUS,
-          },
-          rate: SKILL_CORE_DAMPING,
         }),
       },
     ],
-    // The target's ground launches everything on it into the air, each thing its own way, up
-    // against gravity alone (COMBO_LAUNCH_HEIGHT: the height the skill launches its targets to);
-    // where the launch would stop, a field cancels gravity for COMBO_FLOAT_SECONDS, holding them
-    // with what motion they have left, until gravity comes back and they fall
-    comboSkill: [
+  },
+  // The fist coming down after the punch in the air, where and when the move's own effect breaks
+  // the ground open (P_fxbat_mifu_skill_ult_start_03_crack, its fissure 2.5 m ahead)
+  chr_0031_mifu_ultimate_skill: {
+    effects: [{ at: { frame: 100 }, effect: groundSlam({ onCaster: [0, 0, 2.5] }, 1, 'ultimate') }],
+  },
+  // Each of the skill's four pulses (its hits before the burst) makes its ball a core for
+  // SKILL_PULSE_SECONDS, drawing everything in its reach toward it, harder than gravity holds
+  // it down everywhere in the reach: what it lifts gathers into a ball about the core, which
+  // falls apart between the pulses and after the last
+  chr_0013_aglina_normal_skill: {
+    only: true,
+    effects: [
       {
-        seconds: 0.4,
+        at: { hits: [0, 1, 2, 3] },
         effect: (bb) => ({
-          kind: 'kick',
-          area: { center: { context: 'triggerpos' }, radius: bb('radius'), height: 1, above: 0 },
-          velocity: [0, COMBO_LAUNCH_SPEED, 0],
-          spread: COMBO_LAUNCH_SPREAD,
-          ballistic: true,
-        }),
-      },
-      {
-        seconds: COMBO_FLOAT_SECONDS,
-        effect: (bb) => ({
-          kind: 'field',
-          area: { center: { context: 'triggerpos' }, radius: bb('radius'), height: 5, above: 0 },
-          law: { kind: 'uniform', acceleration: [0, Physics.const.GRAVITY, 0] },
-          rate: 0,
-          delay: COMBO_LAUNCH_RISE,
+          kind: 'lay',
+          center: 'spawned',
+          above: SKILL_CORE_HEIGHT,
+          effect: {
+            kind: 'field',
+            region: column(bb('radius'), 2 * SKILL_CORE_HEIGHT, -SKILL_CORE_HEIGHT),
+            law: {
+              kind: 'radial',
+              strength:
+                (-SKILL_CORE_LIFT_MARGIN *
+                  Physics.const.GRAVITY *
+                  Math.hypot(bb('radius'), SKILL_CORE_HEIGHT)) /
+                SKILL_CORE_HEIGHT,
+              core: SKILL_CORE_RADIUS,
+            },
+            damping: SKILL_CORE_DAMPING,
+            seconds: SKILL_PULSE_SECONDS,
+          },
         }),
       },
     ],
-    // The place holds what moves in it still for the skill's duration, a field of its own however
-    // the cast goes on
-    ultimate: [
+  },
+  // The target's place launches everything on its ground or over it, each thing its own way, up
+  // against gravity alone (COMBO_LAUNCH_HEIGHT: the height the skill launches its targets to);
+  // where the launch would stop, a field cancels gravity for COMBO_FLOAT_SECONDS, holding them
+  // with what motion they have left, until gravity comes back and they fall
+  chr_0013_aglina_combo_skill: {
+    only: true,
+    effects: [
       {
-        seconds: { blackboard: 'duration' },
+        at: { hits: 'all' },
         effect: (bb) => ({
-          kind: 'field',
-          area: { center: { context: 'triggerpos' }, radius: bb('radius'), height: 3, above: 0 },
-          law: { kind: 'uniform', acceleration: [0, 0, 0] },
-          rate: 20,
+          kind: 'lay',
+          center: { context: 'triggerpos' },
+          effect: {
+            kind: 'impulse',
+            region: column(bb('radius'), COMBO_REACH_HEIGHT),
+            velocity: [0, COMBO_LAUNCH_SPEED, 0],
+            spread: COMBO_LAUNCH_SPREAD,
+            ballistic: true,
+          },
+        }),
+      },
+      {
+        at: { hits: 'all' },
+        effect: (bb) => ({
+          kind: 'lay',
+          center: { context: 'triggerpos' },
+          effect: {
+            kind: 'field',
+            region: column(bb('radius'), COMBO_REACH_HEIGHT + COMBO_LAUNCH_HEIGHT),
+            law: { kind: 'uniform', acceleration: [0, Physics.const.GRAVITY, 0] },
+            damping: 0,
+            delay: COMBO_LAUNCH_RISE,
+            seconds: COMBO_FLOAT_SECONDS,
+          },
+        }),
+      },
+    ],
+  },
+  // The place holds what moves in it still for the skill's duration
+  chr_0013_aglina_ultimate_skill: {
+    only: true,
+    effects: [
+      {
+        at: { hits: 'all' },
+        effect: (bb) => ({
+          kind: 'lay',
+          center: { context: 'triggerpos' },
+          effect: {
+            kind: 'field',
+            region: column(bb('radius'), 3),
+            law: { kind: 'uniform', acceleration: [0, 0, 0] },
+            damping: 20,
+            seconds: bb('duration'),
+          },
         }),
       },
     ],
   },
 };
 
-/**
- * The skills on the keys whose effects on the world are written here (HGRP_SKILL_EFFECTS): what
- * a rule lays is all such a skill does to the world by its moves, so it sweeps, slams and
- * launches nothing besides (castHooks) — a pull is not also a blast.
- */
-export function writtenSkills(
-  battle: HGRPBattle,
-  base: Partial<Record<SkillKey, string>>,
-): Set<string> {
-  const rules = HGRP_SKILL_EFFECTS[battle.templateId] ?? {};
-  return new Set(
-    (Object.keys(rules) as SkillKey[]).flatMap((key) => (base[key] ? [base[key]] : [])),
-  );
-}
+// s an effect may take to find where it centers (a point its cast keeps, an entity it spawns)
+const FOUND_WITHIN = 0.4;
 
-/** The combat hooks of what a character's skills on the keys do (HGRP_SKILL_EFFECTS). */
-export function skillEffectHooks(
-  battle: HGRPBattle,
-  base: Partial<Record<SkillKey, string>>,
-): CombatHook[] {
-  const rules = HGRP_SKILL_EFFECTS[battle.templateId] ?? {};
-  return Object.entries(rules).flatMap(([key, list]) => {
-    const id = base[key as SkillKey];
-    const skill = id ? battle.skills[id] : undefined;
-    if (!id || !skill || !list) return [];
-    // A rule reads what its skill's data holds: a key the skill lacks is an error in the rule
+/** The combat hooks of what HGRP_MOVE_EFFECTS has the moves `ids` do. */
+export function moveEffectHooks(battle: HGRPBattle, ids: Iterable<string>): CombatHook[] {
+  return [...ids].flatMap((id) => {
+    const skill = battle.skills[id];
+    const move = HGRP_MOVE_EFFECTS[id];
+    if (!skill || !move) return [];
+    // A row reads what its skill's data holds: a key the skill lacks is an error in the row
     const blackboard = (name: string) => {
       const value = skill.blackboard[name]?.value;
-      if (value === undefined) {
-        throw new Error(`[hgrp] ${battle.templateId} ${id}: no blackboard value ${name}`);
-      }
+      if (value === undefined) throw new Error(`[hgrp] ${id}: no blackboard value ${name}`);
       return value;
     };
     const hits = skill.actions.filter((action) => action.kind === 'damage');
-    const timeOf = (index: number) => {
-      const hit = hits[index];
-      if (!hit) throw new Error(`[hgrp] ${battle.templateId} ${id}: no hit ${index}`);
-      return hit.start / skill.frameRate;
-    };
-    return list.flatMap((rule) => {
-      const effect = rule.effect(blackboard);
-      return hits.flatMap((hit, index): CombatHook[] => {
-        if (rule.hits && !rule.hits.includes(index)) return [];
-        const at = timeOf(index);
-        const seconds =
-          typeof rule.seconds === 'number'
-            ? rule.seconds
-            : 'blackboard' in rule.seconds
-              ? blackboard(rule.seconds.blackboard)
-              : timeOf(rule.seconds.untilHit) - at;
-        return [
-          {
-            on: { kind: 'marker', skill: id, at },
-            action: { kind: 'effect', effect, lifetime: { kind: 'seconds', seconds } },
-          },
-        ];
+    const framesOf = (at: HGRPMoveEffect['at']): number[] => {
+      if ('frame' in at) return [at.frame];
+      if (at.hits === 'all') return hits.map((hit) => hit.start);
+      return at.hits.map((index) => {
+        const hit = hits[index];
+        if (!hit) throw new Error(`[hgrp] ${id}: no hit ${index}`);
+        return hit.start;
       });
+    };
+    return move.effects.flatMap((row) => {
+      const effect = typeof row.effect === 'function' ? row.effect(blackboard) : row.effect;
+      return framesOf(row.at).map((frame): CombatHook => ({
+        on: { kind: 'marker', skill: id, at: frame / skill.frameRate },
+        action: { kind: 'effect', effect, lifetime: { kind: 'seconds', seconds: FOUND_WITHIN } },
+      }));
     });
   });
 }

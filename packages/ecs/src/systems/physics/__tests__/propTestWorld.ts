@@ -4,8 +4,9 @@ import type { RigidPropsComponent } from '../../../components/physics/RigidProps
 import { WorldActionsComponent } from '../../../components/physics/WorldActionsComponent';
 import type { System } from '../../../core/ecs/System';
 import { World } from '../../../core/ecs/World';
-import { ForceFieldSystem } from '../../combat/ForceFieldSystem';
+import { CastEffectSystem } from '../../combat/CastEffectSystem';
 import { MotionEffectSystem } from '../../combat/MotionEffectSystem';
+import { BurstSystem } from '../BurstSystem';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
 import { VortexSystem } from '../VortexSystem';
 import { WaveSystem } from '../WaveSystem';
@@ -42,10 +43,11 @@ export async function propTestWorld(before: System[] = [], unit = 1): Promise<Pr
   props.rate = 60;
   world.addSystem(collision);
   for (const system of before) world.addSystem(system);
-  world.addSystem(new ForceFieldSystem());
+  world.addSystem(new CastEffectSystem());
   world.addSystem(new WaveSystem());
   world.addSystem(new VortexSystem());
   world.addSystem(new MotionEffectSystem());
+  world.addSystem(new BurstSystem());
   world.addSystem(new PropActionSystem());
   world.addSystem(props);
   await world.initSystems();

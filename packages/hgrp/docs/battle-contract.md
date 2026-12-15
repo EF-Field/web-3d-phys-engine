@@ -70,6 +70,8 @@ A skill's `actions` are sorted by start frame. Each has `start` and `end` frames
 - **effects and the world**: `effect`, `spawn`, `projectile`, `damage` (with the damage type of
   each damage it deals), `createBuff`,
   `finishBuff`, `findTarget`, `convertTarget`, `setValue`
+- **volumes that act on what they reach**: `aura` (a hit volume about a root it follows for the
+  action's window, and the actions each target it reaches takes: a dash that strikes all it passes)
 - **what a hit does to its targets**: `airborne`, `crush`, `knockDown`, `takeDown`, `pushBack`,
   `pull` (who it reaches and how far, how high, how long)
 - **camera**: `camera`, `cameraImpulse`

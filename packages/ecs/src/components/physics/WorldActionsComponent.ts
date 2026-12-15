@@ -6,23 +6,24 @@ import type { MoveTier } from '../combat/CastEffectsComponent';
 const KEPT = 256;
 
 /**
- * What the casts do to the world at once, shapes in world units, the rest in SI; each read once
+ * What acts on the world at one moment, shapes in world units, the rest in SI; each read once
  * by whatever it moves, by its `serial`:
  * - `push`: the air within the shape takes `impulse` N·s (a blade sweeping through it, a body
  *   walking through it);
  * - `blast`: the air within the cylinder takes `impulse` N·s outward from its axis, along the
  *   ground: the air there set moving at `speed` m/s;
- * - `kick`: every mass within the shape, the air and the props alike, gains `velocity`,
- *   scattered about it by up to `spread` of its speed; a `ballistic` one carries what it lifts
- *   clear of the air, on its velocity and gravity alone; a `jolt` is the ground's (KickJolt);
+ * - `kick`: every mass within the shape, the air and the props alike, gains `velocity` or that
+ *   of its own throw (KickLob), scattered about it by up to `spread` of its speed; a `ballistic`
+ *   one carries what it lifts clear of the air, on its velocity and gravity alone; a `jolt` is the ground's (KickJolt);
  * - `sweep`: a blade's sweep of the strike `strike`, from its two ends a frame ago (`before`:
  *   from, then to) to `from`–`to`, `radius` thick, over `dt` seconds, of a move of `tier`: what
  *   it hits it strikes as the level of physics there has it; `mass` kg is how heavy the blade
  *   strikes: its weapon's mass times its wielder's gains for the move (none without a wielder);
  * - `vortex`: a blade shed a vortex loop through `loop`'s corners in turn (world units), of
  *   `circulation` m²/s right-handed about that way round and a core `core` m thick: the impulse
- *   it gives the air at once; the vortex it turns on in is an entity of its own (VortexComponent);
- * A kick is a body force given at once: like gravity's, they reach every mass within,
+ *   it gives the air at once; the vortex it turns on in is an entity of its own (VortexComponent).
+ * This is how a frame's work reaches the air and the props, not where an effect is defined: what
+ * sets one off lays an entity (createWorldEffect), and its system deals what that comes to. A kick is a body force given at once: like gravity's, they reach every mass within,
  * whatever lies around it. What a cast holds on a place for a while is a force field entity
  * (ForceFieldComponent), not an action.
  */
@@ -32,7 +33,7 @@ export type DealtAction = { serial: number } & (
   | {
       kind: 'kick';
       shape: Physics.Volume.Shape;
-      velocity: Physics.Vec3;
+      velocity: Physics.Vec3 | KickLob;
       spread: number;
       ballistic: boolean;
       jolt?: KickJolt;
@@ -57,6 +58,15 @@ export type DealtAction = { serial: number } & (
 );
 
 /**
+ * A kick that throws each mass to `to` (world units) against gravity alone, its arc topping
+ * `rise` metres over the higher of where it is and `to` (Physics.Motion.lob).
+ */
+export interface KickLob {
+  to: Physics.Vec3;
+  rise: number;
+}
+
+/**
  * A kick the ground gives what lies on it (a wave through the ground, its front passing: WaveComponent):
  * what rests within the kick's shape gains its velocity's speed, `outward` of it turned away from
  * `center` (world units) along the ground and the rest the velocity's own way; what flies over it
@@ -69,7 +79,7 @@ export interface KickJolt {
 
 /**
  * What the characters' casts and moves do to the world at once, on the scene's entity (one per
- * world): ForceFieldSystem and MotionEffectSystem add to `dealt`, numbering each by `serial` (the
+ * world): MotionEffectSystem, BurstSystem and the systems of what flies add to `dealt`, numbering each by `serial` (the
  * last one given), and keep only the latest; `sweeping` lists the sweep strikes going on.
  * Whatever they move — the air, the loose props — reads them. `unit` is the world units a metre
  * takes.

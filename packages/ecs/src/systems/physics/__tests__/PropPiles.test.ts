@@ -7,6 +7,7 @@ import {
   RigidPropsComponent,
 } from '../../../components/physics/RigidPropsComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
+import type { KickLob } from '../../../components/physics/WorldActionsComponent';
 import { InstanceRenderComponent } from '../../../components/rendering/InstanceRenderComponent';
 import type { World } from '../../../core/ecs/World';
 import { createForceFieldEntity } from '../../../entities/areaEffects/forceField';
@@ -682,6 +683,39 @@ describe('prop piles', () => {
       // What the blade threw flies clear of the fields' pull before it comes back and is seated
       await live(4);
       even();
+    }
+  });
+
+  it('throws a heap and what flies over it to one place, each on its own arc', async () => {
+    t = await propTestWorld([], UNIT);
+    world = t.world;
+    const { field } = leaves(16, 0.2);
+    await run(4);
+    const kick = (height: number, velocity: [number, number, number] | KickLob) =>
+      t.actions.dealt.push({
+        kind: 'kick',
+        shape: { kind: 'cylinder', base: [0, 0, 0], radius: UNIT, height },
+        velocity,
+        spread: 0,
+        ballistic: true,
+        serial: ++t.actions.serial,
+      });
+    // Up over the ground first, so that the throw meets them all in the air
+    const up = Math.sqrt(2 * 9.81 * 2);
+    kick(UNIT, [0, up, 0]);
+    await run(up / 9.81);
+    const pile = pileOf(field);
+    expect(pile.airborne).toBe(16);
+    const to: [number, number, number] = [6 * UNIT, 0, 0];
+    kick(4 * UNIT, { to, rise: 1 });
+    await run(0.2);
+    // All on their way there, none left over where they were
+    expect(pile.airborne).toBe(16);
+    for (let i = 0; i < 16; i++) expect(pile.pose[i * 7]).toBeGreaterThan(UNIT / 2);
+    await run(3);
+    for (let i = 0; i < 16; i++) {
+      const [x, , z] = pile.pose.subarray(i * 7, i * 7 + 3);
+      expect(Math.hypot(x - to[0], z - to[2])).toBeLessThan(UNIT);
     }
   });
 

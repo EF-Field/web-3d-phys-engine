@@ -311,11 +311,16 @@ describe('the air flow as the props read it', () => {
       t.world.addEntity(caster);
       strikes.active.push({
         effect: {
-          kind: 'field',
-          area: { center: 'caster', radius: 1, height: 1, above: 0 },
-          at: 0.5,
-          law: { kind: 'radial', strength: -4 * 9.81, core: 0.1 },
-          rate: 2,
+          kind: 'lay',
+          center: 'caster',
+          above: 0.5,
+          effect: {
+            kind: 'field',
+            region: { kind: 'cylinder', base: [0, -0.5, 0], radius: 1, height: 1 },
+            law: { kind: 'radial', strength: -4 * 9.81, core: 0.1 },
+            damping: 2,
+            seconds: 3,
+          },
         },
         seconds: 3,
         dealt: false,

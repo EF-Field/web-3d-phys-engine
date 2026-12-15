@@ -560,6 +560,17 @@ export type HGRPSkillAction = { start: number; end: number } & (
       then: HGRPTimelineAction[];
       else: HGRPTimelineAction[];
     }
+  | {
+      // From `start` to `end`, `actions` run on each target `shape` about `root` reaches, at
+      // most `perTarget` times each (null: every time); the volume `follows` its root or stays
+      // where it opened
+      kind: 'aura';
+      root: HGRPTarget;
+      follows: boolean;
+      perTarget: number | null;
+      shape: HGRPHitShape;
+      actions: HGRPTimelineAction[];
+    }
 );
 
 // Actions taken from a branch the cook decided (one that only asks whether the caster is the

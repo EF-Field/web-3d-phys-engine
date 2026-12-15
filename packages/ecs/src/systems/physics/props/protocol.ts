@@ -96,15 +96,23 @@ export type PropCommand =
     }
   | { kind: 'retire'; field: number; index: number };
 
+/** A throw to `to` against `gravity` alone, its arc topping `rise` over the higher end, world units. */
+export interface LobInput {
+  to: Vec3;
+  rise: number;
+  gravity: number;
+}
+
 /**
- * A kick: every prop within `region` (world units) gains `velocity` at once, whatever holds it,
+ * A kick: every prop within `region` (world units) gains `velocity` (or that of its own throw to
+ * one place, LobInput) at once, whatever holds it,
  * scattered about it by up to `spread` of its speed, each prop its own way. A `ballistic` kick
  * carries what it lifts clear of the air: each flies on its velocity and gravity alone until it
  * lands or a field takes it. A `jolt` (KickJolt) reaches only what rests on the ground.
  */
 export interface KickInput {
   region: Physics.Volume.Shape;
-  velocity: Vec3;
+  velocity: Vec3 | LobInput;
   spread: number;
   ballistic: boolean;
   // The ground's: only what rests in the region, turned partly away from where it set off

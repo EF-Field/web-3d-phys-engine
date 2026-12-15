@@ -1,7 +1,9 @@
 import { Physics } from '@physics';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  type CastCenter,
   type CastEffect,
+  type CastEnergy,
   CastEffectsComponent,
 } from '../../../components/combat/CastEffectsComponent';
 import {
@@ -19,6 +21,8 @@ import { WorldActionsComponent } from '../../../components/physics/WorldActionsC
 import { System } from '../../../core/ecs/System';
 import { World } from '../../../core/ecs/World';
 import { CollisionWorldSystem } from '../../physics/CollisionWorldSystem';
+import { BurstSystem } from '../../physics/BurstSystem';
+import { CastEffectSystem } from '../CastEffectSystem';
 import { MotionEffectSystem } from '../MotionEffectSystem';
 
 describe('MotionEffectSystem', () => {
@@ -33,7 +37,9 @@ describe('MotionEffectSystem', () => {
   beforeEach(() => {
     (World as unknown as { instance: World | null }).instance = null;
     world = new World();
+    world.addSystem(new CastEffectSystem());
     world.addSystem(new MotionEffectSystem());
+    world.addSystem(new BurstSystem());
     const scene = world.createEntity('object');
     out = new WorldActionsComponent();
     scene.addComponent(out);
@@ -74,6 +80,12 @@ describe('MotionEffectSystem', () => {
     casts.active.push(move);
     return move;
   };
+  const blast = (energy: number | CastEnergy, center: CastCenter = 'caster'): CastEffect => ({
+    kind: 'lay',
+    center,
+    ground: 50,
+    effect: { kind: 'blast', energy },
+  });
   const sweep = (tier: 'attack' | 'skill', share: number): CastEffect => ({
     kind: 'sweep',
     tier,
@@ -90,18 +102,18 @@ describe('MotionEffectSystem', () => {
       { kind: K }
     >[];
 
-  it('deals nothing while no move is on and nothing moves', () => {
-    world.updateRender(dt);
+  it('deals nothing while no move is on and nothing moves', async () => {
+    await world.updateRender(dt);
     weapon.setPosition([0.25, 1, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     expect(out.dealt).toHaveLength(0);
   });
 
-  it('deals what a sweeping blade went through, frame by frame, up to the weapon’s momentum', () => {
-    world.updateRender(dt);
+  it('deals what a sweeping blade went through, frame by frame, up to the weapon’s momentum', async () => {
+    await world.updateRender(dt);
     const move = cast(sweep('attack', 0.6));
     weapon.setPosition([0.25, 1, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     // What it hits, and the air it pushes
     expect(of('sweep')).toHaveLength(1);
     expect(of('sweep')[0]).toMatchObject({ tier: 'attack', dt });
@@ -114,54 +126,54 @@ describe('MotionEffectSystem', () => {
     casts.active[0] = { effect: sweep('attack', 1e4), seconds: Infinity, dealt: false };
     for (let i = 2; i < 10; i++) {
       weapon.setPosition([0.25 * i, 1, 0]);
-      world.updateRender(dt);
+      await world.updateRender(dt);
     }
     expect(total()).toBeCloseTo(90, 3);
   });
 
-  it('sweeps nothing with a blade carried slower than a swing, however long its sweep is on', () => {
-    world.updateRender(dt);
+  it('sweeps nothing with a blade carried slower than a swing, however long its sweep is on', async () => {
+    await world.updateRender(dt);
     cast(sweep('attack', 0.6));
     // 2 m/s, a weapon carried at a walk
     for (let i = 1; i < 10; i++) {
       weapon.setPosition([(2 / 60) * i, 1, 0]);
-      world.updateRender(dt);
+      await world.updateRender(dt);
     }
     expect(of('sweep')).toHaveLength(0);
     expect(of('push')).toHaveLength(0);
   });
 
-  it('sweeps as thin a sheet as the blade is where it cuts edge first, as wide as it is flat first', () => {
-    world.updateRender(dt);
+  it('sweeps as thin a sheet as the blade is where it cuts edge first, as wide as it is flat first', async () => {
+    await world.updateRender(dt);
     cast(sweep('attack', 0.6));
     // Along y: its 1 cm edge goes first
     weapon.setPosition([0, 1.25, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     expect(of('sweep')[0].radius).toBeCloseTo(0.005, 9);
     // Along x: its 15 cm flat side does
     weapon.setPosition([0.25, 1.25, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     expect(of('sweep')[1].radius).toBeCloseTo(0.075, 9);
   });
 
-  it('meets the air with the blade’s thickness when it cuts edge first', () => {
-    world.updateRender(dt);
+  it('meets the air with the blade’s thickness when it cuts edge first', async () => {
+    await world.updateRender(dt);
     cast(sweep('attack', 0.6));
     // Along y: across the blade in its flat side, so its 1 cm edge goes first
     weapon.setPosition([0, 1.25, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * 1.2 * 0.01 * 0.25 * 15 * 0.6, 6);
   });
 
-  it('gives the air a walking body’s drag, none to air keeping pace, none where it was put', () => {
-    world.updateRender(dt);
+  it('gives the air a walking body’s drag, none to air keeping pace, none where it was put', async () => {
+    await world.updateRender(dt);
     body.setPosition([0.05, 0, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     const width = Math.sqrt(0.065 / 1.65);
     expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
     out.dealt.length = 0;
     body.setPosition([20, 0, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     expect(out.dealt).toHaveLength(0);
     const scene = world.createEntity('object');
     const flow = new AirFlowComponent();
@@ -183,26 +195,26 @@ describe('MotionEffectSystem', () => {
     scene.addComponent(flow);
     world.addEntity(scene);
     body.setPosition([20.05, 0, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     expect(total()).toBeCloseTo(0, 9);
   });
 
-  it('scales a sweep by the character’s strike gain and its tier’s gain, never the walk', () => {
+  it('scales a sweep by the character’s strike gain and its tier’s gain, never the walk', async () => {
     source.gain = { ...realMotionGain(), strike: 2, tier: { attack: 1, skill: 3, ultimate: 5 } };
-    world.updateRender(dt);
+    await world.updateRender(dt);
     cast(sweep('skill', 0.6));
     weapon.setPosition([0.25, 1, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     expect(total()).toBeCloseTo(6 * Physics.const.AIR_DENSITY * 1.2 * 0.15 * 0.25 * 15 * 0.6, 5);
     out.dealt.length = 0;
     casts.active.length = 0;
     body.setPosition([0.05, 0, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     const width = Math.sqrt(0.065 / 1.65);
     expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
   });
 
-  it('sets off an impact around the caster once, as heavy as its fall and the impact gain', () => {
+  it('sets off an impact around the caster once, as heavy as its fall and the impact gain', async () => {
     source.gain = {
       ...realMotionGain(),
       impact: 2,
@@ -211,18 +223,18 @@ describe('MotionEffectSystem', () => {
     };
     // Up to 1.5 m, then a dive far faster than a fall (held a frame on the way down)
     body.setPosition([0, 1, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     body.setPosition([0, 1.5, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     body.setPosition([0, 1.4, 0]);
-    world.updateRender(dt);
-    world.updateRender(dt);
+    await world.updateRender(dt);
+    await world.updateRender(dt);
     body.setPosition([0, 0, 0]);
-    world.updateRender(dt);
-    world.updateRender(dt);
-    cast({ kind: 'impact', center: 'caster' });
-    world.updateRender(dt);
-    world.updateRender(dt);
+    await world.updateRender(dt);
+    await world.updateRender(dt);
+    cast(blast({ of: 'fall' }));
+    await world.updateRender(dt);
+    await world.updateRender(dt);
     const blasts = of('blast');
     expect(blasts).toHaveLength(1);
     const { base, radius, height } = blasts[0].shape;
@@ -232,6 +244,30 @@ describe('MotionEffectSystem', () => {
     const air = Physics.const.AIR_DENSITY * Math.PI * radius * radius * height;
     expect(0.5 * air * blasts[0].speed ** 2).toBeCloseTo(energy, 2);
     expect(blasts[0].impulse).toBeCloseTo(air * blasts[0].speed, 6);
+  });
+
+  it('slams where its move puts it in the caster’s frame, by the gain of the move’s tier', async () => {
+    const slam = async (tier?: 'attack' | 'ultimate') => {
+      out.dealt.length = 0;
+      cast(blast({ of: 'plunge', times: 1, tier }, { onCaster: [0, 0, 2.5] }));
+      await world.updateRender(dt);
+      const [{ shape, speed }] = of('blast');
+      expect(shape.base[2]).toBeCloseTo(2.5, 6);
+      return 0.5 * Physics.const.AIR_DENSITY * Physics.Volume.measure(shape) * speed ** 2;
+    };
+    const { attack, ultimate } = source.gain.tier;
+    const plain = await slam();
+    expect((await slam('attack')) / plain).toBeCloseTo(attack, 6);
+    expect((await slam('ultimate')) / plain).toBeCloseTo(ultimate, 6);
+  });
+
+  it('blows up with the energy it is given, however strong its caster is', async () => {
+    cast(blast(5000));
+    await world.updateRender(dt);
+    const [{ shape, speed }] = of('blast');
+    const air = Physics.const.AIR_DENSITY * Physics.Volume.measure(shape);
+    // Half into the air
+    expect(0.5 * air * speed ** 2).toBeCloseTo(2500, 4);
   });
 
   it('sets off a slam on the ground under its center, its coefficient times a plunge from the top of a jump', async () => {
@@ -250,7 +286,7 @@ describe('MotionEffectSystem', () => {
     // In the air, 2 m over the ground: the slam still hits the ground under it
     body.setPosition([1, 2, 0]);
     await world.updateRender(dt);
-    cast({ kind: 'impact', center: 'caster', slam: 3 });
+    cast(blast({ of: 'plunge', times: 3 }));
     await world.updateRender(dt);
     await world.updateRender(dt);
     const blasts = of('blast');
@@ -335,14 +371,14 @@ describe('MotionEffectSystem', () => {
       return place;
     };
 
-    it('sweeps the fist through what it swings past while no weapon of its is drawn', () => {
+    it('sweeps the fist through what it swings past while no weapon of its is drawn', async () => {
       const place = fists(false);
-      world.updateRender(dt);
+      await world.updateRender(dt);
       cast(sweep('attack', 0.6));
       // The arm swung 0.25 m along x in a frame: 15 m/s
       place(0, 0.25, 0);
       place(1, 0.25, 0.3);
-      world.updateRender(dt);
+      await world.updateRender(dt);
       const [fist] = of('sweep');
       fist.from.forEach((x, k) => expect(x).toBeCloseTo([0.25, 1.4, 0][k], 6));
       expect(fist.to[2]).toBeCloseTo(0.4, 6);
@@ -350,24 +386,24 @@ describe('MotionEffectSystem', () => {
       expect(fist.mass).toBeCloseTo(60 * 0.022, 9);
     });
 
-    it('sweeps nothing with its fists while it holds a drawn weapon: the weapon strikes', () => {
+    it('sweeps nothing with its fists while it holds a drawn weapon: the weapon strikes', async () => {
       const place = fists(true);
-      world.updateRender(dt);
+      await world.updateRender(dt);
       cast(sweep('attack', 0.6));
       place(0, 0.25, 0);
       place(1, 0.25, 0.3);
       weapon.setPosition([0.25, 1, 0]);
-      world.updateRender(dt);
+      await world.updateRender(dt);
       expect(of('sweep')).toHaveLength(1);
       expect(of('sweep')[0].radius).not.toBeCloseTo(0.05, 3);
     });
   });
 
-  it('takes a reused source for a body it has not seen, not the last one’s motion', () => {
+  it('takes a reused source for a body it has not seen, not the last one’s motion', async () => {
     body.setPosition([0, 2, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     body.setPosition([0, 1.8, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     expect(source.fallFrom).toBe(2);
     // Released and taken again for a character standing elsewhere
     source.recreate({
@@ -380,7 +416,7 @@ describe('MotionEffectSystem', () => {
     });
     out.dealt.length = 0;
     body.setPosition([20, 0, 0]);
-    world.updateRender(dt);
+    await world.updateRender(dt);
     expect(out.dealt.filter((action) => action.kind === 'push')).toHaveLength(0);
     expect(source.fallFrom).toBe(0);
   });

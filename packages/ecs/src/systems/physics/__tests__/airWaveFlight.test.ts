@@ -10,6 +10,7 @@ import { fieldOutput, outputBytes, POSE_FLOATS } from '../props/protocol';
 import { registeredField } from '../props/registeredField';
 import { ColliderComponent } from '../../../components/physics/ColliderComponent';
 import { AirWaveSystem } from '../AirWaveSystem';
+import { BurstSystem } from '../BurstSystem';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
 
 describe('the air blades', () => {
@@ -31,6 +32,7 @@ describe('the air blades', () => {
     flight = new AirWaveSystem();
     world.addSystem(new CollisionWorldSystem());
     world.addSystem(flight);
+    world.addSystem(new BurstSystem());
     await world.initSystems();
     const floor = world.createEntity('object');
     floor.addComponent(

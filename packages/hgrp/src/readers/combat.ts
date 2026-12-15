@@ -4,11 +4,12 @@ import type {
   CombatHook,
   CombatModeDef,
 } from '@ecs/components/combat/CombatStatesComponent';
-import type {
-  CastCenter,
-  CastEffect,
-  CastHitShape,
-  MoveTier,
+import {
+  type CastCenter,
+  type CastEffect,
+  type CastHitShape,
+  hitVolumes,
+  type MoveTier,
 } from '@ecs/components/combat/CastEffectsComponent';
 import type { SkillDive, SkillMoveWindow } from '@ecs/components/combat/SkillMovesComponent';
 import type {
@@ -40,11 +41,12 @@ import type {
 import { Physics } from '@physics';
 import { curveOf, keyOf, type Skip, SkillValues } from './context';
 import {
+  groundSlam,
   HGRP_LANDING,
   HGRP_LAUNCH_SPREAD,
+  HGRP_MOVE_EFFECTS,
   HGRP_SWEEP,
-  skillEffectHooks,
-  writtenSkills,
+  moveEffectHooks,
 } from './castEffects';
 import { HGRP_FIRE_HEAT, type HGRPHitHeat } from '../physique/data';
 import { HGRP_ULTIMATE_STATES, type HGRPUltimateState } from './ultimateStates';
@@ -520,10 +522,7 @@ export function hgrpCombatPlan(
     }));
     if (allowed.length > 0) allows.set(id, allowed);
   }
-  hooks.push(
-    ...castHooks(battle, attackLists, keys, plunge, writtenSkills(battle, base), notes, swing),
-  );
-  hooks.push(...skillEffectHooks(battle, base));
+  hooks.push(...castHooks(battle, attackLists, keys, plunge, notes, swing));
 
   return {
     combo,
@@ -556,21 +555,20 @@ const KEY_TIERS: Readonly<Record<SkillKey, MoveTier>> = {
 };
 
 // What the moves do to the world around by their momentum: every hit of an attack or of a key's
-// skill (bladeSwings) is a sweep of the blade over the swing it lands in, as heavy as its move (a blade that
-// strikes the ground sets off an impact of its own, MotionEffectSystem), and the plunging
-// attack's landing is an impact of the caster's body. The plunging attack sweeps the blade all the
+// skill (bladeSwings) is a sweep of the blade over the swing it lands in, as heavy as its move , and the plunging
+// attack's landing is a blast of the caster's fall. The plunging attack sweeps the blade all the
 // way down and over the swing of its landing's hits: the data hits only as it lands, the blade
 // coming down through all it falls past. A hit that throws its targets up throws
 // what lies in its volumes (launches), and a hit that burns lays heat in its (fireHits), as
 // hot as its move's tier. Every search of a hit box of those skills
-// opens its volumes as a hit area for its frames (hitAreas). A skill whose effects are written
-// (`written`, HGRP_SKILL_EFFECTS) does by its moves only what they say: no sweep, slam or launch
+// opens its volumes as a hit area for its frames (hitAreas). What else a move does is written
+// (HGRP_MOVE_EFFECTS): its slams are then those written, and one whose rows are all it does
+// neither sweeps nor launches
 function castHooks(
   battle: HGRPBattle,
   attacks: readonly string[][],
   keys: Readonly<Record<SkillKey, string[]>>,
   plunge: { skill: string; end: string } | undefined,
-  written: ReadonlySet<string>,
   notes: string[],
   swing: HGRPSwingSpeed | undefined,
 ): CombatHook[] {
@@ -592,7 +590,7 @@ function castHooks(
   const keySweeps = (Object.keys(keys) as SkillKey[]).flatMap((key) =>
     keys[key].flatMap((id) => {
       const skill = battle.skills[id];
-      if (!skill || id === landing || written.has(id)) return [];
+      if (!skill || id === landing || HGRP_MOVE_EFFECTS[id]?.only) return [];
       const sweep: CastEffect = { ...HGRP_SWEEP, tier: KEY_TIERS[key] };
       return bladeSwings(battle, id, skill, swing).map(({ hit, start, end }) =>
         hook(id, aimed(skill, sweep, hit), start, end),
@@ -617,11 +615,18 @@ function castHooks(
     const skill = battle.skills[id];
     return skill ? hitAreas(skill).map((area) => hook(id, area.effect, area.start, area.end)) : [];
   });
+  // Each move's tier; a skill reached both ways is its key's
+  const tiers = new Map<string, MoveTier>([
+    ...attacks.flat().map((id): [string, MoveTier] => [id, 'attack']),
+    ...(Object.keys(keys) as SkillKey[]).flatMap((key) =>
+      keys[key].map((id): [string, MoveTier] => [id, KEY_TIERS[key]]),
+    ),
+  ]);
   // A slam is weighed against the plunging attack's landing: without one it has no measure
   const plungeEnergy = landing && battle.skills[landing]?.blackboard[SLAM_ENERGY_KEY]?.value;
-  const slams = [...new Set([...attacks.flat(), ...Object.values(keys).flat()])].flatMap((id) => {
+  const slams = [...tiers.keys()].flatMap((id) => {
     const skill = battle.skills[id];
-    if (!skill || id === landing || !plungeEnergy || written.has(id)) return [];
+    if (!skill || id === landing || !plungeEnergy || HGRP_MOVE_EFFECTS[id]) return [];
     return groundSlams(battle, skill, plungeEnergy).map((slam) =>
       hook(id, slam.effect, slam.start, slam.end),
     );
@@ -629,7 +634,7 @@ function castHooks(
   const launched = [...new Set([...attacks.flat(), ...Object.values(keys).flat()])].flatMap(
     (id) => {
       const skill = battle.skills[id];
-      if (!skill || written.has(id)) return [];
+      if (!skill || HGRP_MOVE_EFFECTS[id]?.only) return [];
       return launches(id, skill, notes).map((launch) =>
         hook(id, launch.effect, launch.start, launch.end),
       );
@@ -637,13 +642,7 @@ function castHooks(
   );
   // A hit burns by its damage's type, whatever move it is of: an attack's as a skill's
   const burns = damageTypeOf(battle) === FIRE;
-  const burning: [string, MoveTier][] = [
-    ...attacks.flat().map((id): [string, MoveTier] => [id, 'attack']),
-    ...(Object.keys(keys) as SkillKey[]).flatMap((key) =>
-      keys[key].map((id): [string, MoveTier] => [id, KEY_TIERS[key]]),
-    ),
-  ];
-  const heated = [...new Map(burning).entries()].flatMap(([id, tier]) => {
+  const heated = [...tiers].flatMap(([id, tier]) => {
     const skill = battle.skills[id];
     if (!skill) return [];
     return fireHits(battle, id, skill, HGRP_FIRE_HEAT[tier], burns, notes).map((heat) =>
@@ -660,6 +659,7 @@ function castHooks(
     ...slams,
     ...launched,
     ...heated,
+    ...moveEffectHooks(battle, tiers.keys()),
   ];
 }
 
@@ -788,7 +788,11 @@ function fireHits(
       notes.push(`${id} burns at frame ${start} in volumes it cannot place`);
       return [];
     }
-    const effect: CastEffect = { kind: 'heat', area: { center, shapes }, ...heat };
+    const effect: CastEffect = {
+      kind: 'lay',
+      center,
+      effect: { kind: 'heat', region: hitVolumes(shapes), ...heat },
+    };
     return [{ effect, start, end }];
   });
 }
@@ -816,11 +820,15 @@ function launches(
     }
     const speed = Math.sqrt(2 * Physics.const.GRAVITY * height);
     const effect: CastEffect = {
-      kind: 'kick',
-      area: { center: 'caster', shapes },
-      velocity: [0, speed, 0],
-      spread: HGRP_LAUNCH_SPREAD,
-      ballistic: true,
+      kind: 'lay',
+      center: 'caster',
+      effect: {
+        kind: 'impulse',
+        region: hitVolumes(shapes),
+        velocity: [0, speed, 0],
+        spread: HGRP_LAUNCH_SPREAD,
+        ballistic: true,
+      },
     };
     return [{ effect, start: action.start, end: action.end }];
   });
@@ -884,7 +892,7 @@ function groundSlams(
     const key = `${start} ${JSON.stringify(center)}`;
     if (!center || !(slam > 0) || seen.has(key)) return [];
     seen.add(key);
-    return [{ effect: { kind: 'impact' as const, center, slam }, start, end }];
+    return [{ effect: groundSlam(center, slam), start, end }];
   });
 }
 
@@ -932,12 +940,18 @@ function aimed(
   return length > 0 ? { ...sweep, aim: [x / length, 0, z / length] } : sweep;
 }
 
-// The hit boxes a skill's timeline searches, each search's volumes over its frames. A volume
-// sized by a value of the skill's blackboard is left out: what it holds is the cast's
+// The hit boxes a skill's timeline searches, each search's volumes over its frames, and those of
+// its auras that strike about the caster. A volume sized by a value of the skill's blackboard is
+// left out: what it holds is the cast's
 function hitAreas(skill: HGRPSkill): { effect: CastEffect; start: number; end: number }[] {
   return skill.actions.flatMap((action) => {
-    if (action.kind !== 'findTarget' || action.search.finder.kind !== 'hitBox') return [];
-    const shapes = action.search.finder.shapes.flatMap((shape) => {
+    const volumes =
+      action.kind === 'findTarget' && action.search.finder.kind === 'hitBox'
+        ? action.search.finder.shapes
+        : action.kind === 'aura' && strikes(action) && action.root.kind === 'owner'
+          ? [action.shape]
+          : [];
+    const shapes = volumes.flatMap((shape) => {
       const area = hitShapeOf(shape);
       return area ? [area] : [];
     });
@@ -1086,14 +1100,19 @@ function swingSpeeds(
   return speeds;
 }
 
-// The frames a skill's blade hits in: its damage actions and the searches of its weapon's hit
-// box (a move whose hits the hit box deals has no damage action of its own), runs of them
-// touching one another one window
+// Whether an aura strikes what it reaches
+const strikes = (action: HGRPSkillAction) =>
+  action.kind === 'aura' && action.actions.some((inner) => inner.kind === 'damage');
+
+// The frames a skill's blade hits in: its damage actions, the searches of its weapon's hit
+// box (a move whose hits the hit box deals has no damage action of its own) and the auras that
+// strike (a dash, hitting all it passes), runs of them touching one another one window
 function bladeHits(skill: HGRPSkill): { start: number; end: number }[] {
   const windows = skill.actions
     .filter(
       (action) =>
         action.kind === 'damage' ||
+        strikes(action) ||
         (action.kind === 'findTarget' && action.search.finder.kind === 'hitBox'),
     )
     .map(({ start, end }) => ({ start, end }))

@@ -7,9 +7,9 @@ import { RigidPropsComponent } from '../../components/physics/RigidPropsComponen
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { dealAction, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
+import { createBlastEntity } from '../../entities/areaEffects/burst';
 import { System } from '../../core/ecs/System';
 import { Scope } from '../../core/spatial/Scope';
-import { dealBlast } from '../combat/MotionEffectSystem';
 import { impactBlast } from '../combat/castPushes';
 import { airFlowVelocity } from './airFlow';
 import {
@@ -170,9 +170,15 @@ export class AirWaveSystem extends System {
     if (spent > 0) spendAirWave(wave, spent);
   }
 
-  // What a blade had left when it met the ground, the ground's at `point` (metres): a blast
+  // What a blade had left when it met the ground, the ground's at `point` (metres): a blast, all
+  // of it air's
   private blast(out: WorldActionsComponent, point: ArrayLike<number>, energy: number): void {
-    dealBlast(this.world, out, point, energy);
+    const { unit } = out;
+    createBlastEntity(this.world, {
+      at: [point[0] * unit, point[1] * unit, point[2] * unit],
+      energy,
+      ground: 0,
+    });
   }
 }
 

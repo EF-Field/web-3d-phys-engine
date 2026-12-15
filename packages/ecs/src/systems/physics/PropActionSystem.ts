@@ -188,7 +188,14 @@ export class PropActionSystem extends System {
           const v = action.velocity;
           kicks.push({
             region: structuredClone(action.shape),
-            velocity: [v[0] * unit, v[1] * unit, v[2] * unit],
+            velocity:
+              'to' in v
+                ? {
+                    to: [...v.to],
+                    rise: v.rise * unit,
+                    gravity: Physics.const.GRAVITY * unit,
+                  }
+                : [v[0] * unit, v[1] * unit, v[2] * unit],
             spread: action.spread,
             ballistic: action.ballistic,
             ...(action.jolt && {

@@ -1,7 +1,7 @@
 import { systemBundle, type SystemBundle } from '../../core/ecs/SystemBundle';
 import { AttackComboSystem } from './AttackComboSystem';
+import { CastEffectSystem } from './CastEffectSystem';
 import { CombatModeSystem } from './CombatModeSystem';
-import { ForceFieldSystem } from './ForceFieldSystem';
 import { MotionEffectSystem } from './MotionEffectSystem';
 import { SkillSpawnSystem } from './SkillSpawnSystem';
 import { SkillWeaponSystem } from './SkillWeaponSystem';
@@ -16,7 +16,7 @@ export function combatSystems(): SystemBundle {
     new TimeDilationSystem(),
     new SkillSpawnSystem(),
     new SkillWeaponSystem(),
-    new ForceFieldSystem(),
+    new CastEffectSystem(),
     new MotionEffectSystem(),
   ]);
 }

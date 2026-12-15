@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { SkillSlotChange } from '@ecs/components/combat/SkillSlotsComponent';
+import { hitVolumes } from '@ecs/components/combat/CastEffectsComponent';
 import type { HGRPBattle, HGRPMontage, HGRPSkill, HGRPSkillAction } from '../../formats/battle';
 import { hgrpClipCasts, hgrpCombat, hgrpCombatCasts, hgrpCombatPlan } from '../combat';
 import { Physics } from '@physics';
 import { HGRP_FIRE_HEAT } from '../../physique/data';
-import { HGRP_LANDING, HGRP_LAUNCH_SPREAD, HGRP_SWEEP } from '../castEffects';
+import { groundSlam, HGRP_LANDING, HGRP_LAUNCH_SPREAD, HGRP_SWEEP } from '../castEffects';
 
 const montage = (clip: string, length: number, loop = false): HGRPMontage => ({
   kind: 'clip',
@@ -661,6 +662,17 @@ describe('a timeline in sections', () => {
   });
 });
 
+// The effects a plan's moves lay in the world, of one kind, by when
+const laid = (plan: ReturnType<typeof hgrpCombatPlan>, kind: string) =>
+  plan.hooks.flatMap(({ on, action }) =>
+    on.kind === 'marker' &&
+    action.kind === 'effect' &&
+    action.effect.kind === 'lay' &&
+    action.effect.effect.kind === kind
+      ? [{ skill: on.skill, at: on.at, effect: action.effect }]
+      : [],
+  );
+
 describe('the plunge', () => {
   const battle = {
     ...ULT_BATTLE,
@@ -693,7 +705,7 @@ describe('the plunge', () => {
     } as unknown as HGRPBattle;
     expect(hgrpCombatPlan(plain, {}).plunge?.dive).toEqual({});
   });
-  it('lands, an impact of the caster’s fall, at each of the end skill’s hits', () => {
+  it('lands, a blast of the caster’s fall, at each of the end skill’s hits', () => {
     const landing = {
       ...battle,
       skills: {
@@ -705,7 +717,7 @@ describe('the plunge', () => {
       },
     } as unknown as HGRPBattle;
     const impacts = hgrpCombatPlan(landing, {}).hooks.filter(
-      ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
+      ({ action }) => action.kind === 'effect' && action.effect.kind === 'lay',
     );
     expect(impacts).toEqual([
       {
@@ -751,8 +763,6 @@ describe('the plunge', () => {
 });
 
 describe('cast effects', () => {
-  // The aglina entry of HGRP_SKILL_EFFECTS: a core over the skill key's skill's center at each of
-  // its pulses (the hits before its burst), as far as its blackboard `radius` reaches
   const battle = {
     ...ULT_BATTLE,
     templateId: 'chr_0013_aglina',
@@ -789,112 +799,113 @@ describe('cast effects', () => {
     },
   } as unknown as HGRPBattle;
 
-  it('rejects a rule reading a blackboard value its skill does not hold', () => {
+  // The same under the ids HGRP_MOVE_EFFECTS lists aglina's skills by
+  const IDS: Record<string, string> = {
+    sk: 'chr_0013_aglina_normal_skill',
+    cs: 'chr_0013_aglina_combo_skill',
+    ult: 'chr_0013_aglina_ultimate_skill',
+  };
+  const { sk, cs, ult } = battle.skills;
+  const aglina = {
+    ...battle,
+    bundle: { ...battle.bundle, skill: IDS.sk, comboSkill: IDS.cs, ultimate: IDS.ult },
+    skills: { ...battle.skills, [IDS.sk]: sk, [IDS.cs]: cs, [IDS.ult]: ult },
+  } as unknown as HGRPBattle;
+
+  it('rejects a row reading a blackboard value its skill does not hold', () => {
     const lacking = {
-      ...battle,
-      skills: { ...battle.skills, cs: { ...battle.skills.cs, blackboard: {} } },
+      ...aglina,
+      skills: { ...aglina.skills, [IDS.cs]: { ...cs, blackboard: {} } },
     } as unknown as HGRPBattle;
-    expect(() => hgrpCombatPlan(lacking, {})).toThrow(/cs: no blackboard value radius/);
+    expect(() => hgrpCombatPlan(lacking, {})).toThrow(
+      /aglina_combo_skill: no blackboard value radius/,
+    );
   });
 
-  it('has the skills whose effects it writes sweep, slam and launch nothing besides', () => {
-    const besides = hgrpCombatPlan(battle, {}).hooks.filter(
-      ({ on, action }) =>
-        on.kind === 'marker' &&
-        ['sk', 'cs', 'ult'].includes(on.skill) &&
-        action.kind === 'effect' &&
-        ['sweep', 'impact'].includes(action.effect.kind),
-    );
-    expect(besides).toEqual([]);
+  it('has the skills whose effects are all written sweep, slam and launch nothing besides', () => {
+    const { hooks } = hgrpCombatPlan(aglina, {});
+    expect(
+      hooks.some(
+        ({ on, action }) =>
+          on.kind === 'marker' &&
+          Object.values(IDS).includes(on.skill) &&
+          action.kind === 'effect' &&
+          action.effect.kind === 'sweep',
+      ),
+    ).toBe(false);
+    expect(laid({ hooks } as ReturnType<typeof hgrpCombatPlan>, 'blast')).toEqual([]);
   });
 
   it('lays a core over the skill’s center for a moment at each pulse, lifting all its reach', () => {
-    const cores = hgrpCombatPlan(battle, {}).hooks.filter(
-      ({ on, action }) =>
-        on.kind === 'marker' &&
-        on.skill === 'sk' &&
-        action.kind === 'effect' &&
-        action.effect.kind === 'field',
-    );
-    expect(cores.map(({ on }) => on)).toEqual(
-      [1, 1.5, 2, 2.5].map((at) => ({ kind: 'marker', skill: 'sk', at })),
-    );
-    const [{ action }] = cores;
-    expect(action).toMatchObject({
+    const cores = laid(hgrpCombatPlan(aglina, {}), 'field').filter(({ skill }) => skill === IDS.sk);
+    expect(cores.map(({ at }) => at)).toEqual([1, 1.5, 2, 2.5]);
+    const [{ effect }] = cores;
+    expect(effect).toMatchObject({
+      center: 'spawned',
+      above: 1.5,
       effect: {
-        area: { center: 'spawned', radius: 5, above: 0 },
-        at: 1.5,
+        region: { kind: 'cylinder', base: [0, -1.5, 0], radius: 5 },
         law: { kind: 'radial' },
+        seconds: 0.4,
       },
-      lifetime: { kind: 'seconds', seconds: 0.4 },
     });
-    if (action.kind !== 'effect' || action.effect.kind !== 'field') throw new Error('no field');
-    const { area, at, law } = action.effect;
-    if (law.kind !== 'radial') throw new Error('not radial');
+    const field = effect.effect;
+    if (field.kind !== 'field' || field.law.kind !== 'radial') throw new Error('not a core');
+    if (field.region.kind !== 'cylinder') throw new Error('no column');
     // Its column holds the core, which draws inward, and at the rim of its reach (beyond the
     // core) its pull up beats gravity
-    expect(area.height).toBeGreaterThan(at!);
-    const rim = Math.hypot(5, at!);
-    expect(law.core).toBeLessThan(rim);
-    expect((-law.strength * at!) / rim).toBeGreaterThan(9.81);
+    const above = effect.above!;
+    expect(field.region.height).toBeGreaterThan(above);
+    const rim = Math.hypot(5, above);
+    expect(field.law.core).toBeLessThan(rim);
+    expect((-field.law.strength * above) / rim).toBeGreaterThan(9.81);
   });
 
   it('launches what lies over the combo skill’s target, floats it weightless, and holds the ultimate’s place still', () => {
-    const plan = hgrpCombatPlan(battle, {});
-    const effects = (kind: string) =>
-      plan.hooks.flatMap(({ on, action }) =>
-        action.kind === 'effect' && action.effect.kind === kind ? [{ on, action }] : [],
-      );
-    // Thrown 2 m up against gravity alone, each thing its own way
-    const [launch] = effects('kick').map(({ action }) => action);
-    expect(launch).toMatchObject({
+    const plan = hgrpCombatPlan(aglina, {});
+    const up = Math.sqrt(2 * 9.81 * 2);
+    // Thrown 2 m up against gravity alone, each thing its own way, what flies over the place as
+    // well as what lies on it
+    expect(laid(plan, 'impulse')).toMatchObject([
+      {
+        skill: IDS.cs,
+        effect: {
+          center: { context: 'triggerpos' },
+          effect: {
+            region: { base: [0, 0, 0], radius: 3, height: 5 },
+            velocity: [0, expect.closeTo(up), 0],
+            spread: 0.3,
+            ballistic: true,
+          },
+        },
+      },
+    ]);
+    const [lift] = laid(plan, 'field').filter(({ skill }) => skill === IDS.cs);
+    const [hold] = laid(plan, 'field').filter(({ skill }) => skill === IDS.ult);
+    // Weightless for 3 s from where the launch would stop, as high as it throws what it reaches
+    expect(lift).toMatchObject({
+      skill: IDS.cs,
       effect: {
-        area: { center: { context: 'triggerpos' }, radius: 3 },
-        spread: 0.3,
-        ballistic: true,
+        effect: {
+          region: { height: 7 },
+          law: { kind: 'uniform', acceleration: [0, 9.81, 0] },
+          damping: 0,
+          delay: expect.closeTo(up / 9.81),
+          seconds: 3,
+        },
       },
     });
-    const up = Math.sqrt(2 * 9.81 * 2);
-    expect(
-      launch.kind === 'effect' && launch.effect.kind === 'kick' && launch.effect.velocity[1],
-    ).toBeCloseTo(up);
-    const fields = effects('field');
-    expect(fields.map(({ on }) => on.kind === 'marker' && on.skill)).toEqual([
-      'sk',
-      'sk',
-      'sk',
-      'sk',
-      'cs',
-      'ult',
-    ]);
-    const [lift, hold] = fields.slice(4).map(({ action }) => action);
-    // Weightless for 3 s from where the launch would stop
-    expect(lift).toMatchObject({
-      effect: { law: { kind: 'uniform', acceleration: [0, 9.81, 0] }, rate: 0 },
-      lifetime: { kind: 'seconds', seconds: 3 },
-    });
-    expect(lift.kind === 'effect' && lift.effect.kind === 'field' && lift.effect.delay).toBeCloseTo(
-      up / 9.81,
-    );
     expect(hold).toMatchObject({
-      effect: { law: { kind: 'uniform', acceleration: [0, 0, 0] }, rate: 20 },
-      lifetime: { kind: 'seconds', seconds: 6 },
+      skill: IDS.ult,
+      effect: {
+        effect: { law: { kind: 'uniform', acceleration: [0, 0, 0] }, damping: 20, seconds: 6 },
+      },
     });
-    // The ultimate does not hit the ground
-    expect(
-      hgrpCombatPlan(battle, {}).hooks.some(
-        ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
-      ),
-    ).toBe(false);
   });
 
-  it('lays no skill effect for a character the table does not list', () => {
-    const hooks = hgrpCombatPlan({ ...battle, templateId: 'chr_test' }, {}).hooks;
-    expect(
-      hooks.some(
-        ({ action }) => action.kind === 'effect' && ['field', 'kick'].includes(action.effect.kind),
-      ),
-    ).toBe(false);
+  it('lays nothing written for skills the table does not list', () => {
+    const plan = hgrpCombatPlan(battle, {});
+    expect([...laid(plan, 'field'), ...laid(plan, 'impulse')]).toEqual([]);
   });
 
   it('sweeps with the blade over the swing of each hit of an attack, on past it', () => {
@@ -1130,6 +1141,89 @@ describe('cast effects', () => {
     ]);
   });
 
+  it('sweeps with the blade while an aura that strikes goes with the caster, its volume the hit area', () => {
+    const aura = (inner: string) => ({
+      kind: 'aura',
+      root: { kind: 'owner' },
+      follows: true,
+      perTarget: 1,
+      shape: {
+        kind: 'box',
+        positionRef: 0,
+        positionMount: 'None',
+        offset: [0, 1, 1],
+        rotation: [0, 0, 0, 1],
+        size: [4, 3, 4],
+      },
+      actions: [{ kind: inner, types: [], start: 12, end: 18 }],
+      start: 12,
+      end: 18,
+    });
+    const effectsOf = (inner: string) =>
+      hgrpCombatPlan(
+        {
+          ...battle,
+          skills: {
+            ...battle.skills,
+            a1: skill(30, 10, [
+              animation(0, 30, 'Attack01'),
+              aura(inner) as unknown as HGRPSkillAction,
+            ]),
+          },
+        } as unknown as HGRPBattle,
+        {},
+      ).hooks.flatMap(({ on, action }) =>
+        on.kind === 'marker' && on.skill === 'a1' && action.kind === 'effect'
+          ? [action.effect]
+          : [],
+      );
+    const struck = effectsOf('damage');
+    expect(struck.map(({ kind }) => kind)).toEqual(['sweep', 'hitArea']);
+    expect(struck[0]).toMatchObject({ aim: [0, 0, 1] });
+    expect(struck[1]).toMatchObject({ shapes: [{ shape: 'box', size: [4, 3, 4] }] });
+    expect(effectsOf('createBuff')).toEqual([]);
+  });
+
+  it('slams where HGRP_MOVE_EFFECTS has a skill slam, as heavy as its key, and sweeps all the same', () => {
+    const id = 'chr_0031_mifu_ultimate_skill';
+    const ult = {
+      ...ULT_BATTLE.skills.ult,
+      actions: [
+        ...ULT_BATTLE.skills.ult.actions,
+        { kind: 'damage', start: 102, end: 102, types: [] },
+      ],
+    };
+    const { hooks } = hgrpCombatPlan(
+      {
+        ...ULT_BATTLE,
+        bundle: {
+          ...ULT_BATTLE.bundle,
+          ultimate: id,
+          plunge: { start: 'pl', end: 'pl_end', speed: null },
+        },
+        skills: {
+          ...ULT_BATTLE.skills,
+          pl: skill(1500, 1500, [animation(0, 1500, 'Skill01_end')]),
+          pl_end: {
+            ...skill(90, 20, [animation(0, 90, 'Attack02')]),
+            blackboard: blackboard('atk_scale', 1),
+          },
+          [id]: ult,
+        },
+      } as unknown as HGRPBattle,
+      {},
+    );
+    const effects = hooks.flatMap(({ on, action }) =>
+      on.kind === 'marker' && on.skill === id && action.kind === 'effect'
+        ? [{ at: on.at, effect: action.effect }]
+        : [],
+    );
+    expect(effects.filter(({ effect }) => effect.kind === 'lay')).toEqual([
+      { at: 100 / 30, effect: groundSlam({ onCaster: [0, 0, 2.5] }, 1, 'ultimate') },
+    ]);
+    expect(effects.some(({ effect }) => effect.kind === 'sweep')).toBe(true);
+  });
+
   it('slams the ground where a hit lands about a center on the ground, by its coefficient over the plunge landing’s', () => {
     const search = (key: string, center: unknown, centerToGround: boolean, start: number) =>
       ({
@@ -1187,22 +1281,14 @@ describe('cast effects', () => {
         },
       },
     } as unknown as HGRPBattle;
-    const slams = hgrpCombatPlan(slamming, {})
-      .hooks.filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
-      .flatMap(({ on, action }) =>
-        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'impact'
-          ? [{ at: on.at, effect: action.effect }]
-          : [],
-      );
+    const slams = laid(hgrpCombatPlan(slamming, {}), 'blast').filter(({ skill }) => skill === 'a1');
     expect(slams).toEqual([
-      { at: 0.4, effect: { kind: 'impact', center: 'caster', slam: 5 } },
-      { at: 1, effect: { kind: 'impact', center: { context: 'aim' }, slam: 5 } },
-      { at: 1.7, effect: { kind: 'impact', center: { context: 'aim' }, slam: 0.5 } },
+      { skill: 'a1', at: 0.4, effect: groundSlam('caster', 5) },
+      { skill: 'a1', at: 1, effect: groundSlam({ context: 'aim' }, 5) },
+      { skill: 'a1', at: 1.7, effect: groundSlam({ context: 'aim' }, 0.5) },
     ]);
     // Without a plunging attack to weigh them against, no slam
-    const unweighed = hgrpCombatPlan({ ...slamming, bundle: battle.bundle }, {}).hooks.filter(
-      ({ action }) => action.kind === 'effect' && action.effect.kind === 'impact',
-    );
+    const unweighed = laid(hgrpCombatPlan({ ...slamming, bundle: battle.bundle }, {}), 'blast');
     expect(unweighed).toEqual([]);
     // A hit on the ground that throws its targets up is no slam
     const a1 = slamming.skills.a1;
@@ -1225,14 +1311,9 @@ describe('cast effects', () => {
         },
       },
     } as unknown as HGRPBattle;
-    const left = hgrpCombatPlan(thrown, {}).hooks.flatMap(({ on, action }) =>
-      on.kind === 'marker' &&
-      on.skill === 'a1' &&
-      action.kind === 'effect' &&
-      action.effect.kind === 'impact'
-        ? [on.at]
-        : [],
-    );
+    const left = laid(hgrpCombatPlan(thrown, {}), 'blast')
+      .filter(({ skill }) => skill === 'a1')
+      .map(({ at }) => at);
     expect(left).toEqual([1, 1.7]);
   });
 
@@ -1285,21 +1366,16 @@ describe('cast effects', () => {
       },
     } as unknown as HGRPBattle;
     const plan = hgrpCombatPlan(launching, {});
-    const kicks = plan.hooks
-      .filter(({ on }) => on.kind === 'marker' && on.skill === 'a1')
-      .flatMap(({ on, action }) =>
-        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'kick'
-          ? [{ at: on.at, effect: action.effect }]
-          : [],
-      );
-    expect(kicks).toEqual([
+    expect(laid(plan, 'impulse')).toEqual([
       {
+        skill: 'a1',
         at: 0.4,
         effect: {
-          kind: 'kick',
-          area: {
-            center: 'caster',
-            shapes: [
+          kind: 'lay',
+          center: 'caster',
+          effect: {
+            kind: 'impulse',
+            region: hitVolumes([
               {
                 known: true,
                 offset: [0, 1, 2],
@@ -1307,11 +1383,11 @@ describe('cast effects', () => {
                 shape: 'box',
                 size: [3, 2, 3],
               },
-            ],
+            ]),
+            velocity: [0, Math.sqrt(2 * Physics.const.GRAVITY * 2.1), 0],
+            spread: HGRP_LAUNCH_SPREAD,
+            ballistic: true,
           },
-          velocity: [0, Math.sqrt(2 * Physics.const.GRAVITY * 2.1), 0],
-          spread: HGRP_LAUNCH_SPREAD,
-          ballistic: true,
         },
       },
     ]);
@@ -1349,18 +1425,15 @@ describe('cast effects', () => {
           a1: skill(90, 10, [animation(0, 90, 'Attack01'), ...a1]),
         },
       }) as unknown as HGRPBattle;
-    const heats = (of: HGRPBattle) =>
-      hgrpCombatPlan(of, {}).hooks.flatMap(({ on, action }) =>
-        on.kind === 'marker' && action.kind === 'effect' && action.effect.kind === 'heat'
-          ? [{ skill: on.skill, at: on.at, effect: action.effect }]
-          : [],
-      );
-    const volumes = {
+    const heats = (of: HGRPBattle) => laid(hgrpCombatPlan(of, {}), 'heat');
+    const region = hitVolumes([
+      { known: true, offset: [0, 1, 2], rotation: [0, 0, 0, 1], shape: 'box', size: [3, 2, 3] },
+    ]);
+    const heat = (tier: 'attack' | 'skill') => ({
+      kind: 'lay',
       center: 'caster',
-      shapes: [
-        { known: true, offset: [0, 1, 2], rotation: [0, 0, 0, 1], shape: 'box', size: [3, 2, 3] },
-      ],
-    };
+      effect: { kind: 'heat', region, ...HGRP_FIRE_HEAT[tier] },
+    });
     // A fire hit burns, of the skill or of the attack, and a physical hit does not; the hit
     // at frame 60 states no damage, and most damage here is physical
     const mixed = withSkills(
@@ -1374,14 +1447,14 @@ describe('cast effects', () => {
       ],
     );
     expect(heats(mixed)).toEqual([
-      { skill: 'a1', at: 0.2, effect: { kind: 'heat', area: volumes, ...HGRP_FIRE_HEAT.attack } },
-      { skill: 'sk', at: 0.4, effect: { kind: 'heat', area: volumes, ...HGRP_FIRE_HEAT.skill } },
+      { skill: 'a1', at: 0.2, effect: heat('attack') },
+      { skill: 'sk', at: 0.4, effect: heat('skill') },
     ]);
     // A character whose damage is fire burns with the hits its timeline states no damage for
     const fiery = withSkills([found(60)], [found(6), damage(6, ['fire'])]);
     expect(heats(fiery)).toEqual([
-      { skill: 'a1', at: 0.2, effect: { kind: 'heat', area: volumes, ...HGRP_FIRE_HEAT.attack } },
-      { skill: 'sk', at: 2, effect: { kind: 'heat', area: volumes, ...HGRP_FIRE_HEAT.skill } },
+      { skill: 'a1', at: 0.2, effect: heat('attack') },
+      { skill: 'sk', at: 2, effect: heat('skill') },
     ]);
   });
 
