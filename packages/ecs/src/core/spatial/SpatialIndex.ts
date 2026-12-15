@@ -1,3 +1,5 @@
+import type { KeptGrid } from './KeptGrid';
+import { type Scope, type ScopedGrid, Selection } from './Scope';
 import { SpatialGrid } from './SpatialGrid';
 
 /** How a population of things is laid into its grid. */
@@ -8,15 +10,35 @@ export interface PopulationSpec {
   planar?: boolean;
   /** Puts every thing of the population into `grid`, between its `begin` and `end`. */
   fill: (grid: SpatialGrid) => void;
+  /**
+   * Lays the population out once in so many steps (1: every step), where finding out where its
+   * things are costs more than looking a little further for them. The grid then shows where they
+   * were up to that many steps ago, and `select` looks `drift` further, so that it misses none.
+   */
+  every?: number;
+  /** World units: at least how far any of the things has moved since the last `fill`. */
+  drift?: () => number;
 }
 
 interface Population {
   readonly grid: SpatialGrid;
+  readonly every: number;
+  readonly drift?: () => number;
+  // Steps begun since it was laid out
+  age: number;
   readonly fill?: (grid: SpatialGrid) => void;
   // A coarser grid is filled from this one, `factor` of its cells to one
   readonly from?: Population;
   readonly factor: number;
   current: boolean;
+}
+
+// What a grid held in a scope, as of these versions of the two
+interface Selected {
+  readonly selection: Selection;
+  grid: number;
+  scope: number;
+  slack: number;
 }
 
 /**
@@ -27,16 +49,31 @@ interface Population {
  *
  * Whoever moves a population's things says so (`moved`), or a new step marks all of them
  * (`step`): nothing is found out by comparing against what was there before.
+ *
+ * A population that mostly stays where it is comes with a grid its owner keeps (`keep`): nothing
+ * lays it out, its owner puts each thing where it goes.
+ *
+ * A pass goes through what lies in its scope (`select`, `selectCells`), the same way for either.
  */
 export class SpatialIndex {
   private readonly populations = new Map<string, Population>();
+  private readonly kept = new Map<string, KeptGrid>();
+  // What was last selected, by grid and scope: cells and things apart
+  private readonly cells = new Map<ScopedGrid, Map<Scope, Selected>>();
+  private readonly things = new Map<ScopedGrid, Map<Scope, Selected>>();
 
   /** Declares a population and how it is laid into its grid. */
   define(name: string, spec: PopulationSpec): void {
+    if ((spec.every ?? 1) > 1 && !spec.drift) {
+      throw new Error(`SpatialIndex.define: '${name}' is laid out late without saying its drift`);
+    }
     this.add(name, {
       grid: new SpatialGrid(spec.cellSize, { planar: spec.planar }),
       fill: spec.fill,
       factor: 1,
+      every: spec.every ?? 1,
+      drift: spec.drift,
+      age: 0,
       current: false,
     });
   }
@@ -51,13 +88,40 @@ export class SpatialIndex {
       grid: new SpatialGrid(from.grid.cellSize * factor, { planar: from.grid.planar }),
       from,
       factor,
+      every: 1,
+      age: 0,
       current: false,
     });
   }
 
+  /** Declares a population whose grid its owner keeps. */
+  keep(name: string, grid: KeptGrid): void {
+    if (this.has(name)) throw new Error(`SpatialIndex: population '${name}' is already declared`);
+    this.kept.set(name, grid);
+  }
+
   /** Whether a population is declared. */
   has(name: string): boolean {
-    return this.populations.has(name);
+    return this.populations.has(name) || this.kept.has(name);
+  }
+
+  /**
+   * The things of a population in a scope, each once: all that lie in it, and some a little
+   * outside. The selection is the index's own: it holds until the same is asked for again after
+   * the population or the scope changed. One is kept for every scope asked with, so a pass keeps
+   * its scope and refills it rather than making a new one each time.
+   */
+  select(name: string, scope: Scope): Selection {
+    return this.selected(name, scope, this.things, (grid, into, slack) =>
+      grid.selectThings(scope, into, slack),
+    );
+  }
+
+  /** The cells of a population's grid that hold anything in a scope, each once (see `select`). */
+  selectCells(name: string, scope: Scope): Selection {
+    return this.selected(name, scope, this.cells, (grid, into, slack) =>
+      grid.selectCells(scope, into, slack),
+    );
   }
 
   /** A population's grid for this step, laid out if its things moved since it last was. */
@@ -81,11 +145,21 @@ export class SpatialIndex {
   /** Forgets every population. */
   clear(): void {
     this.populations.clear();
+    this.kept.clear();
+    this.cells.clear();
+    this.things.clear();
   }
 
-  /** Every population's things may have moved. */
+  /** A new step: every population's things may have moved. */
   step(): void {
-    for (const population of this.populations.values()) population.current = false;
+    for (const population of this.populations.values()) {
+      if (population.from) continue;
+      if (++population.age >= population.every) population.current = false;
+    }
+    // A coarser grid is as old as the one it comes from
+    for (const population of this.populations.values()) {
+      if (!sourceOf(population).current) population.current = false;
+    }
   }
 
   /** Sets a population's cell width (world units), laying it out anew. */
@@ -108,11 +182,42 @@ export class SpatialIndex {
       grid.end();
     }
     population.current = true;
+    population.age = 0;
     return grid;
   }
 
+  private selected(
+    name: string,
+    scope: Scope,
+    last: Map<ScopedGrid, Map<Scope, Selected>>,
+    select: (grid: ScopedGrid, into: Selection, slack: number) => void,
+  ): Selection {
+    let grid: ScopedGrid | undefined = this.kept.get(name);
+    let slack = 0;
+    if (!grid) {
+      const population = this.get(name);
+      grid = this.current(population);
+      const source = sourceOf(population);
+      if (source.age > 0) slack = source.drift!();
+    }
+    let scopes = last.get(grid);
+    if (!scopes) last.set(grid, (scopes = new Map()));
+    let found = scopes.get(scope);
+    if (!found) {
+      found = { selection: new Selection(), grid: -1, scope: -1, slack: 0 };
+      scopes.set(scope, found);
+    }
+    if (found.grid !== grid.version || found.scope !== scope.version || found.slack !== slack) {
+      select(grid, found.selection, slack);
+      found.grid = grid.version;
+      found.scope = scope.version;
+      found.slack = slack;
+    }
+    return found.selection;
+  }
+
   private add(name: string, population: Population): void {
-    if (this.populations.has(name)) {
+    if (this.has(name)) {
       throw new Error(`SpatialIndex: population '${name}' is already declared`);
     }
     this.populations.set(name, population);
@@ -123,4 +228,11 @@ export class SpatialIndex {
     if (!population) throw new Error(`SpatialIndex: no population '${name}'`);
     return population;
   }
+}
+
+// The population a grid's things are laid out for: its own, or what it is derived from
+function sourceOf(population: Population): Population {
+  let source = population;
+  while (source.from) source = source.from;
+  return source;
 }
