@@ -1244,13 +1244,16 @@ export class PropPile {
    * Moves the flying props on to the pile's time plus `deltaTime`: a ballistic one along its
    * throw under `gravity` (world units a second², down), the others through the air (`flight`).
    * One that comes down onto the ground it left or onto a heap lands there, laid down flat but
-   * for a lean, and is piled. `moved(index)` is told of each, its pose in `pose`.
+   * for a lean, and is piled. `moved(index)` is told of each, its pose in `pose`. One that
+   * `seen` says nobody can see is not turned: its tumble is a function of how long it has flown,
+   * so the turn it has when it is seen again, or lands, is the one it would have had.
    */
   advance(
     deltaTime: number,
     gravity: number,
     flight: Flight,
     moved: (index: number) => void,
+    seen: (x: number, y: number, z: number) => boolean = () => true,
   ): void {
     this.time += deltaTime;
     this.settleOn(moved);
@@ -1317,22 +1320,26 @@ export class PropPile {
         position[2] = batch.position[b + 2];
         vy = this.velocity[v + 1];
       }
-      const r = index * 4;
-      const turned = this.spin[r + 3] * SPIN_DECAY * (1 - Math.exp(-t / SPIN_DECAY));
-      quat.setAxisAngle(
-        q,
-        vec3.set(axis, this.spin[r], this.spin[r + 1], this.spin[r + 2]),
-        turned,
-      );
-      quat.set(from, this.start[s + 3], this.start[s + 4], this.start[s + 5], this.start[s + 6]);
-      quat.multiply(q, q, from);
       // Only one coming down lands, on the ground it left or on the heap under it
       const ground =
         vy < 0
           ? Math.max(this.floor[index], this.topAt(position[0], position[2]) ?? -Infinity) +
             this.layer[index] / 2
           : -Infinity;
-      if (position[1] <= ground) {
+      const lands = position[1] <= ground;
+      const turns = lands || seen(position[0], position[1], position[2]);
+      if (turns) {
+        const r = index * 4;
+        const turned = this.spin[r + 3] * SPIN_DECAY * (1 - Math.exp(-t / SPIN_DECAY));
+        quat.setAxisAngle(
+          q,
+          vec3.set(axis, this.spin[r], this.spin[r + 1], this.spin[r + 2]),
+          turned,
+        );
+        quat.set(from, this.start[s + 3], this.start[s + 4], this.start[s + 5], this.start[s + 6]);
+        quat.multiply(q, q, from);
+      }
+      if (lands) {
         position[1] = ground;
         vec3.transformQuat(normal, UP, q);
         quat.rotationTo(lean, normal, normal[1] >= 0 ? UP : DOWN);
@@ -1349,10 +1356,12 @@ export class PropPile {
       this.pose[s] = position[0];
       this.pose[s + 1] = position[1];
       this.pose[s + 2] = position[2];
-      this.pose[s + 3] = q[0];
-      this.pose[s + 4] = q[1];
-      this.pose[s + 5] = q[2];
-      this.pose[s + 6] = q[3];
+      if (turns) {
+        this.pose[s + 3] = q[0];
+        this.pose[s + 4] = q[1];
+        this.pose[s + 5] = q[2];
+        this.pose[s + 6] = q[3];
+      }
       this.flights.put(index, position[0], position[1], position[2]);
       moved(index);
       this.flying[kept++] = index;

@@ -118,6 +118,42 @@ describe('PropPile', () => {
     expect(Math.abs((pile.pose[0] - before) * 60 - 2)).toBeLessThan(0.2);
   });
 
+  it('leaves what flies unseen unturned, and turns it as far as its flight when seen', () => {
+    const wind = flightIn([2, 1.05, 0]);
+    const flown = (unseenFrames: number) => {
+      const pile = new PropPile(1, 1);
+      pile.add(0, [0.5, 0.05, 0.5], FLAT, 0.1);
+      pile.lift(
+        new Scope().sphere(0.5, 0, 0.5, 1),
+        () => Infinity,
+        (out, offset) => out.set([0, 10, 0], offset),
+        { individual: 0 },
+        1,
+      );
+      pile.advance(1 / 60, 9.81, wind, () => {});
+      const turnBefore = [...pile.pose.subarray(3, 7)];
+      for (let frame = 0; frame < unseenFrames; frame++) {
+        pile.advance(
+          1 / 60,
+          9.81,
+          wind,
+          () => {},
+          () => false,
+        );
+      }
+      const turnUnseen = [...pile.pose.subarray(3, 7)];
+      for (let frame = unseenFrames; frame < 21; frame++) {
+        pile.advance(1 / 60, 9.81, wind, () => {});
+      }
+      return { turnBefore, turnUnseen, pose: [...pile.pose.subarray(0, 7)] };
+    };
+    const unseen = flown(20);
+    const seen = flown(0);
+    expect(unseen.turnUnseen).toEqual(unseen.turnBefore);
+    expect(unseen.pose).toEqual(seen.pose);
+    expect(seen.pose.slice(3)).not.toEqual(seen.turnBefore);
+  });
+
   it('slides what lands on a steep heap down its side, so heaps stand as cones', () => {
     const pile = new PropPile(200, 1);
     for (let i = 0; i < 200; i++) {

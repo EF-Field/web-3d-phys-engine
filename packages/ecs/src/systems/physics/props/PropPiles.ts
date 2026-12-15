@@ -154,6 +154,7 @@ export class PropPiles {
             Physics.const.GRAVITY * field.unit,
             (batch, dt) => this.flight.step(facts, models, field, batch, dt),
             posed,
+            (x, y, z) => facts.sees(x, y, z, field.unit),
           );
         });
         this.timed('meet', () => this.meet(field, pile, deltaTime));
