@@ -5,6 +5,8 @@ import {
   SimplePhysicsComponent,
 } from '../../../components/physics/SimplePhysicsComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
+import { ActiveCameraTag } from '../../../components/rendering/camera/ActiveCameraTag';
+import { Camera3DComponent } from '../../../components/rendering/camera/Camera3DComponent';
 import { InstanceRenderComponent } from '../../../components/rendering/InstanceRenderComponent';
 import { SystemPriorities } from '../../../constants/systemPriorities';
 import { System } from '../../../core/ecs/System';
@@ -33,6 +35,7 @@ import {
   STEP,
 } from './protocol';
 import { blendPose, writeRows } from './rows';
+import { viewPlanes } from './view';
 
 // A pile's highlight (PropPileSettings.highlight): a prop's tint by its state
 const TINTS: Record<number, [number, number]> = {
@@ -236,6 +239,7 @@ export class PropWorldSystem extends System {
       id,
       fieldOutput(output, count),
       count,
+      unit,
       component.pile?.bulk,
       () => {
         this.pending.fields.push({ kind: 'remove', id });
@@ -294,6 +298,10 @@ export class PropWorldSystem extends System {
     }
     input.flow = this.writeFlow();
     input.zones = placedZones(this.world, input.flow);
+    const camera = this.world
+      .getEntitiesWithComponents([Camera3DComponent, ActiveCameraTag])[0]
+      ?.tryGetComponent(Camera3DComponent);
+    input.view = camera && viewPlanes(camera.viewProjectionMatrix);
     input.simple =
       this.world
         .getEntitiesWithComponents([SimplePhysicsComponent])[0]
@@ -371,6 +379,7 @@ export class PropWorldSystem extends System {
         const i = written[n];
         const at = i * POSE_FLOATS;
         for (let k = 0; k < POSE_FLOATS; k++) to[at + k] = poses[at + k];
+        field.places.moved(i);
         if (inBlend[i]) continue;
         for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = shown[at + k];
         inBlend[i] = 1;
@@ -386,8 +395,8 @@ export class PropWorldSystem extends System {
   }
 
   // Draws the props being blended where they are `deltaTime` simulated seconds on, and those drawn
-  // at another slot since; every one, on a frame a result came in, while their states tint them
-  // or the tint goes
+  // at another slot since; while their states tint them, those the result changed the states of
+  // too, and every one when the tint comes or goes
   private draw(deltaTime: number, fresh: boolean): void {
     this.since += deltaTime;
     const t = this.span > 0 ? Math.min(1, this.since / this.span) : 1;
@@ -398,14 +407,14 @@ export class PropWorldSystem extends System {
       const component = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
       const field = component.field;
       if (!field) continue;
-      const { states } = field.output;
+      const { states, restated } = field.output;
       const { shown, from, to, blending, inBlend } = field;
       const batches = entity.getComponent<InstanceRenderComponent>(
         InstanceRenderComponent.componentName,
       ).batches;
       const pile = component.pile;
       const highlight = pile?.highlight ?? false;
-      const every = fresh && (highlight || field.tinted !== highlight);
+      const every = fresh && field.tinted !== highlight;
       if (fresh) field.tinted = highlight;
       const show = (i: number) => {
         const prop = component.props[i];
@@ -416,7 +425,7 @@ export class PropWorldSystem extends System {
         const data = records.data;
         const pose = i * POSE_FLOATS;
         writeRows(data, at + MESH_INSTANCE.row0, shown, pose, shown[pose + 7]);
-        if (pile && every)
+        if (pile && (every || highlight))
           data.set(highlight ? TINTS[states[i]] : UNTINTED, at + MESH_INSTANCE.params + 2);
       };
       for (const i of blending) blendPose(shown, from, to, i * POSE_FLOATS, t);
@@ -425,6 +434,7 @@ export class PropWorldSystem extends System {
       } else {
         for (const i of blending) show(i);
         for (const i of field.moved) show(i);
+        if (fresh && highlight) for (let n = 1; n <= restated[0]; n++) show(restated[n]);
       }
       field.moved.length = 0;
       if (t >= 1) {

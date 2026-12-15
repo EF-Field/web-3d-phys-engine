@@ -12,6 +12,7 @@ import type { World } from '../../../core/ecs/World';
 import { createForceFieldEntity } from '../../../entities/areaEffects/forceField';
 import { createRigidProps } from '../../../entities/rigidProps';
 import { LifecycleSystem } from '../../core/LifecycleSystem';
+import { PropState } from '../props/protocol';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
 
 const UNIT = 4;
@@ -758,5 +759,82 @@ describe('prop piles', () => {
     await run(1 / 60);
     // Off its heap: flying, or a body of its own
     expect(pile.holds(0) && !pile.flies(0)).toBe(false);
+  });
+
+  it('holds what flies within a field, and lets go what a blow carried wherever it flies', async () => {
+    t = await propTestWorld([], UNIT);
+    world = t.world;
+    const { field } = leaves(3, 0.5);
+    await run(4);
+    const pile = pileOf(field);
+    const high = 10 * UNIT;
+    const far = 10 * UNIT;
+    // One in the field's reach, one far from it, and one as far that a blow has just thrown
+    const loft = (index: number, x: number, speed: number) =>
+      pile.loft(index, [x, high, 0], [0, 0, 0, 1], [0, 0, speed], 0.024, 0, UNIT);
+    loft(0, 0, 0);
+    loft(1, far, 0);
+    loft(2, -far, 20 * UNIT);
+    t.field(field).strike(2);
+    createForceFieldEntity(world, {
+      at: [0, high, 0],
+      region: { kind: 'sphere', center: [0, 0, 0], radius: 2 * UNIT },
+      law: { kind: 'uniform', acceleration: [4 * 9.81, 0, 0] },
+      damping: 0,
+      seconds: 10,
+    });
+    await run(0.2);
+    expect(pile.pose[0]).toBeGreaterThan(0.1 * UNIT);
+    expect(Math.abs(pile.pose[7] - far)).toBeLessThan(0.1 * UNIT);
+    await run(0.6);
+    expect(pile.flies(2)).toBe(true);
+    expect(t.field(field).struck[2]).toBe(0);
+    expect(t.field(field).thrown.size).toBe(0);
+  });
+
+  it('tells the states that changed, and each as looking at every prop would', async () => {
+    t = await propTestWorld([], UNIT);
+    world = t.world;
+    const { field } = leaves(16, 0.5);
+    await run(1 / 60);
+    const registered = field.field!;
+    const seen = Uint8Array.from(registered.output.states);
+    const step = async () => {
+      await run(1 / 60);
+      const { states, restated } = registered.output;
+      for (let n = 1; n <= restated[0]; n++) seen[restated[n]] = states[restated[n]];
+      const pile = pileOf(field);
+      const bodies = t.bodies(field);
+      for (let i = 0; i < 16; i++) {
+        const body = bodies[i];
+        const state = pile.inCluster(i)
+          ? PropState.CLUSTERED
+          : pile.flies(i)
+            ? PropState.FLYING
+            : pile.holds(i)
+              ? PropState.PILED
+              : !body
+                ? PropState.DORMANT
+                : body.isSleeping()
+                  ? PropState.ASLEEP
+                  : PropState.MOVING;
+        expect(seen[i]).toBe(state);
+      }
+    };
+    for (let i = 0; i < 180; i++) await step();
+    expect(registered.output.restated[0]).toBe(0);
+    t.actions.dealt.push({
+      kind: 'kick',
+      shape: { kind: 'cylinder', base: [0, 0, 0], radius: UNIT, height: UNIT },
+      velocity: [0, 3, 0],
+      spread: 0,
+      ballistic: false,
+      serial: ++t.actions.serial,
+    });
+    for (let i = 0; i < 20; i++) await step();
+    expect(seen.some((state) => state === PropState.FLYING)).toBe(true);
+    t.props.retireProp(field, 3);
+    for (let i = 0; i < 120; i++) await step();
+    expect(seen[3]).toBe(PropState.DORMANT);
   });
 });

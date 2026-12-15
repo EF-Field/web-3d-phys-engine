@@ -343,8 +343,16 @@ any new renderer→ecs import as a layering violation, not a convenience.
   uniform grid refilled each step and sorted by cell (CSR, typed arrays, no allocation once
   grown; planar columns, volumes visited once per query, close pairs, coarser grids derived
   from finer ones), and `SpatialIndex`, the grids of a step by population, each laid out on its
-  first query after its owner says it `moved`. Neither holds an ECS type, so the prop worker
+  first query after its owner says it `moved`. `KeptGrid` is for what is there in numbers and
+  mostly lies still (the leaf heaps): kept between steps, its things put and removed one at a
+  time. None holds an ECS type, so the prop worker
   and reaction's `core/` use them too. No second hash grid is written anywhere.
+  **What acts somewhere iterates a scope, never the whole field**: whoever knows where something
+  acts this step lays it as boxes in a `Scope`, and a pass goes through what `select` /
+  `selectCells` give for it, its own exact test on top. What changed is handed over as a list
+  (`FieldOutput.written` / `restated`, `PropPile.restated`), never found by looking at
+  everything. A pass that does work on every thing (the flight of all that flies, a self-check)
+  says why in its comment. Design: the kb's `design/engine-architecture/spatial-scope.md`.
   The world's entities are searched through `SpatialGridComponent` (a system `track`s a
   population: components, types, how an entity is placed; `near` / `grid` / `members` read the
   step's grid) and `SpatialGridSystem` (SPATIAL_GRID: starts each step); the dormant 2D gameplay

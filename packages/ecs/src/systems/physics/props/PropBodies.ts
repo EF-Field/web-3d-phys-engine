@@ -207,7 +207,7 @@ export class PropBodies {
       if (hits.has(body.handle) || !owner) continue;
       hits.add(body.handle);
       const { field, index } = owner;
-      if (field.kinds[field.props[index].kind].air === 'plate') field.struck[index] = Infinity;
+      if (field.kinds[field.props[index].kind].air === 'plate') field.strike(index);
       const t = body.translation();
       vec3.set(this.point, t.x, t.y, t.z);
       sweep.bladeAt(this.point, this.target, this.velocity);

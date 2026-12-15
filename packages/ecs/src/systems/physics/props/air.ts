@@ -4,6 +4,7 @@ import type { Block, KernelModule } from '@kernels/module';
 import { Table } from '@kernels/table';
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
+import type { Scope } from '../../../core/spatial/Scope';
 import type { Vec3 } from '../../../types/types';
 import { type AirFlowSample, airFlowDensity, FlowPeaks } from '../airFlow';
 import { type AirSource, airAt, type Eddies, FlowGusts } from '../propAir';
@@ -40,18 +41,15 @@ export interface PropAir {
    */
   mayReach(speed: number, point?: Vec3 | vec3): boolean;
   /**
-   * Grows `box` to hold the ground under every place where the air may move at `speed` or
-   * faster: to all of it where that may be anywhere.
+   * Adds to `scope` the ground under every place where the air may move at `speed` or faster:
+   * all of it where that may be anywhere.
    */
-  stirs(speed: number, box: GroundBox): void;
+  stirs(speed: number, scope: Scope): void;
   /** kg/m³ of the air at `point`. */
   density(point: Vec3 | vec3): number;
   /** `density` at many points (`velocities`), one number a slot. */
   densities(out: Float64Array, positions: Float64Array, slots: Int32Array, count: number): void;
 }
-
-/** A box on the ground, world units: its low x and z, then its high ones. Empty until grown. */
-export type GroundBox = [number, number, number, number];
 
 // One point as a batch of its own
 const ONE = new Int32Array(1);
@@ -135,22 +133,19 @@ abstract class BatchedAir {
 
   // Grows `box` to hold the ground under what the frame's actions move (stirredAt): all of it
   // while an air blade as fast as `speed` flies, whose reach has no box
-  protected stirredOver(speed: number, box: GroundBox, wakes: readonly AirSource[]): void {
+  protected stirredOver(speed: number, scope: Scope, wakes: readonly AirSource[]): void {
     const { facts } = this;
     if (facts.airWaveSpeed() >= speed) {
-      box[0] = box[1] = -Infinity;
-      box[2] = box[3] = Infinity;
+      scope.columns(-Infinity, -Infinity, Infinity, Infinity);
       return;
     }
-    const grow = (x: number, z: number, reach: number) => {
-      box[0] = Math.min(box[0], x - reach);
-      box[1] = Math.min(box[1], z - reach);
-      box[2] = Math.max(box[2], x + reach);
-      box[3] = Math.max(box[3], z + reach);
-    };
-    for (const wake of wakes) grow(wake.center[0], wake.center[2], wake.radius);
-    for (const wave of facts.waves) grow(wave.center[0], wave.center[2], wave.front);
-    facts.vortices.cover(box);
+    for (const { center, radius } of wakes) {
+      scope.columns(center[0] - radius, center[2] - radius, center[0] + radius, center[2] + radius);
+    }
+    for (const { center, front } of facts.waves) {
+      scope.columns(center[0] - front, center[2] - front, center[0] + front, center[2] + front);
+    }
+    facts.vortices.cover(scope);
   }
 
   // Leaves each slot that lies in an air blade that blade's air alone
@@ -222,8 +217,8 @@ export class SimpleAir extends BatchedAir implements PropAir {
     return fastest + facts.vortices.bound(point) >= speed;
   }
 
-  stirs(speed: number, box: GroundBox): void {
-    this.stirredOver(speed, box, this.facts.wakes);
+  stirs(speed: number, scope: Scope): void {
+    this.stirredOver(speed, scope, this.facts.wakes);
   }
 
   density(): number {
@@ -420,16 +415,17 @@ export class SimulatedAir extends BatchedAir implements PropAir {
   }
 
   // Where the flow is that fast, and all of the ground where the wind beyond the grid is
-  stirs(speed: number, box: GroundBox): void {
+  stirs(speed: number, scope: Scope): void {
     const { flow } = this;
     const { unit, wind } = flow;
     if (Math.hypot(wind[0], wind[1], wind[2]) * unit >= speed) {
-      box[0] = box[1] = -Infinity;
-      box[2] = box[3] = Infinity;
+      scope.columns(-Infinity, -Infinity, Infinity, Infinity);
       return;
     }
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
     this.peaks.cover(speed, box);
-    this.stirredOver(speed, box, this.subgrid);
+    scope.columns(box[0], box[1], box[2], box[3]);
+    this.stirredOver(speed, scope, this.subgrid);
   }
 
   density(point: Vec3 | vec3): number {

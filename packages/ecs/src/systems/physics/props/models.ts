@@ -5,10 +5,11 @@ import {
   SIMPLE_PHYSICS,
   type SimplePhysicsConfig,
 } from '../../../components/physics/SimplePhysicsComponent';
+import type { Scope } from '../../../core/spatial/Scope';
 import type { Vec3 } from '../../../types/types';
 import { levelAt, type PlacedZone } from '../physicsZones';
 import type { AirSource } from '../propAir';
-import { type GroundBox, type PropAir, SimpleAir, SimulatedAir } from './air';
+import { type PropAir, SimpleAir, SimulatedAir } from './air';
 import type { PropFacts, PropSweep } from './facts';
 import type { PropInput } from './protocol';
 
@@ -246,14 +247,12 @@ export class PropModels {
   }
 
   /**
-   * The ground under every place where the air of any level may move at `speed` (world units a
-   * second) or faster.
+   * Adds to `scope` the ground under every place where the air of any level may move at `speed`
+   * (world units a second) or faster.
    */
-  stirs(speed: number): GroundBox {
-    const box: GroundBox = [Infinity, Infinity, -Infinity, -Infinity];
-    this.simple.air.stirs(speed, box);
-    this.simulated?.air.stirs(speed, box);
-    return box;
+  stirs(speed: number, scope: Scope): void {
+    this.simple.air.stirs(speed, scope);
+    this.simulated?.air.stirs(speed, scope);
   }
 
   /** Whether the air of any level may move at `speed` (world units a second) anywhere. */

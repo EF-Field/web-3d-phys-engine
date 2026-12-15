@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { Scope } from '../../../core/spatial/Scope';
 import { PropPile } from '../../../components/physics/PropPile';
 import { flightIn, STILL_AIR } from './flights';
 
@@ -15,8 +16,7 @@ describe('PropPile', () => {
     expect(pile.topAt(1.5, 0.5)).toBeUndefined();
 
     pile.lift(
-      [0, 0, 0],
-      1,
+      new Scope().sphere(0, 0, 0, 1),
       () => 1,
       (out, offset, position) => out.set([position[0], 1, 0], offset),
       { individual: Infinity },
@@ -38,8 +38,7 @@ describe('PropPile', () => {
     const pile = new PropPile(3, 1);
     for (let i = 0; i < 3; i++) pile.add(i, [0.5, i * 0.1, 0.5], FLAT, 0.1);
     pile.lift(
-      [0.5, 0, 0.5],
-      1,
+      new Scope().sphere(0.5, 0, 0.5, 1),
       () => Infinity,
       () => {},
       { individual: Infinity },
@@ -69,8 +68,7 @@ describe('PropPile', () => {
     const pile = new PropPile(3, 1);
     for (let i = 0; i < 3; i++) pile.add(i, [0.5, i * 0.1, 0.5], FLAT, 0.1);
     pile.lift(
-      [0.5, 0, 0.5],
-      1,
+      new Scope().sphere(0.5, 0, 0.5, 1),
       () => Infinity,
       (out, offset) => out.set([2, 3, 0], offset),
       { individual: 1 },
@@ -102,8 +100,7 @@ describe('PropPile', () => {
     const pile = new PropPile(1, 1);
     pile.add(0, [0.5, 0.05, 0.5], FLAT, 0.1);
     pile.lift(
-      [0.5, 0, 0.5],
-      1,
+      new Scope().sphere(0.5, 0, 0.5, 1),
       () => Infinity,
       (out, offset) => out.set([0, 10, 0], offset),
       {

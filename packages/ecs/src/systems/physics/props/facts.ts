@@ -5,11 +5,13 @@ import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, vec3 } from 'gl-matrix';
 import { createNoise4D } from 'simplex-noise';
 import type { MoveTier } from '../../../components/combat/CastEffectsComponent';
+import { Scope } from '../../../core/spatial/Scope';
 import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { inAirWave } from '../airWave';
 import type { AirSource, BlastWave, Eddies } from '../propAir';
 import type { AirWaveInput, KickInput, PropInput, SweepInput } from './protocol';
+import { inView } from './view';
 import { ShedVortices } from './vortices';
 
 // The size of the air's eddies (metres) and how fast they turn over (a second)
@@ -57,6 +59,9 @@ export interface PropSweep {
   bladeAt(point: vec3, target: vec3, velocity: vec3, along?: vec3): void;
 }
 
+// Metres: how far out of view a prop may come into it within a call's time
+const VIEW_BESIDE = 1;
+
 /**
  * What happens to the loose props in a call, whatever level of physics works it out (PropModels):
  * the bodies moving through them — every wake point at its velocity — the blast waves running
@@ -70,8 +75,12 @@ export class PropFacts {
   kicks: KickInput[] = [];
   // The force fields holding, as the one field the props lie in
   field: Physics.Field.Sum = Physics.Field.sum([]);
+  // Where that field reaches
+  readonly held = new Scope();
   // Air waves are air of their own: within one, its air is all there is, whatever air lies about
   airWaves: AirWaveInput[] = [];
+  // The planes about what the camera sees, none when everything counts as seen
+  view: Float32Array | undefined;
   readonly vortices = new ShedVortices();
   readonly sweeps: PropSweep[] = [];
   time = 0;
@@ -98,7 +107,12 @@ export class PropFacts {
     }));
     this.kicks = input.kicks;
     this.field = Physics.Field.sum(input.holds);
+    this.held.clear();
+    for (const [low, high] of this.field.bounds) {
+      this.held.box(low[0], low[1], low[2], high[0], high[1], high[2]);
+    }
     this.airWaves = input.airWaves;
+    this.view = input.view;
     const live = new Set(input.strikes);
     for (const id of this.hits.keys()) if (!live.has(id)) this.hits.delete(id);
     this.sweeps.length = 0;
@@ -107,6 +121,14 @@ export class PropFacts {
       if (!hits) this.hits.set(sweep.strike, (hits = new Set()));
       for (const part of arcOf(sweep)) this.sweeps.push(sweptBy(this.rapier, part, hits));
     }
+  }
+
+  /**
+   * Whether a prop at (x, y, z), in a world of `unit` units a metre, may be seen before the next
+   * call has worked it out: in view, or near enough to come into it.
+   */
+  sees(x: number, y: number, z: number, unit: number): boolean {
+    return !this.view || inView(this.view, x, y, z, VIEW_BESIDE * unit);
   }
 
   /** The air of the air blade `point` lies in, into `out`: whether it lies in one. */

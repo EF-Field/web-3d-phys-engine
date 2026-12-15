@@ -6,8 +6,8 @@ import { World } from '../../../core/ecs/World';
 import { airBladeOf, createAirWaveEntity } from '../../../entities/areaEffects/airWave';
 import { WaveComponent } from '../../../components/physics/WaveComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
-import { POSE_FLOATS, PropState } from '../props/protocol';
-import type { RegisteredField } from '../props/registeredField';
+import { fieldOutput, outputBytes, POSE_FLOATS } from '../props/protocol';
+import { registeredField } from '../props/registeredField';
 import { ColliderComponent } from '../../../components/physics/ColliderComponent';
 import { AirWaveSystem } from '../AirWaveSystem';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
@@ -104,13 +104,13 @@ describe('the air blades', () => {
         rotation: [0, 0, 0, 1] as [number, number, number, number],
       })),
     }) as RigidPropsComponent;
-    const to = new Float32Array(count * POSE_FLOATS);
-    props.props.forEach((prop, i) => to.set(prop.position, i * POSE_FLOATS));
-    props.field = {
-      id: 1,
-      to,
-      output: { states: new Uint8Array(count).fill(PropState.ASLEEP) },
-    } as unknown as RegisteredField;
+    const output = fieldOutput(new SharedArrayBuffer(outputBytes(count)), count);
+    const registered = registeredField(1, output, count, 1, undefined, () => {});
+    props.props.forEach((prop, i) => {
+      registered.to.set([...prop.position, ...prop.rotation, 1], i * POSE_FLOATS);
+      registered.places.moved(i);
+    });
+    props.field = registered;
     field.addComponent(props);
     world.addEntity(field);
     const wave = throwWave();

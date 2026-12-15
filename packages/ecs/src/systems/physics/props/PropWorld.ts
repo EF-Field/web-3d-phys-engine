@@ -69,6 +69,8 @@ export class PropField {
   // Per prop a blade's blow still carries: how fast it last moved (world units a second), 0 for
   // one no blow carries (carried)
   readonly struck: Float32Array;
+  // Those a blow still carries: all whose `struck` is not 0
+  readonly thrown = new Set<number>();
   // Per prop: its mass, its kind's at its scale (weigh)
   readonly masses: Float64Array;
   readonly pile: PropPile | undefined;
@@ -80,6 +82,8 @@ export class PropField {
   // at (liftSpeed). A bound that only ever falls is still a bound: a probe for whether the air can
   // peel a heap at all
   leastLift = Infinity;
+  // Props whose bodies came or went since their states were last written
+  readonly rebodied: number[] = [];
   private readonly output: FieldOutput;
   private readonly written: number[] = [];
   private readonly listed: Uint8Array;
@@ -109,6 +113,12 @@ export class PropField {
       this.pile = new PropPile(count, pile.cellSize, this.masses);
       this.pile.bulk = pile.bulk;
     }
+  }
+
+  /** A blow has struck a prop: it carries it from here on (PropWorld.carried). */
+  strike(index: number): void {
+    this.struck[index] = Infinity;
+    this.thrown.add(index);
   }
 
   /** What a prop's pose is scaled by when drawn. */
@@ -149,6 +159,19 @@ export class PropField {
   clear(index: number): void {
     this.poses.fill(0, index * POSE_FLOATS, (index + 1) * POSE_FLOATS);
     this.list(index);
+  }
+
+  /** Writes a prop's state (PropState), listing it for the main thread if it is another. */
+  restate(index: number, state: number): void {
+    if (this.states[index] === state) return;
+    this.states[index] = state;
+    const { restated } = this.output;
+    restated[++restated[0]] = index;
+  }
+
+  /** The states the call changes are listed from here on. */
+  beginStates(): void {
+    this.output.restated[0] = 0;
   }
 
   /** Lists the props whose poses the call wrote in the output, for the main thread to copy. */
@@ -368,6 +391,7 @@ export class PropWorld {
     field.bodies[index] = body;
     field.packed[index] = 0;
     field.live.add(index);
+    field.rebodied.push(index);
     return body;
   }
 
@@ -415,6 +439,7 @@ export class PropWorld {
       return true;
     }
     field.struck[index] = 0;
+    field.thrown.delete(index);
     return false;
   }
 
@@ -426,6 +451,7 @@ export class PropWorld {
     this.physics.removeRigidBody(body);
     field.bodies[index] = undefined;
     field.live.delete(index);
+    field.rebodied.push(index);
   }
 
   /** Takes a prop out of the world: its body off, the prop dormant. */

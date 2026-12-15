@@ -248,6 +248,8 @@ export interface PropInput {
   vortices: VortexInput[];
   // The moves going on: what a sweep has hit is forgotten once its move ends
   strikes: number[];
+  // The planes about what the camera sees (viewPlanes); without a camera everything counts as seen
+  view: Float32Array | undefined;
   // Whether the call runs its self-checks (PropWatch), which cost a pass over every prop
   checks: boolean;
 }
@@ -307,12 +309,12 @@ export const PropState = {
 export const POSE_FLOATS = 8;
 
 /**
- * A field's output buffer: `count` props' poses, the props whose poses the last call wrote, and
- * a state byte each.
+ * A field's output buffer: `count` props' poses, the props whose poses the last call wrote, those
+ * whose states it changed, and a state byte each.
  */
 export function outputBytes(count: number): number {
-  // Poses and the written list first: the byte states after them start aligned
-  return count * POSE_FLOATS * 4 + (count + 1) * 4 + Math.ceil(count / 4) * 4;
+  // Poses and the lists first: the byte states after them start aligned
+  return count * POSE_FLOATS * 4 + 2 * (count + 1) * 4 + Math.ceil(count / 4) * 4;
 }
 
 export interface FieldOutput {
@@ -320,6 +322,8 @@ export interface FieldOutput {
   poses: Float32Array;
   // How many props' poses the last call wrote, then which
   written: Int32Array;
+  // How many props' states the last call changed, then which
+  restated: Int32Array;
   states: Uint8Array;
 }
 
@@ -328,7 +332,8 @@ export function fieldOutput(buffer: SharedArrayBuffer, count: number): FieldOutp
   return {
     poses: new Float32Array(buffer, 0, count * POSE_FLOATS),
     written: new Int32Array(buffer, poses, count + 1),
-    states: new Uint8Array(buffer, poses + (count + 1) * 4, count),
+    restated: new Int32Array(buffer, poses + (count + 1) * 4, count + 1),
+    states: new Uint8Array(buffer, poses + 2 * (count + 1) * 4, count),
   };
 }
 
@@ -350,6 +355,7 @@ export function emptyInput(): PropInput {
     airWaves: [],
     vortices: [],
     strikes: [],
+    view: undefined,
     checks: false,
   };
 }

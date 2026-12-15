@@ -1,5 +1,6 @@
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
+import type { Scope } from '../../../core/spatial/Scope';
 import { sweptVortex, VORTEX_END, vortexEnergy, vortexTurning } from '../vortex';
 import type { VortexInput } from './protocol';
 
@@ -58,14 +59,9 @@ export class ShedVortices {
     this.lay();
   }
 
-  /** Grows `box` (GroundBox) to hold the ground under every vortex's air. */
-  cover(box: number[]): void {
-    for (const { low, high } of this.ribbons) {
-      box[0] = Math.min(box[0], low[0]);
-      box[1] = Math.min(box[1], low[2]);
-      box[2] = Math.max(box[2], high[0]);
-      box[3] = Math.max(box[3], high[2]);
-    }
+  /** Adds to `scope` the ground under every vortex's air. */
+  cover(scope: Scope): void {
+    for (const { low, high } of this.ribbons) scope.columns(low[0], low[2], high[0], high[2]);
   }
 
   /** Adds to `out` the air velocity (world units a second) of the vortices at `point`. */

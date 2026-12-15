@@ -1,3 +1,4 @@
+import { PropPlaces } from './PropPlaces';
 import { type FieldOutput, POSE_FLOATS } from './protocol';
 
 /**
@@ -22,6 +23,8 @@ export interface RegisteredField {
   shown: Float32Array;
   from: Float32Array;
   to: Float32Array;
+  // Where the props are in `to`, to look for those a place holds
+  places: PropPlaces;
   // The props being blended from `from` to `to`, and a flag per prop of whether it is
   blending: number[];
   inBlend: Uint8Array;
@@ -33,14 +36,19 @@ export interface RegisteredField {
   release(): void;
 }
 
-/** A field of `count` props registered as `id`, its output in `output`, nothing drawn yet. */
+/**
+ * A field of `count` props registered as `id`, its output in `output`, in a world of `unit` units a
+ * metre, nothing drawn yet.
+ */
 export function registeredField(
   id: number,
   output: FieldOutput,
   count: number,
+  unit: number,
   bulk: number | undefined,
   release: () => void,
 ): RegisteredField {
+  const to = new Float32Array(count * POSE_FLOATS);
   return {
     id,
     output,
@@ -49,7 +57,8 @@ export function registeredField(
     moved: [],
     shown: new Float32Array(count * POSE_FLOATS),
     from: new Float32Array(count * POSE_FLOATS),
-    to: new Float32Array(count * POSE_FLOATS),
+    to,
+    places: new PropPlaces(to, unit),
     blending: [],
     inBlend: new Uint8Array(count),
     placing: [],
