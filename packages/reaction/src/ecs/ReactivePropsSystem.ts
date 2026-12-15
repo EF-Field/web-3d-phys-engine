@@ -3,6 +3,7 @@ import { InstanceRenderComponent } from '@ecs/components/rendering/InstanceRende
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import { System } from '@ecs/core/ecs/System';
+import { Scope } from '@ecs/core/spatial/Scope';
 import { retirePropsAt } from '@ecs/entities/rigidProps';
 import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
 import { POSE_FLOATS } from '@ecs/systems/physics/props/protocol';
@@ -48,7 +49,7 @@ interface Field {
   props: ReactivePropsComponent;
   rigid: RigidPropsComponent;
   carriers: PropStore;
-  // The props' poses, world units
+  // The props' poses as the simulation's last result left them, world units
   poses: Float32Array;
 }
 
@@ -82,6 +83,9 @@ interface Glow {
 export class ReactivePropsSystem extends System {
   static readonly systemName = 'ReactivePropsSystem';
 
+  // Where the heat laid in the scene and the fires reach this update, world units
+  private readonly reached = new Scope();
+
   constructor() {
     super(ReactivePropsSystem.systemName, SystemPriorities.REACTION_PROPS, 'logic');
   }
@@ -113,7 +117,7 @@ export class ReactivePropsSystem extends System {
         ReactivePropsComponent.componentName,
       );
       const rigid = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-      const poses = rigid.field?.output.poses;
+      const poses = rigid.field?.to;
       if (!poses) {
         this.drop(props);
         continue;
@@ -134,7 +138,11 @@ export class ReactivePropsSystem extends System {
       this.retire(field);
       this.follow(scene, scene.air, field, heats, glows);
     }
-    const warm = warmed(scene, glows);
+    const { reached } = this;
+    const warm = warmed(scene, glows, reached.clear());
+    for (const { low, high } of heats) {
+      reached.box(low[0], low[1], low[2], high[0], high[1], high[2]);
+    }
     for (const field of fields) {
       this.settle(scene, field, heats, warm);
       this.wake(scene, scene.air, field, heats, warm);
@@ -299,13 +307,17 @@ export class ReactivePropsSystem extends System {
     heats: readonly ActingHeat[],
     warm: ReadonlySet<number>,
   ): void {
-    if (heats.length === 0 && warm.size === 0) return;
+    const { reached } = this;
+    if (reached.count === 0) return;
     const { props, rigid, carriers, poses } = field;
     const size = WARM_CELL * scene.placement.unit;
     const place: [number, number, number] = [0, 0, 0];
     const at: Vec3 = [0, 0, 0];
-    rigid.props.forEach((prop, index) => {
-      if (!props.matter[prop.kind] || prop.dormant || props.reacting.has(index)) return;
+    const { items, count } = rigid.field!.places.select(reached);
+    for (let n = 0; n < count; n++) {
+      const index = items[n];
+      const prop = rigid.props[index];
+      if (!props.matter[prop.kind] || prop.dormant || props.reacting.has(index)) continue;
       const row = index * POSE_FLOATS;
       place[0] = poses[row];
       place[1] = poses[row + 1];
@@ -314,16 +326,16 @@ export class ReactivePropsSystem extends System {
         !warm.has(cellOf(place[0], place[2], size)) &&
         !heats.some((heat) => heatReaches(heat, place))
       ) {
-        return;
+        continue;
       }
       placeOf(scene, field, index, at);
-      if (!withinAir(air, at)) return;
+      if (!withinAir(air, at)) continue;
       // A sheet: its matter and its surface go as its size squared
       carriers.enter(index, prop.kind, (prop.scale ?? 1) ** 2);
       props.parked.delete(index);
       props.reacting.set(index, carriers.applied);
       this.lay(scene, field, index, heats);
-    });
+    }
   }
 
   // Lays a reacting prop in the upright box it takes where it lies, with the heat laid there:
@@ -412,8 +424,13 @@ function placeOf(scene: ReactionMediumComponent, field: Field, index: number, in
 }
 
 // The cells of the ground the fires warm in earnest: each cell's flames as one fire where they
-// stand together, out to where its radiation thins to WARMING_FLUX
-function warmed(scene: ReactionMediumComponent, glows: ReadonlyMap<number, Glow>): Set<number> {
+// stand together, out to where its radiation thins to WARMING_FLUX. Added to `scope`, the columns
+// over them
+function warmed(
+  scene: ReactionMediumComponent,
+  glows: ReadonlyMap<number, Glow>,
+  scope: Scope,
+): Set<number> {
   const warm = new Set<number>();
   const { unit } = scene.placement;
   const size = WARM_CELL * unit;
@@ -422,10 +439,13 @@ function warmed(scene: ReactionMediumComponent, glows: ReadonlyMap<number, Glow>
     const z = glow.z / glow.radiated;
     const reach =
       Math.sqrt(glow.radiated / (4 * Math.PI * WARMING_FLUX)) * unit + glow.diameter / 2;
+    const first = Math.floor((x - reach) / size);
+    const firstZ = Math.floor((z - reach) / size);
     const last = Math.floor((x + reach) / size);
     const lastZ = Math.floor((z + reach) / size);
-    for (let cx = Math.floor((x - reach) / size); cx <= last; cx++) {
-      for (let cz = Math.floor((z - reach) / size); cz <= lastZ; cz++) {
+    scope.columns(first * size, firstZ * size, (last + 1) * size, (lastZ + 1) * size);
+    for (let cx = first; cx <= last; cx++) {
+      for (let cz = firstZ; cz <= lastZ; cz++) {
         warm.add((cx + CELL_OFFSET) * 65536 + (cz + CELL_OFFSET));
       }
     }

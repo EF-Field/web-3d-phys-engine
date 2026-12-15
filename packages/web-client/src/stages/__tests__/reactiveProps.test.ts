@@ -126,11 +126,13 @@ function scene(side: number, spacing: number, withAir = true, length = side, sha
   );
   const rigid = field.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
   const output = fieldOutput(new SharedArrayBuffer(outputBytes(props.length)), props.length);
+  const registered = registeredField(0, output, props.length, UNIT, undefined, () => {});
   props.forEach((prop, index) => {
     // Lying flat, as it is drawn
-    output.poses.set([...prop.position, 0, 0, 0, 1, 1], index * POSE_FLOATS);
+    registered.to.set([...prop.position, 0, 0, 0, 1, 1], index * POSE_FLOATS);
+    registered.places.moved(index);
   });
-  rigid.field = registeredField(0, output, props.length, undefined, () => {});
+  rigid.field = registered;
   const systems = [
     new ReactivePropsSystem(),
     new HeatFieldSystem(),
