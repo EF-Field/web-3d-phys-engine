@@ -39,7 +39,7 @@ export function entered(nx: number, nz: number, x: number, z: number, dx: number
 
 /**
  * The air's cells and faces moved by (dx, dz) cells, the cells the window came to cover filled
- * with the atmosphere at the wind's velocity. Returns what that brought into the air net of what it
+ * with the atmosphere, its fog included, at the wind's velocity. Returns what that brought into the air net of what it
  * left behind: kg by substance, and J. The origin and the ledger are the caller's.
  */
 export function slideAir(
@@ -68,17 +68,19 @@ export function slideAir(
       }
     }
   }
-  for (let s = 0; s < count; s++) net.masses[s] += covered * reservoir.masses[s] * volume;
-  net.enthalpy += covered * reservoir.enthalpy * volume;
+  for (let s = 0; s < count; s++) {
+    net.masses[s] += covered * (reservoir.masses[s] + reservoir.condensed[s]) * volume;
+  }
+  net.enthalpy += covered * (reservoir.enthalpy + reservoir.condensedEnthalpy) * volume;
 
   const perCell = (values: Float64Array, fill: number) =>
     moveCells(values, nx, ny, nz, dx, dz, fill);
   for (let s = 0; s < count; s++) {
     perCell(air.masses.subarray(s * cells, (s + 1) * cells), reservoir.masses[s] * volume);
-    perCell(air.condensed.subarray(s * cells, (s + 1) * cells), 0);
+    perCell(air.condensed.subarray(s * cells, (s + 1) * cells), reservoir.condensed[s] * volume);
   }
   perCell(air.enthalpy, reservoir.enthalpy * volume);
-  perCell(air.condensedEnthalpy, 0);
+  perCell(air.condensedEnthalpy, reservoir.condensedEnthalpy * volume);
   perCell(air.temperature, reservoir.temperature);
   perCell(air.cellPressure, reservoir.pressure);
   perCell(air.heatCapacity, reservoir.heatCapacity * volume);

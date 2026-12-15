@@ -798,6 +798,20 @@ fn spare(i: u32, to: u32) -> f32 {
     return held_before(i) * (pressure - other) / (2.0 * pressure);
 }
 
+// The droplets `share` m³ of the atmosphere bring into cell i through an open face, booked as
+// crossing the boundary
+fn atmosphere_drops(i: u32, share: f32) {
+    if (!HAS_VAPOUR) {
+        return;
+    }
+    let drops = p.reservoir_drops * share;
+    let wet = p.reservoir_drop_heat * share;
+    add_field(F_DROPS, i, drops);
+    add_field(F_DROP_HEAT, i, wet);
+    add_field(F_EDGE0 + VAPOUR, i, drops);
+    add_field(F_EDGE_HEAT, i, wet);
+}
+
 // A cell whose pressure has fallen below THIN of the atmosphere's draws air in from the cells
 // around it at once, each at a higher pressure giving at its own content at most a sixth of what
 // would bring the two halfway to each other (the atmosphere through an open face, without
@@ -830,6 +844,7 @@ fn fill(@builtin(global_invocation_id) id: vec3<u32>) {
                 let heat = p.reservoir_heat / atmosphere * moved;
                 add_field(F_HEAT, i, heat);
                 add_field(F_EDGE_HEAT, i, heat);
+                atmosphere_drops(i, moved / atmosphere);
             }
             continue;
         }
@@ -953,6 +968,7 @@ fn transport(@builtin(global_invocation_id) id: vec3<u32>) {
             }
             add_field(F_HEAT, i, p.reservoir_heat * share);
             add_field(F_EDGE_HEAT, i, p.reservoir_heat * share);
+            atmosphere_drops(i, share);
         } else {
             let donor = u32(f.across);
             let part = share / v;
@@ -1092,15 +1108,16 @@ fn shift(@builtin(global_invocation_id) id: vec3<u32>) {
         set_field(f, i, 0.0);
     }
     let v = volume();
-    var heat = kept_field(F_EDGE_HEAT, j) + p.reservoir_heat * v - kept_field(F_HEAT, j)
-        - kept_field(F_DROP_HEAT, j) - kept_field(F_FALLEN_HEAT, j) + kept_field(F_TIE_HEAT, j);
+    var heat = kept_field(F_EDGE_HEAT, j) + (p.reservoir_heat + p.reservoir_drop_heat) * v
+        - kept_field(F_HEAT, j) - kept_field(F_DROP_HEAT, j) - kept_field(F_FALLEN_HEAT, j)
+        + kept_field(F_TIE_HEAT, j);
     for (var s = 0u; s < GASES; s++) {
         let fresh = reservoir(s) * v;
         set_field(F_MASS0 + s, i, fresh);
         var edge = kept_field(F_EDGE0 + s, j) + fresh - kept_field(F_MASS0 + s, j)
             - kept_field(F_DRAWN0 + s, j);
         if (HAS_VAPOUR && s == VAPOUR) {
-            edge -= kept_field(F_DROPS, j) + kept_field(F_FALLEN, j);
+            edge += p.reservoir_drops * v - kept_field(F_DROPS, j) - kept_field(F_FALLEN, j);
         }
         set_field(F_EDGE0 + s, i, edge);
         set_field(F_SHORT0 + s, i, kept_field(F_SHORT0 + s, j));
@@ -1108,6 +1125,10 @@ fn shift(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     set_field(F_EDGE_HEAT, i, heat);
     set_field(F_HEAT, i, p.reservoir_heat * v);
+    if (HAS_VAPOUR) {
+        set_field(F_DROPS, i, p.reservoir_drops * v);
+        set_field(F_DROP_HEAT, i, p.reservoir_drop_heat * v);
+    }
     // The face it shares with a cell that stayed is that cell's
     var east = p.wind_x;
     if (sx == -1 && z_inside) {

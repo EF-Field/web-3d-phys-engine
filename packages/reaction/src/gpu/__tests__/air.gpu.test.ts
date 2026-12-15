@@ -560,6 +560,52 @@ describe('the air on the GPU', () => {
     expect(Math.abs(energy - start.energy)).toBeLessThan(2);
   });
 
+  it('blows the atmosphere’s fog in and carries it with its window as the reference does', async () => {
+    const id = ++entity;
+    const foggy: Partial<AirProps> = {
+      open: { sides: true, top: true },
+      wind: [0.4, 0, 0.2],
+      settlingSpeed: 0.01,
+      atmosphere: {
+        temperature: 293.15,
+        pressure: 101325,
+        composition: { nitrogen: 0.79, oxygen: 0.21 },
+        humidity: { water: 1.03 },
+      },
+    };
+    const reference = room(foggy);
+    const mirror = room(foggy);
+    const cells = mirror.cells;
+    const fog = (air: Air) =>
+      air.condensed.subarray(water.index * cells, (water.index + 1) * cells);
+    expect(Math.min(...fog(mirror))).toBeGreaterThan(0);
+    const start = books(mirror);
+    const field = new AirField(rules, mirror);
+    field.watchAll = true;
+    const push: Push = {
+      shape: { kind: 'box', center: [0.75, 0.5, 0.75], size: [0.5, 0.5, 0.5] },
+      impulse: [0.08, 0.02, -0.04],
+    };
+    pushAir(reference, [push]);
+    field.addPushes([push]);
+    for (let i = 0; i < 10; i++) {
+      if (i === 4) {
+        shiftAir(reference, -2, 1);
+        field.shift(-2, 1);
+      }
+      field.owed = 0.05;
+      await frame(field, id, reference);
+    }
+    await bringBack(field, id);
+
+    expectSame(mirror, reference, 0.05);
+    // What the wind blew in and the window came to cover is as foggy as the air around
+    expect(Math.min(...fog(mirror))).toBeGreaterThan(0.5 * Math.max(...fog(mirror)));
+    const { mass, energy } = books(mirror);
+    expect(Math.abs(mass - start.mass)).toBeLessThan(1e-5);
+    expect(Math.abs(energy - start.energy)).toBeLessThan(5);
+  });
+
   it('takes what a body gives and takes through its mirror, through stale copies', async () => {
     const id = ++entity;
     const mirror = room();

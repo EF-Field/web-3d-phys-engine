@@ -411,8 +411,11 @@ function transport(air: Air, dt: number): void {
       else ledger.boundaryEnthalpy += carried;
       if (to >= 0) air.enthalpy[to] += carried;
       else ledger.boundaryEnthalpy -= carried;
-      // The droplets of a fog ride the flow; the atmosphere brings none
-      if (from < 0) return;
+      // The droplets of a fog ride the flow, the atmosphere's in through an open face
+      if (from < 0) {
+        atmosphereDrops(air, to, share);
+        return;
+      }
       for (const s of gases) {
         const mass = (droplets[s * cells + from] * share) / volume;
         if (mass === 0) continue;
@@ -426,6 +429,18 @@ function transport(air: Air, dt: number): void {
       else ledger.boundaryEnthalpy -= wet;
     });
   }
+}
+
+/** The droplets `share` m³ of the atmosphere bring into cell `to` through an open face. */
+function atmosphereDrops(air: Air, to: number, share: number): void {
+  const { reservoir, ledger, vapour, cells } = air;
+  if (vapour < 0 || !(reservoir.condensed[vapour] > 0)) return;
+  const mass = (reservoir.condensed[vapour] / reservoir.volume) * share;
+  const wet = (reservoir.condensedEnthalpy / reservoir.volume) * share;
+  air.condensed[vapour * cells + to] += mass;
+  air.condensedEnthalpy[to] += wet;
+  ledger.boundary[vapour] += mass;
+  ledger.boundaryEnthalpy += wet;
 }
 
 /**
@@ -627,6 +642,7 @@ function fillVoids(air: Air): boolean {
       const carried = (reservoir.enthalpy / reservoir.mass) * moved;
       air.enthalpy[to] += carried;
       ledger.boundaryEnthalpy += carried;
+      atmosphereDrops(air, to, (moved / reservoir.mass) * reservoir.volume);
       return;
     }
     const share = moved / held[from];

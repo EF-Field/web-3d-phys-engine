@@ -152,6 +152,8 @@ const PARAMS = {
   reservoir_temperature: f32,
   reservoir_capacity: f32,
   reservoir_heat: f32,
+  reservoir_drops: f32,
+  reservoir_drop_heat: f32,
 } satisfies ParamSchema;
 
 // A short stable name for a text: the program's id must change with what is generated into it
@@ -287,6 +289,10 @@ export function airParams(
   const layer = absorbLayer(air);
   let heat = reservoir.enthalpy;
   air.gases.forEach((s, k) => (heat -= reservoir.masses[s] * references[k]));
+  // The atmosphere's droplets, their J counted from their gas at the reference like the cells'
+  const vapour = air.gases.indexOf(air.vapour);
+  const drops = vapour >= 0 ? reservoir.condensed[air.vapour] : 0;
+  const dropHeat = vapour >= 0 ? reservoir.condensedEnthalpy - drops * references[vapour] : 0;
   const params: Record<string, number> = {
     nx: air.nx,
     ny: air.ny,
@@ -313,6 +319,8 @@ export function airParams(
     reservoir_temperature: reservoir.temperature,
     reservoir_capacity: reservoir.heatCapacity / reservoir.volume,
     reservoir_heat: heat / reservoir.volume,
+    reservoir_drops: drops / reservoir.volume,
+    reservoir_drop_heat: dropHeat / reservoir.volume,
   };
   air.gases.forEach((s, k) => (params[`reservoir${k}`] = reservoir.masses[s] / reservoir.volume));
   return params;
