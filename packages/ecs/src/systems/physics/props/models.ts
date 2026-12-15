@@ -8,7 +8,7 @@ import {
 import type { Vec3 } from '../../../types/types';
 import { levelAt, type PlacedZone } from '../physicsZones';
 import type { AirSource } from '../propAir';
-import { type PropAir, SimpleAir, SimulatedAir } from './air';
+import { type GroundBox, type PropAir, SimpleAir, SimulatedAir } from './air';
 import type { PropFacts, PropSweep } from './facts';
 import type { PropInput } from './protocol';
 
@@ -243,6 +243,17 @@ export class PropModels {
   /** The model that works out what happens at `point`. */
   at(point: Vec3 | vec3): PropModel {
     return levelAt(this.zones, point) === 'simulated' ? this.simulated! : this.simple;
+  }
+
+  /**
+   * The ground under every place where the air of any level may move at `speed` (world units a
+   * second) or faster.
+   */
+  stirs(speed: number): GroundBox {
+    const box: GroundBox = [Infinity, Infinity, -Infinity, -Infinity];
+    this.simple.air.stirs(speed, box);
+    this.simulated?.air.stirs(speed, box);
+    return box;
   }
 
   /** Whether the air of any level may move at `speed` (world units a second) anywhere. */

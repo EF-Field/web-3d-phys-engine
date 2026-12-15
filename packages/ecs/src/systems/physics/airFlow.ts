@@ -84,6 +84,27 @@ export class FlowPeaks {
     return this.peak[index];
   }
 
+  /**
+   * Grows `box` (a box on the ground, world units: low x and z, then high x and z) to hold the
+   * ground under every cell the flow may move at `speed` (world units a second) or faster in:
+   * a cell's most (cell) is no more than √3 times its largest face.
+   */
+  cover(speed: number, box: number[]): void {
+    const { unit, origin, nx, ny, nz, u, v, w } = this.field!;
+    const least = speed / (Math.sqrt(3) * unit);
+    const faces = [Infinity, Infinity, -Infinity, -Infinity];
+    fastOver(faces, u, nx + 1, ny, nz, least);
+    fastOver(faces, v, nx, ny + 1, nz, least);
+    fastOver(faces, w, nx, ny, nz + 1, least);
+    if (faces[0] > faces[2]) return;
+    // A face reaches the cells either side of it and one further along the other axes
+    const h = this.field!.cellSize * unit;
+    box[0] = Math.min(box[0], origin[0] + (faces[0] - 1) * h);
+    box[1] = Math.min(box[1], origin[2] + (faces[1] - 1) * h);
+    box[2] = Math.max(box[2], origin[0] + (faces[2] + 2) * h);
+    box[3] = Math.max(box[3], origin[2] + (faces[3] + 2) * h);
+  }
+
   // The faces a point in cell (i, j, k) is interpolated from (Physics.Grid.Staggered.velocityAt):
   // of each component, its own two faces across the cell, a cell either way along the others
   private cell(i: number, j: number, k: number): number {
@@ -93,6 +114,39 @@ export class FlowPeaks {
       largest(v, nx, ny + 1, nz, i - 1, i + 1, j, j + 1, k - 1, k + 1),
       largest(w, nx, ny, nz + 1, i - 1, i + 1, j - 1, j + 1, k, k + 1),
     );
+  }
+}
+
+// Grows `range` (low x and z, then high x and z, as indices) to hold every value of a
+// `sx`·`sy`·`sz` field of magnitude `least` or more: a row is read from its ends in, as far as
+// the range does not hold it yet
+function fastOver(
+  range: number[],
+  values: ArrayLike<number>,
+  sx: number,
+  sy: number,
+  sz: number,
+  least: number,
+): void {
+  for (let z = 0; z < sz; z++) {
+    for (let y = 0; y < sy; y++) {
+      const row = sx * (y + sy * z);
+      const held = z >= range[1] && z <= range[3];
+      const until = held ? range[0] : sx;
+      let x = 0;
+      while (x < until && !(Math.abs(values[row + x]) >= least)) x++;
+      if (x < until) {
+        range[0] = Math.min(range[0], x);
+        range[2] = Math.max(range[2], x);
+        range[1] = Math.min(range[1], z);
+        range[3] = Math.max(range[3], z);
+      } else if (!held) {
+        continue;
+      }
+      for (let last = sx - 1; last > range[2]; last--) {
+        if (Math.abs(values[row + last]) >= least) range[2] = last;
+      }
+    }
   }
 }
 

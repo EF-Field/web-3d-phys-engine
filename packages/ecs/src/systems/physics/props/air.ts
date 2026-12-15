@@ -39,11 +39,19 @@ export interface PropAir {
    * `point`.
    */
   mayReach(speed: number, point?: Vec3 | vec3): boolean;
+  /**
+   * Grows `box` to hold the ground under every place where the air may move at `speed` or
+   * faster: to all of it where that may be anywhere.
+   */
+  stirs(speed: number, box: GroundBox): void;
   /** kg/m³ of the air at `point`. */
   density(point: Vec3 | vec3): number;
   /** `density` at many points (`velocities`), one number a slot. */
   densities(out: Float64Array, positions: Float64Array, slots: Int32Array, count: number): void;
 }
+
+/** A box on the ground, world units: its low x and z, then its high ones. Empty until grown. */
+export type GroundBox = [number, number, number, number];
 
 // One point as a batch of its own
 const ONE = new Int32Array(1);
@@ -125,6 +133,26 @@ abstract class BatchedAir {
     return bound;
   }
 
+  // Grows `box` to hold the ground under what the frame's actions move (stirredAt): all of it
+  // while an air blade as fast as `speed` flies, whose reach has no box
+  protected stirredOver(speed: number, box: GroundBox, wakes: readonly AirSource[]): void {
+    const { facts } = this;
+    if (facts.airWaveSpeed() >= speed) {
+      box[0] = box[1] = -Infinity;
+      box[2] = box[3] = Infinity;
+      return;
+    }
+    const grow = (x: number, z: number, reach: number) => {
+      box[0] = Math.min(box[0], x - reach);
+      box[1] = Math.min(box[1], z - reach);
+      box[2] = Math.max(box[2], x + reach);
+      box[3] = Math.max(box[3], z + reach);
+    };
+    for (const wake of wakes) grow(wake.center[0], wake.center[2], wake.radius);
+    for (const wave of facts.waves) grow(wave.center[0], wave.center[2], wave.front);
+    facts.vortices.cover(box);
+  }
+
   // Leaves each slot that lies in an air blade that blade's air alone
   protected withinAirWaves(
     out: Float32Array,
@@ -192,6 +220,10 @@ export class SimpleAir extends BatchedAir implements PropAir {
     let fastest = 0;
     for (const wake of facts.wakes) fastest = Math.max(fastest, vec3.length(wake.velocity));
     return fastest + facts.vortices.bound(point) >= speed;
+  }
+
+  stirs(speed: number, box: GroundBox): void {
+    this.stirredOver(speed, box, this.facts.wakes);
   }
 
   density(): number {
@@ -385,6 +417,19 @@ export class SimulatedAir extends BatchedAir implements PropAir {
     if (!point) return true;
     if (facts.airWaveAt(this.waveAir, point)) return vec3.length(this.waveAir) >= speed;
     return this.peaks.at(point) + this.stirredAt(point, this.subgrid) >= speed;
+  }
+
+  // Where the flow is that fast, and all of the ground where the wind beyond the grid is
+  stirs(speed: number, box: GroundBox): void {
+    const { flow } = this;
+    const { unit, wind } = flow;
+    if (Math.hypot(wind[0], wind[1], wind[2]) * unit >= speed) {
+      box[0] = box[1] = -Infinity;
+      box[2] = box[3] = Infinity;
+      return;
+    }
+    this.peaks.cover(speed, box);
+    this.stirredOver(speed, box, this.subgrid);
   }
 
   density(point: Vec3 | vec3): number {

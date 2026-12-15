@@ -58,6 +58,16 @@ export class ShedVortices {
     this.lay();
   }
 
+  /** Grows `box` (GroundBox) to hold the ground under every vortex's air. */
+  cover(box: number[]): void {
+    for (const { low, high } of this.ribbons) {
+      box[0] = Math.min(box[0], low[0]);
+      box[1] = Math.min(box[1], low[2]);
+      box[2] = Math.max(box[2], high[0]);
+      box[3] = Math.max(box[3], high[2]);
+    }
+  }
+
   /** Adds to `out` the air velocity (world units a second) of the vortices at `point`. */
   addVelocity(out: vec3, point: ArrayLike<number>): vec3 {
     const { lines } = this;
