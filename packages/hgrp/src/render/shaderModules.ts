@@ -133,17 +133,29 @@ const HGRP_VARIANT_MAIN: Record<HGRPShaderVariant, { fileName: string; descripti
   },
 };
 
-// Pass shaders built on a material permutation. `vertex`: include the shared vertex stage
-// (the eye overlay brings its own depth-biased one). `shading`: include the NPR core and the
-// subsystem hooks.
+// The depth pre-draw of one variant: one source, a module per variant since a pass shader binds
+// its variant's group 2
+function depthPrepassOf<V extends HGRPShaderVariant>(variant: V, id: string) {
+  return {
+    id,
+    variant,
+    fileName: 'passes/hgrp_depth_prepass.wgsl',
+    name: `HGRP ${variant} Depth Prepass Shader`,
+    description: `HGRP ${variant} depth-only pre-draw with the material's own discards`,
+    shading: true,
+    tags: ['hgrp', 'prepass'],
+  };
+}
+
+// Pass shaders built on a material permutation, over the shared vertex stage. `shading`:
+// include the NPR core and the subsystem hooks.
 export const HGRP_PASS_SHADERS = {
   eyeOverlay: {
     id: 'hgrp_eye_overlay_shader',
     variant: 'CharacterNPR_Eye',
     fileName: 'passes/hgrp_eye_overlay.wgsl',
     name: 'HGRP Eye Overlay Shader',
-    description: 'HGRP iris overlay (Eye shading with camera-biased depth)',
-    vertex: false,
+    description: 'HGRP iris overlay (Eye shading, drawn after the opaque walk)',
     shading: true,
     tags: ['hgrp', 'eye', 'npr'],
   },
@@ -153,17 +165,19 @@ export const HGRP_PASS_SHADERS = {
     fileName: 'passes/hgrp_fur_prepass.wgsl',
     name: 'HGRP Fur Prepass Shader',
     description: 'HGRP opaque fur strand coverage (dithered depth-only pre-draw)',
-    vertex: true,
     shading: true,
     tags: ['hgrp', 'fur', 'prepass'],
   },
+  depthPrepass: depthPrepassOf('CharacterNPR', 'hgrp_npr_depth_prepass_shader'),
+  skinDepthPrepass: depthPrepassOf('CharacterNPR_Skin', 'hgrp_skin_depth_prepass_shader'),
+  hairDepthPrepass: depthPrepassOf('CharacterNPR_Hair', 'hgrp_hair_depth_prepass_shader'),
+  eyeDepthPrepass: depthPrepassOf('CharacterNPR_Eye', 'hgrp_eye_depth_prepass_shader'),
   hairUnderBrow: {
     id: 'hgrp_hair_under_brow_shader',
     variant: 'CharacterNPR_Hair',
     fileName: 'passes/hgrp_hair_under_brow.wgsl',
     name: 'HGRP Hair Under Brow Shader',
     description: 'HGRP hair strands inside the brow cut-out (hair shading, stencil yield)',
-    vertex: true,
     shading: true,
     tags: ['hgrp', 'hair', 'brow', 'npr'],
   },
@@ -175,13 +189,19 @@ export const HGRP_PASS_SHADERS = {
     fileName: string;
     name: string;
     description: string;
-    vertex: boolean;
     shading: boolean;
     tags: readonly string[];
   }
 >;
 
 export type HGRPPassShader = keyof typeof HGRP_PASS_SHADERS;
+
+const DEPTH_PREPASS_BY_VARIANT: Partial<Record<HGRPShaderVariant, HGRPPassShader>> = {
+  CharacterNPR: 'depthPrepass',
+  CharacterNPR_Skin: 'skinDepthPrepass',
+  CharacterNPR_Hair: 'hairDepthPrepass',
+  CharacterNPR_Eye: 'eyeDepthPrepass',
+};
 
 // Shader id of a pass shader specialized for one material's permutation.
 export function hgrpPassShaderId(pass: HGRPPassShader, permutation: HGRPPermutation): string {
@@ -192,6 +212,15 @@ export function hgrpPassShaderId(pass: HGRPPassShader, permutation: HGRPPermutat
     );
   }
   return spec.id + hgrpPermutationSuffix(permutation.enabled);
+}
+
+// Shader id of the depth pre-draw of one material's permutation.
+export function hgrpDepthPrepassShaderId(permutation: HGRPPermutation): string {
+  const pass = DEPTH_PREPASS_BY_VARIANT[permutation.variant];
+  if (!pass) {
+    throw new Error(`HGRP ${permutation.variant} has no depth prepass shader`);
+  }
+  return hgrpPassShaderId(pass, permutation);
 }
 
 // The CharacterNPR family shares one shading core; the VFX variant shares only the vertex
@@ -521,7 +550,7 @@ function createHGRPPassShaderModule(
     type: 'render',
     fileName: spec.fileName,
     sourceCode: hgrpShaderFile(spec.fileName) || '',
-    includes: hgrpNprFamilyIncludes(permutation, { vertex: spec.vertex, shading: spec.shading }),
+    includes: hgrpNprFamilyIncludes(permutation, { vertex: true, shading: spec.shading }),
     compilationOptions: { vertexFormat: ['full'] },
     runtimeParams: {},
     // The pass stages own their pipelines and render state; this block is descriptive only.

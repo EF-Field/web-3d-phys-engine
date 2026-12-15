@@ -218,10 +218,12 @@ per asset (two entities sharing one PMX asset would fight); uniforms are rewritt
 - `webGPU/renderer/passes/DepthPrepass.ts` — depth-only prepass of the HGRP character into a
   sampleable depth texture (format authority `WebGPUContext.getPrepassDepthFormat`), bound to
   every HGRP pipeline as group 3 (per-frame globals) and read by the screen-space depth rim.
-  The forward pass still writes its own depth attachment. The one Equal-tested draw is the
-  opaque fur (hgrp `render/material` `hgrpFurPrepass`): the family's `HGRPFurPrepassStage` cuts its
-  strands depth-only into the forward depth ahead of the opaque walk, and the main draw tests
-  Equal with no discard, so the early depth test leaves one shell per pixel to shade.
+  The forward pass still writes its own depth attachment. The HGRP character's opaque and
+  alpha-tested draws are Equal-tested against that attachment, not against this prepass: the
+  family's `HGRPDepthPrepassStage` draws them depth-only into it ahead of the opaque walk, with
+  the material's own vertex stage and discards, and their main draws test Equal and write no
+  depth, so one surface per pixel is shaded. `HGRPRenderSettings.depthPrepass` switches it, but
+  for the opaque fur (hgrp `render/material` `hgrpFurPrepass`), whose strand cut runs only there.
 - `webGPU/renderer/passes/BloomPass.ts` — the bloom chain (URP's, with a character
   prefilter branch) over the scene-color target in linear light: Karis-weighted threshold
   prefilter into a half-resolution rgba16float chain, separable Gaussian halving per level,

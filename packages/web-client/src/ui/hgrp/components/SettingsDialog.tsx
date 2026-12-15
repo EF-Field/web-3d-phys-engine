@@ -1,12 +1,14 @@
 import { Button, Dialog, IconButton } from '@radix-ui/themes';
 import { Bug, Camera, Gauge, Monitor, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { HGRP_PASS_PARAMS } from '@hgrp/render/settings';
 import { PROP_RATES, type PropRate } from '@ecs/systems/physics/props/protocol';
 import { setLocale } from '../../i18n/locale';
 import { LOCALES, type Locale } from '../../i18n/text';
 import {
   FRAME_CAPS,
   type FrameCap,
+  getStageDebugOptions,
   PIXEL_RATIOS,
   type PixelRatio,
   setAboutOpen,
@@ -22,6 +24,7 @@ import { SelectField, SwitchField } from './ControlFields';
 import { DebugViewFields } from './DebugViewFields';
 import { useLocale, useWorkbench } from './hooks';
 import { useMessages } from './messages';
+import { ParamFields } from './ParamFields';
 
 type SettingsGroupId = 'display' | 'camera' | 'interface' | 'debug';
 
@@ -102,6 +105,8 @@ function DisplaySettings() {
   const m = useMessages();
   const t = m.performance;
   const layout = useWorkbench((state) => state.layout);
+  const [, setTick] = useState(0);
+  const { hgrpRenderSettings } = getStageDebugOptions();
   const ratioLabel = (option: PixelRatio) =>
     option === 0 ? t.pixelRatioDevice(window.devicePixelRatio || 1) : `${option}×`;
   const capLabel = (option: FrameCap) => (option === 0 ? t.capDisplayHint : `${option} FPS`);
@@ -136,6 +141,16 @@ function DisplaySettings() {
             onValueChange={(value) => setPhysicsRate(Number(value) as PropRate)}
           />
           <p className="hgrp-settings-hint">{t.physicsRateHint}</p>
+          <ParamFields
+            schema={HGRP_PASS_PARAMS}
+            values={hgrpRenderSettings}
+            labels={t.passFields}
+            onChange={(name, value) => {
+              Object.assign(hgrpRenderSettings, { [name]: value });
+              setTick((n) => n + 1);
+            }}
+          />
+          <p className="hgrp-settings-hint">{t.depthPrepassHint}</p>
         </div>
       </section>
       <section className="hgrp-settings-group">

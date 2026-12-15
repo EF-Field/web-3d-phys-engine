@@ -56,11 +56,12 @@ fn hgrp_base_color_sampled(uv0: vec2<f32>, s: sampler) -> vec4<f32> {
     return base;
 }
 
-// The eye matcap subsystem's two outputs (lighting/hgrp/eye_matcap.wgsl): the parallax offset
-// the base lookup subtracts, and the matcap term added on top of the shaded iris.
+// The eye matcap subsystem's outputs (lighting/hgrp/eye_matcap.wgsl): the parallax offset the
+// base lookup subtracts, the matcap term added on top of the shaded iris and the shading normal.
 struct HGRPEyeMatcap {
     uv_offset: vec2<f32>,
     color: vec3<f32>,
+    n_shade: vec3<f32>,
 }
 
 // The fur subsystem's fragment outputs (lighting/hgrp/fur.wgsl): the shell's coverage (its

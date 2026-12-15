@@ -1,5 +1,5 @@
 import { FrameData } from '@renderer/frame/types';
-import { HGRPMaterialDescriptor } from './material';
+import { hgrpDiscards, hgrpFurPrepass, HGRPMaterialDescriptor } from './material';
 import { BindGroupManager } from '@renderer/webGPU/core/BindGroupManager';
 import { GeometryManager } from '@renderer/webGPU/core/GeometryManager';
 import { getOrCreateHGRPMaterialBindGroupLayout } from './HGRPMaterialResources';
@@ -10,7 +10,7 @@ import {
   RenderPipelineRequest,
 } from '@renderer/webGPU/core/pipeline/PipelineCache';
 import { createGltfVertexBufferLayout } from '@renderer/webGPU/core/pipeline/vertexLayouts';
-import { hgrpPassShaderId } from './shaderModules';
+import { hgrpDepthPrepassShaderId, hgrpPassShaderId } from './shaderModules';
 import { ShaderManager } from '@renderer/webGPU/core/shaders/ShaderManager';
 import { Inject, ServiceTokens } from '@renderer/webGPU/core/decorators';
 import { WebGPUContext } from '@renderer/webGPU/core/WebGPUContext';
@@ -20,12 +20,17 @@ import { drawGeometryId } from '@renderer/webGPU/core/drawOwnership';
 import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/shadingResources';
 
 /**
- * HGRP Fur Prepass Stage
+ * HGRP Depth Prepass Stage
  *
- * The opaque fur's strand cut (render/material hgrpFurPrepass), encoded at the head of the
- * forward pass into its depth: depth-only, the dithered strand coverage discarding
- * (passes/hgrp_fur_prepass.wgsl). The fur's main draw in the opaque walk then tests Equal and
- * writes nothing, so the early depth test leaves one shell per pixel to shade. That is the
+ * Depth-only pre-draws of the character's opaque and alpha-tested materials, encoded at the head
+ * of the forward pass into its depth. Their main draws in the opaque walk then test Equal and
+ * write no depth, so the early depth test leaves one surface per pixel to shade. Each pre-draw
+ * discards exactly what its main draw discards (passes/hgrp_depth_prepass.wgsl); a material that
+ * discards nothing runs an empty fragment (render/material hgrpDiscards).
+ *
+ * The opaque fur (hgrpFurPrepass) is always drawn this way, its dithered strand coverage
+ * discarding here and nowhere else (passes/hgrp_fur_prepass.wgsl); the other materials
+ * (hgrpDepthPrepass) follow HGRPRenderSettings.depthPrepass. For the fur that is the
  * game's structure (PreGBuffer cut, forward _ZTest Equal); shading the cut in the main draw
  * instead runs the full shading for every shell over a pixel — 19 on purrche's hood — since a
  * discarding shader loses the early test, and under WGSL's demote-to-helper discard the
@@ -33,9 +38,9 @@ import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/sh
  *
  * Same vertex stage and bind groups as the material; only the fragment and the attachment
  * state differ, which the semantic pipeline key cannot express — so the pipelines are
- * pass-private, one per fur permutation and cull mode.
+ * pass-private, one per permutation, fragment entry and cull mode.
  */
-export class HGRPFurPrepassStage {
+export class HGRPDepthPrepassStage {
   private readonly pipelines = new RenderPipelineCache(() => this.device);
 
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
@@ -89,8 +94,8 @@ export class HGRPFurPrepassStage {
   }
 
   /**
-   * Encode the coverage pre-draws. Must precede the opaque walk, whose fur draws test Equal
-   * against the depth these leave; the caller's encode-state cache is invalid afterwards.
+   * Encode the pre-draws. Must precede the opaque walk, whose main draws of the same materials
+   * test Equal against the depth these leave; the caller's encode-state cache is invalid afterwards.
    */
   encode(renderPass: GPURenderPassEncoder, items: DrawItem[], frameData: FrameData): void {
     if (items.length === 0) {
@@ -137,9 +142,13 @@ export class HGRPFurPrepassStage {
   }
 
   private pipelineRequest(material: HGRPMaterialDescriptor): RenderPipelineRequest {
-    const shaderId = hgrpPassShaderId('furPrepass', material.permutation);
+    const fur = hgrpFurPrepass(material);
+    const shaderId = fur
+      ? hgrpPassShaderId('furPrepass', material.permutation)
+      : hgrpDepthPrepassShaderId(material.permutation);
+    const entryPoint = fur || hgrpDiscards(material) ? 'fs_main' : 'fs_solid';
     const cullMode: GPUCullMode = material.cullMode;
-    const key = `${shaderId}:${cullMode}`;
+    const key = `${shaderId}:${entryPoint}:${cullMode}`;
     return {
       key: key,
       describe: () => {
@@ -148,13 +157,15 @@ export class HGRPFurPrepassStage {
         const timeLayout = this.bindGroupManager.getBindGroupLayout('timeBindGroupLayout');
         const mvpLayout = this.bindGroupManager.getBindGroupLayout('mvpBindGroupLayout');
         if (!timeLayout || !mvpLayout) {
-          throw new Error('Time/MVP bind group layouts not found for the fur prepass pipeline');
+          throw new Error(
+            'Time/MVP bind group layouts not found for the HGRP depth prepass pipeline',
+          );
         }
 
         return {
-          label: `hgrp_fur_prepass_pipeline:${key}`,
+          label: `hgrp_depth_prepass_pipeline:${key}`,
           layout: this.device.createPipelineLayout({
-            label: `hgrp_fur_prepass_pipeline_layout:${shaderId}`,
+            label: `hgrp_depth_prepass_pipeline_layout:${shaderId}`,
             bindGroupLayouts: [
               timeLayout,
               mvpLayout,
@@ -170,7 +181,7 @@ export class HGRPFurPrepassStage {
           // The pass's color attachment must be declared; nothing is written to it.
           fragment: {
             module: shaderModule,
-            entryPoint: 'fs_main',
+            entryPoint,
             targets: [{ format: this.context.getSceneColorFormat(), writeMask: 0 }],
           },
           primitive: { topology: 'triangle-list', cullMode, frontFace: 'ccw' },

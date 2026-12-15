@@ -1,6 +1,6 @@
 // HGRP/CharacterNPR_Eye (brow): ramp shadow blend; the brow uses the skin LUT
 // (_UseShadowLutTex). The iris renders through the eye overlay stage instead
-// (passes/hgrp_eye_overlay.wgsl — same shading, depth-biased projection). Group-2 bindings
+// (passes/hgrp_eye_overlay.wgsl — same shading, drawn after the opaque walk). Group-2 bindings
 // and the subsystem hooks come from the permutation's generated fragments (render/material).
 
 @fragment

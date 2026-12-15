@@ -6,8 +6,8 @@ import type {
   ForwardStageGlobals,
 } from '@renderer/webGPU/core/materialFamily';
 import type { DrawItem } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
+import { HGRPDepthPrepassStage } from './HGRPDepthPrepassStage';
 import { HGRPEyeOverlayStage } from './HGRPEyeOverlayStage';
-import { HGRPFurPrepassStage } from './HGRPFurPrepassStage';
 import { HGRPHairUnderBrowStage } from './HGRPHairUnderBrowStage';
 import type { HGRPRenderSettings } from './settings';
 import { HGRPOutlineStage } from './HGRPOutlineStage';
@@ -15,10 +15,11 @@ import { HGRPOutlineStage } from './HGRPOutlineStage';
 /** The HGRP family's stage lists (MaterialDrawRoute.stageLists). */
 export const HGRP_STAGE_LIST = {
   /**
-   * The opaque fur's strand-coverage pre-draws (see HGRPFurPrepassStage), encoded before the
-   * opaque walk: the fur's main draw there tests Equal against the depth they leave.
+   * The depth-only pre-draws of the opaque and alpha-tested materials (see
+   * HGRPDepthPrepassStage), encoded before the opaque walk: the main draws there test Equal
+   * against the depth they leave.
    */
-  furPrepass: 'furPrepass',
+  depthPrepass: 'depthPrepass',
   /**
    * Inverted-hull outline draws of the non-blend materials with `_EnableOutline`, encoded
    * right after the opaque walk. One pipeline per distinct `_OutlineZTest`
@@ -38,8 +39,7 @@ export const HGRP_STAGE_LIST = {
    */
   transparentOutline: 'transparentOutline',
   /**
-   * Iris draws, encoded after the opaque walk with a depth-biased projection
-   * (see HGRPEyeOverlayStage) instead of taking part in the opaque walk at all.
+   * Iris draws, encoded after the opaque walk (see HGRPEyeOverlayStage) instead of taking part in the opaque walk at all.
    *
    * Membership is the descriptor's declared `eyeLayer` within the `_PreZStencilRefOption`
    * show-through group; the brow shares that group but stays an ordinary opaque draw. The
@@ -63,13 +63,13 @@ function list(draws: FamilyStageDraws, id: string): DrawItem[] {
 
 /** The HGRP character draws that are not one main draw per material. */
 export class HGRPForwardStage implements FamilyForwardStage {
-  private readonly furPrepass: HGRPFurPrepassStage;
+  private readonly depthPrepass: HGRPDepthPrepassStage;
   private readonly outline: HGRPOutlineStage;
   private readonly eyeOverlay: HGRPEyeOverlayStage;
   private readonly hairUnderBrow: HGRPHairUnderBrowStage;
 
   constructor(globals: ForwardStageGlobals, settings: HGRPRenderSettings) {
-    this.furPrepass = new HGRPFurPrepassStage(globals);
+    this.depthPrepass = new HGRPDepthPrepassStage(globals);
     this.outline = new HGRPOutlineStage(globals);
     this.eyeOverlay = new HGRPEyeOverlayStage(globals);
     this.hairUnderBrow = new HGRPHairUnderBrowStage(globals, settings);
@@ -77,7 +77,7 @@ export class HGRPForwardStage implements FamilyForwardStage {
 
   async preload(draws: FamilyStageDraws): Promise<void> {
     await Promise.all([
-      this.furPrepass.preload(list(draws, HGRP_STAGE_LIST.furPrepass)),
+      this.depthPrepass.preload(list(draws, HGRP_STAGE_LIST.depthPrepass)),
       this.outline.preload(this.hulls(draws)),
       this.eyeOverlay.preload(list(draws, HGRP_STAGE_LIST.eyeOverlay)),
       this.hairUnderBrow.preload(list(draws, HGRP_STAGE_LIST.hairUnderBrow)),
@@ -85,7 +85,7 @@ export class HGRPForwardStage implements FamilyForwardStage {
   }
 
   async prepare(draws: FamilyStageDraws): Promise<void> {
-    await this.furPrepass.prepare(list(draws, HGRP_STAGE_LIST.furPrepass));
+    await this.depthPrepass.prepare(list(draws, HGRP_STAGE_LIST.depthPrepass));
     // One prepare over both hull lists: the stage's per-frame bind groups are keyed by
     // materialKey and cleared on entry, so preparing them separately would drop the first set.
     await this.outline.prepare(this.hulls(draws));
@@ -101,12 +101,12 @@ export class HGRPForwardStage implements FamilyForwardStage {
   ): void {
     switch (anchor) {
       case 'beforeOpaque':
-        this.furPrepass.encode(renderPass, list(draws, HGRP_STAGE_LIST.furPrepass), frameData);
+        this.depthPrepass.encode(renderPass, list(draws, HGRP_STAGE_LIST.depthPrepass), frameData);
         return;
       case 'afterOpaque': {
         // The hair strands inside the brow cut-out with the stencil yield that lets the brow
         // show through them, then the outline hulls (depth-tested against the opaque
-        // geometry), then the depth-biased iris overlays, then the bangs' translucent veil over
+        // geometry), then the iris overlays, then the bangs' translucent veil over
         // the brow and iris they yielded.
         const hair = list(draws, HGRP_STAGE_LIST.hairUnderBrow);
         this.hairUnderBrow.encode(renderPass, hair, frameData);

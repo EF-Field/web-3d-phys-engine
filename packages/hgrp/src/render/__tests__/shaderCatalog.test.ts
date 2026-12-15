@@ -24,6 +24,7 @@ import {
 import {
   deriveHGRPShaderModule,
   HGRP_PASS_SHADERS,
+  hgrpDepthPrepassShaderId,
   HGRPPassShader,
   hgrpPassShaderId,
   hgrpShaderModules,
@@ -39,6 +40,14 @@ import { ShaderModule } from '@renderer/webGPU/core/shaders/types/shader';
 
 // A fragment as the renderer resolves it with the HGRP family registered
 const fragment = (path: string) => resolveFile(path, hgrpShaderFragment);
+
+// The variants with a depth pre-draw, and the files their main draw's own discards live in
+const DEPTH_PREPASS_MAINS: Partial<Record<HGRPShaderVariant, string[]>> = {
+  CharacterNPR: ['materials/HGRPNpr.wgsl'],
+  CharacterNPR_Skin: ['materials/HGRPSkin.wgsl'],
+  CharacterNPR_Hair: ['materials/HGRPHair.wgsl', 'lighting/hgrp_hair_shading.wgsl'],
+  CharacterNPR_Eye: ['materials/HGRPEye.wgsl', 'lighting/hgrp_eye_shading.wgsl'],
+};
 
 const VARIANTS = Object.keys(HGRP_TEXTURE_SLOTS_BY_VARIANT) as HGRPShaderVariant[];
 
@@ -293,10 +302,38 @@ describe('HGRP derived shader modules', () => {
       if (permutation.variant === 'CharacterNPR_Eye') {
         expectTexturesDeclared(derive(hgrpPassShaderId('eyeOverlay', permutation)));
       }
+      if (permutation.variant in DEPTH_PREPASS_MAINS) {
+        expectTexturesDeclared(derive(hgrpDepthPrepassShaderId(permutation)));
+      }
       if (permutation.enabled.includes('browThrough')) {
         expectTexturesDeclared(derive(hgrpPassShaderId('hairUnderBrow', permutation)));
       }
     }
+  });
+
+  // A discard of the main draw its depth pre-draw misses leaves a hole: the main draw tests Equal
+  // against a depth it then throws away.
+  it('repeats in the depth pre-draw every discard of the main draw', () => {
+    const prepass = hgrpShaderFile('passes/hgrp_depth_prepass.wgsl')!;
+    const discardingHooks = /\b(hgrp_brow_cutout|hgrp_character_dissolve|hgrp_uv2_color)\(/g;
+    for (const [variant, files] of Object.entries(DEPTH_PREPASS_MAINS)) {
+      const main = files.map((file) => hgrpShaderFile(file)!).join('\n');
+      for (const [, hook] of main.matchAll(discardingHooks)) {
+        expect(prepass, `${variant}: ${hook}`).toContain(`${hook}(`);
+      }
+      // The only other discard is the shared core's alpha clip
+      const own = main.match(/\bdiscard;/g)?.length ?? 0;
+      expect(own, `${variant} discards of its own`).toBe(variant === 'CharacterNPR_Hair' ? 1 : 0);
+    }
+    expect(prepass).toContain('hgrp_alpha_clip(');
+    // What one file calls for all four variants is an identity where a variant's main draw
+    // does not call it
+    expect(
+      hgrpApplicableSubsystems('CharacterNPR_Skin')
+        .concat(hgrpApplicableSubsystems('CharacterNPR_Hair'))
+        .concat(hgrpApplicableSubsystems('CharacterNPR_Eye'))
+        .map((s) => s.id),
+    ).not.toContain('uv2Color');
   });
 
   it('leaves a disabled subsystem out of the composed shader entirely (no dead sample)', () => {

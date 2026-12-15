@@ -2,6 +2,7 @@ import type { RenderMaterialOverride } from '@renderer/frame/types';
 import {
   HGRP_STENCIL_EYE_BIT,
   hgrpApplyMaterialOverride,
+  hgrpDepthPrepass,
   hgrpDepthWriteProperty,
   hgrpDrawListGateOn,
   hgrpCastsCharacterShadow,
@@ -79,30 +80,37 @@ export class HGRPMaterialFamily implements MaterialFamily {
   // Depth write: opaque materials write; blend materials that still write depth carry the
   // material's own ZWrite state (_ZWrite, the value the authored forward pass binds — its
   // inspector toggle _TransparentDepthWrite usually sets it, but the fur shells override it);
-  // the opaque fur's main draw writes none, its coverage pre-draw already did (hgrpFurPrepass).
+  // a pre-drawn material's main draw writes none, its pre-draw already did (predrawn).
   // Depth test: a blend material's is its own ZTest state (_ZTest, a Unity CompareFunction): the
   // asset set's transparent materials carry LessEqual, which the fur shells need — pushed in clip
   // xy only, they sit at the root surface's depth and pass over one another by draw order.
-  // Opaque materials keep 'less': their Equal pairs with a prepass this renderer does not reuse
-  // (DepthPrepass) — except the opaque fur, whose coverage pre-draw is encoded into the forward
-  // pass's own depth, so its main draw tests Equal.
+  // A pre-drawn opaque material tests Equal against the depth its pre-draw left in the forward
+  // pass's own buffer (HGRPDepthPrepassStage); the others keep 'less'. The separate DepthPrepass,
+  // whose depth the rim samples, takes no part in this.
   pipelineFacts(facts: MaterialPipelineFacts): MaterialDepthFacts {
     const material = facts as HGRPMaterialDescriptor;
     const blend = material.alphaMode === 'blend';
-    const furPrepassed = hgrpFurPrepass(material);
+    const predrawn = this.predrawn(material);
     return {
       depthWrite: blend
         ? materialFloat(material, hgrpDepthWriteProperty(material.variant)) === 1
-        : !furPrepassed,
+        : !predrawn,
       depthCompare:
         hgrpFixedDepthCompare(material.variant) ??
         (blend
           ? unityCompareFunction(materialFloat(material, '_ZTest'))
-          : furPrepassed
+          : predrawn
             ? 'equal'
             : 'less'),
       stencil: hgrpStencilRole(material),
     };
+  }
+
+  // Whether HGRPDepthPrepassStage lays this material's depth ahead of its main draw. The draw
+  // route and the main draw's depth state both follow it: an Equal main draw without its
+  // pre-draw would vanish.
+  private predrawn(material: HGRPMaterialDescriptor): boolean {
+    return hgrpFurPrepass(material) || (this.settings.depthPrepass && hgrpDepthPrepass(material));
   }
 
   stencilState(stencil: string): Partial<GPUDepthStencilState> {
@@ -170,8 +178,8 @@ export class HGRPMaterialFamily implements MaterialFamily {
       };
     }
 
-    if (hgrpFurPrepass(material)) {
-      stageLists.push(HGRP_STAGE_LIST.furPrepass);
+    if (this.predrawn(material)) {
+      stageLists.push(HGRP_STAGE_LIST.depthPrepass);
     }
     if (hgrpPermutationEnables(material.permutation, 'browThrough')) {
       stageLists.push(HGRP_STAGE_LIST.hairUnderBrow);

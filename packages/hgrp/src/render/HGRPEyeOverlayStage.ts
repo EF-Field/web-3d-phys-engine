@@ -22,16 +22,11 @@ import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/sh
 /**
  * HGRP Eye Overlay Stage
  *
- * Draws the iris, which sits behind the face's eye-white surface. The overlay shader
- * (passes/hgrp_eye_overlay.wgsl) pulls the projected position slightly toward the camera,
- * so the iris wins the depth test against the eye-white millimetres in front of it but
- * still loses to the cheek/hair centimetres in front at grazing angles — pre-Z stencil
- * compositing would achieve the same gating, but the exported data does not carry its
- * writer semantics (and the eye-white shadow shell only covers the upper eye, so it cannot stamp
- * the opening; probed 2026-09-01).
+ * Draws the iris at its own depth after the opaque walk and the bangs, so the hair in front
+ * of an eye covers it and its stencil stamp does not open the brow cut-out there.
  *
  * Fragment shading is the shared Eye-variant path with the regular variant bind groups;
- * only the vertex projection and depth-write state differ, which the semantic pipeline key
+ * only the depth-write state and the place in the pass differ, which the semantic pipeline key
  * cannot express — so the pipelines are pass-private (same rule as HGRPOutlineStage), one
  * per Eye permutation met (the shader and the group-2 layout follow the material's
  * permutation, so an iris with a matcap and a brow with a LUT are two pipelines).
@@ -179,8 +174,7 @@ export class HGRPEyeOverlayStage {
           primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },
           depthStencil: {
             format: this.context.getDepthStencilFormat(),
-            // Depth-tested against the real scene; the biased projection provides the gating.
-            // No depth write: the biased depths must not pollute the buffer.
+            // The lid, lashes and hair in front of the iris cover it by depth alone.
             depthWriteEnabled: false,
             depthCompare: 'less',
             // The iris stamps its stencil group like its opaque draw would, so the overlay-shadow

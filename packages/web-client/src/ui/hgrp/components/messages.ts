@@ -168,6 +168,9 @@ const en = {
     physicsRate: 'Physics rate',
     physicsRateHint:
       'Ticks a simulated second the loose props are stepped at; drawn blended between ticks',
+    passFields: { depthPrepass: 'Character depth pre-draw' },
+    depthPrepassHint:
+      'Lays the character depth first so each pixel is shaded once; the picture is the same either way',
     hz: (rate: number) => `${rate} Hz`,
     budget: (ms: number) =>
       `Budget ${ms.toFixed(1)} ms; the figure is mean / peak over half a second`,
@@ -802,6 +805,8 @@ const zh: Messages = {
     pixelRatioDevice: (ratio: number) => `设备（${ratio}×）`,
     physicsRate: '物理频率',
     physicsRateHint: '道具物理每模拟秒的 tick 数；两 tick 之间插值绘制',
+    passFields: { depthPrepass: '角色深度预绘制' },
+    depthPrepassHint: '先画角色深度，每个像素只着色一次；开关前后画面应相同',
     hz: (rate: number) => `${rate} Hz`,
     budget: (ms: number) => `预算 ${ms.toFixed(1)} ms；数字为半秒内的平均 / 峰值`,
   },
