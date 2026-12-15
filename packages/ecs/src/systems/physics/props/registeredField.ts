@@ -16,7 +16,8 @@ export interface RegisteredField {
   // Whether its props are drawn tinted by their states (a pile's highlight); undefined till first
   // drawn
   tinted: boolean | undefined;
-  // Props drawn at another slot of their batch since the last result was taken
+  // Props to draw once as they are shown: drawn at another slot of their batch since the last
+  // result was taken, or written by it out of view
   moved: number[];
   // The poses (POSE_FLOATS a prop) as drawn now, and the two the props drawn between results are
   // blended between: as drawn when the last result was taken, and as it wrote them (copied from its

@@ -36,7 +36,7 @@ import {
   STEP,
 } from './protocol';
 import { blendPose, writeRows } from './rows';
-import { viewPlanes } from './view';
+import { inView, VIEW_BESIDE, viewPlanes } from './view';
 
 // A pile's highlight (PropPileSettings.highlight): a prop's tint by its state
 const TINTS: Record<number, [number, number]> = {
@@ -60,7 +60,8 @@ const UNTINTED = encodeInstanceEmission(0, 0, 0);
  * due, so slowing or stopping the world's time slows or stops the work. The ticks a call cannot
  * step are dropped: a simulation that falls behind slows the props down, it never owes more.
  * The props are drawn blended from the poses before the latest result to those it wrote, over the
- * simulated time it stepped, so they move at the frame rate a tick behind. The simulation writes
+ * simulated time it stepped, so they move at the frame rate a tick behind; those out of the
+ * camera's view are drawn where a result wrote them, once. The simulation writes
  * the output only during a call, and the result is taken before the next call is sent.
  *
  * The backend is made in init and disposed in destroy.
@@ -305,10 +306,7 @@ export class PropWorldSystem extends System {
     }
     input.flow = this.writeFlow();
     input.zones = placedZones(this.world, input.flow);
-    const camera = this.world
-      .getEntitiesWithComponents([Camera3DComponent, ActiveCameraTag])[0]
-      ?.tryGetComponent(Camera3DComponent);
-    input.view = camera && viewPlanes(camera.viewProjectionMatrix);
+    input.view = this.view();
     input.simple =
       this.world
         .getEntitiesWithComponents([SimplePhysicsComponent])[0]
@@ -358,6 +356,14 @@ export class PropWorldSystem extends System {
 
   // Takes the result that came in since the last frame: each prop it wrote is blended from where
   // it is drawn now to where it was written, but one placed by the call, drawn where it was put
+  // The planes about what the camera sees now, none without a camera
+  private view(): Float32Array | undefined {
+    const camera = this.world
+      .getEntitiesWithComponents([Camera3DComponent, ActiveCameraTag])[0]
+      ?.tryGetComponent(Camera3DComponent);
+    return camera && viewPlanes(camera.viewProjectionMatrix);
+  }
+
   private take(): boolean {
     const result = this.result;
     this.result = undefined;
@@ -370,6 +376,7 @@ export class PropWorldSystem extends System {
     this.span = result.stepped;
     this.anomalies.take(result.anomalies);
     const stats = new Map(result.stats.map((entry) => [entry.id, entry.stats]));
+    const view = this.view();
     for (const entity of this.world.getEntitiesWithComponents([RigidPropsComponent])) {
       const component = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
       const field = component.field;
@@ -382,15 +389,32 @@ export class PropWorldSystem extends System {
         const at = i * POSE_FLOATS;
         for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = shown[at + k];
       }
+      const beside = VIEW_BESIDE * component.unit;
+      let left = false;
       for (let n = 1; n <= written[0]; n++) {
         const i = written[n];
         const at = i * POSE_FLOATS;
         for (let k = 0; k < POSE_FLOATS; k++) to[at + k] = poses[at + k];
         field.places.moved(i);
+        // One nobody can see before the next result is drawn where it is, once, not blended there
+        if (view && !inView(view, to[at], to[at + 1], to[at + 2], beside)) {
+          for (let k = 0; k < POSE_FLOATS; k++) shown[at + k] = to[at + k];
+          field.moved.push(i);
+          if (inBlend[i]) {
+            inBlend[i] = 0;
+            left = true;
+          }
+          continue;
+        }
         if (inBlend[i]) continue;
         for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = shown[at + k];
         inBlend[i] = 1;
         blending.push(i);
+      }
+      if (left) {
+        let kept = 0;
+        for (const i of blending) if (inBlend[i]) blending[kept++] = i;
+        blending.length = kept;
       }
       for (const i of field.placed) {
         const at = i * POSE_FLOATS;
@@ -401,9 +425,9 @@ export class PropWorldSystem extends System {
     return true;
   }
 
-  // Draws the props being blended where they are `deltaTime` simulated seconds on, and those drawn
-  // at another slot since; while their states tint them, those the result changed the states of
-  // too, and every one when the tint comes or goes
+  // Draws the props being blended where they are `deltaTime` simulated seconds on, and those to
+  // draw once (RegisteredField.moved); while their states tint them, those the result changed the
+  // states of too, and every one when the tint comes or goes
   private draw(deltaTime: number, fresh: boolean): void {
     this.since += deltaTime;
     const t = this.span > 0 ? Math.min(1, this.since / this.span) : 1;

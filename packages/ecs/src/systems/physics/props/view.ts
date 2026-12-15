@@ -5,6 +5,9 @@ import { mat4, type ReadonlyMat4, vec3 } from 'gl-matrix';
 // is taken this much wider and higher
 const WIDER = 1.3;
 
+/** Metres: how far out of view a prop may come into it within a call's time. */
+export const VIEW_BESIDE = 1;
+
 /**
  * The inward planes about what a camera sees (`viewProjection`), with room for it to turn in a
  * call's time: four numbers a plane, its unit normal and its distance, world units.

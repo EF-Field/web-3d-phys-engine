@@ -1,13 +1,36 @@
 import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
+import { mat4 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
+import { ActiveCameraTag } from '../../../components/rendering/camera/ActiveCameraTag';
+import { Camera3DComponent } from '../../../components/rendering/camera/Camera3DComponent';
 import { World } from '../../../core/ecs/World';
 import { createRigidProps } from '../../../entities/rigidProps';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
 import { PropActionSystem } from '../PropActionSystem';
 import type { PropBackend } from '../props/backend';
-import { MAX_STEPS, type PropInput, type PropOutput, STEP } from '../props/protocol';
+import {
+  type FieldStats,
+  MAX_STEPS,
+  type PropInput,
+  type PropOutput,
+  STEP,
+} from '../props/protocol';
 import { PropWorldSystem } from '../props/PropWorldSystem';
+
+const STILL: FieldStats = {
+  piled: 0,
+  flying: 0,
+  clustered: 0,
+  clusters: 0,
+  moving: 0,
+  sleeping: 0,
+  queued: 0,
+  carried: 0,
+  packed: 0,
+  slow: 0,
+  speed: 0,
+};
 
 // A simulation that answers only when told to
 class HeldBackend implements PropBackend {
@@ -21,12 +44,13 @@ class HeldBackend implements PropBackend {
     return new Promise((resolve) => (this.answer = resolve));
   }
 
-  release(): void {
+  // `moved`: the fields the answer wrote the props of, over `stepped` seconds
+  release(stepped = 0, moved: number[] = []): void {
     this.answer?.({
-      stepped: 0,
+      stepped,
       callMs: 0,
       phases: { piles: 0, bodies: 0, world: 0, stages: {} },
-      stats: [],
+      stats: moved.map((id) => ({ id, stats: STILL })),
       anomalies: [],
     });
     this.answer = undefined;
@@ -159,5 +183,40 @@ describe('PropWorldSystem', () => {
     await world.updateRender(1 / 60);
     expect(backend.inputs).toHaveLength(3);
     expect(backend.inputs[2].dt).toBeCloseTo(1 / 30, 9);
+  });
+
+  it('blends what a result moved in view, and draws what it moved out of view where it is', async () => {
+    const { world, backend } = await heldWorld();
+    const camera = world.createEntity('object');
+    const lens = world.createComponent(Camera3DComponent, {
+      target: [0, 0, -1],
+    }) as Camera3DComponent;
+    camera.addComponent(lens);
+    camera.addComponent(world.createComponent(ActiveCameraTag, {}));
+    world.addEntity(camera);
+    const projection = mat4.perspective(mat4.create(), Math.PI / 3, 1, 0.1, 100);
+    const look = mat4.lookAt(mat4.create(), [0, 0, 0], [0, 0, -1], [0, 1, 0]);
+    lens.setViewProjectionMatrix(new Float32Array(mat4.multiply(mat4.create(), projection, look)));
+    const component = cubes(world).getComponent<RigidPropsComponent>(
+      RigidPropsComponent.componentName,
+    );
+    await world.updateRender(1 / 60);
+    const field = component.field!;
+    // Both ahead of the camera, then the second behind it
+    field.output.poses.set([0, 0, -20, 0, 0, 0, 1, 1], 0);
+    field.output.poses.set([0, 0, -30, 0, 0, 0, 1, 1], 8);
+    field.output.written.set([2, 0, 1]);
+    backend.release(1 / 60, [field.id]);
+    await Promise.resolve();
+    await world.updateRender(1 / 60);
+    field.output.poses.set([6, 0, -20, 0, 0, 0, 1, 1], 0);
+    field.output.poses.set([6, 0, 50, 0, 0, 0, 1, 1], 8);
+    backend.release(6 / 60, [field.id]);
+    await Promise.resolve();
+    await world.updateRender(1 / 60);
+    expect(field.shown[0]).toBeCloseTo(1, 5);
+    expect(field.shown[8]).toBe(6);
+    expect(field.shown[10]).toBe(50);
+    expect(field.blending).toEqual([0]);
   });
 });

@@ -11,7 +11,7 @@ import { ParticleRandom } from '../../rendering/particles/random';
 import { inAirWave } from '../airWave';
 import type { AirSource, BlastWave, Eddies } from '../propAir';
 import type { AirWaveInput, KickInput, PropInput, SweepInput } from './protocol';
-import { inView } from './view';
+import { inView, VIEW_BESIDE } from './view';
 import { ShedVortices } from './vortices';
 
 // The size of the air's eddies (metres) and how fast they turn over (a second)
@@ -58,9 +58,6 @@ export interface PropSweep {
    */
   bladeAt(point: vec3, target: vec3, velocity: vec3, along?: vec3): void;
 }
-
-// Metres: how far out of view a prop may come into it within a call's time
-const VIEW_BESIDE = 1;
 
 /**
  * What happens to the loose props in a call, whatever level of physics works it out (PropModels):
