@@ -6,7 +6,7 @@ import { WebGPUContext } from './WebGPUContext';
 
 // Two timestamps per pass; a frame's chain has well under this many passes (bloom's mip
 // chain is the longest run of them)
-const MAX_PASSES_PER_FRAME = 48;
+const MAX_PASSES_PER_FRAME = 64;
 const QUERY_COUNT = MAX_PASSES_PER_FRAME * 2;
 const QUERY_BYTES = QUERY_COUNT * 8;
 
@@ -19,6 +19,8 @@ interface FrameQueries {
   resolve: GPUBuffer;
   readback: GPUBuffer;
   labels: string[];
+  // Steps each pass runs, in the labels' order
+  steps: number[];
 }
 
 /**
@@ -45,7 +47,11 @@ export class GPUPassTimer {
   private readonly frames = new Map<GPUCommandEncoder, FrameQueries>();
 
   private readonly sums = new Map<string, number>();
+  private readonly stepSums = new Map<string, number>();
   private spanSum = 0;
+  private overlapSum = 0;
+  // When the last pass of the frame before ended
+  private previousEnd?: bigint;
   private windowFrames = 0;
 
   get supported(): boolean {
@@ -63,18 +69,24 @@ export class GPUPassTimer {
     }
     const frame = this.free.pop() ?? this.createFrameQueries();
     frame.labels.length = 0;
+    frame.steps.length = 0;
     this.frames.set(encoder, frame);
   }
 
-  /** The writes for a pass of a timed frame; undefined (no timing) for an untimed encoder. */
+  /**
+   * The writes for a pass of a timed frame; undefined (no timing) for an untimed encoder.
+   * `steps` is how many steps of a simulation the pass runs, reported beside its time.
+   */
   timestampWrites(
     encoder: GPUCommandEncoder,
     label: string,
+    steps = 1,
   ): GPURenderPassTimestampWrites | undefined {
     const frame = this.frames.get(encoder);
     if (!frame || frame.labels.length >= MAX_PASSES_PER_FRAME) return undefined;
     const index = frame.labels.length;
     frame.labels.push(label);
+    frame.steps.push(steps);
     return {
       querySet: frame.querySet,
       beginningOfPassWriteIndex: index * 2,
@@ -109,7 +121,7 @@ export class GPUPassTimer {
           0,
           frame.labels.length * 2,
         );
-        this.accumulate(frame.labels, times);
+        this.accumulate(frame, times);
         frame.readback.unmap();
         this.free.push(frame);
       },
@@ -118,7 +130,7 @@ export class GPUPassTimer {
     );
   }
 
-  private accumulate(labels: readonly string[], times: BigInt64Array): void {
+  private accumulate({ labels, steps }: FrameQueries, times: BigInt64Array): void {
     let first = times[0];
     let last = times[1];
     for (let i = 0; i < labels.length; i++) {
@@ -126,11 +138,16 @@ export class GPUPassTimer {
       const end = times[i * 2 + 1];
       if (begin < first) first = begin;
       if (end > last) last = end;
+      this.stepSums.set(labels[i], (this.stepSums.get(labels[i]) ?? 0) + steps[i]);
     }
     for (const [label, ms] of passTimes(labels, times)) {
       this.sums.set(label, (this.sums.get(label) ?? 0) + ms);
     }
     this.spanSum += Number(last - first) / 1e6;
+    if (this.previousEnd !== undefined && this.previousEnd > first) {
+      this.overlapSum += Number(this.previousEnd - first) / 1e6;
+    }
+    this.previousEnd = last;
     this.windowFrames++;
 
     if (this.windowFrames >= REPORT_WINDOW) {
@@ -143,8 +160,12 @@ export class GPUPassTimer {
       publishGPUTimings({
         frames: this.windowFrames,
         passes,
+        steps: Object.fromEntries(
+          [...this.stepSums].map(([label, sum]) => [label, sum / this.windowFrames]),
+        ),
         total,
         span: this.spanSum / this.windowFrames,
+        overlap: this.overlapSum / this.windowFrames,
       });
       this.resetWindow();
     }
@@ -152,7 +173,9 @@ export class GPUPassTimer {
 
   private resetWindow(): void {
     this.sums.clear();
+    this.stepSums.clear();
     this.spanSum = 0;
+    this.overlapSum = 0;
     this.windowFrames = 0;
   }
 
@@ -174,6 +197,7 @@ export class GPUPassTimer {
         usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
       }),
       labels: [],
+      steps: [],
     };
   }
 }

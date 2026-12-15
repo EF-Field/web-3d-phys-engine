@@ -12,7 +12,7 @@ import { ShaderManager } from '../../../core/shaders/ShaderManager';
 import { BufferType } from '../../../core/types';
 import { frustumPlanes } from '../../frame/frustum';
 import { growCapacity, INDIRECT_DRAW_BYTES } from '../../instancing/instanceStream';
-import type { ComputeFrame, ComputeStage } from '../ComputeStage';
+import type { ComputeFrame, ComputeJobs, ComputeStage } from '../ComputeStage';
 
 /** The views a cull set is drawn from: the forward pass's camera, the scene shadow's light. */
 export type CullViewName = 'camera' | 'shadow';
@@ -136,7 +136,8 @@ export class InstanceCullStage implements ComputeStage {
     return this.dispatches.length > 0;
   }
 
-  encode(pass: GPUComputePassEncoder): void {
+  encode(jobs: ComputeJobs): void {
+    const pass = jobs.pass('cull');
     pass.setPipeline(this.pipelines.get(this.request()));
     for (const dispatch of this.dispatches) {
       pass.setBindGroup(0, dispatch.bindGroup);

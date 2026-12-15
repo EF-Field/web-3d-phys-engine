@@ -9,7 +9,7 @@ import { type OwnedKey, scoped } from '../../../core/resourceGraph';
 import { CLOTH_SIMULATE_SHADER, PALETTE_PATCH_SHADER } from '../../../core/shaders/create';
 import { ShaderManager } from '../../../core/shaders/ShaderManager';
 import { BufferType } from '../../../core/types';
-import type { ComputeFrame, ComputeStage } from '../ComputeStage';
+import type { ComputeFrame, ComputeJobs, ComputeStage } from '../ComputeStage';
 import {
   CLOTH_PATCH_WORKGROUP,
   COLLIDER_BYTES,
@@ -74,7 +74,8 @@ export class ClothStage implements ComputeStage {
     return this.dispatches.length > 0;
   }
 
-  encode(pass: GPUComputePassEncoder): void {
+  encode(jobs: ComputeJobs): void {
+    const pass = jobs.pass('cloth');
     pass.setPipeline(this.pipelines.get(this.simulateRequest()));
     for (const dispatch of this.dispatches) {
       pass.setBindGroup(0, dispatch.simulate);

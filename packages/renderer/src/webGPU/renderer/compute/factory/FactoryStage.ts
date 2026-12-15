@@ -11,7 +11,7 @@ import { registerShaderFragment } from '../../../core/shaders/registry';
 import { ShaderManager } from '../../../core/shaders/ShaderManager';
 import { BufferType } from '../../../core/types';
 import { instanceStreamBuffers } from '../../instancing/instanceStream';
-import type { ComputeFrame, ComputeStage } from '../ComputeStage';
+import type { ComputeFrame, ComputeJobs, ComputeStage } from '../ComputeStage';
 import {
   FACTORY_BINDINGS,
   FACTORY_EMIT,
@@ -89,7 +89,8 @@ export class FactoryStage implements ComputeStage {
     return this.dispatches.length > 0;
   }
 
-  encode(pass: GPUComputePassEncoder): void {
+  encode(jobs: ComputeJobs): void {
+    const pass = jobs.pass('factory');
     for (const dispatch of this.dispatches) {
       const { run } = dispatch;
       const phases = run.layout.program.kernels.map((kernel) =>

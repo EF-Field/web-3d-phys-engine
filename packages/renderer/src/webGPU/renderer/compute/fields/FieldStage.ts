@@ -22,7 +22,7 @@ import { createComputeShaderModule } from '../../../core/shaders/create';
 import { registerShaderFragment } from '../../../core/shaders/registry';
 import { ShaderManager } from '../../../core/shaders/ShaderManager';
 import { BufferType } from '../../../core/types';
-import type { ComputeFrame, ComputeStage } from '../ComputeStage';
+import type { ComputeFrame, ComputeJobs, ComputeStage } from '../ComputeStage';
 
 const ACCESS_WGSL = 'compute/fields/access.wgsl';
 const TILES_WGSL = 'compute/fields/tiles.wgsl';
@@ -40,6 +40,7 @@ interface FieldProgramRun {
 }
 
 interface FieldDispatch {
+  key: string;
   run: FieldProgramRun;
   bindGroup: GPUBindGroup;
   steps: number;
@@ -105,9 +106,10 @@ export class FieldStage implements ComputeStage {
     return this.dispatches.length > 0;
   }
 
-  encode(pass: GPUComputePassEncoder): void {
+  encode(jobs: ComputeJobs): void {
     for (const dispatch of this.dispatches) {
       const { program } = dispatch.run;
+      const pass = jobs.pass(dispatch.key, dispatch.steps);
       const pipeline = (kernel: string) => this.pipelines.get(this.request(program, kernel));
       const begin = program.begin.map(pipeline);
       const step = program.step.map(pipeline);
@@ -182,6 +184,7 @@ export class FieldStage implements ComputeStage {
       label: id.id,
     });
     return {
+      key: job.key,
       run,
       bindGroup,
       steps: job.steps,
