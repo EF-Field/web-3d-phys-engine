@@ -228,7 +228,10 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
     variants: { CharacterNPR_Hair: { supersededBy: 'hairSplitNormal' } },
     wgsl: {
       include: 'lighting/hgrp/normal.wgsl',
-      hooks: [{ fn: 'hgrp_shading_normal', off: 'normalize(world_normal)' }],
+      hooks: [
+        { fn: 'hgrp_shading_normal', off: 'normalize(world_normal)' },
+        { fn: 'hgrp_shading_normal_vertex', off: 'normalize(world_normal)' },
+      ],
     },
   },
   {
@@ -273,6 +276,12 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
       hooks: [
         {
           fn: 'hgrp_metallic_gloss',
+          off:
+            'vec4<f32>(hgrp_material.metallic, hgrp_material.specular, 1.0, ' +
+            'hgrp_material.smoothness)',
+        },
+        {
+          fn: 'hgrp_metallic_gloss_vertex',
           off:
             'vec4<f32>(hgrp_material.metallic, hgrp_material.specular, 1.0, ' +
             'hgrp_material.smoothness)',

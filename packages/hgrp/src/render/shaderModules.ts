@@ -159,6 +159,15 @@ export const HGRP_PASS_SHADERS = {
     shading: true,
     tags: ['hgrp', 'fur', 'prepass'],
   },
+  furShells: {
+    id: 'hgrp_fur_shells_shader',
+    variant: 'CharacterNPR',
+    fileName: 'materials/HGRPFurShells.wgsl',
+    name: 'HGRP Fur Shells Shader',
+    description: 'HGRP transparent fur shells, their slow lighting evaluated per vertex',
+    shading: true,
+    tags: ['hgrp', 'fur', 'npr'],
+  },
   depthPrepass: depthPrepassOf('CharacterNPR', 'hgrp_npr_depth_prepass_shader'),
   skinDepthPrepass: depthPrepassOf('CharacterNPR_Skin', 'hgrp_skin_depth_prepass_shader'),
   hairDepthPrepass: depthPrepassOf('CharacterNPR_Hair', 'hgrp_hair_depth_prepass_shader'),
@@ -218,7 +227,7 @@ export function hgrpDepthPrepassShaderId(permutation: HGRPPermutation): string {
 // stage, bringing its own uniform block and bindings (no ramp, no rim, no _BaseMap).
 function hgrpNprFamilyIncludes(
   permutation: HGRPPermutation,
-  options: { vertex: boolean; shading: boolean },
+  options: { vertex: boolean; shading: boolean; vertexLit?: boolean },
 ): string[] {
   return [
     'core/constants.wgsl',
@@ -233,7 +242,9 @@ function hgrpNprFamilyIncludes(
     'bindings/hgrp_bindings.wgsl',
     'bindings/shading_frame_bindings.wgsl',
     hgrpGroup2BindingsFragment(permutation),
-    ...(options.vertex ? ['core/hgrp_vertex.wgsl', 'core/hgrp_npr_vertex_main.wgsl'] : []),
+    ...(options.vertex ? ['core/hgrp_vertex.wgsl', 'core/hgrp_npr_vertex.wgsl'] : []),
+    // The vertex-lit shells bring an entry of their own, with the lighting among its varyings
+    ...(options.vertex && !options.vertexLit ? ['core/hgrp_npr_vertex_main.wgsl'] : []),
     ...(options.shading
       ? [
           ...hgrpSubsystemIncludes(permutation),
@@ -243,6 +254,14 @@ function hgrpNprFamilyIncludes(
           'lighting/character_shadow.wgsl',
           'lighting/hgrp_punctual.wgsl',
           'lighting/hgrp_npr.wgsl',
+          ...(permutation.variant === 'CharacterNPR'
+            ? [
+                options.vertexLit
+                  ? 'lighting/hgrp_vertex_light.wgsl'
+                  : 'lighting/hgrp_fragment_light.wgsl',
+                'lighting/hgrp_npr_surface.wgsl',
+              ]
+            : []),
           ...(permutation.variant === 'CharacterNPR_Eye' ? ['lighting/hgrp_eye_shading.wgsl'] : []),
           ...(permutation.variant === 'CharacterNPR_Hair'
             ? ['lighting/hgrp_hair_shading.wgsl']
@@ -541,7 +560,11 @@ function createHGRPPassShaderModule(
     type: 'render',
     fileName: spec.fileName,
     sourceCode: hgrpShaderFile(spec.fileName) || '',
-    includes: hgrpNprFamilyIncludes(permutation, { vertex: true, shading: spec.shading }),
+    includes: hgrpNprFamilyIncludes(permutation, {
+      vertex: true,
+      shading: spec.shading,
+      vertexLit: pass === 'furShells',
+    }),
     compilationOptions: { vertexFormat: ['full'] },
     runtimeParams: {},
     // The pass stages own their pipelines and render state; this block is descriptive only.
@@ -621,8 +644,21 @@ export function deriveHGRPShaderModule(id: string): ShaderModule | undefined {
   if (hgrpVariantForShaderId(base)) {
     return createHGRPMaterialShaderModule(id);
   }
-  const pass = (Object.keys(HGRP_PASS_SHADERS) as HGRPPassShader[]).find(
+  const pass = passOfShaderBase(base);
+  return pass ? createHGRPPassShaderModule(pass, enabled) : undefined;
+}
+
+function passOfShaderBase(base: string): HGRPPassShader | undefined {
+  return (Object.keys(HGRP_PASS_SHADERS) as HGRPPassShader[]).find(
     (key) => HGRP_PASS_SHADERS[key].id === base,
   );
-  return pass ? createHGRPPassShaderModule(pass, enabled) : undefined;
+}
+
+/** The permutation whose group 2 a material or pass shader binds. */
+export function hgrpPermutationOfShader(id: string): HGRPPermutation {
+  const { base, enabled } = hgrpSplitShaderId(id);
+  const pass = passOfShaderBase(base);
+  return pass
+    ? hgrpPermutation(HGRP_PASS_SHADERS[pass].variant, enabled)
+    : hgrpPermutationForShaderId(id);
 }

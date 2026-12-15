@@ -42,38 +42,40 @@ export function getOrCreateShadingFrameBindGroupLayout(
       },
       {
         // The punctual lights (renderer/sceneLights.ts), walked by the shading's additional-light
-        // loop. A storage buffer because a scene runs to a few hundred lights.
+        // loop. A storage buffer because a scene runs to a few hundred lights. The lights, the
+        // shadow maps and the environment are vertex-visible as well: a family may light its
+        // heavily overdrawn surfaces per vertex.
         binding: 3,
-        visibility: GPUShaderStage.FRAGMENT,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
         buffer: { type: 'read-only-storage' },
       },
       {
         // The key light's shadow maps (character, scene) and the non-filtering sampler their
         // depths are gathered with
         binding: 4,
-        visibility: GPUShaderStage.FRAGMENT,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
         texture: { sampleType: 'depth', viewDimension: '2d-array' },
       },
       {
         binding: 5,
-        visibility: GPUShaderStage.FRAGMENT,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
         sampler: { type: 'non-filtering' },
       },
       {
         // The baked environment (renderer/passes/EnvironmentBakePass.ts): the IBL cubemap, its
         // trilinear sampler and the probe's spherical harmonics
         binding: 6,
-        visibility: GPUShaderStage.FRAGMENT,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
         texture: { sampleType: 'float', viewDimension: 'cube' },
       },
       {
         binding: 7,
-        visibility: GPUShaderStage.FRAGMENT,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
         sampler: { type: 'filtering' },
       },
       {
         binding: 8,
-        visibility: GPUShaderStage.FRAGMENT,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
         buffer: { type: 'read-only-storage' },
       },
       {

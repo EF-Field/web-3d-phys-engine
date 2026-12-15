@@ -66,6 +66,21 @@ export function hgrpFurPrepass(material: HGRPMaterialDescriptor): boolean {
   return material.alphaMode !== 'blend' && hgrpPermutationEnables(material.permutation, 'fur');
 }
 
+// The transparent fur shells whose slow lighting can come from the vertices
+// (lighting/hgrp_vertex_light.wgsl): that path carries no second specular layer, stretched
+// highlight or matcap.
+export function hgrpFurShells(material: HGRPMaterialDescriptor): boolean {
+  const has = (id: HGRPSubsystemId) => hgrpPermutationEnables(material.permutation, id);
+  return (
+    material.alphaMode === 'blend' &&
+    material.variant === 'CharacterNPR' &&
+    has('fur') &&
+    !has('clearCoat') &&
+    !has('anisotropy') &&
+    !has('matcapReflection')
+  );
+}
+
 const DEPTH_PREPASS_VARIANTS: ReadonlySet<HGRPShaderVariant> = new Set<HGRPShaderVariant>([
   'CharacterNPR',
   'CharacterNPR_Skin',

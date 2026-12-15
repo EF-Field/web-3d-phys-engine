@@ -14,8 +14,37 @@ fn hgrp_shading_normal(
     world_bitangent: vec3<f32>,
     uv: vec2<f32>,
 ) -> vec3<f32> {
+    return hgrp_bump_normal(
+        textureSample(bump_map, base_sampler, uv),
+        world_normal,
+        world_tangent,
+        world_bitangent,
+    );
+}
+
+// The same for a vertex stage, which lights between its vertices: off a mip that averages the
+// strands a vertex cannot resolve and keeps the shapes the map models (a nose, the ears).
+fn hgrp_shading_normal_vertex(
+    world_normal: vec3<f32>,
+    world_tangent: vec3<f32>,
+    world_bitangent: vec3<f32>,
+    uv: vec2<f32>,
+) -> vec3<f32> {
+    return hgrp_bump_normal(
+        textureSampleLevel(bump_map, base_sampler, uv, 2.0),
+        world_normal,
+        world_tangent,
+        world_bitangent,
+    );
+}
+
+fn hgrp_bump_normal(
+    packed: vec4<f32>,
+    world_normal: vec3<f32>,
+    world_tangent: vec3<f32>,
+    world_bitangent: vec3<f32>,
+) -> vec3<f32> {
     let n = normalize(world_normal);
-    let packed = textureSample(bump_map, base_sampler, uv);
     let xy = vec2<f32>(packed.x * packed.w, packed.y) * 2.0 - 1.0;
     let z = max(1e-16, sqrt(1.0 - clamp(dot(xy, xy), 0.0, 1.0)));
     let tbn = mat3x3<f32>(normalize(world_tangent), normalize(world_bitangent), n);

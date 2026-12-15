@@ -1030,15 +1030,15 @@ describe('generated WGSL', () => {
     expect(stub).toContain('return vec3<f32>(0.0);');
     expect(stub).not.toContain('emission_map');
 
-    const normal = hgrpSubsystem('normal');
+    const clearCoat = hgrpSubsystem('clearCoat');
     const multiline = hgrpOffStubWgsl(
-      normal,
-      'fn hgrp_shading_normal(\n    world_normal: vec3<f32>,\n    uv: vec2<f32>,\n) -> vec3<f32> {\n    return world_normal;\n}',
+      clearCoat,
+      'fn hgrp_clear_coat(\n    uv: vec2<f32>,\n    n: vec3<f32>,\n) -> HGRPClearCoat {\n    return coat(uv, n);\n}',
     );
     expect(multiline).toContain(
-      'fn hgrp_shading_normal(\n    world_normal: vec3<f32>,\n    uv: vec2<f32>,\n) -> vec3<f32> {',
+      'fn hgrp_clear_coat(\n    uv: vec2<f32>,\n    n: vec3<f32>,\n) -> HGRPClearCoat {',
     );
-    expect(multiline).toContain('return normalize(world_normal);');
+    expect(multiline).toContain('return hgrp_no_clear_coat(n);');
 
     expect(() => hgrpOffStubWgsl(emission, 'fn other() -> f32 { return 0.0; }')).toThrow(
       /exactly once/,

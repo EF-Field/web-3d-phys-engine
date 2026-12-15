@@ -43,7 +43,7 @@ const fragment = (path: string) => resolveFile(path, hgrpShaderFragment);
 
 // The variants with a depth pre-draw, and the files their main draw's own discards live in
 const DEPTH_PREPASS_MAINS: Partial<Record<HGRPShaderVariant, string[]>> = {
-  CharacterNPR: ['materials/HGRPNpr.wgsl'],
+  CharacterNPR: ['lighting/hgrp_npr_surface.wgsl'],
   CharacterNPR_Skin: ['materials/HGRPSkin.wgsl'],
   CharacterNPR_Hair: ['materials/HGRPHair.wgsl', 'lighting/hgrp_hair_shading.wgsl'],
   CharacterNPR_Eye: ['materials/HGRPEye.wgsl', 'lighting/hgrp_eye_shading.wgsl'],

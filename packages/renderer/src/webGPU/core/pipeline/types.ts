@@ -253,7 +253,7 @@ export function generateSemanticPipelineKey(
     hasTextures: hasAnyTexture(material),
     primitiveType: determinePrimitiveType(geometry, options),
     vertexFormat: geometry.vertexFormat,
-    customShaderId: material.customShaderId,
+    customShaderId: facts.shaderId ?? material.customShaderId,
     // Use actual vertex attributes from geometry data if available
     vertexAttributes: geometry.vertexAttributes,
   };
@@ -432,6 +432,8 @@ export interface MaterialDepthFacts {
   depthWrite: boolean;
   depthCompare: GPUCompareFunction;
   stencil: string;
+  /** The shader the main draw goes through, when the family swaps the material's own. */
+  shaderId?: string;
 }
 
 function defaultPipelineFacts(material: MaterialPipelineFacts): MaterialDepthFacts {

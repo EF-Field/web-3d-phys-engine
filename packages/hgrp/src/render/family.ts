@@ -8,11 +8,11 @@ import {
   hgrpCastsCharacterShadow,
   hgrpFixedDepthCompare,
   hgrpFurPrepass,
+  hgrpFurShells,
   hgrpHairYieldsWhole,
   type HGRPMaterialDescriptor,
   hgrpParticleShaderForId,
   hgrpParticleShaderId,
-  hgrpPermutationForShaderId,
   hgrpPermutationEnables,
   hgrpPermutationShaderId,
   hgrpRenderPhase,
@@ -46,7 +46,12 @@ import { createHGRPRenderSettings, type HGRPRenderSettings } from './settings';
 import { hgrpLightHooks } from './lights';
 import { HGRP_STAGE_LIST, HGRPForwardStage } from './HGRPForwardStage';
 import { HGRPMaterialBinder } from './HGRPMaterialBinder';
-import { deriveHGRPShaderModule, hgrpShaderModules } from './shaderModules';
+import {
+  deriveHGRPShaderModule,
+  hgrpPassShaderId,
+  hgrpPermutationOfShader,
+  hgrpShaderModules,
+} from './shaderModules';
 
 /** The HGRP material family, as the renderer draws it. */
 export class HGRPMaterialFamily implements MaterialFamily {
@@ -104,6 +109,10 @@ export class HGRPMaterialFamily implements MaterialFamily {
             ? 'equal'
             : 'less'),
       stencil: hgrpStencilRole(material),
+      shaderId:
+        this.settings.furVertexLighting && hgrpFurShells(material)
+          ? hgrpPassShaderId('furShells', material.permutation)
+          : undefined,
     };
   }
 
@@ -123,7 +132,7 @@ export class HGRPMaterialFamily implements MaterialFamily {
   materialLayout(shaderId: string): GPUBindGroupLayout {
     return getOrCreateHGRPMaterialBindGroupLayout(
       this.bindGroupManager,
-      hgrpParticleShaderForId(shaderId)?.permutation ?? hgrpPermutationForShaderId(shaderId),
+      hgrpParticleShaderForId(shaderId)?.permutation ?? hgrpPermutationOfShader(shaderId),
     );
   }
 
