@@ -1,9 +1,9 @@
-import { ROW_FLOATS } from './protocol';
+import { POSE_FLOATS } from './protocol';
 
 /**
  * A pose (position, then quaternion, at `at` in `pose`) as the rows of an instance record at
  * `offset` in `out`: the rows of its rotation matrix, scaled, each followed by a coordinate of its
- * translation (ROW_FLOATS floats).
+ * translation (twelve floats: the renderer's MESH_INSTANCE row0..row2).
  */
 export function writeRows(
   out: Float32Array,
@@ -37,77 +37,6 @@ export function writeRows(
   out[offset + 9] = (yz + wx) * scale;
   out[offset + 10] = (1 - xx - yy) * scale;
   out[offset + 11] = pose[at + 2];
-}
-
-/** Floats of a drawn pose: position, quaternion, scale. */
-export const POSE_FLOATS = 8;
-
-/**
- * The pose the rows at `offset` in `rows` were written with (writeRows), at `at` in `out`
- * (POSE_FLOATS floats); scale 0 for degenerate rows, which draw nothing.
- */
-export function readPose(
-  rows: ArrayLike<number>,
-  offset: number,
-  out: Float32Array,
-  at: number,
-): void {
-  const m00 = rows[offset];
-  const m01 = rows[offset + 1];
-  const m02 = rows[offset + 2];
-  const m10 = rows[offset + 4];
-  const m11 = rows[offset + 5];
-  const m12 = rows[offset + 6];
-  const m20 = rows[offset + 8];
-  const m21 = rows[offset + 9];
-  const m22 = rows[offset + 10];
-  out[at] = rows[offset + 3];
-  out[at + 1] = rows[offset + 7];
-  out[at + 2] = rows[offset + 11];
-  const scale = Math.hypot(m00, m10, m20);
-  out[at + 7] = scale;
-  if (scale === 0) {
-    out[at + 3] = 0;
-    out[at + 4] = 0;
-    out[at + 5] = 0;
-    out[at + 6] = 1;
-    return;
-  }
-  const r00 = m00 / scale;
-  const r01 = m01 / scale;
-  const r02 = m02 / scale;
-  const r10 = m10 / scale;
-  const r11 = m11 / scale;
-  const r12 = m12 / scale;
-  const r20 = m20 / scale;
-  const r21 = m21 / scale;
-  const r22 = m22 / scale;
-  const trace = r00 + r11 + r22;
-  if (trace > 0) {
-    const s = 2 * Math.sqrt(1 + trace);
-    out[at + 6] = s / 4;
-    out[at + 3] = (r21 - r12) / s;
-    out[at + 4] = (r02 - r20) / s;
-    out[at + 5] = (r10 - r01) / s;
-  } else if (r00 > r11 && r00 > r22) {
-    const s = 2 * Math.sqrt(1 + r00 - r11 - r22);
-    out[at + 6] = (r21 - r12) / s;
-    out[at + 3] = s / 4;
-    out[at + 4] = (r01 + r10) / s;
-    out[at + 5] = (r02 + r20) / s;
-  } else if (r11 > r22) {
-    const s = 2 * Math.sqrt(1 + r11 - r00 - r22);
-    out[at + 6] = (r02 - r20) / s;
-    out[at + 3] = (r01 + r10) / s;
-    out[at + 4] = s / 4;
-    out[at + 5] = (r12 + r21) / s;
-  } else {
-    const s = 2 * Math.sqrt(1 + r22 - r00 - r11);
-    out[at + 6] = (r10 - r01) / s;
-    out[at + 3] = (r02 + r20) / s;
-    out[at + 4] = (r12 + r21) / s;
-    out[at + 5] = s / 4;
-  }
 }
 
 /**

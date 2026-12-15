@@ -1,7 +1,7 @@
 import { Physics } from '@physics';
 import type { AirFlowGrid } from '../airFlow';
 import type { PropWorld } from './PropWorld';
-import { flowViews, type PropInput, PropState, ROW_FLOATS } from './protocol';
+import { flowViews, type PropInput, POSE_FLOATS, PropState } from './protocol';
 
 /**
  * Something a call of the prop simulation found wrong, or so sudden it is worth a look: what it
@@ -93,7 +93,7 @@ export class PropWatch {
       }
     }
     for (const field of world.fields.values()) {
-      const { rows, states, props } = field;
+      const { poses, states, props } = field;
       const count = props.length;
       let track = this.tracks.get(field.id);
       if (!track) {
@@ -127,13 +127,12 @@ export class PropWatch {
           track.aloft[index] = 0;
           continue;
         }
-        const at = index * ROW_FLOATS;
+        const at = index * POSE_FLOATS;
         let bad = false;
-        for (let k = 0; k < ROW_FLOATS; k++) if (!Number.isFinite(rows[at + k])) bad = true;
-        // The translation is the last column of the three rows
-        const x = rows[at + 3];
-        const y = rows[at + 7];
-        const z = rows[at + 11];
+        for (let k = 0; k < POSE_FLOATS; k++) if (!Number.isFinite(poses[at + k])) bad = true;
+        const x = poses[at];
+        const y = poses[at + 1];
+        const z = poses[at + 2];
         const o = index * 3;
         const off = !bad && (Math.abs(x) > FAR || Math.abs(y) > FAR || Math.abs(z) > FAR);
         if (bad) nonFinite++;
@@ -143,7 +142,7 @@ export class PropWatch {
             index,
             state: STATE_NAMES[state],
             body: field.bodies[index] !== undefined,
-            row: Array.from(rows.subarray(at, at + ROW_FLOATS)),
+            pose: Array.from(poses.subarray(at, at + POSE_FLOATS)),
           };
         }
         if (was === PropState.PILED && state !== PropState.PILED) {

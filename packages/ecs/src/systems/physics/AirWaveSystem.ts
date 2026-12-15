@@ -20,7 +20,7 @@ import {
   type TubeCast,
 } from './airWave';
 import { CollisionWorldSystem } from './CollisionWorldSystem';
-import { PropState, ROW_FLOATS } from './props/protocol';
+import { POSE_FLOATS, PropState } from './props/protocol';
 
 /**
  * Flies the air blades the strikes throw (AirWaveComponent, entities of their own), each frame:
@@ -148,10 +148,10 @@ export class AirWaveSystem extends System {
       const { states } = field.output;
       for (let i = 0; i < props.props.length; i++) {
         if (states[i] === PropState.DORMANT) continue;
-        const at = i * ROW_FLOATS;
-        point[0] = to[at + 3] / unit;
-        point[1] = to[at + 7] / unit;
-        point[2] = to[at + 11] / unit;
+        const at = i * POSE_FLOATS;
+        point[0] = to[at] / unit;
+        point[1] = to[at + 1] / unit;
+        point[2] = to[at + 2] / unit;
         if (!inside(point, low, high)) continue;
         if (!inAirWave(wave, anchor, point)) continue;
         const key = `${field.id}:${i}`;

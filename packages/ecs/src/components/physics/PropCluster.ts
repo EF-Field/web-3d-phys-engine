@@ -13,6 +13,8 @@ export class PropCluster {
   readonly members: number[] = [];
   // World units³: the loose volume of the members
   volume = 0;
+  // The members' mass together
+  mass = 0;
   // The ball's pose and velocity, as the world last moved it
   readonly position = vec3.create();
   readonly rotation = quat.create();

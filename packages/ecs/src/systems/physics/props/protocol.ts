@@ -301,34 +301,34 @@ export const PropState = {
 } as const;
 
 /**
- * The floats a prop's pose takes in the output: the three rows of an instance record (its
- * rotation scaled, and its translation; the renderer's MESH_INSTANCE row0..row2).
+ * The floats a prop's pose takes in the output: its position, its rotation (a quaternion x, y,
+ * z, w) and the scale it is drawn at, 0 for one that draws nothing.
  */
-export const ROW_FLOATS = 12;
+export const POSE_FLOATS = 8;
 
 /**
- * A field's output buffer: `count` props' rows, the props whose rows the last call wrote, and a
- * state byte each.
+ * A field's output buffer: `count` props' poses, the props whose poses the last call wrote, and
+ * a state byte each.
  */
 export function outputBytes(count: number): number {
-  // Rows and the written list first: the byte states after them start aligned
-  return count * ROW_FLOATS * 4 + (count + 1) * 4 + Math.ceil(count / 4) * 4;
+  // Poses and the written list first: the byte states after them start aligned
+  return count * POSE_FLOATS * 4 + (count + 1) * 4 + Math.ceil(count / 4) * 4;
 }
 
 export interface FieldOutput {
-  // Every prop's rows as last written: a call writes only those of the props that moved
-  rows: Float32Array;
-  // How many props' rows the last call wrote, then which
+  // Every prop's pose as last written: a call writes only those of the props that moved
+  poses: Float32Array;
+  // How many props' poses the last call wrote, then which
   written: Int32Array;
   states: Uint8Array;
 }
 
 export function fieldOutput(buffer: SharedArrayBuffer, count: number): FieldOutput {
-  const rows = count * ROW_FLOATS * 4;
+  const poses = count * POSE_FLOATS * 4;
   return {
-    rows: new Float32Array(buffer, 0, count * ROW_FLOATS),
-    written: new Int32Array(buffer, rows, count + 1),
-    states: new Uint8Array(buffer, rows + (count + 1) * 4, count),
+    poses: new Float32Array(buffer, 0, count * POSE_FLOATS),
+    written: new Int32Array(buffer, poses, count + 1),
+    states: new Uint8Array(buffer, poses + (count + 1) * 4, count),
   };
 }
 

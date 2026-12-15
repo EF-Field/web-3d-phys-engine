@@ -6,7 +6,7 @@ import { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createHeatFieldEntity } from '@ecs/entities/areaEffects/heatField';
 import { createRigidProps } from '@ecs/entities/rigidProps';
-import { fieldOutput, outputBytes, ROW_FLOATS } from '@ecs/systems/physics/props/protocol';
+import { fieldOutput, outputBytes, POSE_FLOATS } from '@ecs/systems/physics/props/protocol';
 import { registeredField } from '@ecs/systems/physics/props/registeredField';
 import { createAirGrid, settleAir } from '@reaction/air/air';
 import { airVelocityAt } from '@reaction/air/momentum';
@@ -128,12 +128,7 @@ function scene(side: number, spacing: number, withAir = true, length = side, sha
   const output = fieldOutput(new SharedArrayBuffer(outputBytes(props.length)), props.length);
   props.forEach((prop, index) => {
     // Lying flat, as it is drawn
-    output.rows[index * ROW_FLOATS] = 1;
-    output.rows[index * ROW_FLOATS + 5] = 1;
-    output.rows[index * ROW_FLOATS + 10] = 1;
-    output.rows[index * ROW_FLOATS + 3] = prop.position[0];
-    output.rows[index * ROW_FLOATS + 7] = prop.position[1];
-    output.rows[index * ROW_FLOATS + 11] = prop.position[2];
+    output.poses.set([...prop.position, 0, 0, 0, 1, 1], index * POSE_FLOATS);
   });
   rigid.field = registeredField(0, output, props.length, undefined, () => {});
   const systems = [

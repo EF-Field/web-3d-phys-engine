@@ -1,5 +1,4 @@
-import type { FieldOutput } from './protocol';
-import { POSE_FLOATS } from './rows';
+import { type FieldOutput, POSE_FLOATS } from './protocol';
 
 /**
  * A RigidPropsComponent's field as registered with the prop simulation (PropWorldSystem): the
@@ -18,8 +17,8 @@ export interface RegisteredField {
   // Props drawn at another slot of their batch since the last result was taken
   moved: number[];
   // The poses (POSE_FLOATS a prop) as drawn now, and the two the props drawn between results are
-  // blended between: as drawn when the last result was taken, and as it wrote them (read from its
-  // rows once: the simulation writes its output again while they are drawn)
+  // blended between: as drawn when the last result was taken, and as it wrote them (copied from its
+  // output once: the simulation writes it again while they are drawn)
   shown: Float32Array;
   from: Float32Array;
   to: Float32Array;

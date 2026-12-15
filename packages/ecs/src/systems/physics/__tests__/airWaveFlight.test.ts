@@ -6,7 +6,7 @@ import { World } from '../../../core/ecs/World';
 import { airBladeOf, createAirWaveEntity } from '../../../entities/areaEffects/airWave';
 import { WaveComponent } from '../../../components/physics/WaveComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
-import { PropState, ROW_FLOATS } from '../props/protocol';
+import { POSE_FLOATS, PropState } from '../props/protocol';
 import type { RegisteredField } from '../props/registeredField';
 import { ColliderComponent } from '../../../components/physics/ColliderComponent';
 import { AirWaveSystem } from '../AirWaveSystem';
@@ -104,12 +104,8 @@ describe('the air blades', () => {
         rotation: [0, 0, 0, 1] as [number, number, number, number],
       })),
     }) as RigidPropsComponent;
-    const to = new Float32Array(count * ROW_FLOATS);
-    props.props.forEach((prop, i) => {
-      to[i * ROW_FLOATS + 3] = prop.position[0];
-      to[i * ROW_FLOATS + 7] = prop.position[1];
-      to[i * ROW_FLOATS + 11] = prop.position[2];
-    });
+    const to = new Float32Array(count * POSE_FLOATS);
+    props.props.forEach((prop, i) => to.set(prop.position, i * POSE_FLOATS));
     props.field = {
       id: 1,
       to,

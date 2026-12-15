@@ -5,7 +5,7 @@ import type { Entity } from '@ecs/core/ecs/Entity';
 import { System } from '@ecs/core/ecs/System';
 import { retirePropsAt } from '@ecs/entities/rigidProps';
 import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
-import { ROW_FLOATS } from '@ecs/systems/physics/props/protocol';
+import { POSE_FLOATS } from '@ecs/systems/physics/props/protocol';
 import { encodeInstanceEmission, MESH_INSTANCE, MESH_INSTANCE_FLOATS } from '@renderer/frame/types';
 import type { Air } from '../air/air';
 import { createBody } from '../core/body';
@@ -48,8 +48,8 @@ interface Field {
   props: ReactivePropsComponent;
   rigid: RigidPropsComponent;
   carriers: PropStore;
-  // The props' rows, world units
-  rows: Float32Array;
+  // The props' poses, world units
+  poses: Float32Array;
 }
 
 // What the flames of one cell of the ground send out together
@@ -113,8 +113,8 @@ export class ReactivePropsSystem extends System {
         ReactivePropsComponent.componentName,
       );
       const rigid = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-      const rows = rigid.field?.output.rows;
-      if (!rows) {
+      const poses = rigid.field?.output.poses;
+      if (!poses) {
         this.drop(props);
         continue;
       }
@@ -127,7 +127,7 @@ export class ReactivePropsSystem extends System {
         props.carriers = carriers;
       }
       carriers.ambient = scene.medium.temperature;
-      fields.push({ entity, props, rigid, carriers, rows });
+      fields.push({ entity, props, rigid, carriers, poses });
     }
     const glows = new Map<number, Glow>();
     for (const field of fields) {
@@ -238,7 +238,7 @@ export class ReactivePropsSystem extends System {
     heats: readonly ActingHeat[],
     warm: ReadonlySet<number>,
   ): void {
-    const { entity, props, rigid, carriers, rows } = field;
+    const { entity, props, rigid, carriers, poses } = field;
     const batches = entity.getComponent<InstanceRenderComponent>(
       InstanceRenderComponent.componentName,
     ).batches;
@@ -275,10 +275,10 @@ export class ReactivePropsSystem extends System {
       ) {
         continue;
       }
-      const at = index * ROW_FLOATS;
-      place[0] = rows[at + 3];
-      place[1] = rows[at + 7];
-      place[2] = rows[at + 11];
+      const at = index * POSE_FLOATS;
+      place[0] = poses[at];
+      place[1] = poses[at + 1];
+      place[2] = poses[at + 2];
       if (
         warm.has(cellOf(place[0], place[2], size)) ||
         heats.some((heat) => heatReaches(heat, place))
@@ -300,16 +300,16 @@ export class ReactivePropsSystem extends System {
     warm: ReadonlySet<number>,
   ): void {
     if (heats.length === 0 && warm.size === 0) return;
-    const { props, rigid, carriers, rows } = field;
+    const { props, rigid, carriers, poses } = field;
     const size = WARM_CELL * scene.placement.unit;
     const place: [number, number, number] = [0, 0, 0];
     const at: Vec3 = [0, 0, 0];
     rigid.props.forEach((prop, index) => {
       if (!props.matter[prop.kind] || prop.dormant || props.reacting.has(index)) return;
-      const row = index * ROW_FLOATS;
-      place[0] = rows[row + 3];
-      place[1] = rows[row + 7];
-      place[2] = rows[row + 11];
+      const row = index * POSE_FLOATS;
+      place[0] = poses[row];
+      place[1] = poses[row + 1];
+      place[2] = poses[row + 2];
       if (
         !warm.has(cellOf(place[0], place[2], size)) &&
         !heats.some((heat) => heatReaches(heat, place))
@@ -334,25 +334,37 @@ export class ReactivePropsSystem extends System {
     index: number,
     heats: readonly ActingHeat[],
   ): void {
-    const { rigid, carriers, rows } = field;
+    const { rigid, carriers, poses } = field;
     const { unit, offset } = scene.placement;
     const prop = rigid.props[index];
     const { halfExtents } = rigid.kinds[prop.kind];
     const scale = prop.scale ?? 1;
-    const at = index * ROW_FLOATS;
-    const place: [number, number, number] = [rows[at + 3], rows[at + 7], rows[at + 11]];
-    // The row's rotation is scaled as the prop is drawn: only where its axes point is read
+    const at = index * POSE_FLOATS;
+    const place: [number, number, number] = [poses[at], poses[at + 1], poses[at + 2]];
+    // The box its own, turned as it lies, reaches along each axis of the world; one that draws
+    // nothing has no rotation to read
     const half: Vec3 = [0, 0, 0];
-    for (let axis = 0; axis < 3; axis++) {
-      const x = rows[at + axis];
-      const y = rows[at + 4 + axis];
-      const z = rows[at + 8 + axis];
-      const length = Math.hypot(x, y, z);
-      if (!(length > 0)) continue;
-      const along = (halfExtents[axis] * scale) / length;
-      half[0] += Math.abs(x) * along;
-      half[1] += Math.abs(y) * along;
-      half[2] += Math.abs(z) * along;
+    if (poses[at + 7] > 0) {
+      const x = poses[at + 3];
+      const y = poses[at + 4];
+      const z = poses[at + 5];
+      const w = poses[at + 6];
+      const [a, b, c] = halfExtents;
+      half[0] =
+        scale *
+        (Math.abs(1 - 2 * (y * y + z * z)) * a +
+          Math.abs(2 * (x * y - w * z)) * b +
+          Math.abs(2 * (x * z + w * y)) * c);
+      half[1] =
+        scale *
+        (Math.abs(2 * (x * y + w * z)) * a +
+          Math.abs(1 - 2 * (x * x + z * z)) * b +
+          Math.abs(2 * (y * z - w * x)) * c);
+      half[2] =
+        scale *
+        (Math.abs(2 * (x * z - w * y)) * a +
+          Math.abs(2 * (y * z + w * x)) * b +
+          Math.abs(1 - 2 * (x * x + y * y)) * c);
     }
     carriers.place(
       index,
@@ -393,10 +405,10 @@ export class ReactivePropsSystem extends System {
 // Where a prop of the field is, in the scene's metres
 function placeOf(scene: ReactionMediumComponent, field: Field, index: number, into: Vec3): void {
   const { unit, offset } = scene.placement;
-  const at = index * ROW_FLOATS;
-  into[0] = (field.rows[at + 3] - offset[0]) / unit;
-  into[1] = (field.rows[at + 7] - offset[1]) / unit;
-  into[2] = (field.rows[at + 11] - offset[2]) / unit;
+  const at = index * POSE_FLOATS;
+  into[0] = (field.poses[at] - offset[0]) / unit;
+  into[1] = (field.poses[at + 1] - offset[1]) / unit;
+  into[2] = (field.poses[at + 2] - offset[2]) / unit;
 }
 
 // The cells of the ground the fires warm in earnest: each cell's flames as one fire where they

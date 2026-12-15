@@ -24,15 +24,15 @@ import {
   flowViews,
   MAX_STEPS,
   outputBytes,
+  POSE_FLOATS,
   type PropInput,
   type PropOutput,
   type PropPhases,
   type PropRate,
   PropState,
-  ROW_FLOATS,
   STEP,
 } from './protocol';
-import { blendPose, POSE_FLOATS, readPose, writeRows } from './rows';
+import { blendPose, writeRows } from './rows';
 
 // A pile's highlight (PropPileSettings.highlight): a prop's tint by its state
 const TINTS: Record<number, [number, number]> = {
@@ -361,7 +361,7 @@ export class PropWorldSystem extends System {
       const fieldStats = field && stats.get(field.id);
       if (!field || !fieldStats) continue;
       component.stats = fieldStats;
-      const { rows, written } = field.output;
+      const { poses, written } = field.output;
       const { shown, from, to, blending, inBlend } = field;
       for (const i of blending) {
         const at = i * POSE_FLOATS;
@@ -370,7 +370,7 @@ export class PropWorldSystem extends System {
       for (let n = 1; n <= written[0]; n++) {
         const i = written[n];
         const at = i * POSE_FLOATS;
-        readPose(rows, i * ROW_FLOATS, to, at);
+        for (let k = 0; k < POSE_FLOATS; k++) to[at + k] = poses[at + k];
         if (inBlend[i]) continue;
         for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = shown[at + k];
         inBlend[i] = 1;

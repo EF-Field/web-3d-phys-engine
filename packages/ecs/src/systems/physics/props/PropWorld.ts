@@ -13,14 +13,13 @@ import {
   type Pose,
   type PusherState,
   MAX_STEPS,
-  ROW_FLOATS,
+  POSE_FLOATS,
   STEP,
   type StaticChange,
   type StaticShape,
 } from './protocol';
 import { liftSpeed } from '../propAir';
 import { BROADSIDE } from './models';
-import { writeRows } from './rows';
 
 type Rapier = typeof RAPIER;
 
@@ -70,10 +69,12 @@ export class PropField {
   // Per prop a blade's blow still carries: how fast it last moved (world units a second), 0 for
   // one no blow carries (carried)
   readonly struck: Float32Array;
+  // Per prop: its mass, its kind's at its scale (weigh)
+  readonly masses: Float64Array;
   readonly pile: PropPile | undefined;
-  // The props' instance rows as last written, in the shared output: a call writes those of the
-  // props that moved only (`write`), and lists them for the main thread
-  readonly rows: Float32Array;
+  // The props' poses as last written, in the shared output: a call writes those of the props
+  // that moved only (`write`), and lists them for the main thread
+  readonly poses: Float32Array;
   readonly states: Uint8Array;
   // m/s: the least air speed that lifts any plate the field has held, at any scale it was placed
   // at (liftSpeed). A bound that only ever falls is still a bound: a probe for whether the air can
@@ -98,12 +99,14 @@ export class PropField {
     this.packed = new Uint8Array(count);
     this.struck = new Float32Array(count);
     this.output = fieldOutput(output, count);
-    this.rows = this.output.rows;
+    this.poses = this.output.poses;
     this.states = this.output.states;
     this.listed = new Uint8Array(count);
     for (const prop of props) this.lifts(prop);
+    this.masses = new Float64Array(count);
+    for (let index = 0; index < count; index++) this.weigh(index);
     if (pile) {
-      this.pile = new PropPile(count, pile.cellSize);
+      this.pile = new PropPile(count, pile.cellSize, this.masses);
       this.pile.bulk = pile.bulk;
     }
   }
@@ -114,6 +117,12 @@ export class PropField {
     return this.kinds[prop.kind].drawUnit * prop.scale;
   }
 
+  /** Takes a prop's mass at its scale into `masses`. */
+  weigh(index: number): void {
+    const prop = this.props[index];
+    this.masses[index] = this.kinds[prop.kind].mass * prop.scale ** 3;
+  }
+
   /** Takes a prop at its scale into `leastLift`. */
   lifts(prop: FieldProp): void {
     const kind = this.kinds[prop.kind];
@@ -121,19 +130,28 @@ export class PropField {
       this.leastLift = Math.min(this.leastLift, liftSpeed(kind, prop.scale));
   }
 
-  /** Writes a prop's rows from its pose (position, then quaternion, at `at` in `pose`). */
+  /** Writes a prop's pose (position, then quaternion, at `at` in `pose`) at its drawn scale. */
   write(index: number, pose: ArrayLike<number>, at: number): void {
-    writeRows(this.rows, index * ROW_FLOATS, pose, at, this.drawScale(index));
+    const poses = this.poses;
+    const to = index * POSE_FLOATS;
+    poses[to] = pose[at];
+    poses[to + 1] = pose[at + 1];
+    poses[to + 2] = pose[at + 2];
+    poses[to + 3] = pose[at + 3];
+    poses[to + 4] = pose[at + 4];
+    poses[to + 5] = pose[at + 5];
+    poses[to + 6] = pose[at + 6];
+    poses[to + 7] = this.drawScale(index);
     this.list(index);
   }
 
-  /** Writes a prop's rows degenerate: drawn so, it does not show. */
+  /** Writes a prop's pose at no scale: drawn so, it does not show. */
   clear(index: number): void {
-    this.rows.fill(0, index * ROW_FLOATS, (index + 1) * ROW_FLOATS);
+    this.poses.fill(0, index * POSE_FLOATS, (index + 1) * POSE_FLOATS);
     this.list(index);
   }
 
-  /** Lists the props whose rows the call wrote in the output, for the main thread to copy. */
+  /** Lists the props whose poses the call wrote in the output, for the main thread to copy. */
   publish(): void {
     const { written } = this.output;
     written[0] = this.written.length;
@@ -303,6 +321,7 @@ export class PropWorld {
     const prop = field.props[index];
     prop.scale = scale;
     prop.dormant = false;
+    field.weigh(index);
     field.lifts(prop);
     this.leave(field, index);
     const body = this.enter(field, index, position, rotation);
@@ -473,7 +492,7 @@ export class PropWorld {
     return steps * physics.timestep;
   }
 
-  /** Writes the rows of a field's moving bodies, where the last step left them. */
+  /** Writes the poses of a field's moving bodies, where the last step left them. */
   writeBodies(field: PropField): void {
     const pose = this.pose;
     for (const i of field.live) {

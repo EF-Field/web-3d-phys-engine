@@ -172,9 +172,12 @@ export class PropPile {
   private head = 0;
   private waiting = 0;
   private readonly velocity: Float32Array;
+  // Per prop: its mass, kept by whoever sizes the props; a cluster's is its members' (join)
+  private readonly mass: Float64Array;
 
-  constructor(count: number, cellSize: number) {
+  constructor(count: number, cellSize: number, mass = new Float64Array(count)) {
     this.cellSize = cellSize;
+    this.mass = mass;
     this.columns = new SpatialGrid(4 * cellSize, { planar: true });
     this.pose = new Float32Array(count * 7);
     this.layer = new Float32Array(count);
@@ -490,6 +493,7 @@ export class PropPile {
     if (this.state[index] === CLUSTERED) {
       const cluster = this.owner[index]!;
       cluster.volume = Math.max(0, cluster.volume - this.volumeOf(this.layer[index]));
+      cluster.mass = Math.max(0, cluster.mass - this.mass[index]);
       this.owner[index] = undefined;
       this.vacate(cluster, [this.rank[index]]);
     }
@@ -800,6 +804,7 @@ export class PropPile {
     if (this.state[index] !== NONE) this.remove(index);
     this.layer[index] = layer;
     cluster.volume += this.volumeOf(layer);
+    cluster.mass += this.mass[index];
     const inverse = quat.invert(quat.create(), cluster.rotation);
     const way = vec3.set(
       vec3.create(),
@@ -1108,6 +1113,7 @@ export class PropPile {
       this.state[index] = NONE;
       this.owner[index] = undefined;
       cluster.volume -= this.volumeOf(this.layer[index]);
+      cluster.mass = Math.max(0, cluster.mass - this.mass[index]);
       for (let axis = 0; axis < 3; axis++) this.velocity[v + axis] += cluster.velocity[axis];
       if (individual-- > 0) {
         this.state[index] = QUEUED;
@@ -1169,6 +1175,7 @@ export class PropPile {
     }
     from.members.length = 0;
     from.volume = 0;
+    from.mass = 0;
     this.dissolve(from);
   }
 
@@ -1214,6 +1221,7 @@ export class PropPile {
     }
     cluster.members.length = 0;
     cluster.volume = 0;
+    cluster.mass = 0;
     this.dissolve(cluster);
   }
 

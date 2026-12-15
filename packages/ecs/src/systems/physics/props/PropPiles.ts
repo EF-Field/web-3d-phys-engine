@@ -413,7 +413,7 @@ export class PropPiles {
         sums.fill(0, cells * CELL, drift.cells * CELL);
         cells = drift.cells;
       }
-      const mass = kind.mass * prop.scale ** 3;
+      const mass = field.masses[index];
       sums[slot] += mass;
       sums[slot + 1] += mass * v[o];
       sums[slot + 2] += mass * v[o + 1];
@@ -535,7 +535,7 @@ export class PropPiles {
       // A cluster with no members yet still has a ball: the fields gathering it carry it to where
       // they carry everything else, which with several fields at once is none of their sources
       const radius = cluster.radius > 0 ? cluster.radius : this.reachOf(field) / 2;
-      const mass = this.massOf(field, cluster);
+      const mass = this.massOf(cluster);
       let ball = this.balls.get(cluster);
       if (!ball) {
         const p = cluster.position;
@@ -575,8 +575,8 @@ export class PropPiles {
     const join = (one: PropCluster, other: PropCluster) => {
       const kept = other.anchor || (!one.anchor && other.volume > one.volume) ? other : one;
       const gone = kept === one ? other : one;
-      const held = this.massOf(field, kept);
-      const brought = this.massOf(field, gone);
+      const held = this.massOf(kept);
+      const brought = this.massOf(gone);
       const v = kept.velocity;
       for (let k = 0; k < 3; k++) {
         // The well has stopped what runs into its cluster: it brings no momentum
@@ -650,14 +650,9 @@ export class PropPiles {
     const still = RESTING * field.unit;
     const momentum = vec3.create();
     let landed = 0;
-    const massOf = (index: number) => {
-      const prop = field.props[index];
-      return field.kinds[prop.kind].mass * prop.scale ** 3;
-    };
-    let held = 0;
-    for (const index of cluster.members) held += massOf(index);
+    const held = cluster.mass;
     const taken = (index: number, velocity: ArrayLike<number>) => {
-      const mass = massOf(index);
+      const mass = field.masses[index];
       landed += mass;
       if (cluster.anchor) return;
       for (let k = 0; k < 3; k++) momentum[k] += mass * velocity[k];
@@ -713,13 +708,8 @@ export class PropPiles {
   }
 
   // A cluster's mass: its members'
-  private massOf(field: PropField, cluster: PropCluster): number {
-    let mass = 0;
-    for (const index of cluster.members) {
-      const prop = field.props[index];
-      mass += field.kinds[prop.kind].mass * prop.scale ** 3;
-    }
-    return Math.max(mass, 1e-6);
+  private massOf(cluster: PropCluster): number {
+    return Math.max(cluster.mass, 1e-6);
   }
 
   // How far from a cluster's surface a plate's center can be and still touch it: half its length
@@ -1027,8 +1017,7 @@ export class PropPiles {
     const radius = sweep.radius;
     // What flies is struck as it moves; what lies in a heap or a cluster, at rest
     const flying = (out: Float32Array, offset: number, position: Vec3, index: number) => {
-      const prop = field.props[index];
-      const mass = field.kinds[prop.kind].mass * prop.scale ** 3;
+      const mass = field.masses[index];
       models.at(position).strike(out, offset, sweep, position, mass, field.unit);
       field.struck[index] = Infinity;
     };
@@ -1086,10 +1075,7 @@ export class PropPiles {
     const target = this.target;
     const velocity = this.velocity;
     const along = this.along;
-    const massOf = (index: number) => {
-      const prop = field.props[index];
-      return field.kinds[prop.kind].mass * prop.scale ** 3;
-    };
+    const massOf = (index: number) => field.masses[index];
     // Where a member lies from the blade: how far ahead of it the way the blade goes (across
     // its length: what goes along it slides), and how far off to the side. Into `way`, the
     // direction from the blade to it; whether the blow drives it
@@ -1250,9 +1236,13 @@ export class PropPiles {
         unit,
       );
     }
+    // Only the heaps under air that may be that fast are looked at: the rest lie still
+    const [lowX, lowZ, highX, highZ] = models.stirs(lifting);
+    if (!(lowX <= highX)) return;
+    const everywhere = !Number.isFinite(highX - lowX + highZ - lowZ);
     pile.lift(
-      [0, 0, 0],
-      Infinity,
+      everywhere ? [0, 0, 0] : [(lowX + highX) / 2, 0, (lowZ + highZ) / 2],
+      everywhere ? Infinity : Math.hypot(highX - lowX, highZ - lowZ) / 2,
       (top, below, propAt) =>
         models.at(top).air.mayReach(lifting, top)
           ? peeled((k) => {
