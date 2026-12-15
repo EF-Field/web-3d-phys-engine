@@ -55,7 +55,7 @@ fn march(dir: vec3<f32>, pixel: vec2<f32>, uv: vec2<f32>) -> vec4<f32> {
         let h = cloud_height(layer, radius - ground);
         let sunlight = atmosphere_sunlight(a, radius, dot(p, sun) / radius);
         let depth = cloud_sun_depth(layer, ground, p, sun);
-        let source = sunlight * cloud_sun_scattering(depth, cos_theta) + mix(0.5 * (sky + below), sky, h);
+        let source = sunlight * cloud_scattering(depth, cos_theta) + mix(0.5 * (sky + below), sky, h);
         let step_transmittance = exp(-extinction * dt);
         // The source integrated over the step against its own extinction (albedo 1)
         radiance += transmittance * source * (1.0 - step_transmittance);

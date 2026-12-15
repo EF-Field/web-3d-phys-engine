@@ -1,6 +1,6 @@
 // A layer of clouds: where they are (the weather map, the shape and detail noise, the layer's
-// height profile) and how they pass on light (the sun through the cloud above a point, scattered
-// many times). Positions are planet-centred, km, in the environment's frame. Needs
+// height profile) and the optical depth toward the sun (lighting/cloud_scattering.wgsl turns it
+// into light). Positions are planet-centred, km, in the environment's frame. Needs
 // core/cloud_types.wgsl, lighting/atmosphere.wgsl, math/scalar.wgsl and the bindings
 // noise_sampler, cloud_shape, cloud_detail and cloud_weather.
 
@@ -9,8 +9,6 @@ const CLOUD_WEATHER_TILE: f32 = 40.0;
 const CLOUD_SHAPE_TILE: f32 = 4.0;
 const CLOUD_DETAIL_TILE: f32 = 0.25;
 const CLOUD_SUN_STEPS: u32 = 6u;
-// The water droplets' mean scattering asymmetry
-const CLOUD_ASYMMETRY: f32 = 0.85;
 // km toward the sun past which the cloud above a point is not looked at
 const CLOUD_SUN_REACH: f32 = 1.5;
 
@@ -84,17 +82,4 @@ fn cloud_sun_depth(layer: CloudLayer, ground: f32, p: vec3<f32>, sun: vec3<f32>)
         t0 = t1;
     }
     return depth;
-}
-
-// The sun's light a cloud point scatters toward the viewer, per unit of sunlight arriving at
-// the cloud and of extinction, `depth` the optical depth toward the sun: what arrives unscattered,
-// through a forward and a backward lobe, and what the cloud above has diffused, spread evenly.
-// The diffused share is the two-stream transmission of a non-absorbing slab,
-// (1 + 3/4 (1 - g) depth)^-1 (Meador & Weaver 1980), less the unscattered part: a cloud's
-// shaded side and base stay a bright grey instead of going black.
-fn cloud_sun_scattering(depth: f32, cos_theta: f32) -> f32 {
-    let phase = mix(henyey_greenstein(cos_theta, -0.3), henyey_greenstein(cos_theta, 0.8), 0.7);
-    let direct = exp(-depth);
-    let diffused = max(1.0 / (1.0 + 0.75 * (1.0 - CLOUD_ASYMMETRY) * depth) - direct, 0.0);
-    return direct * phase + diffused / (4.0 * PI);
 }

@@ -2,7 +2,7 @@ import { mat4, vec3 } from 'gl-matrix';
 import type { CameraData } from '../../../frame/types';
 import { Inject, ServiceTokens } from '../../core/decorators';
 import { GPUPassTimer } from '../../core/GPUPassTimer';
-import { CLOUD_NOISE_SHADER, CLOUDS_SHADER } from '../../core/shaders/create';
+import { CLOUDS_SHADER } from '../../core/shaders/create';
 import { ShaderManager } from '../../core/shaders/ShaderManager';
 import {
   ATMOSPHERE_FLOATS,
@@ -13,11 +13,9 @@ import {
 } from '../sceneEnvironment';
 import { sceneSettings } from '../sceneSettings';
 import type { AerialPerspectiveStage } from './AerialPerspectiveStage';
+import type { CloudNoise, CloudNoiseTextures } from './CloudNoise';
 import type { EnvironmentBakePass } from './EnvironmentBakePass';
 
-const SHAPE_SIZE = 128;
-const DETAIL_SIZE = 32;
-const WEATHER_SIZE = 256;
 // The share of last frame's clouds each frame keeps: the march's noise settles over about ten
 // frames, and a change of the layer shows within a few
 const HISTORY_WEIGHT = 0.9;
@@ -37,8 +35,7 @@ interface CloudTargets {
  * The cloud layer of the atmosphere (sceneEnvironment.clouds) over the camera's view, while the
  * atmosphere is drawn behind the scene: a march through the layer at half the scene's
  * resolution each frame (shaders/compute/clouds.wgsl), blended with the last frame's result,
- * which the sky stage lays over the sky. The noise the clouds are shaped by is filled once
- * (shaders/compute/cloud_noise.wgsl, about 9 MB).
+ * which the sky stage lays over the sky, shaped by the shared cloud noise (CloudNoise).
  */
 export class CloudStage {
   private readonly uniforms = new Float32Array(UNIFORM_FLOATS);
@@ -46,12 +43,6 @@ export class CloudStage {
   private readonly camera = vec3.create();
   private readonly viewProj = mat4.create();
   private uniformBuffer?: GPUBuffer;
-  private noise?: {
-    shape: GPUTexture;
-    detail: GPUTexture;
-    weather: GPUTexture;
-    sampler: GPUSampler;
-  };
   private pipeline?: GPUComputePipeline;
   private layout?: GPUBindGroupLayout;
   private targets?: CloudTargets;
@@ -68,6 +59,7 @@ export class CloudStage {
   constructor(
     private readonly environment: EnvironmentBakePass,
     private readonly aerial: AerialPerspectiveStage,
+    private readonly noise: CloudNoise,
   ) {}
 
   /** Whether the cloud map holds this frame's clouds. */
@@ -99,7 +91,7 @@ export class CloudStage {
       return;
     }
     const targets = this.ensureTargets(Math.ceil(width / 2), Math.ceil(height / 2));
-    this.ensureNoise(commandEncoder);
+    const noise = this.noise.get(commandEncoder);
     if (sceneEnvironment.yaw !== this.historyYaw) this.historyValid = false;
     this.historyYaw = sceneEnvironment.yaw;
 
@@ -122,14 +114,14 @@ export class CloudStage {
       sceneSettings.lightDirection,
       uniforms.subarray(40 + CLOUD_LAYER_FLOATS),
     );
-    this.device.queue.writeBuffer(this.uniformBuffer!, 0, uniforms);
+    this.device.queue.writeBuffer(this.ensureUniforms(), 0, uniforms);
 
     const pass = commandEncoder.beginComputePass({
       label: 'clouds',
       timestampWrites: this.gpuPassTimer.timestampWrites(commandEncoder, 'clouds'),
     });
     pass.setPipeline(this.ensurePipeline());
-    pass.setBindGroup(0, this.ensureGroup(targets));
+    pass.setBindGroup(0, this.ensureGroup(targets, noise));
     pass.dispatchWorkgroups(Math.ceil(targets.width / 8), Math.ceil(targets.height / 8));
     pass.end();
     commandEncoder.copyTextureToTexture({ texture: targets.output }, { texture: targets.history }, [
@@ -165,65 +157,16 @@ export class CloudStage {
     return this.targets;
   }
 
-  private ensureNoise(commandEncoder: GPUCommandEncoder): void {
-    if (this.noise) return;
-    const volume = (label: string, size: number) =>
-      this.device.createTexture({
-        label,
-        size: [size, size, size],
-        dimension: '3d',
-        format: 'rgba8unorm',
-        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-      });
-    const shape = volume('cloud_shape', SHAPE_SIZE);
-    const detail = volume('cloud_detail', DETAIL_SIZE);
-    const weather = this.device.createTexture({
-      label: 'cloud_weather',
-      size: [WEATHER_SIZE, WEATHER_SIZE],
-      format: 'rgba8unorm',
-      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-    });
-    const sampler = this.device.createSampler({
-      label: 'cloud_noise_sampler',
-      magFilter: 'linear',
-      minFilter: 'linear',
-      addressModeU: 'repeat',
-      addressModeV: 'repeat',
-      addressModeW: 'repeat',
-    });
-    this.noise = { shape, detail, weather, sampler };
-    this.uniformBuffer = this.device.createBuffer({
+  private ensureUniforms(): GPUBuffer {
+    this.uniformBuffer ??= this.device.createBuffer({
       label: 'clouds_uniforms',
       size: UNIFORM_FLOATS * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-
-    const module = this.shaderManager.getShaderModule(CLOUD_NOISE_SHADER);
-    const pass = commandEncoder.beginComputePass({ label: 'cloud_noise' });
-    const fill = (entryPoint: string, target: GPUTexture, binding: number, groups: number[]) => {
-      const pipeline = this.device.createComputePipeline({
-        label: entryPoint,
-        layout: 'auto',
-        compute: { module, entryPoint },
-      });
-      pass.setPipeline(pipeline);
-      pass.setBindGroup(
-        0,
-        this.device.createBindGroup({
-          label: entryPoint,
-          layout: pipeline.getBindGroupLayout(0),
-          entries: [{ binding, resource: target.createView() }],
-        }),
-      );
-      pass.dispatchWorkgroups(groups[0], groups[1], groups[2]);
-    };
-    fill('cs_cloud_shape', shape, 0, [SHAPE_SIZE / 4, SHAPE_SIZE / 4, SHAPE_SIZE / 4]);
-    fill('cs_cloud_detail', detail, 1, [DETAIL_SIZE / 4, DETAIL_SIZE / 4, DETAIL_SIZE / 4]);
-    fill('cs_cloud_weather', weather, 2, [WEATHER_SIZE / 8, WEATHER_SIZE / 8, 1]);
-    pass.end();
+    return this.uniformBuffer;
   }
 
-  // Explicit, unlike the noise kernels': the march declares the atmosphere's multiple scattering
+  // Explicit, not 'auto': the march declares the atmosphere's multiple scattering
   // table with the shared scattering fragment without reading it, and an 'auto' layout would
   // leave that binding out
   private marchLayout(): GPUBindGroupLayout {
@@ -278,15 +221,14 @@ export class CloudStage {
 
   // The tables, the noise and the aerial volume live as long as the stage: the group changes
   // only with the targets' size
-  private ensureGroup(targets: CloudTargets): GPUBindGroup {
+  private ensureGroup(targets: CloudTargets, noise: CloudNoiseTextures): GPUBindGroup {
     if (targets.group) return targets.group;
     const atmosphere = this.environment.atmosphere;
-    const noise = this.noise!;
     targets.group = this.device.createBindGroup({
       label: 'clouds',
       layout: this.marchLayout(),
       entries: [
-        { binding: 0, resource: { buffer: this.uniformBuffer! } },
+        { binding: 0, resource: { buffer: this.ensureUniforms() } },
         { binding: 1, resource: noise.sampler },
         { binding: 2, resource: noise.shape.createView() },
         { binding: 3, resource: noise.detail.createView() },

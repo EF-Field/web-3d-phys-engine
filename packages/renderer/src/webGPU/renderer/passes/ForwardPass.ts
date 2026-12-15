@@ -27,6 +27,7 @@ import { InstanceStage } from '../instancing/InstanceStage';
 import { ParticleStage } from '../particles/ParticleStage';
 import { sceneSettings } from '../sceneSettings';
 import type { AerialPerspectiveStage } from './AerialPerspectiveStage';
+import type { FieldMediumStage } from './FieldMediumStage';
 import { SceneColorAdjustmentStage } from './SceneColorAdjustmentStage';
 import { SceneDepthResolvePass } from './SceneDepthResolvePass';
 import { SkyStage } from './SkyStage';
@@ -81,6 +82,7 @@ export interface ForwardPassStages {
   sceneDepthResolve: SceneDepthResolvePass;
   skyStage: SkyStage;
   aerialPerspective: AerialPerspectiveStage;
+  fieldMedia: FieldMediumStage;
 }
 
 /**
@@ -251,14 +253,20 @@ export class ForwardPass {
     // The scene depth takes the whole opaque depth once the opaque walk is done, for what
     // reads it: the aerial perspective measures each surface's distance, a decal reconstructs
     // the surface it projects onto, a soft fade measures its gap to it. The aerial
-    // perspective comes before the scene darkening, like the sky, so it needs the depth there.
+    // perspective and the field media come before the scene darkening, like the sky, so they
+    // need the depth there.
     const aerial = this.stages.aerialPerspective.active();
+    const media = this.stages.fieldMedia.active();
+    const overScene = aerial || media;
     let overOpaque = renderPass;
-    if (aerial) {
+    if (overScene) {
       renderPass.end();
       this.stages.sceneDepthResolve.encode(commandEncoder);
-      overOpaque = this.beginOverPass(commandEncoder, 'aerial_perspective_pass');
-      this.stages.aerialPerspective.encode(overOpaque, this.targets.getShadingFrameBindGroup());
+      const shadingFrame = this.targets.getShadingFrameBindGroup();
+      this.stages.fieldMedia.march(commandEncoder, shadingFrame);
+      overOpaque = this.beginOverPass(commandEncoder, 'over_opaque_pass');
+      if (aerial) this.stages.aerialPerspective.encode(overOpaque, shadingFrame);
+      this.stages.fieldMedia.encode(overOpaque);
     }
     const adjustment = frameData.scene.colorAdjustment;
     const adjustmentStage = this.stages.sceneColorAdjustmentStage;
@@ -273,7 +281,7 @@ export class ForwardPass {
       adjustmentStage.encode(overOpaque, adjustment, sceneColorCopy);
       overOpaque.end();
     }
-    if (!aerial) this.stages.sceneDepthResolve.encode(commandEncoder);
+    if (!overScene) this.stages.sceneDepthResolve.encode(commandEncoder);
     const transparentPass = this.beginOverPass(
       commandEncoder,
       'transparent_render_pass',

@@ -3,7 +3,7 @@ import { mat4 } from 'gl-matrix';
 import { GLTFMaterial } from '../assets/GltfModel';
 import { VfxVertexStream } from '../assets/vfx/types';
 import type { FactoryJob, InstanceStream } from './factory';
-import type { FieldJob } from './fields';
+import type { FieldJob, FieldMedium } from './fields';
 import { GeometryData } from '../geometry/GeometryFactory';
 import type { FlowMaterial } from '../material/flow';
 import type { IconMaterial } from '../material/icon';
@@ -592,6 +592,8 @@ export interface FrameData {
   factories: FactoryJob[];
   // The field simulations the GPU steps this frame
   fields: FieldJob[];
+  // What of those simulations is drawn as a medium in the scene
+  media: FieldMedium[];
   config: RenderConfig;
   globalUniforms: GlobalUniforms;
 }

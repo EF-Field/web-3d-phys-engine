@@ -87,6 +87,18 @@ export class FieldStage implements ComputeStage {
     );
   }
 
+  /**
+   * The GPU state of the simulation `owner` names (its entity and key), as the frame's steps
+   * leave it: every field of the program, `cells` floats each. Nothing before its first frame.
+   */
+  state(owner: { entityId: number; key: string }): GPUBuffer | undefined {
+    return this.bufferManager.getBuffer(scoped(this.owner(owner), 'state'));
+  }
+
+  private owner(job: { entityId: number; key: string }) {
+    return instanceKey(job, `field_${job.key}`);
+  }
+
   prepare(frame: ComputeFrame): boolean {
     this.dispatches.length = 0;
     for (const job of frame.fields) this.dispatches.push(this.prepareJob(job));
@@ -114,7 +126,7 @@ export class FieldStage implements ComputeStage {
   }
 
   private prepareJob(job: FieldJob): FieldDispatch {
-    const owner = instanceKey(job, `field_${job.key}`);
+    const owner = this.owner(job);
     const queue = this.device.queue;
     const run = this.run(job.program);
     const { program } = run;

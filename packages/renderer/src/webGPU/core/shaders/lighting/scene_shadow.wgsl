@@ -39,3 +39,20 @@ fn sample_scene_shadow(world_position: vec3<f32>, n: vec3<f32>) -> f32 {
     }
     return mix(1.0, lit, params.z);
 }
+
+// The scene shadow at a point inside a medium, with no surface to offset from: one gather, its
+// four texels' comparisons averaged
+fn sample_scene_shadow_point(world_position: vec3<f32>) -> f32 {
+    let params = scene_lighting.scene_shadow_params;
+    if params.w < 0.5 {
+        return 1.0;
+    }
+    let clip = scene_lighting.scene_light_view_proj * vec4<f32>(world_position, 1.0);
+    let ndc = clip.xyz / clip.w;
+    if ndc.z < 0.0 || ndc.z > 1.0 || any(abs(ndc.xy) > vec2<f32>(1.0)) {
+        return 1.0;
+    }
+    let uv = vec2<f32>(ndc.x, -ndc.y) * 0.5 + vec2<f32>(0.5);
+    let depths = textureGather(key_light_shadow_maps, key_light_shadow_sampler, uv, SCENE_SHADOW_LAYER);
+    return mix(1.0, dot(step(vec4<f32>(ndc.z), depths), vec4<f32>(0.25)), params.z);
+}

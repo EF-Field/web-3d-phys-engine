@@ -13,7 +13,8 @@ import type { World } from '@ecs/core/ecs/World';
 import { createAirGrid, WINDOW_ABSORB } from '@reaction/air/air';
 import { STANDARD_CONTENT } from '@reaction/content/standard';
 import { createAir } from '@reaction/core/medium';
-import { compileRules } from '@reaction/core/rules';
+import { compileRules, type Rules } from '@reaction/core/rules';
+import { vaporPressure } from '@reaction/core/vapor';
 import { SIMULATED_PHYSICS, simulatedPhysicsSystems } from '@reaction/ecs/bundle';
 import { ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
 import { type ParamSchema, type ParamValues, paramDefaults } from '@renderer/params/schema';
@@ -30,6 +31,10 @@ export const AIR_PARAMS = {
   airCell: { type: 'f32', default: 0.25, min: 0.1, max: 0.5, step: 0.05, commit: 'release' },
   airExtent: { type: 'f32', default: 18, min: 4, max: 24, step: 1, commit: 'release' },
   airHeight: { type: 'f32', default: 2, min: 2, max: 6, step: 0.5, commit: 'release' },
+  // g/m³ of fog droplets the atmosphere holds (thin fog 0.05, thick 0.5): its water past
+  // saturation, condensed in every cell and blown in by the wind; the air carries, warms off
+  // and settles it as it does any droplets
+  airFog: { type: 'f32', default: 0, min: 0, max: 0.5, step: 0.01, commit: 'release' },
 } as const satisfies ParamSchema;
 
 export type AirSettings = ParamValues<typeof AIR_PARAMS>;
@@ -45,6 +50,8 @@ export const AIR_WAVE_PARAMS = {
 export type AirWaveSettings = ParamValues<typeof AIR_WAVE_PARAMS>;
 
 const AIR = 'hgrp:air';
+// K: the stage's air
+const TEMPERATURE = 293.15;
 const WORLD_ACTIONS = 'hgrp:worldActions';
 // The settings outlive the air they build: it is built anew on every change
 const settings: AirSettings = paramDefaults(AIR_PARAMS);
@@ -88,6 +95,35 @@ export function installHGRPWorldActions(world: World): void {
   world.addEntity(entity);
 }
 
+// The relative humidity of an atmosphere that holds `fog` kg/m³ of droplets. The latent heat of
+// the droplets warms the air as they form and lifts its saturation, which takes back more than
+// half the water past it, so the share is found on one cell of such air: the droplets grow
+// nearly in proportion to the water past saturation
+function fogHumidity(rules: Rules, fog: number): number {
+  const water = rules.substance('water');
+  const saturation =
+    (vaporPressure(water, TEMPERATURE, Physics.const.STANDARD_PRESSURE) *
+      water.def.thermo.molarMass!) /
+    (Physics.const.GAS_CONSTANT * TEMPERATURE);
+  const trial = 1 + fog / saturation;
+  const cell = createAirGrid(rules, {
+    size: [1, 1, 1],
+    cellSize: 1,
+    atmosphere: atmosphere(trial),
+  });
+  const drops = cell.condensed[water.index];
+  return drops > 0 ? 1 + ((trial - 1) * fog) / drops : trial;
+}
+
+function atmosphere(humidity: number | undefined) {
+  return {
+    temperature: TEMPERATURE,
+    pressure: Physics.const.STANDARD_PRESSURE,
+    composition: { nitrogen: 0.79, oxygen: 0.21 },
+    humidity: humidity === undefined ? undefined : { water: humidity },
+  };
+}
+
 export function hgrpAir(): AirSettings {
   return { ...settings };
 }
@@ -104,7 +140,7 @@ export function setHGRPAir<K extends keyof AirSettings>(
   settings[name] = value;
   world.removeSystems(SIMULATED_PHYSICS);
   if (!settings.airMomentum) return;
-  const { airCell: cellSize, airExtent, airHeight } = settings;
+  const { airCell: cellSize, airExtent, airHeight, airFog } = settings;
   void world.addSystems(
     simulatedPhysicsSystems({
       label: AIR,
@@ -121,11 +157,7 @@ export function setHGRPAir<K extends keyof AirSettings>(
           origin: [(-side * cellSize) / 2, 0, (-side * cellSize) / 2],
           open: { sides: true, top: true },
           absorb: WINDOW_ABSORB,
-          atmosphere: {
-            temperature: 293.15,
-            pressure: Physics.const.STANDARD_PRESSURE,
-            composition: { nitrogen: 0.79, oxygen: 0.21 },
-          },
+          atmosphere: atmosphere(airFog > 0 ? fogHumidity(rules, airFog / 1000) : undefined),
         });
         scene.airOnGpu = true;
         scene.airFollowsPlayer = true;

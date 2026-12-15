@@ -36,13 +36,6 @@ fn mie_phase(cos_theta: f32, g: f32) -> f32 {
         ((2.0 + g2) * denom * sqrt(denom));
 }
 
-// Henyey-Greenstein: a single forward (g > 0) or backward (g < 0) lobe, normalized over the sphere
-fn henyey_greenstein(cos_theta: f32, g: f32) -> f32 {
-    let g2 = g * g;
-    let denom = max(1.0 + g2 - 2.0 * g * cos_theta, 1e-4);
-    return (1.0 - g2) / (4.0 * PI * denom * sqrt(denom));
-}
-
 // Distance along a ray from radius r with cos zenith mu to the sphere of `radius`, the far
 // intersection; negative when there is none
 fn ray_to_sphere(r: f32, mu: f32, radius: f32) -> f32 {

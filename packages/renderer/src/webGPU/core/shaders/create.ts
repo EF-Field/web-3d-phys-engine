@@ -786,11 +786,65 @@ export function createCloudsShaderModule(): ShaderModule {
       'lighting/atmosphere.wgsl',
       'bindings/cloud_bindings.wgsl',
       'lighting/atmosphere_scattering.wgsl',
+      'lighting/scattering_phase.wgsl',
+      'lighting/cloud_scattering.wgsl',
       'lighting/clouds.wgsl',
       'core/fullscreen.wgsl',
     ],
     'The cloud layer over the camera view, marched and accumulated over frames',
   );
+}
+
+export const FIELD_MEDIUM_VOLUME_SHADER = 'field_medium_volume';
+
+export function createFieldMediumVolumeShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    FIELD_MEDIUM_VOLUME_SHADER,
+    'compute/field_medium_volume.wgsl',
+    ['core/field_medium_types.wgsl', 'bindings/field_medium_volume_bindings.wgsl'],
+    "A field medium's cells as the texture its march filters",
+  );
+}
+
+export const FIELD_MEDIUM_COMPOSITE_SHADER = 'field_medium_composite';
+
+export function createFieldMediumCompositeShaderModule(): ShaderModule {
+  return {
+    id: FIELD_MEDIUM_COMPOSITE_SHADER,
+    name: 'Field medium composite',
+    description: "A field medium's march laid over the scene",
+    type: 'render',
+    fileName: 'passes/field_medium_composite.wgsl',
+    sourceCode: shaderFragmentRegistry.get('passes/field_medium_composite.wgsl') || '',
+    includes: ['core/fullscreen.wgsl', 'bindings/field_medium_composite_bindings.wgsl'],
+    compilationOptions: { vertexFormat: [] },
+  };
+}
+
+export const FIELD_MEDIUM_SHADER = 'field_medium';
+
+export function createFieldMediumShaderModule(): ShaderModule {
+  return {
+    id: FIELD_MEDIUM_SHADER,
+    name: 'Field medium',
+    description: "Matter suspended in a field simulation's cells and the air around, marched",
+    type: 'render',
+    fileName: 'passes/field_medium.wgsl',
+    sourceCode: shaderFragmentRegistry.get('passes/field_medium.wgsl') || '',
+    includes: [
+      'core/constants.wgsl',
+      'core/uniforms.wgsl',
+      'bindings/shading_frame_bindings.wgsl',
+      'lighting/scene_light.wgsl',
+      'lighting/scene_shadow.wgsl',
+      'core/field_medium_types.wgsl',
+      'bindings/field_medium_bindings.wgsl',
+      'core/fullscreen.wgsl',
+      'lighting/scattering_phase.wgsl',
+      'lighting/cloud_scattering.wgsl',
+    ],
+    compilationOptions: { vertexFormat: [] },
+  };
 }
 
 export const AERIAL_PERSPECTIVE_SHADER = 'aerial_perspective';
@@ -865,6 +919,9 @@ export function createShaderModules(): ShaderModule[] {
     createCloudNoiseShaderModule(),
     createCloudsShaderModule(),
     createAerialPerspectiveShaderModule(),
+    createFieldMediumShaderModule(),
+    createFieldMediumVolumeShaderModule(),
+    createFieldMediumCompositeShaderModule(),
     createEnvironmentBakeShaderModule(),
   ];
 }

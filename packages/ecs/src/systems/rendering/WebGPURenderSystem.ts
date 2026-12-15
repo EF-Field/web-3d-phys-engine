@@ -14,7 +14,7 @@ import { FactoryComponent } from '../../components/factory/FactoryComponent';
 import { FieldSimulationComponent } from '../../components/rendering/FieldSimulationComponent';
 import { InstanceRenderComponent } from '../../components/rendering/InstanceRenderComponent';
 import type { FactoryJob } from '@renderer/frame/factory';
-import type { FieldJob } from '@renderer/frame/fields';
+import type { FieldJob, FieldMedium } from '@renderer/frame/fields';
 import { ParticleRenderComponent } from '../../components/rendering/ParticleRenderComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
@@ -383,7 +383,7 @@ export class WebGPURenderSystem extends System {
       this.gatherCloth(),
       this.gatherInstances(),
       this.gatherFactories(),
-      this.gatherFields(),
+      ...this.gatherFields(),
     );
 
     // Resolved at submit; render() reports its own errors
@@ -432,6 +432,7 @@ export class WebGPURenderSystem extends System {
     instances: InstanceBatch[] = [],
     factories: FactoryJob[] = [],
     fields: FieldJob[] = [],
+    media: FieldMedium[] = [],
   ): FrameData {
     const viewportData: ViewportData = {
       x: this.viewport[0],
@@ -456,6 +457,7 @@ export class WebGPURenderSystem extends System {
       cloth,
       factories,
       fields,
+      media,
       config: {
         viewport: viewportData,
         renderMode: this.renderMode,
@@ -528,14 +530,19 @@ export class WebGPURenderSystem extends System {
     return jobs;
   }
 
-  // Every field simulation runs, whether or not its entity is on screen
-  private gatherFields(): FieldJob[] {
+  // Every field simulation runs, whether or not its entity is on screen, and what of it is
+  // drawn as a medium
+  private gatherFields(): [FieldJob[], FieldMedium[]] {
     const jobs: FieldJob[] = [];
+    const media: FieldMedium[] = [];
     for (const entity of this.world.getEntitiesWithComponents([FieldSimulationComponent])) {
-      const job = entity.tryGetComponent(FieldSimulationComponent)?.frame(entity.numericId);
+      const simulation = entity.tryGetComponent(FieldSimulationComponent);
+      const job = simulation?.frame(entity.numericId);
       if (job) jobs.push(job);
+      const medium = simulation?.medium(entity.numericId);
+      if (medium) media.push(medium);
     }
-    return jobs;
+    return [jobs, media];
   }
 
   // The light entities' lights and the effects' own. An effect's light lights what it reaches

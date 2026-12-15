@@ -98,7 +98,7 @@ export class ReactionMediumComponent extends Component {
 
 /**
  * What the scene's entity carries beside it when the GPU steps its air: the frame's steps of
- * the air, as the reaction system left them owed.
+ * the air, as the reaction system left them owed, and the droplets it holds drawn as fog.
  */
 export function airSimulation(scene: ReactionMediumComponent): FieldSimulationComponent {
   return new FieldSimulationComponent({
@@ -106,6 +106,11 @@ export function airSimulation(scene: ReactionMediumComponent): FieldSimulationCo
       const field = scene.airField;
       if (!field || field.air !== scene.air || scene.gas) return undefined;
       return field.frame(entityId);
+    },
+    medium: (entityId) => {
+      const field = scene.airField;
+      if (!field || field.air !== scene.air || scene.gas) return undefined;
+      return field.medium(entityId, scene.placement);
     },
   });
 }

@@ -5,6 +5,7 @@ import {
   type FieldReadback,
   type FieldTiles,
 } from '@renderer/frame/fields';
+import type { FieldMedium } from '@renderer/frame/fields';
 import type { Box } from '../core/geometry';
 import type { Rules } from '../core/rules';
 import { fillWithAtmosphere, settleAirCells, type Air } from '../air/air';
@@ -463,6 +464,41 @@ export class AirField<K = unknown> {
               if (epoch === this.epoch) this.receive(copy, frame, tiles?.list ?? [], shift);
             },
           },
+    };
+  }
+
+  /**
+   * The droplets the air holds as the renderer draws them, a fog in the world: the grid's where
+   * the GPU steps it (placed by `placement`), the atmosphere's around it. Drawn while the
+   * atmosphere holds droplets, so a clear scene pays for no march through empty air; nothing
+   * when the content gives the droplets no optics.
+   */
+  medium(
+    entityId: number,
+    placement: { unit: number; offset: readonly [number, number, number] },
+  ): FieldMedium | undefined {
+    const { air } = this;
+    if (air.vapour < 0 || !(air.reservoir.condensed[air.vapour] > 0)) return undefined;
+    const optics = this.rules.content.plume.optics[this.rules.substances[air.vapour].id];
+    if (!optics?.condenses) return undefined;
+    const { unit, offset } = placement;
+    return {
+      entityId,
+      key: 'air',
+      program: this.program,
+      field: 'drops',
+      flow: ['east', 'top', 'north'],
+      massExtinction: optics.extinction,
+      around: air.reservoir.condensed[air.vapour] / air.reservoir.volume,
+      albedo: optics.albedo,
+      origin: [
+        offset[0] + air.origin[0] * unit,
+        offset[1] + air.origin[1] * unit,
+        offset[2] + air.origin[2] * unit,
+      ],
+      cellSize: air.cellSize,
+      size: [air.nx, air.ny, air.nz],
+      unit,
     };
   }
 

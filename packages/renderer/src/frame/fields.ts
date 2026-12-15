@@ -95,6 +95,35 @@ export interface FieldJob {
   };
 }
 
+/**
+ * Matter suspended in the cells of a field simulation, drawn as a participating medium (a fog of
+ * droplets the air holds): it dims what lies behind it and scatters the scene's light. The
+ * renderer reads the field from the GPU state of the job of `entityId` / `key` as the frame's
+ * steps leave it, so what is drawn is the simulation's own. The grid is a window on a medium that
+ * goes on: beyond it, in the layer from its floor to its top, lies `around`, what the grid's
+ * open faces take in.
+ */
+export interface FieldMedium {
+  entityId: number;
+  key: string;
+  program: FieldProgram;
+  // kg of the matter in each cell
+  field: string;
+  // m/s of the flow carrying it, at each cell's +x, +y, +z faces: its detail drifts with it
+  flow?: readonly [string, string, string];
+  // m²/kg; and the share of the extinction that scatters
+  massExtinction: number;
+  // kg/m³ of the matter beyond the grid
+  around: number;
+  albedo: number;
+  // The grid: the low corner of its first cell, world units; a cell's edge, metres; cells by
+  // axis (x fastest in the field); world units a metre
+  origin: readonly [number, number, number];
+  cellSize: number;
+  size: readonly [number, number, number];
+  unit: number;
+}
+
 /** A field's values in a read-back copy whose span begins at field `first`. */
 export function fieldOf(
   program: FieldProgram,
