@@ -314,27 +314,6 @@ export function hgrpHairYieldRef(material: HGRPMaterialDescriptor): number {
   return material.floats._HairStencilRef ?? HGRP_STENCIL_BODY_REF;
 }
 
-// Which eye-region surface a CharacterNPR_Eye material is. The two share one shader in the asset
-// set and the export carries no explicit tag; the engine needs the distinction because the iris
-// card sits behind the eye-white and is drawn through it (HGRPEyeOverlayStage) and shades unlit,
-// while the brow is a regular opaque surface that shows through the bangs.
-export type HGRPEyeLayer = 'iris' | 'brow';
-
-// Derivation rule: the catchlight (_EyeHighLight) is the only Eye-variant feature that is
-// definitionally an eyeball feature — a brow can legitimately carry a matcap, a shadow LUT or
-// a ramp, so none of those is an identity. No render-state key separates the two either: both
-// sit in the _PreZStencilRefOption 52 show-through group (_AlphaDstBlend differs, 0 vs 10, but
-// the export does not carry its semantics). Holds for both exported characters (2026-09-02).
-export function hgrpEyeLayer(
-  variant: HGRPShaderVariant,
-  floats: Record<string, number>,
-): HGRPEyeLayer | undefined {
-  if (variant !== 'CharacterNPR_Eye') {
-    return undefined;
-  }
-  return floats._EyeHighLight === 1 ? 'iris' : 'brow';
-}
-
 declare module '@renderer/material/types' {
   interface FamilyMaterialDescriptors {
     hgrp: HGRPMaterialDescriptor;
@@ -357,9 +336,6 @@ export interface HGRPMaterialDescriptor extends FamilyMaterialBase {
   alphaCutoff: number;
   cullMode: FaceCulling;
   blendMode: HGRPBlendMode;
-  // Resolved once at load (hgrpEyeLayer); the draw lists and the shader read this role, never
-  // a feature flag or a texture's presence, to tell the iris from the brow.
-  eyeLayer?: HGRPEyeLayer;
   // The static subsystems this material enables (permutation.ts). customShaderId is its
   // serialization; both are written together by hgrpRefreshPermutation (and, for a material
   // under an entity VFX, hgrpApplyMaterialOverride) and nowhere else, so
@@ -552,7 +528,6 @@ export function createHGRPMaterialFromPreset(
     blendMode: overlayShadow
       ? 'multiply'
       : (HGRP_FIXED_PASS_STATE[variant]?.blendMode ?? hgrpBlendMode(floats)),
-    eyeLayer: hgrpEyeLayer(variant, floats),
     permutation: { variant, enabled: [] },
     keywords: preset.keywords,
     enabled: undrawnReason === undefined && (gateFlag === undefined || flags[gateFlag] === true),

@@ -3,7 +3,6 @@ import { globalContainer } from '@renderer/webGPU/core/decorators/DIContainer';
 import { ServiceTokens } from '@renderer/webGPU/core/decorators';
 import type { DrawItem } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HGRPEyeOverlayStage } from '../HGRPEyeOverlayStage';
 import { HGRPDepthPrepassStage } from '../HGRPDepthPrepassStage';
 import { HGRPHairUnderBrowStage } from '../HGRPHairUnderBrowStage';
 import { HGRPOutlineStage } from '../HGRPOutlineStage';
@@ -61,7 +60,6 @@ type Stage = {
 };
 
 const STAGES: [string, () => Stage][] = [
-  ['eye overlay', () => new HGRPEyeOverlayStage({ getFrameBindGroup: () => ({}) } as never)],
   ['depth prepass', () => new HGRPDepthPrepassStage({ getFrameBindGroup: () => ({}) } as never)],
   [
     'hair under the brow',
@@ -106,7 +104,8 @@ describe('a material stage between a prepare and its encode', () => {
       const bound: GPUBindGroup[] = [];
       stage.encode(recordingPass(bound), frameN, {} as FrameData);
       await next;
-      expect(bound).toEqual([groupOf('iris')]);
+      // A stage may draw the list more than once
+      expect([...new Set(bound)]).toEqual([groupOf('iris')]);
     });
   }
 });

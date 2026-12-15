@@ -62,9 +62,29 @@ describe('the character depth pre-draw', () => {
     expect(on(material('Effect/VFXDitherAlpha'))).toEqual(OWN_DEPTH);
     expect(on(material('CharacterNPR_Eye', { _EnableAlphaTest: 1 }))).toEqual(OWN_DEPTH);
     expect(on(material('CharacterNPR', { _SurfaceType: 1 })).predrawn).toBe(false);
-    // The iris draws in the overlay stage alone
+  });
+
+  it('draws the iris like the brow: first in the opaque walk, stamping the bit the hair yields to', () => {
+    const family = createHGRPMaterialFamily(createHGRPRenderSettings());
     const iris = material('CharacterNPR_Eye', { _EyeHighLight: 1, _PreZStencilRefOption: 52 });
-    expect(on(iris).predrawn).toBe(false);
+    expect(family.route(iris)).toEqual(family.route(predrawnMaterials.brow));
+    expect(family.route(iris)).toMatchObject({ walk: 'opaque', opaqueRank: -1, stencilRef: 52 });
+  });
+
+  it('draws a hair under the brow without a mask in the yielding stage alone', () => {
+    const family = createHGRPMaterialFamily(createHGRPRenderSettings());
+    const unmasked = family.route(material('CharacterNPR_Hair', { _DrawUnderBrow: 1 }));
+    expect(unmasked.walk).toBeUndefined();
+    expect(unmasked.stageLists).toContain(HGRP_STAGE_LIST.hairUnderBrow);
+    expect(unmasked.stageLists).not.toContain(HGRP_STAGE_LIST.depthPrepass);
+
+    const masked = family.route(predrawnMaterials.hair);
+    expect(masked.walk).toBe('opaque');
+    expect(masked.stageLists).toContain(HGRP_STAGE_LIST.hairUnderBrow);
+
+    const over = family.route(material('CharacterNPR_Hair'));
+    expect(over.walk).toBe('opaque');
+    expect(over.stageLists).not.toContain(HGRP_STAGE_LIST.hairUnderBrow);
   });
 
   it('runs the discarding fragment only for a material that discards', () => {

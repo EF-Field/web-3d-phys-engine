@@ -39,7 +39,6 @@ export type HGRPSubsystemId =
   | 'eyeScatter'
   | 'eyeTint'
   | 'eyeParallax'
-  | 'eyeLayer'
   | 'silkStockings'
   | 'browThrough'
   | 'vfx'
@@ -415,6 +414,7 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
       include: 'lighting/hgrp/fur.wgsl',
       hooks: [
         { fn: 'hgrp_fur_extrude', off: 'clip' },
+        { fn: 'hgrp_fur_tint', off: 'base' },
         { fn: 'hgrp_fur_strands', off: 'vec3<f32>(1.0, 1.0, 0.0)' },
         { fn: 'hgrp_fur', off: 'HGRPFur(1.0, 0.0, 1.0, 0.0)' },
       ],
@@ -500,7 +500,6 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
   { id: 'eyeScatter' },
   { id: 'eyeTint' },
   { id: 'eyeParallax' },
-  { id: 'eyeLayer' },
   // Silk stockings (_SILK_STOCKINGS, hgrp-shading-model §1.12): a view-dependent coverage that
   // pulls the albedo and the shadow color toward _SilkStockingsColor, and an anisotropic GGX lobe
   // along the mesh tangent; _SilkStockingsMask drives the lobe in the advanced mode. Off-stub: the
@@ -520,7 +519,8 @@ export const HGRP_SUBSYSTEMS: readonly HGRPSubsystem[] = [
   },
   // The hair's cut-out over the brow (hgrp-shading-model §5): where the mask is below
   // _HairBrowMaskThreshold the hair material's own draw discards; those strands are drawn again
-  // by HGRPHairUnderBrowStage, yielding to the brow and iris. Off-stub: an opaque mask.
+  // by HGRPHairUnderBrowStage, yielding to the brow and iris. A hair without the mask yields
+  // whole (textures.ts `unset`). Off-stub: an opaque mask.
   {
     id: 'browThrough',
     gate: '_DrawUnderBrow',

@@ -20,8 +20,8 @@
 // blended on transparent fur, dithered in a coverage pre-draw on opaque fur (see hgrp_fur) —
 // fades it at grazing angles and with the cube of the layer, darkens the roots and lifts the
 // ramp coordinate toward the tips (transmission, more so against the light). Off-stubs: the
-// untouched clip position; full strand coverage; full coverage from the base alpha, no AO, no
-// lift.
+// untouched clip position; the untinted base; full strand coverage; full coverage from the base
+// alpha, no AO, no lift.
 
 fn hgrp_fur_extrude(
     clip: vec4<f32>,
@@ -42,6 +42,13 @@ fn hgrp_fur_extrude(
     let length = textureSampleLevel(fur_dir_map, ramp_sampler, uv0_raw, 0.0).a;
     let push = dir * (hgrp_material.fur_length_intensity * layer * 0.01 * length * hgrp_model_scale());
     return vec4<f32>(clip.xy + push.xy, clip.zw);
+}
+
+// The tip tint (_FurColorEnable, _FurColor): multiplies the base color, at most half way at the
+// tip. Both fur kinds read it, ahead of the dye and of the shadow color graded from the base.
+fn hgrp_fur_tint(base: vec4<f32>, layer: f32) -> vec4<f32> {
+    let weight = clamp(hgrp_material.fur_color_enable * layer * 0.5, 0.0, 1.0);
+    return vec4<f32>(base.rgb * mix(vec3<f32>(1.0), hgrp_material.fur_color.rgb, weight), base.a);
 }
 
 fn hgrp_fur_hash(layer: f32) -> f32 {

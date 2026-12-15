@@ -95,6 +95,16 @@ export function hgrpDiscards(material: HGRPMaterialDescriptor): boolean {
   );
 }
 
+// Whether every strand of a hair yields to the brow: drawn under it with no mask to pick the
+// strands (textures.ts `_HairBrowMask` unset). Its main draw would discard every pixel, so
+// HGRPHairUnderBrowStage alone draws it.
+export function hgrpHairYieldsWhole(material: HGRPMaterialDescriptor): boolean {
+  return (
+    hgrpPermutationEnables(material.permutation, 'browThrough') &&
+    material.textures._HairBrowMask === undefined
+  );
+}
+
 // alpha_cutoff doubles as the clip switch: 0 disables the discard in the shader.
 function packAlphaCutoff(material: HGRPMaterialDescriptor): number {
   return material.alphaMode === 'mask' ? material.alphaCutoff : 0;
@@ -848,6 +858,13 @@ export const HGRP_MATERIAL_PARAMS: HGRPParamsStruct = {
     ),
     // VFX_CHARACTER_DISSOLVE
     ...CHARACTER_DISSOLVE_FIELDS,
+    f32('fur_color_enable', 'fur', float('_FurColorEnable', 0, TOGGLE), 'switches the tip tint'),
+    vec4(
+      'fur_color',
+      'fur',
+      color('_FurColor', WHITE),
+      'multiplies the base color toward the tips',
+    ),
   ],
 };
 

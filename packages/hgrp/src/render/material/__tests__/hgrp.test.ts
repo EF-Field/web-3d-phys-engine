@@ -204,6 +204,8 @@ const MATERIAL_PARAMS_F32_INDEX: Record<string, number> = {
   use_cut_off: 265,
   cut_off_pos_y: 266,
   use_dissolve: 267,
+  fur_color_enable: 268,
+  fur_color: 272,
 };
 
 const VFX_PARAMS_F32_INDEX: Record<string, number> = {
@@ -338,8 +340,8 @@ describe('HGRP material contract', () => {
     expect(() => validateHGRPContract()).not.toThrow();
   });
 
-  it('keeps the HGRPMaterialParams byte layout (1072 bytes)', () => {
-    expect(HGRP_MATERIAL_PARAMS_LAYOUT.byteSize).toBe(1072);
+  it('keeps the HGRPMaterialParams byte layout (1104 bytes)', () => {
+    expect(HGRP_MATERIAL_PARAMS_LAYOUT.byteSize).toBe(1104);
     const actual = Object.fromEntries(
       HGRP_MATERIAL_PARAMS_LAYOUT.fields.map((f) => [f.name, f.offset / 4]),
     );
@@ -469,7 +471,7 @@ describe('HGRP material contract', () => {
     expect(new Set(Object.values(names)).size).toBe(Object.keys(names).length);
   });
 
-  it('exposes the calibration GUI schema (133 floats, 6 colors)', () => {
+  it('exposes the calibration GUI schema (134 floats, 6 colors)', () => {
     expect(HGRP_TUNABLE_FLOATS.map((d) => d.key).sort()).toEqual(
       [
         '_UseGrayAsAlpha',
@@ -537,6 +539,7 @@ describe('HGRP material contract', () => {
         '_FurAO',
         '_FurCutoffStart',
         '_FurCutoffEnd',
+        '_FurColorEnable',
         '_FurEdgeFade',
         '_FurGravityStrength',
         '_FurTTIntensity',
@@ -785,14 +788,11 @@ describe('permutations', () => {
   it('leaves a subsystem off, and reports it, when its gate is on but a texture is missing', () => {
     const { permutation, dropped } = hgrpResolvePermutation(
       'CharacterNPR_Hair',
-      { _UseDiffRampMap: 1, _UseBumpMap: 1, _UseLineMap: 1, _DrawUnderBrow: 1 },
+      { _UseDiffRampMap: 1, _UseBumpMap: 1, _UseLineMap: 1 },
       { _DiffRampMap: 'r', _LineMap: 'l' },
     );
     expect(permutation.enabled).toEqual(['ramp', 'hairLines']);
-    expect(dropped).toEqual([
-      { subsystem: 'normal', gate: '_UseBumpMap', missing: ['_BumpMap'] },
-      { subsystem: 'browThrough', gate: '_DrawUnderBrow', missing: ['_HairBrowMask'] },
-    ]);
+    expect(dropped).toEqual([{ subsystem: 'normal', gate: '_UseBumpMap', missing: ['_BumpMap'] }]);
   });
 
   it('reads hair normals from _BumpMap, or from _SplitNormalMap once _SPECULAR_NORMALMAP supersedes it', () => {
@@ -1140,36 +1140,10 @@ describe('object frame', () => {
   });
 });
 
-describe('eye layer role', () => {
-  it('is derived from the catchlight gate, not from the matcap texture', () => {
-    const iris = createHGRPMaterialFromPreset(
-      'c',
-      'iris',
-      preset('HGRP/CharacterNPR_Eye', { _EyeHighLight: 1, _UseMatcap: 0 }),
-      (file) => file,
-    );
-    const brow = createHGRPMaterialFromPreset(
-      'c',
-      'brow',
-      preset('HGRP/CharacterNPR_Eye', { _EyeHighLight: 0, _UseMatcap: 0 }),
-      (file) => file,
-    );
-    const cloth = createHGRPMaterialFromPreset(
-      'c',
-      'cloth',
-      preset('HGRP/CharacterNPR', { _EyeHighLight: 1 }),
-      (file) => file,
-    );
-    expect(iris.eyeLayer).toBe('iris');
-    expect(brow.eyeLayer).toBe('brow');
-    expect(cloth.eyeLayer).toBeUndefined();
-  });
-});
-
 describe('packHGRPParams', () => {
   it('packs defaults when a preset omits every key', () => {
     const packed = packHGRPParams(HGRP_MATERIAL_PARAMS_LAYOUT, material('CharacterNPR'));
-    expect(packed).toHaveLength(268);
+    expect(packed).toHaveLength(276);
     expect(Array.from(packed.subarray(0, 8))).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
     expect(packed[MATERIAL_PARAMS_F32_INDEX.rim_width]).toBeCloseTo(0.35);
     expect(packed[MATERIAL_PARAMS_F32_INDEX.line_amount]).toBe(300);

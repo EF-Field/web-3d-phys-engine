@@ -8,6 +8,7 @@ import {
   hgrpCastsCharacterShadow,
   hgrpFixedDepthCompare,
   hgrpFurPrepass,
+  hgrpHairYieldsWhole,
   type HGRPMaterialDescriptor,
   hgrpParticleShaderForId,
   hgrpParticleShaderId,
@@ -149,11 +150,6 @@ export class HGRPMaterialFamily implements MaterialFamily {
       return {};
     }
 
-    // The iris leaves the opaque walk entirely rather than joining it as well.
-    if (material.eyeLayer === 'iris' && material.floats._PreZStencilRefOption !== undefined) {
-      return { stageLists: [HGRP_STAGE_LIST.eyeOverlay] };
-    }
-
     const isBlend = material.alphaMode === 'blend';
     const stageLists: string[] = [];
     // The outline gate decides whether a material outlines at all — read through the contract,
@@ -178,11 +174,14 @@ export class HGRPMaterialFamily implements MaterialFamily {
       };
     }
 
-    if (this.predrawn(material)) {
-      stageLists.push(HGRP_STAGE_LIST.depthPrepass);
-    }
     if (hgrpPermutationEnables(material.permutation, 'browThrough')) {
       stageLists.push(HGRP_STAGE_LIST.hairUnderBrow);
+    }
+    if (hgrpHairYieldsWhole(material)) {
+      return { stageLists };
+    }
+    if (this.predrawn(material)) {
+      stageLists.push(HGRP_STAGE_LIST.depthPrepass);
     }
     // The stencil choreography (hgrpStencilRole, in PreGBuffer order): the eye group stamps
     // first, so that everything else restamps its own pixels wherever it is in front of a

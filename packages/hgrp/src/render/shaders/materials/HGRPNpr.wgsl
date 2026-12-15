@@ -26,12 +26,13 @@ fn fs_main(
     let view_dir = normalize(mvp.camera_pos - input.world_position);
     var surface = hgrp_metallic_gloss(surface_uv);
     // The UV2 color (hgrp-shading-model §1.20) rewrites the base before anything reads it
-    let base = hgrp_uv2_color(
+    let uv2_colored = hgrp_uv2_color(
         hgrp_base_sample(input.uv0),
         input.uv1,
         normalize(input.world_normal),
         view_dir,
     );
+    let base = hgrp_fur_tint(uv2_colored, input.uv1.x);
     let n_dry = hgrp_shading_normal(
         input.world_normal,
         input.world_tangent,

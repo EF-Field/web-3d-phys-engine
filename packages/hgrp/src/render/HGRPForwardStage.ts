@@ -7,7 +7,6 @@ import type {
 } from '@renderer/webGPU/core/materialFamily';
 import type { DrawItem } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
 import { HGRPDepthPrepassStage } from './HGRPDepthPrepassStage';
-import { HGRPEyeOverlayStage } from './HGRPEyeOverlayStage';
 import { HGRPHairUnderBrowStage } from './HGRPHairUnderBrowStage';
 import type { HGRPRenderSettings } from './settings';
 import { HGRPOutlineStage } from './HGRPOutlineStage';
@@ -39,18 +38,10 @@ export const HGRP_STAGE_LIST = {
    */
   transparentOutline: 'transparentOutline',
   /**
-   * Iris draws, encoded after the opaque walk (see HGRPEyeOverlayStage) instead of taking part in the opaque walk at all.
-   *
-   * Membership is the descriptor's declared `eyeLayer` within the `_PreZStencilRefOption`
-   * show-through group; the brow shares that group but stays an ordinary opaque draw. The
-   * 36 group (cloth/hair) is a different system.
-   */
-  eyeOverlay: 'eyeOverlay',
-  /**
    * The hair strands inside the brow cut-out, re-drawn right after the opaque walk with the
    * hair stencil yield (see HGRPHairUnderBrowStage): the hair whose permutation enables
-   * browThrough (`_DrawUnderBrow` with its sw_M mask present). The hair's main draw in the
-   * opaque walk leaves those strands out.
+   * browThrough (`_DrawUnderBrow`). The hair's main draw in the opaque walk leaves those strands
+   * out; a hair without the sw_M mask is all cut-out and has no main draw.
    */
   hairUnderBrow: 'hairUnderBrow',
 } as const;
@@ -65,13 +56,11 @@ function list(draws: FamilyStageDraws, id: string): DrawItem[] {
 export class HGRPForwardStage implements FamilyForwardStage {
   private readonly depthPrepass: HGRPDepthPrepassStage;
   private readonly outline: HGRPOutlineStage;
-  private readonly eyeOverlay: HGRPEyeOverlayStage;
   private readonly hairUnderBrow: HGRPHairUnderBrowStage;
 
   constructor(globals: ForwardStageGlobals, settings: HGRPRenderSettings) {
     this.depthPrepass = new HGRPDepthPrepassStage(globals);
     this.outline = new HGRPOutlineStage(globals);
-    this.eyeOverlay = new HGRPEyeOverlayStage(globals);
     this.hairUnderBrow = new HGRPHairUnderBrowStage(globals, settings);
   }
 
@@ -79,7 +68,6 @@ export class HGRPForwardStage implements FamilyForwardStage {
     await Promise.all([
       this.depthPrepass.preload(list(draws, HGRP_STAGE_LIST.depthPrepass)),
       this.outline.preload(this.hulls(draws)),
-      this.eyeOverlay.preload(list(draws, HGRP_STAGE_LIST.eyeOverlay)),
       this.hairUnderBrow.preload(list(draws, HGRP_STAGE_LIST.hairUnderBrow)),
     ]);
   }
@@ -89,7 +77,6 @@ export class HGRPForwardStage implements FamilyForwardStage {
     // One prepare over both hull lists: the stage's per-frame bind groups are keyed by
     // materialKey and cleared on entry, so preparing them separately would drop the first set.
     await this.outline.prepare(this.hulls(draws));
-    await this.eyeOverlay.prepare(list(draws, HGRP_STAGE_LIST.eyeOverlay));
     await this.hairUnderBrow.prepare(list(draws, HGRP_STAGE_LIST.hairUnderBrow));
   }
 
@@ -105,13 +92,11 @@ export class HGRPForwardStage implements FamilyForwardStage {
         return;
       case 'afterOpaque': {
         // The hair strands inside the brow cut-out with the stencil yield that lets the brow
-        // show through them, then the outline hulls (depth-tested against the opaque
-        // geometry), then the iris overlays, then the bangs' translucent veil over
-        // the brow and iris they yielded.
+        // and iris show through them, then the outline hulls (depth-tested against the opaque
+        // geometry), then the bangs' translucent veil over the brow and iris they yielded.
         const hair = list(draws, HGRP_STAGE_LIST.hairUnderBrow);
         this.hairUnderBrow.encode(renderPass, hair, frameData);
         this.outline.encode(renderPass, list(draws, HGRP_STAGE_LIST.outline), frameData);
-        this.eyeOverlay.encode(renderPass, list(draws, HGRP_STAGE_LIST.eyeOverlay), frameData);
         this.hairUnderBrow.encodeOverBrow(renderPass, hair, frameData);
         return;
       }

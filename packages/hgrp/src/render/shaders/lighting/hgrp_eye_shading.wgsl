@@ -1,6 +1,5 @@
 // Shared Eye-variant fragment shading (brow + iris), used by the material shader
-// (materials/HGRPEye.wgsl), the eye overlay shader (passes/hgrp_eye_overlay.wgsl) and the
-// brow-through shader. The eye model (hgrp-shading-model.md §4): a card with a matcap takes
+// (materials/HGRPEye.wgsl). The eye model (hgrp-shading-model.md §4): a card with a matcap takes
 // its shading normal from the disc in its UV square (eye_matcap.wgsl), one without from the
 // mesh. The iris shades through the same ramp path as everything else — the HDR
 // _EyeHighLightColor multiplies the albedo outside the disc and _EyeScatteringColor where the

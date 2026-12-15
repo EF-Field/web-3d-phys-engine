@@ -31,7 +31,7 @@ import { ShaderModule } from '@renderer/webGPU/core/shaders/types/shader';
 //
 // An HGRP material's customShaderId names its permutation (render/material/permutation.ts):
 // `hgrp_skin_shader+ramp+shadowLut+normal`. The pass shaders that shade a material through
-// its own group-2 bind group (eye overlay, brow-through, hair stencil) carry the same suffix.
+// its own group-2 bind group (depth pre-draw, brow-through) carry the same suffix.
 // None of these modules is listed in the catalog — createDerivedShaderModule builds one when
 // ShaderManager first meets its id, so exactly the permutations the scene uses get compiled.
 // The includes select, per static subsystem, its hook fragment or its generated off-stub, and
@@ -150,15 +150,6 @@ function depthPrepassOf<V extends HGRPShaderVariant>(variant: V, id: string) {
 // Pass shaders built on a material permutation, over the shared vertex stage. `shading`:
 // include the NPR core and the subsystem hooks.
 export const HGRP_PASS_SHADERS = {
-  eyeOverlay: {
-    id: 'hgrp_eye_overlay_shader',
-    variant: 'CharacterNPR_Eye',
-    fileName: 'passes/hgrp_eye_overlay.wgsl',
-    name: 'HGRP Eye Overlay Shader',
-    description: 'HGRP iris overlay (Eye shading, drawn after the opaque walk)',
-    shading: true,
-    tags: ['hgrp', 'eye', 'npr'],
-  },
   furPrepass: {
     id: 'hgrp_fur_prepass_shader',
     variant: 'CharacterNPR',

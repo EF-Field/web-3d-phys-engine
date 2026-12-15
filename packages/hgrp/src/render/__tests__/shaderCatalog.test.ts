@@ -299,9 +299,6 @@ describe('HGRP derived shader modules', () => {
   it('derives the modules of the checked-in characters and their pass shaders', () => {
     for (const permutation of REAL_PERMUTATIONS) {
       expectTexturesDeclared(derive(hgrpPermutationShaderId(permutation)));
-      if (permutation.variant === 'CharacterNPR_Eye') {
-        expectTexturesDeclared(derive(hgrpPassShaderId('eyeOverlay', permutation)));
-      }
       if (permutation.variant in DEPTH_PREPASS_MAINS) {
         expectTexturesDeclared(derive(hgrpDepthPrepassShaderId(permutation)));
       }
@@ -326,6 +323,10 @@ describe('HGRP derived shader modules', () => {
       expect(own, `${variant} discards of its own`).toBe(variant === 'CharacterNPR_Hair' ? 1 : 0);
     }
     expect(prepass).toContain('hgrp_alpha_clip(');
+    const underBrow = hgrpShaderFile('passes/hgrp_hair_under_brow.wgsl')!;
+    for (const hook of ['hgrp_brow_cutout(', 'hgrp_character_dissolve(', 'hgrp_alpha_clip(']) {
+      expect(underBrow.split('fn fs_main')[0]).toContain(hook);
+    }
     // What one file calls for all four variants is an identity where a variant's main draw
     // does not call it
     expect(
@@ -513,10 +514,15 @@ describe('HGRP derived shader modules', () => {
   });
 
   it('gives a pass shader the suffix of the material it shades', () => {
+    const hair: HGRPPermutation = {
+      variant: 'CharacterNPR_Hair',
+      enabled: ['ramp', 'browThrough'],
+    };
+    expect(hgrpPassShaderId('hairUnderBrow', hair)).toBe(
+      'hgrp_hair_under_brow_shader+ramp+browThrough',
+    );
     const iris: HGRPPermutation = { variant: 'CharacterNPR_Eye', enabled: ['ramp', 'eyeMatcap'] };
-    expect(hgrpPassShaderId('eyeOverlay', iris)).toBe('hgrp_eye_overlay_shader+ramp+eyeMatcap');
-    const hair: HGRPPermutation = { variant: 'CharacterNPR_Hair', enabled: ['ramp'] };
-    expect(() => hgrpPassShaderId('eyeOverlay', hair)).toThrow(/CharacterNPR_Eye/);
+    expect(() => hgrpPassShaderId('hairUnderBrow', iris)).toThrow(/CharacterNPR_Hair/);
   });
 });
 
@@ -534,9 +540,6 @@ function shadingSources(variant: HGRPShaderVariant): string {
   );
   const permutation = allOn(variant);
   const modules = [derive(hgrpPermutationShaderId(permutation))];
-  if (variant === 'CharacterNPR_Eye') {
-    modules.push(derive(hgrpPassShaderId('eyeOverlay', permutation)));
-  }
   if (variant === 'CharacterNPR_Hair') {
     modules.push(derive(hgrpPassShaderId('hairUnderBrow', permutation)));
   }

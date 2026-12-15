@@ -94,7 +94,10 @@ export const HGRP_TEXTURE_SLOTS: Readonly<Record<string, HGRPTextureSlot>> = {
   _SpecRampMap: { srgb: false, unset: 'white' },
   _MetallicGlossMap: { srgb: false },
   _SplitNormalMap: { srgb: false },
-  _HairBrowMask: { srgb: false },
+  // The strands that yield to the brow (.r below the threshold). Black, not the Properties default
+  // (white), stands in: hair drawn under the brow without a mask yields everywhere, as its stencil
+  // setting asks (hgrp-shading-model §5).
+  _HairBrowMask: { srgb: false, unset: 'black' },
   _LineMap: { srgb: false },
   _MatcapTex: { srgb: true },
   _OutlineMask: { srgb: false },

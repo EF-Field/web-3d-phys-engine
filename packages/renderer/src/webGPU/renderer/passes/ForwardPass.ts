@@ -227,8 +227,8 @@ export class ForwardPass {
     // The family stages' pre-draws into the depth first (the opaque fur's strand coverage, which
     // its main draw in the opaque walk tests Equal against). Then opaque (state-sorted, eye group
     // before the rest — DrawLists.opaque) and the instance batches, then the family stages'
-    // draws over the complete opaque depth (the HGRP outline hulls, iris overlays and the hair
-    // around the brow), then — in a second pass, once the scene depth holds the opaque depth —
+    // draws over the complete opaque depth (the HGRP outline hulls and the hair
+    // around the brow and iris), then — in a second pass, once the scene depth holds the opaque depth —
     // transparent (back-to-front, the particle batches sorted in among the
     // blend meshes and drawn by the particle stage) on top of everything — the
     // overlay-shadow shells multiply over the iris and the forehead, gated by the stencil the
