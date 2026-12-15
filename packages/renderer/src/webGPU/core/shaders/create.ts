@@ -806,6 +806,17 @@ export function createFieldMediumVolumeShaderModule(): ShaderModule {
   );
 }
 
+export const FIELD_MEDIUM_LIGHT_SHADER = 'field_medium_light';
+
+export function createFieldMediumLightShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    FIELD_MEDIUM_LIGHT_SHADER,
+    'compute/field_medium_light.wgsl',
+    ['core/field_medium_types.wgsl', 'bindings/field_medium_light_bindings.wgsl'],
+    'How deep each cell of a field medium lies in its matter, toward the light and the sky',
+  );
+}
+
 export const FIELD_MEDIUM_COMPOSITE_SHADER = 'field_medium_composite';
 
 export function createFieldMediumCompositeShaderModule(): ShaderModule {
@@ -921,6 +932,7 @@ export function createShaderModules(): ShaderModule[] {
     createAerialPerspectiveShaderModule(),
     createFieldMediumShaderModule(),
     createFieldMediumVolumeShaderModule(),
+    createFieldMediumLightShaderModule(),
     createFieldMediumCompositeShaderModule(),
     createEnvironmentBakeShaderModule(),
   ];

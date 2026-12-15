@@ -8,6 +8,8 @@ import {
   AIR_WAVE_PARAMS,
   type AirSettings,
   type AirWaveSettings,
+  CLOUD_PARAMS,
+  type CloudSettings,
 } from '../../../stages/hgrp/air';
 import {
   ATTRACTOR_PARAMS,
@@ -22,6 +24,7 @@ import { CUBE_PARAMS, type CubeSettings } from '../../../stages/hgrp/props';
 import { STRIKE_VIEW_PARAMS, type StrikeViewSettings } from '../../../stages/hgrp/strikeView';
 import {
   addAttractor,
+  addCloud,
   addLauncher,
   launchers as launchersLaid,
   removeLaunchers,
@@ -35,6 +38,7 @@ import {
   leafLook,
   leafPiles,
   removeAttractors,
+  removeClouds,
   removeCubes,
   removeLeafPiles,
   setCube,
@@ -73,6 +77,8 @@ export function PhysicsTab() {
   const cube = cubes();
   // How many cubes one press adds or removes
   const [count, setCount] = useState(20);
+  // What the next cloud is laid with
+  const [cloud, setCloud] = useState<CloudSettings>(() => paramDefaults(CLOUD_PARAMS));
   const piles = leafPiles();
   // How many leaves one press lets down in a heap
   const [pileCount, setPileCount] = useState(300);
@@ -109,6 +115,34 @@ export function PhysicsTab() {
               bump();
             }}
           />
+        </div>
+      ),
+    },
+    {
+      id: 'clouds',
+      title: t.clouds,
+      render: () => (
+        <div className="hgrp-field-list">
+          <ParamFields
+            schema={CLOUD_PARAMS}
+            values={cloud}
+            labels={t}
+            onChange={(name, value) => setCloud((held) => ({ ...held, [name]: value }))}
+          />
+          <div className="hgrp-field-row">
+            <Button size="1" variant="soft" onClick={() => void addCloud(cloud).then(bump)}>
+              {t.addCloud}
+            </Button>
+            <Button
+              size="1"
+              variant="soft"
+              color="red"
+              disabled={!stageAir().airMomentum}
+              onClick={() => removeClouds()}
+            >
+              {t.removeClouds}
+            </Button>
+          </div>
         </div>
       ),
     },

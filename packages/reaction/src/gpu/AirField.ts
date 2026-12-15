@@ -470,7 +470,7 @@ export class AirField<K = unknown> {
   /**
    * The droplets the air holds as the renderer draws them, a fog in the world: the grid's where
    * the GPU steps it (placed by `placement`), the atmosphere's around it. Drawn while the
-   * atmosphere holds droplets, so a clear scene pays for no march through empty air; nothing
+   * atmosphere holds droplets or clouds were laid in the grid, so a clear scene pays for no march through empty air; nothing
    * when the content gives the droplets no optics.
    */
   medium(
@@ -478,7 +478,8 @@ export class AirField<K = unknown> {
     placement: { unit: number; offset: readonly [number, number, number] },
   ): FieldMedium | undefined {
     const { air } = this;
-    if (air.vapour < 0 || !(air.reservoir.condensed[air.vapour] > 0)) return undefined;
+    if (air.vapour < 0) return undefined;
+    if (!air.clouded && !(air.reservoir.condensed[air.vapour] > 0)) return undefined;
     const optics = this.rules.content.plume.optics[this.rules.substances[air.vapour].id];
     if (!optics?.condenses) return undefined;
     const { unit, offset } = placement;

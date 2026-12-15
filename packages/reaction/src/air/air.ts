@@ -82,7 +82,7 @@ export interface Air {
   temperature: Float64Array;
   // Pa the cell's gas would exert in its fixed volume
   cellPressure: Float64Array;
-  // kg/m³, J/K
+  // kg/m³ of the cell's gases and the droplets they bear, which weigh on them; J/K
   density: Float64Array;
   heatCapacity: Float64Array;
   // Droplets of liquid suspended in each cell: a fog. They ride the flow, fall at
@@ -99,6 +99,8 @@ export interface Air {
   // gave and took: `addGas`, `addHeat`), by tile: what the GPU, where it steps the air, is yet
   // to be told
   changes: AirChanges;
+  // Whether droplets were laid in its cells (cloud.ts): it is drawn though the atmosphere is clear
+  clouded: boolean;
   // A gas volume of one cell, the laws of `core/gas` run on
   readonly scratch: GasVolume;
 }
@@ -281,6 +283,7 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
       fallenEnthalpy: 0,
     },
     changes: AirChanges.create(nx, ny, nz, gases, count),
+    clouded: false,
     scratch,
   };
   fillWithAtmosphere(rules, air);
@@ -385,12 +388,17 @@ export function settleAirCells(rules: Rules, air: Air, only?: ArrayLike<number>)
     air.enthalpy[c] = enthalpy - wet;
     air.temperature[c] = temperature;
     const gasMoles = water ? moles - drops / water.def.thermo.molarMass! : moles;
-    const gasMass = total - drops;
     air.cellPressure[c] =
       capacity > 0 ? (gasMoles * Physics.const.GAS_CONSTANT * temperature) / volume : 0;
-    air.density[c] = gasMass / volume;
+    air.density[c] = total / volume;
     air.heatCapacity[c] = water ? capacity - drops * water.cp[water.gas] : capacity;
   }
+}
+
+/** kg/m³ of the atmosphere outside, its droplets included. */
+export function atmosphereDensity({ reservoir, vapour }: Air): number {
+  const drops = vapour >= 0 ? reservoir.condensed[vapour] : 0;
+  return (reservoir.mass + drops) / reservoir.volume;
 }
 
 /** kg of gas `s` into cell `c` (out when negative), from outside the air's own step. */

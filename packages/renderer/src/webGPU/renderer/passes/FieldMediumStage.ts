@@ -8,16 +8,18 @@ import { RenderPipelineCache, RenderPipelineRequest } from '../../core/pipeline/
 import { getOrCreateShadingFrameBindGroupLayout } from '../../core/shadingResources';
 import {
   FIELD_MEDIUM_COMPOSITE_SHADER,
+  FIELD_MEDIUM_LIGHT_SHADER,
   FIELD_MEDIUM_SHADER,
   FIELD_MEDIUM_VOLUME_SHADER,
 } from '../../core/shaders/create';
 import { ShaderManager } from '../../core/shaders/ShaderManager';
 import { WebGPUContext } from '../../core/WebGPUContext';
 import type { FieldStage } from '../compute/fields/FieldStage';
+import { sceneSettings } from '../sceneSettings';
 import type { CloudNoise, CloudNoiseTextures } from './CloudNoise';
 
-// struct FieldMedium: the matrix, then six rows of four
-const UNIFORM_BYTES = (16 + 6 * 4) * 4;
+// struct FieldMedium: the matrix, then seven rows of four
+const UNIFORM_BYTES = (16 + 7 * 4) * 4;
 // compute/field_medium_volume.wgsl NO_FIELD
 const NO_FIELD = 0xffffffff;
 const MARCH_FORMAT: GPUTextureFormat = 'rgba16float';
@@ -30,6 +32,8 @@ interface MediumDraw {
   state?: GPUBuffer;
   volume?: GPUTexture;
   volumeGroup?: GPUBindGroup;
+  light?: GPUTexture;
+  lightGroup?: GPUBindGroup;
   march?: GPUTexture;
   marchGroup?: GPUBindGroup;
   compositeGroup?: GPUBindGroup;
@@ -40,7 +44,8 @@ interface MediumDraw {
  * The frame's field media (FrameData.media): matter suspended in a field simulation's cells and
  * in the layer of air around the grid, laid over the opaque scene. Each frame a medium's cells
  * are copied from the simulation's GPU state (as the frame's compute steps leave it) into a
- * volume the march filters (shaders/compute/field_medium_volume.wgsl); the march runs at
+ * volume the march filters (shaders/compute/field_medium_volume.wgsl) and the depth of matter
+ * over each toward the light worked out (shaders/compute/field_medium_light.wgsl); the march runs at
  * MARCH_SCALE of the scene's resolution (shaders/passes/field_medium.wgsl), once the scene
  * depth holds the opaque scene, and its result is laid over the scene
  * (shaders/passes/field_medium_composite.wgsl). A medium whose simulation has no state yet is
@@ -54,6 +59,7 @@ export class FieldMediumStage {
   private readonly draws = new Map<string, MediumDraw>();
   private readonly drawn: MediumDraw[] = [];
   private volumePipeline?: GPUComputePipeline;
+  private lightPipeline?: GPUComputePipeline;
   private marchLayout?: GPUBindGroupLayout;
   private compositeLayout?: GPUBindGroupLayout;
   private emptyLayout?: GPUBindGroupLayout;
@@ -112,19 +118,25 @@ export class FieldMediumStage {
       if (seen.has(id)) continue;
       draw.uniforms.destroy();
       draw.volume?.destroy();
+      draw.light?.destroy();
       draw.march?.destroy();
       this.draws.delete(id);
     }
     if (this.drawn.length === 0) return;
     const pass = commandEncoder.beginComputePass({ label: 'field_medium_volume' });
-    pass.setPipeline(this.ensureVolumePipeline());
-    for (const draw of this.drawn) {
-      pass.setBindGroup(0, draw.volumeGroup!);
+    const dispatch = ({ size }: MediumDraw) =>
       pass.dispatchWorkgroups(
-        Math.ceil(draw.size[0] / 4),
-        Math.ceil(draw.size[1] / 4),
-        Math.ceil(draw.size[2] / 4),
+        Math.ceil(size[0] / 4),
+        Math.ceil(size[1] / 4),
+        Math.ceil(size[2] / 4),
       );
+    for (const draw of this.drawn) {
+      pass.setPipeline(this.ensureVolumePipeline());
+      pass.setBindGroup(0, draw.volumeGroup!);
+      dispatch(draw);
+      pass.setPipeline(this.ensureLightPipeline());
+      pass.setBindGroup(0, draw.lightGroup!);
+      dispatch(draw);
     }
     pass.end();
   }
@@ -204,6 +216,9 @@ export class FieldMediumStage {
       ],
       36,
     );
+    const [x, y, z] = sceneSettings.lightDirection;
+    const length = Math.hypot(x, y, z) || 1;
+    floats.set([x / length, y / length, z / length, 0], 40);
   }
 
   // Each resource is rebuilt with what it was built on: the simulation's state (replaced when it
@@ -230,13 +245,18 @@ export class FieldMediumStage {
     const resized = draw.size[0] !== nx || draw.size[1] !== ny || draw.size[2] !== nz;
     if (resized || !draw.volume) {
       draw.volume?.destroy();
-      draw.volume = this.device.createTexture({
-        label: `field_medium_volume/${id}`,
-        size: [nx, ny, nz],
-        dimension: '3d',
-        format: 'rgba16float',
-        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-      });
+      draw.light?.destroy();
+      const cells = (label: string) =>
+        this.device.createTexture({
+          label: `${label}/${id}`,
+          size: [nx, ny, nz],
+          dimension: '3d',
+          format: 'rgba16float',
+          usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+        });
+      draw.volume = cells('field_medium_volume');
+      draw.light = cells('field_medium_light');
+      draw.lightGroup = undefined;
       draw.size = [nx, ny, nz];
       draw.volumeGroup = undefined;
       draw.marchGroup = undefined;
@@ -270,6 +290,16 @@ export class FieldMediumStage {
       magFilter: 'linear',
       minFilter: 'linear',
     });
+    draw.lightGroup ??= this.device.createBindGroup({
+      label: `field_medium_light/${id}`,
+      layout: this.ensureLightPipeline().getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: draw.uniforms } },
+        { binding: 1, resource: draw.volume.createView() },
+        { binding: 2, resource: this.volumeSampler },
+        { binding: 3, resource: draw.light!.createView() },
+      ],
+    });
     this.marchSampler ??= this.device.createSampler({
       label: 'field_medium_march_sampler',
       magFilter: 'linear',
@@ -284,6 +314,7 @@ export class FieldMediumStage {
         { binding: 2, resource: this.volumeSampler },
         { binding: 3, resource: noise.detail.createView() },
         { binding: 4, resource: noise.sampler },
+        { binding: 5, resource: draw.light!.createView() },
       ],
     });
     draw.compositeGroup ??= this.device.createBindGroup({
@@ -309,6 +340,18 @@ export class FieldMediumStage {
     return this.volumePipeline;
   }
 
+  private ensureLightPipeline(): GPUComputePipeline {
+    this.lightPipeline ??= this.device.createComputePipeline({
+      label: 'field_medium_light',
+      layout: 'auto',
+      compute: {
+        module: this.shaderManager.getShaderModule(FIELD_MEDIUM_LIGHT_SHADER),
+        entryPoint: 'cs_field_medium_light',
+      },
+    });
+    return this.lightPipeline;
+  }
+
   private marchBindGroupLayout(): GPUBindGroupLayout {
     const fragment = GPUShaderStage.FRAGMENT;
     const volume = { sampleType: 'float', viewDimension: '3d' } as const;
@@ -320,6 +363,7 @@ export class FieldMediumStage {
         { binding: 2, visibility: fragment, sampler: { type: 'filtering' } },
         { binding: 3, visibility: fragment, texture: volume },
         { binding: 4, visibility: fragment, sampler: { type: 'filtering' } },
+        { binding: 5, visibility: fragment, texture: volume },
       ],
     });
     return this.marchLayout;

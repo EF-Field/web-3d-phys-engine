@@ -19,4 +19,6 @@ struct FieldMedium {
     optics: vec4<f32>,
     // x: 1/m of extinction beyond the grid; y: m³ a cell holds; zw: the march target's size
     around: vec4<f32>,
+    // xyz: toward the key light, a unit vector
+    light: vec4<f32>,
 }

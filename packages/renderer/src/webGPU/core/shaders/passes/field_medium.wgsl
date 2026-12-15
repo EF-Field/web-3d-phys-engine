@@ -8,6 +8,23 @@
 // Lit by the key light through the scene shadow and the medium above, and by the environment.
 
 const MEDIUM_STEPS: u32 = 32u;
+// Where the air around holds none of the matter (a cloud in clear air) only the grid is marched,
+// in cells: long steps through the clear air, short ones in the cloud, no more than so many
+const MEDIUM_CLEAR_STEP: f32 = 1.0;
+const MEDIUM_CLOUD_STEP: f32 = 0.25;
+const MEDIUM_GRID_STEPS: u32 = 160u;
+// How a cloud's edge is cut out of the cells' smooth fall-off: how full a point is of cloud is
+// the share of light this many metres of it would hide, and the noise eats into what is not full by up to
+// so much
+const MEDIUM_FULL_LENGTH: f32 = 0.5;
+const MEDIUM_EROSION: f32 = 1.05;
+// Of the detail noise's repeat: the noise that cuts the billows' larger shapes
+const MEDIUM_BILLOW: f32 = 2.6;
+// m toward the key light over which the cut-out shape itself shades a point
+const MEDIUM_NEAR_LIGHT: f32 = 0.35;
+// How much darker the creases between billows are drawn than droplets a few metres deep would
+// leave them: a cumulus is a thousand times as thick, which is where its creases come from
+const MEDIUM_CREASE: f32 = 0.5;
 // m marched; past it the layer is taken as even, its light and extinction in closed form
 const MEDIUM_MARCH: f32 = 120.0;
 // m over which the medium thins out under the layer's top, and over which the grid's matter
@@ -51,28 +68,56 @@ fn medium_detail_at(m: vec3<f32>, flow: vec3<f32>) -> f32 {
     return mix(na, nb, abs(phase * 2.0 - 1.0));
 }
 
-// 1/m of extinction at p, smooth (x) and with the noise's detail (y): the grid's cells where it
-// runs, giving way to the air around toward its sides, the noise rearranging it about its mean
-fn medium_extinction(p: vec3<f32>) -> vec2<f32> {
+// What the march reads at a point
+struct MediumSample {
+    // 1/m, smooth and with the noise's detail
+    smooth_extinction: f32,
+    extinction: f32,
+    // The share of it that is the grid's, the rest the air's around
+    grid: f32,
+    // The place in the grid, 0 to 1 by axis
+    at: vec3<f32>,
+}
+
+// The medium at p: the grid's cells where it runs, giving way to the air around toward its
+// sides, the noise rearranging it about its mean
+fn medium_at(p: vec3<f32>) -> MediumSample {
     let extent = vec3<f32>(medium.dims.xyz) * medium.origin.w;
-    let g = (p - medium.origin.xyz) / extent;
     let metres = 1.0 / medium.optics.z;
     let inside_sides = min(min(p.x - medium.origin.x, medium.origin.x + extent.x - p.x),
         min(p.z - medium.origin.z, medium.origin.z + extent.z - p.z)) * metres;
     let fade = min(MEDIUM_EDGE_FADE, 0.25 * min(extent.x, extent.z) * metres);
-    let grid = saturate(inside_sides / fade);
-    var extinction = medium.around.x;
+    var out: MediumSample;
+    out.at = (p - medium.origin.xyz) / extent;
+    out.grid = saturate(inside_sides / fade);
+    // The air around thins out under the layer's top, and what the grid holds of it with it
+    let profile = medium_profile(p.y);
     var flow = vec3<f32>(0.0);
-    if grid > 0.0 {
-        let cell = textureSampleLevel(medium_volume, medium_volume_sampler, g, 0.0);
-        extinction = mix(extinction, cell.a, grid);
-        flow = cell.rgb * grid;
+    var cell = vec4<f32>(0.0);
+    if out.grid > 0.0 {
+        cell = textureSampleLevel(medium_volume, medium_volume_sampler, out.at, 0.0);
+        flow = cell.rgb * out.grid;
     }
-    extinction *= medium_profile(p.y);
-    if extinction <= 0.0 {
-        return vec2<f32>(0.0);
+    let around = medium.around.x;
+    out.smooth_extinction = mix(around * profile, max(cell.a - around * (1.0 - profile), 0.0), out.grid);
+    out.extinction = 0.0;
+    if out.smooth_extinction > 1e-4 {
+        let noise = medium_detail_at(p * metres, flow);
+        if around > 0.0 {
+            out.extinction = out.smooth_extinction * mix(0.4, 1.6, noise);
+        } else {
+            let billows = medium_detail_at(p * metres / MEDIUM_BILLOW, flow / MEDIUM_BILLOW);
+            out.extinction = cloud_edge(out.smooth_extinction, mix(noise, billows, 0.6));
+        }
     }
-    return vec2<f32>(extinction, extinction * mix(0.4, 1.6, medium_detail_at(p * metres, flow)));
+    return out;
+}
+
+// A cloud in clear air has an edge: the cells' fall-off over a cell or two cut into billows
+fn cloud_edge(extinction: f32, noise: f32) -> f32 {
+    let full = 1.0 - exp(-extinction * MEDIUM_FULL_LENGTH);
+    let eaten = MEDIUM_EROSION * (1.0 - noise);
+    return 1.6 * extinction * smoothstep(0.0, 0.35, full - eaten);
 }
 
 // The entry and exit distances of a ray with the layer, from the camera
@@ -86,6 +131,22 @@ fn medium_layer(origin: vec3<f32>, dir: vec3<f32>) -> vec2<f32> {
     let a = (low - origin.y) / dir.y;
     let b = (high - origin.y) / dir.y;
     return vec2<f32>(max(min(a, b), 0.0), max(a, b));
+}
+
+// The entry and exit distances of a ray with the grid's box, from the camera
+fn medium_grid(origin: vec3<f32>, dir: vec3<f32>) -> vec2<f32> {
+    let inverse = 1.0 / select(dir, vec3<f32>(1e-7), abs(dir) < vec3<f32>(1e-7));
+    let a = (medium.origin.xyz - origin) * inverse;
+    let b = (medium.origin.xyz + vec3<f32>(medium.dims.xyz) * medium.origin.w - origin) * inverse;
+    let low = min(a, b);
+    let high = max(a, b);
+    return vec2<f32>(max(max(max(low.x, low.y), low.z), 0.0), min(min(high.x, high.y), high.z));
+}
+
+// The share of the environment's light that comes through `depth` of the medium: the two-stream
+// transmission of cloud_scattering's diffused part
+fn medium_diffuse(depth: f32) -> f32 {
+    return 1.0 / (1.0 + 0.75 * (1.0 - CLOUD_ASYMMETRY) * depth);
 }
 
 // The scene's nearest surface the target's texel covers, as a distance from the camera: a
@@ -105,6 +166,111 @@ fn medium_surface(position: vec2<f32>, ndc: vec2<f32>, camera: vec3<f32>) -> f32
     return length(surface.xyz / surface.w - camera);
 }
 
+// The light a point of the medium sends to the viewer, per unit of its extinction
+struct MediumLight {
+    to_light: vec3<f32>,
+    cos_theta: f32,
+    // The key light's irradiance: the shading's light colour is a white Lambert surface's
+    // radiance facing it, E / π
+    key: vec3<f32>,
+    // The environment's radiance from above and below, as a white Lambert surface shows it, each
+    // half the sphere
+    sky: vec3<f32>,
+    ground: vec3<f32>,
+}
+
+fn medium_source(p: vec3<f32>, here: MediumSample, light: MediumLight) -> vec3<f32> {
+    let unit = medium.optics.z;
+    let clear_around = medium.around.x <= 0.0;
+    // The grid's matter as it lies, the layer around as even
+    let to_top = max(medium_top() - p.y, 0.0) / unit;
+    let rise = max(light.to_light.y, 0.05);
+    let depths = mix(
+        vec3<f32>(min(to_top / rise, MEDIUM_MARCH), to_top, max(p.y - medium_floor(), 0.0) / unit) * medium.around.x,
+        textureSampleLevel(medium_light, medium_volume_sampler, here.at, 0.0).rgb,
+        here.grid,
+    );
+    var to_light_depth = depths.x;
+    var open = 1.0;
+    if clear_around {
+        // The billows shade each other, which the cells are too coarse to hold
+        let near = 0.5 * MEDIUM_NEAR_LIGHT *
+            (medium_at(p + light.to_light * (0.35 * MEDIUM_NEAR_LIGHT * unit)).extinction +
+            medium_at(p + light.to_light * (0.85 * MEDIUM_NEAR_LIGHT * unit)).extinction);
+        to_light_depth = max(depths.x - here.smooth_extinction * MEDIUM_NEAR_LIGHT, 0.0) + near;
+        open = mix(1.0 - MEDIUM_CREASE, 1.0, exp(-near));
+    }
+    let shadow = sample_scene_shadow_point(p);
+    let ambient = light.sky * medium_diffuse(depths.y) + light.ground * medium_diffuse(depths.z);
+    return medium.optics.y * open *
+        (light.key * shadow * cloud_scattering(to_light_depth, light.cos_theta) + ambient);
+}
+
+// rgb: the light the medium sends to the viewer along the ray, a: its transmittance, up to
+// `span.y`: through clear air in long steps, stepping back to go on in short ones where they
+// meet the cloud
+fn march_grid(camera: vec3<f32>, dir: vec3<f32>, span: vec2<f32>, jitter: f32, light: MediumLight) -> vec4<f32> {
+    let cell = medium.origin.w;
+    let long_step = MEDIUM_CLEAR_STEP * cell;
+    let short_step = MEDIUM_CLOUD_STEP * cell;
+    var out = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    var t = span.x + jitter * short_step;
+    // How far the short steps go on from here
+    var fine_until = -1.0;
+    for (var i = 0u; i < MEDIUM_GRID_STEPS && t < span.y; i++) {
+        let here = medium_at(camera + dir * t);
+        if here.smooth_extinction > 1e-3 {
+            if t >= fine_until {
+                fine_until = t + long_step;
+                // A whole number of short steps, so the jitter's phase is kept
+                t = max(t - long_step + short_step, span.x + jitter * short_step);
+                continue;
+            }
+            fine_until = t + long_step;
+        }
+        if t >= fine_until {
+            t += long_step;
+            continue;
+        }
+        if here.extinction > 1e-4 {
+            let through = exp(-here.extinction * min(short_step, span.y - t + short_step * 0.5) / medium.optics.z);
+            out = vec4<f32>(
+                out.rgb + out.a * (1.0 - through) * medium_source(camera + dir * t, here, light),
+                out.a * through,
+            );
+            if out.a < 0.005 {
+                break;
+            }
+        }
+        t += short_step;
+    }
+    return out;
+}
+
+// The same for the layer, to the end of the march; steps grow with distance, fine near the
+// camera where the grid's detail is seen
+fn march_layer(camera: vec3<f32>, dir: vec3<f32>, span: vec2<f32>, jitter: f32, light: MediumLight) -> vec4<f32> {
+    var out = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    var previous = 0.0;
+    for (var i = 0u; i < MEDIUM_STEPS; i++) {
+        let u = (f32(i) + jitter) / f32(MEDIUM_STEPS);
+        let next = (f32(i) + 1.0) / f32(MEDIUM_STEPS);
+        let p = camera + dir * (span.x + (span.y - span.x) * u * u);
+        let dt = (span.y - span.x) * (next * next - previous) / medium.optics.z;
+        previous = next * next;
+        let here = medium_at(p);
+        if here.extinction <= 1e-5 {
+            continue;
+        }
+        let through = exp(-here.extinction * dt);
+        out = vec4<f32>(out.rgb + out.a * (1.0 - through) * medium_source(p, here, light), out.a * through);
+        if out.a < 0.005 {
+            break;
+        }
+    }
+    return out;
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> FullscreenVertex {
     return fullscreen_vertex(index, 1.0);
@@ -114,63 +280,39 @@ fn vs_main(@builtin(vertex_index) index: u32) -> FullscreenVertex {
 fn fs_main(input: FullscreenVertex) -> @location(0) vec4<f32> {
     let camera = medium.camera.xyz;
     let dir = ndc_view_direction(medium.inv_view_proj, input.ndc);
+    let clear_around = medium.around.x <= 0.0;
     var span = medium_layer(camera, dir);
+    if clear_around {
+        span = medium_grid(camera, dir);
+    }
     span.y = min(span.y, medium_surface(input.position.xy, input.ndc, camera));
     if span.y <= span.x {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
-    let unit = medium.optics.z;
-    let metres = 1.0 / unit;
-    let to_light = key_light_dir();
-    let cos_theta = dot(dir, to_light);
-    // The key light's irradiance: the shading's light colour is a white Lambert surface's
-    // radiance facing it, E / π
-    let key = scene_lighting.light_color.rgb * PI;
-    // The environment's mean radiance over the sphere, as a white Lambert surface shows it
-    let ambient = 0.5 * (env_irradiance(vec3<f32>(0.0, 1.0, 0.0)) + env_irradiance(vec3<f32>(0.0, -1.0, 0.0)));
-    let albedo = medium.optics.y;
-    // m toward the light from height y to the layer's top, through which the light comes
-    let rise = max(to_light.y, 0.05);
-
-    let march_end = min(span.y, span.x + MEDIUM_MARCH * unit);
-    let length_marched = march_end - span.x;
+    var light: MediumLight;
+    light.to_light = key_light_dir();
+    light.cos_theta = dot(dir, light.to_light);
+    light.key = scene_lighting.light_color.rgb * PI;
+    light.sky = 0.5 * env_irradiance(vec3<f32>(0.0, 1.0, 0.0));
+    light.ground = 0.5 * env_irradiance(vec3<f32>(0.0, -1.0, 0.0));
     let jitter = medium_jitter(input.position.xy);
-    var radiance = vec3<f32>(0.0);
-    var transmittance = 1.0;
-    var previous = 0.0;
-    for (var i = 0u; i < MEDIUM_STEPS; i++) {
-        // Steps growing with distance: fine near the camera where the grid's detail is seen
-        let u = (f32(i) + jitter) / f32(MEDIUM_STEPS);
-        let next = (f32(i) + 1.0) / f32(MEDIUM_STEPS);
-        let t = span.x + length_marched * u * u;
-        let dt = length_marched * (next * next - previous) * metres;
-        previous = next * next;
-        let p = camera + dir * t;
-        let extinction = medium_extinction(p);
-        if extinction.y <= 1e-5 {
-            continue;
-        }
-        let to_top = max(medium_top() - p.y, 0.0) * metres / rise;
-        let depth_to_light = extinction.x * min(to_top, MEDIUM_MARCH);
-        let shadow = sample_scene_shadow_point(p);
-        let source = albedo * (key * shadow * cloud_scattering(depth_to_light, cos_theta) + ambient);
-        let step_transmittance = exp(-extinction.y * dt);
-        radiance += transmittance * source * (1.0 - step_transmittance);
-        transmittance *= step_transmittance;
-        if transmittance < 0.005 {
-            break;
-        }
+    if clear_around {
+        return march_grid(camera, dir, span, jitter, light);
     }
+
+    let unit = medium.optics.z;
+    let march_end = min(span.y, span.x + MEDIUM_MARCH * unit);
+    var out = march_layer(camera, dir, vec2<f32>(span.x, march_end), jitter, light);
     // The layer past the march, even: the air's matter at the height the ray leaves it at
-    let rest = (span.y - march_end) * metres;
-    if rest > 0.0 && transmittance >= 0.005 {
+    let rest = (span.y - march_end) / unit;
+    if rest > 0.0 && out.a >= 0.005 {
         let p = camera + dir * march_end;
         let extinction = medium.around.x * medium_profile(p.y);
-        let to_top = max(medium_top() - p.y, 0.0) * metres / rise;
-        let source = albedo * (key * cloud_scattering(extinction * min(to_top, MEDIUM_MARCH), cos_theta) + ambient);
-        let rest_transmittance = exp(-extinction * min(rest, 1e6));
-        radiance += transmittance * source * (1.0 - rest_transmittance);
-        transmittance *= rest_transmittance;
+        let to_top = max(medium_top() - p.y, 0.0) / (unit * max(light.to_light.y, 0.05));
+        let source = medium.optics.y * (light.key *
+            cloud_scattering(extinction * min(to_top, MEDIUM_MARCH), light.cos_theta) + light.sky + light.ground);
+        let through = exp(-extinction * min(rest, 1e6));
+        out = vec4<f32>(out.rgb + out.a * (1.0 - through) * source, out.a * through);
     }
-    return vec4<f32>(radiance, transmittance);
+    return out;
 }

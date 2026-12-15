@@ -1,6 +1,6 @@
 import { Physics } from '@physics';
 import type { Vec3 } from '../core/geometry';
-import type { Air } from './air';
+import { type Air, atmosphereDensity } from './air';
 
 /**
  * N·s given to the air within a shape at once, spread over its air by mass: a blade sweeping
@@ -35,7 +35,7 @@ export function airDensityAt(air: Air, point: Vec3): number {
   const y = Math.floor((point[1] - origin[1]) / cellSize);
   const z = Math.floor((point[2] - origin[2]) / cellSize);
   if (x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz) {
-    return air.reservoir.mass / air.reservoir.volume;
+    return atmosphereDensity(air);
   }
   return air.density[x + nx * (y + ny * z)];
 }
@@ -57,7 +57,7 @@ export function gatherPushes(air: Air, pushes: Iterable<Push>): Float64Array {
     });
     // A cell's part of the momentum is its air's part of the shape's mass, so every cell the
     // shape covers whole gains the same velocity, however thin its air
-    let mass = outside * (air.reservoir.mass / air.reservoir.volume);
+    let mass = outside * atmosphereDensity(air);
     for (const part of parts) mass += Math.max(air.density[part.cell], 0) * part.volume;
     if (!(mass > 0)) continue;
     for (const part of parts) {

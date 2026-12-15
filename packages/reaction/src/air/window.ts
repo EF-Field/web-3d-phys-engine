@@ -1,4 +1,4 @@
-import type { Air } from './air';
+import { type Air, atmosphereDensity } from './air';
 
 // The grid is a window on an unbounded atmosphere, and the window can move: by whole cells
 // along the ground, so the air it keeps stays where it is in the world. What the window leaves
@@ -95,7 +95,7 @@ export function slideAir(
 export function slideFlow(air: Air, dx: number, dz: number): void {
   const { nx, ny, nz, reservoir, wind } = air;
   moveCells(air.pressure, nx, ny, nz, dx, dz, 0);
-  moveCells(air.density, nx, ny, nz, dx, dz, reservoir.mass / reservoir.volume);
+  moveCells(air.density, nx, ny, nz, dx, dz, atmosphereDensity(air));
   moveCells(air.u, nx + 1, ny, nz, dx, dz, wind[0]);
   moveCells(air.v, nx, ny + 1, nz, dx, dz, wind[1]);
   moveCells(air.w, nx, ny, nz + 1, dx, dz, wind[2]);

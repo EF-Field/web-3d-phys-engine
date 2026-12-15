@@ -3,7 +3,7 @@ import type { FieldProgram } from '@renderer/frame/fields';
 import type { ParamSchema } from '@renderer/params/schema';
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
-import type { Air } from '../air/air';
+import { type Air, atmosphereDensity } from '../air/air';
 import {
   absorbLayer,
   AIR_DRAIN,
@@ -307,7 +307,7 @@ export function airParams(
     reference,
     wind_x: wind[0],
     wind_z: wind[2],
-    around: reservoir.mass / reservoir.volume,
+    around: atmosphereDensity(air),
     settling: air.settlingSpeed,
     diffusivity: air.diffusivity,
     ground_drag: air.groundDrag,

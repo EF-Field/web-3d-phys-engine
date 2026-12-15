@@ -1,9 +1,12 @@
 import {
+  addHGRPCloud,
   AIR_WAVE_PARAMS,
   type AirSettings,
   type AirWaveSettings,
+  type CloudSettings,
   hgrpAir,
   hgrpAirWaves,
+  removeHGRPClouds,
   setHGRPAir,
   setHGRPAirWaves,
 } from '../../stages/hgrp/air';
@@ -1142,7 +1145,17 @@ export function stageAir(): AirSettings {
 }
 
 export function setStageAir<K extends keyof AirSettings>(name: K, value: AirSettings[K]): void {
-  if (connectedWorld) setHGRPAir(connectedWorld, name, value);
+  if (connectedWorld) void setHGRPAir(connectedWorld, name, value);
+}
+
+/** Lays a cloud at the controlled character (the camera's target without one). */
+export async function addCloud(settings: CloudSettings): Promise<void> {
+  if (connectedWorld) await addHGRPCloud(connectedWorld, settings);
+}
+
+/** Takes every cloud away. */
+export function removeClouds(): void {
+  if (connectedWorld) removeHGRPClouds(connectedWorld);
 }
 
 /** What of the air the strikes stir is drawn (AIR_WAVE_PARAMS). */

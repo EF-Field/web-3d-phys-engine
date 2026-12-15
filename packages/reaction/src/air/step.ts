@@ -1,7 +1,7 @@
 import { Physics } from '@physics';
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
-import { settleAir, type Air } from './air';
+import { type Air, atmosphereDensity, settleAir } from './air';
 import { type CellForces, forcedSpeed, forceFaces, sinkAir } from './forces';
 import {
   type AirTie,
@@ -257,7 +257,7 @@ function setWalls(air: Air): void {
  */
 function buoy(air: Air, dt: number): void {
   const { nx, ny, nz } = air;
-  let around = air.reservoir.mass;
+  let around = atmosphereDensity(air);
   if (!air.open.sides && !air.open.top) {
     around = 0;
     for (let c = 0; c < air.cells; c++) around += air.density[c];
@@ -539,7 +539,7 @@ function diffuse(rules: Rules, air: Air, dt: number): void {
  * largest.
  */
 function buoyancyBound(air: Air): number {
-  let around = air.reservoir.mass / air.reservoir.volume;
+  let around = atmosphereDensity(air);
   if (!air.open.sides && !air.open.top) {
     around = 0;
     for (let c = 0; c < air.cells; c++) around += air.density[c];

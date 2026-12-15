@@ -8,3 +8,5 @@
 // The cloud noise's detail volume (renderer/passes/CloudNoise.ts) and its repeating sampler
 @group(0) @binding(3) var medium_detail: texture_3d<f32>;
 @group(0) @binding(4) var medium_detail_sampler: sampler;
+// Per cell: the optical depth of the grid's matter, r toward the key light, g up, b down
+@group(0) @binding(5) var medium_light: texture_3d<f32>;

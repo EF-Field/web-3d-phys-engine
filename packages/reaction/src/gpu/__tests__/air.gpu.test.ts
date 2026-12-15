@@ -16,6 +16,7 @@ import {
 import { depositIntoAir, sampleAir } from '../../air/coupling';
 import { advanceAir, stepAir } from '../../air/step';
 import { type AirTie, createTieSums, gatherTies, tieExchange } from '../../air/ties';
+import { layCloud } from '../../air/cloud';
 import { shiftAir } from '../../air/window';
 import { type AirDraw, drawFromAir } from '../../air/draws';
 import { STANDARD_CONTENT } from '../../content/standard';
@@ -604,6 +605,51 @@ describe('the air on the GPU', () => {
     const { mass, energy } = books(mirror);
     expect(Math.abs(mass - start.mass)).toBeLessThan(1e-5);
     expect(Math.abs(energy - start.energy)).toBeLessThan(5);
+  });
+
+  it('carries a cloud laid in its mirror as the reference does', async () => {
+    const id = ++entity;
+    const damp: Partial<AirProps> = {
+      open: { sides: true, top: true },
+      atmosphere: {
+        temperature: 293.15,
+        pressure: 101325,
+        composition: { nitrogen: 0.79, oxygen: 0.21 },
+        humidity: { water: 1 },
+      },
+    };
+    const reference = room(damp);
+    const mirror = room(damp);
+    const cells = mirror.cells;
+    const drops = (air: Air) =>
+      air.condensed
+        .subarray(water.index * cells, (water.index + 1) * cells)
+        .reduce((sum, mass) => sum + mass, 0);
+    const field = new AirField(rules, mirror);
+    field.watchAll = true;
+    await frame(field, id, reference);
+    const cloud = {
+      puffs: [{ center: [0.75, 0.5, 0.75] as [number, number, number], radius: 0.4 }],
+      water: 0.006,
+      weight: 0.002,
+    };
+    const laid = layCloud(rules, reference, cloud);
+    layCloud(rules, mirror, cloud);
+    const push: Push = {
+      shape: { kind: 'box', center: [0.75, 0.5, 0.75], size: [0.5, 0.5, 0.5] },
+      impulse: [0.04, 0, 0],
+    };
+    pushAir(reference, [push]);
+    field.addPushes([push]);
+    for (let i = 0; i < 6; i++) {
+      field.owed = 0.05;
+      await frame(field, id, reference);
+    }
+    await bringBack(field, id);
+
+    expectSame(mirror, reference, 0.05);
+    expect(drops(mirror) / laid).toBeGreaterThan(0.7);
+    expect(Math.abs(drops(mirror) - drops(reference)) / laid).toBeLessThan(0.03);
   });
 
   it('takes what a body gives and takes through its mirror, through stale copies', async () => {

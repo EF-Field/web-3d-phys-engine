@@ -1,7 +1,7 @@
 import { Physics } from '@physics';
 import type { AirFlowField } from '@ecs/components/physics/AirFlowComponent';
 import type { DealtAction } from '@ecs/components/physics/WorldActionsComponent';
-import type { Air } from '../air/air';
+import { type Air, atmosphereDensity } from '../air/air';
 import type { MediumForce } from '../air/forces';
 import type { Push } from '../air/momentum';
 import type { Vec3 } from '../core/geometry';
@@ -31,7 +31,7 @@ export function airFlowOf(air: Air, placement: WorldPlacement): AirFlowField {
     w: air.w,
     density: air.density,
     wind: air.wind,
-    ambientDensity: air.reservoir.mass / air.reservoir.volume,
+    ambientDensity: atmosphereDensity(air),
   };
 }
 

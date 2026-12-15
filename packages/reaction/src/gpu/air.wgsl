@@ -354,7 +354,8 @@ fn settle(@builtin(global_invocation_id) id: vec3<u32>) {
         gas_capacity -= drops * GAS_CP[VAPOUR];
     }
     set_field(F_PRESSURE, i, gas_moles * GAS_CONSTANT * temperature / volume());
-    set_field(F_DENSITY, i, (total - drops) / volume());
+    // The droplets weigh on the gases that bear them
+    set_field(F_DENSITY, i, total / volume());
     set_field(F_CAPACITY, i, gas_capacity);
 }
 
