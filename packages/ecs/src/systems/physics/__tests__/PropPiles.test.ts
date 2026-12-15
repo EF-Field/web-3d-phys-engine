@@ -837,4 +837,33 @@ describe('prop piles', () => {
     for (let i = 0; i < 120; i++) await step();
     expect(seen[3]).toBe(PropState.DORMANT);
   });
+
+  it('finds packed the flying plates that share a plate length of space with enough others', async () => {
+    t = await propTestWorld([], UNIT);
+    world = t.world;
+    const count = 600;
+    const { field } = leaves(count, 0.5);
+    await run(1 / 60);
+    const pile = pileOf(field);
+    const { plate, packed } = t.field(field);
+    // About the origin, so that cells on both sides of it are met
+    for (let i = 0; i < count; i++) {
+      const at = [0, 1, 2].map((k) => (((i * 7919 * (k + 3)) % 997) / 997 - 0.5) * 6 * plate);
+      pile.loft(i, [at[0], at[1] + 20 * UNIT, at[2]], [0, 0, 0, 1], [0, 0, 0], 0.01, 0, UNIT);
+    }
+    await run(1 / 60);
+    const shared = new Map<string, number[]>();
+    for (let i = 0; i < count; i++) {
+      if (!pile.flies(i)) continue;
+      const key = [0, 1, 2].map((k) => Math.floor(pile.pose[i * 7 + k] / plate)).join();
+      shared.set(key, [...(shared.get(key) ?? []), i]);
+    }
+    let crowded = 0;
+    for (const together of shared.values()) {
+      for (const i of together) expect(packed[i]).toBe(together.length >= 4 ? 1 : 0);
+      if (together.length >= 4) crowded++;
+    }
+    expect(crowded).toBeGreaterThan(5);
+    expect(crowded).toBeLessThan(shared.size);
+  });
 });

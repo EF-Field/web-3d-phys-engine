@@ -1,3 +1,4 @@
+import { SpatialGrid } from '@ecs/core/spatial/SpatialGrid';
 import { airOverlap, depositIntoAir, drainFallen, giveToAir, sampleAir } from '../air/coupling';
 import type { Air } from '../air/air';
 import { drawFromAir, type AirDraw } from '../air/draws';
@@ -123,6 +124,11 @@ export class ReactionStep {
   private around: Medium | undefined = undefined;
   // What the bodies that stay where they are see of each other, from one update to the next
   private readonly sights = new SightMemo();
+  // What the bodies are looked for in, kept so that a search allocates nothing for it: each lays
+  // them out at the width its own reach asks for. The pairs near each other, and what lies under
+  // what
+  private readonly pairs = new SpatialGrid(1);
+  private readonly columns = new SpatialGrid(1, { planar: true });
 
   /** `deltaTime` seconds of the scene: its `carriers`, over `ground` where it has one. */
   update(
@@ -213,7 +219,7 @@ export class ReactionStep {
     }
     if (air) this.around = placedMedium(medium, this.around);
     const wind = scene.windDirection;
-    scene.contacts = findContacts(rules, placed).map((contact) => ({
+    scene.contacts = findContacts(rules, placed, this.pairs).map((contact) => ({
       share: contact.share,
       conductance: contact.conductance,
       a: bodies[contact.a],
@@ -226,7 +232,7 @@ export class ReactionStep {
     const glowing = bodies.some(
       ({ body }) => body.mass > 0 && Math.abs(body.temperature - medium.surroundings) > 5,
     );
-    const found = glowing ? findSights(placed, this.sights) : [];
+    const found = glowing ? findSights(placed, this.sights, this.pairs) : [];
     // A heap shows through the faces of its room no more surface than its pieces have
     const shows = bodies.map(({ room, body }) => {
       if (!room) return 1;
@@ -395,7 +401,7 @@ export class ReactionStep {
       }
       // What runs off falls on what lies under the body, and past that on the ground
       if (reactive.body.effluent.liquid.some((kg) => kg > 0)) {
-        frame.catches ??= findCatches(placed);
+        frame.catches ??= findCatches(placed, this.columns);
         let left = 1;
         for (const caught of frame.catches) {
           if (caught.source !== index) continue;

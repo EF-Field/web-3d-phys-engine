@@ -63,3 +63,13 @@ export class PropCluster {
 export function radiusOf(volume: number): number {
   return Math.cbrt((3 * volume) / (4 * Math.PI));
 }
+
+/**
+ * How wide the cells of a grid are for balls that touch, their surfaces less than `touch` apart,
+ * to have their centres in neighbouring cells of it, whatever two they are.
+ */
+export function touchCell(balls: readonly { radius: number }[], touch: number): number {
+  let widest = 0;
+  for (const { radius } of balls) widest = Math.max(widest, radius);
+  return 2 * widest + touch || 1;
+}

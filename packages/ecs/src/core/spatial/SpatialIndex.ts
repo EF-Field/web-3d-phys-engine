@@ -4,8 +4,8 @@ import { SpatialGrid } from './SpatialGrid';
 
 /** How a population of things is laid into its grid. */
 export interface PopulationSpec {
-  /** Cell width, in the caller's world units. */
-  cellSize: number;
+  /** Cell width, in the caller's world units; a function where each laying out finds its own. */
+  cellSize: number | (() => number);
   /** Columns instead of cells: y is ignored. */
   planar?: boolean;
   /** Puts every thing of the population into `grid`, between its `begin` and `end`. */
@@ -22,6 +22,8 @@ export interface PopulationSpec {
 
 interface Population {
   readonly grid: SpatialGrid;
+  // Finds the cell width of a laying out, where it is not the same for all
+  readonly width?: () => number;
   readonly every: number;
   readonly drift?: () => number;
   // Steps begun since it was laid out
@@ -31,6 +33,11 @@ interface Population {
   readonly from?: Population;
   readonly factor: number;
   current: boolean;
+}
+
+interface Kept {
+  readonly grid: KeptGrid;
+  readonly takeIn?: () => void;
 }
 
 // What a grid held in a scope, as of these versions of the two
@@ -57,7 +64,7 @@ interface Selected {
  */
 export class SpatialIndex {
   private readonly populations = new Map<string, Population>();
-  private readonly kept = new Map<string, KeptGrid>();
+  private readonly kept = new Map<string, Kept>();
   // What was last selected, by grid and scope: cells and things apart
   private readonly cells = new Map<ScopedGrid, Map<Scope, Selected>>();
   private readonly things = new Map<ScopedGrid, Map<Scope, Selected>>();
@@ -67,8 +74,11 @@ export class SpatialIndex {
     if ((spec.every ?? 1) > 1 && !spec.drift) {
       throw new Error(`SpatialIndex.define: '${name}' is laid out late without saying its drift`);
     }
+    const { cellSize } = spec;
+    const varies = typeof cellSize === 'function';
     this.add(name, {
-      grid: new SpatialGrid(spec.cellSize, { planar: spec.planar }),
+      grid: new SpatialGrid(varies ? 1 : cellSize, { planar: spec.planar }),
+      width: varies ? cellSize : undefined,
       fill: spec.fill,
       factor: 1,
       every: spec.every ?? 1,
@@ -94,10 +104,23 @@ export class SpatialIndex {
     });
   }
 
-  /** Declares a population whose grid its owner keeps. */
-  keep(name: string, grid: KeptGrid): void {
+  /**
+   * Declares a population whose grid its owner keeps. `takeIn` brings the grid up to date before
+   * it is searched, where its owner only notes what moved until something is looked for.
+   */
+  keep(name: string, grid: KeptGrid, takeIn?: () => void): void {
     if (this.has(name)) throw new Error(`SpatialIndex: population '${name}' is already declared`);
-    this.kept.set(name, grid);
+    this.kept.set(name, { grid, takeIn });
+  }
+
+  /** Forgets a population whose things are gone, and what was selected of it. */
+  drop(name: string): void {
+    const grid = this.kept.get(name)?.grid ?? this.populations.get(name)?.grid;
+    if (!grid) return;
+    this.kept.delete(name);
+    this.populations.delete(name);
+    this.cells.delete(grid);
+    this.things.delete(grid);
   }
 
   /** Whether a population is declared. */
@@ -177,7 +200,7 @@ export class SpatialIndex {
     if (population.from) {
       grid.coarsen(this.current(population.from), population.factor);
     } else {
-      grid.begin();
+      grid.begin(population.width?.());
       population.fill!(grid);
       grid.end();
     }
@@ -192,7 +215,9 @@ export class SpatialIndex {
     last: Map<ScopedGrid, Map<Scope, Selected>>,
     select: (grid: ScopedGrid, into: Selection, slack: number) => void,
   ): Selection {
-    let grid: ScopedGrid | undefined = this.kept.get(name);
+    const kept = this.kept.get(name);
+    kept?.takeIn?.();
+    let grid: ScopedGrid | undefined = kept?.grid;
     let slack = 0;
     if (!grid) {
       const population = this.get(name);

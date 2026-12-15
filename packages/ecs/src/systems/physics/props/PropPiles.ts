@@ -3,7 +3,7 @@ import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, type ReadonlyVec3, vec3 } from 'gl-matrix';
 import { type PropCluster, radiusOf } from '../../../components/physics/PropCluster';
 import { Scope } from '../../../core/spatial/Scope';
-import { SpatialGrid } from '../../../core/spatial/SpatialGrid';
+import type { SpatialGrid } from '../../../core/spatial/SpatialGrid';
 import {
   lands,
   type LiftFlight,
@@ -19,7 +19,7 @@ import { kickVelocity } from './kick';
 import { BROADSIDE, LEAF_RESTITUTION, type PropModels } from './models';
 import { PropFlight } from './flight';
 import { type FieldKind, type KickInput, PropState } from './protocol';
-import type { PropField, PropWorld } from './PropWorld';
+import { type PropField, type PropWorld, SWARM_CELL } from './PropWorld';
 
 const DOWN: Vec3 = [0, -1, 0];
 const UP: Vec3 = [0, 1, 0];
@@ -54,9 +54,6 @@ const BALANCED = 0.1;
 // Metres: a plate this near a thing it can run into (PropWorld.solids) is a body of its own, and
 // one twice as far from every one flies without. Between the two it stays what it is.
 const CONTACT_RANGE = 0.5;
-// Plate lengths: the cell over which a swarm of plates is taken to be evenly spread and to drift
-// as one
-const SWARM_CELL = 4;
 // How many plates within a plate's length of space lie on one another
 const PACKED = 4;
 
@@ -77,7 +74,12 @@ export class PropPiles {
   // swarm's plates and cells, a step's worth, kept for the next to fill
   private swarmPlates = new Int32Array(0);
   private swarmCells = new Int32Array(0);
-  private swarmClose = new Int32Array(0);
+  private swarmClose = new Uint8Array(0);
+  // Per cell of the flying props' grid: which of the swarm's cells it is, in the swarm marked
+  private swarmSlots = new Int32Array(0);
+  private swarmMarks = new Int32Array(0);
+  private swarmMark = 0;
+  private swarmCrowds = new Uint8Array(0);
   private swarmMasses = new Float64Array(0);
   private swarmPlaces = new Float64Array(0);
   private swarmVelocities = new Float64Array(0);
@@ -96,17 +98,8 @@ export class PropPiles {
   private readonly way = vec3.create();
   private readonly normal = vec3.create();
   private readonly gained = new Float32Array(3);
-  // The grids a step lays over what it works on, each filled anew where it is used: the cells
-  // near something a plate can run into and those about it (embody), the plates in the air by
-  // the cell they drift in and by the plate's length of space they share (swarm)
-  private readonly near = new SpatialGrid(1);
-  private readonly about = new SpatialGrid(1);
-  private readonly drift = new SpatialGrid(1);
-  private readonly close = new SpatialGrid(1);
   // Where the action at hand reaches, filled anew for each
   private readonly where = new Scope();
-  // The clusters by their centres, laid out anew for each merge (clump)
-  private readonly clusterGrid = new SpatialGrid(1);
 
   /** Milliseconds the last update spent in each of its stages, over every field. */
   readonly spent: Record<string, number> = {};
@@ -124,6 +117,7 @@ export class PropPiles {
   /** Moves every heaping field's piles on by `deltaTime` under what acts on them. */
   update(facts: PropFacts, models: PropModels, deltaTime: number): void {
     this.clustersSeen.clear();
+    this.world.index.step();
     for (const stage in this.spent) this.spent[stage] = 0;
     for (const field of this.world.fields.values()) {
       const pile = field.pile;
@@ -291,24 +285,26 @@ export class PropPiles {
   private embody(field: PropField, pile: PropPile): void {
     const unit = field.unit;
     const size = CONTACT_RANGE * unit;
-    const { near, about, where } = this;
-    near.begin(size);
-    about.begin(size);
+    const { where } = this;
+    const near = this.solids(size);
     where.clear();
     this.world.solids((center, radius) => {
-      near.insertSphere(0, center.x, center.y, center.z, radius + size);
-      about.insertSphere(0, center.x, center.y, center.z, radius + 2 * size);
       // `near` is held by whole cells, so up to one further out
       where.sphere(center.x, center.y, center.z, radius + 2 * size);
     });
-    near.end();
-    about.end();
+    // One cell further out than `near` reaches: what is about it
+    let about = false;
+    const seen = () => {
+      about = true;
+    };
     for (const index of [...field.live]) {
       const kind = field.kinds[field.props[index].kind];
       if (kind.air !== 'plate') continue;
       const body = field.bodies[index]!;
       const t = body.translation();
-      if (about.occupied(t.x, t.y, t.z)) continue;
+      about = false;
+      near.around(t.x, t.y, t.z, size, seen);
+      if (about) continue;
       const v = body.linvel();
       if (Math.hypot(v.x, v.y, v.z) > BROADSIDE * unit) continue;
       const at: Vec3 = [t.x, t.y, t.z];
@@ -333,6 +329,23 @@ export class PropPiles {
       Physics.const.GRAVITY * unit,
       (index, velocity) => this.enter(field, pile, index, velocity, 0),
     );
+  }
+
+  // The cells, `size` wide, within `size` of what a plate can run into: one grid a step for the
+  // fields of one unit
+  private solids(size: number): SpatialGrid {
+    const { index } = this.world;
+    const name = `solids:${size}`;
+    if (!index.has(name)) {
+      index.define(name, {
+        cellSize: size,
+        fill: (grid) =>
+          this.world.solids((center, radius) =>
+            grid.insertSphere(0, center.x, center.y, center.z, radius + size),
+          ),
+      });
+    }
+    return index.grid(name);
   }
 
   // A character stands in the way of the plates flying without bodies as its capsule: one it has
@@ -370,20 +383,20 @@ export class PropPiles {
   // PACKED to a plate's length (PropField.packed): there it is a cluster's stuff once it is slow
   // (hold).
   private swarm(field: PropField, pile: PropPile, deltaTime: number): void {
-    let size = 0;
-    for (const kind of field.kinds) {
-      if (kind.air === 'plate') size = Math.max(size, 2 * Math.max(...kind.halfExtents));
-    }
-    if (size === 0) return;
-    size *= field.unit;
-    const wide = SWARM_CELL * size;
-    // Per plate in the air: which it is, its cell, its mass, where it is and its velocity, which
-    // becomes the part of it that meets the others
+    if (field.plate === 0) return;
+    // The flying plates lie in the cells of the pile's grid already; those with bodies are told
+    // theirs
+    const { flights } = pile;
+    const wide = flights.cellSize;
+    const fine = SWARM_CELL / wide;
+    const side = SWARM_CELL - 1;
+    // Per plate in the air: which it is, its cell, which plate's length of it, its mass, where it
+    // is and its velocity, which becomes the part of it that meets the others
     const most = field.props.length;
     if (this.swarmPlates.length < most) {
       this.swarmPlates = new Int32Array(most);
       this.swarmCells = new Int32Array(most);
-      this.swarmClose = new Int32Array(most);
+      this.swarmClose = new Uint8Array(most);
       this.swarmMasses = new Float64Array(most);
       this.swarmPlaces = new Float64Array(most * 3);
       this.swarmVelocities = new Float64Array(most * 3);
@@ -397,34 +410,41 @@ export class PropPiles {
     let count = 0;
     // Per cell: its mass, momentum and mass-weighted place (then common velocity and middle), its
     // plates' faces, what they meet each other at (mass-weighted, squared), how many they are,
-    // and the momentum the step takes from them
+    // the momentum the step takes from them, and where its counts by the plate's length start
     const CELL = 14;
-    let sums = this.swarmSums;
     let cells = 0;
-    const { drift, close } = this;
-    drift.begin(wide);
-    close.begin(size);
+    for (const index of field.live) {
+      if (!this.isPlate(field, index)) continue;
+      const t = field.bodies[index]!.translation();
+      flights.cellOver(t.x, t.y, t.z);
+    }
+    // No more cells than hold a flying plate, and one for every plate with a body
+    const room = (flights.cells + field.live.size) * CELL;
+    if (this.swarmSums.length < room) this.swarmSums = new Float64Array(2 * room);
+    const sums = this.swarmSums.fill(0, 0, room);
+    if (this.swarmSlots.length < flights.numbers) {
+      this.swarmSlots = new Int32Array(flights.numbers);
+      this.swarmMarks = new Int32Array(flights.numbers);
+    }
+    const slots = this.swarmSlots;
+    const marks = this.swarmMarks;
+    const mark = (this.swarmMark = (this.swarmMark + 1) | 0);
+    const { masses: massOf, faces, packed } = field;
     const take = (
       index: number,
+      cell: number,
       x: number,
       y: number,
       z: number,
       v: ArrayLike<number>,
       o: number,
     ) => {
-      const prop = field.props[index];
-      const kind = field.kinds[prop.kind];
-      const slot = drift.insert(index, x, y, z) * CELL;
-      if (cells < drift.cells) {
-        if (sums.length < drift.cells * CELL) {
-          const grown = new Float64Array(Math.max(drift.cells * CELL, 2 * sums.length));
-          grown.set(sums.subarray(0, cells * CELL));
-          sums = this.swarmSums = grown;
-        }
-        sums.fill(0, cells * CELL, drift.cells * CELL);
-        cells = drift.cells;
+      if (marks[cell] !== mark) {
+        marks[cell] = mark;
+        slots[cell] = cells++ * CELL;
       }
-      const mass = field.masses[index];
+      const slot = slots[cell];
+      const mass = massOf[index];
       sums[slot] += mass;
       sums[slot + 1] += mass * v[o];
       sums[slot + 2] += mass * v[o + 1];
@@ -432,8 +452,7 @@ export class PropPiles {
       sums[slot + 4] += mass * x;
       sums[slot + 5] += mass * y;
       sums[slot + 6] += mass * z;
-      sums[slot + 7] +=
-        4 * kind.halfExtents[0] * kind.halfExtents[2] * (field.unit * prop.scale) ** 2;
+      sums[slot + 7] += faces[index];
       sums[slot + 9]++;
       const a = count * 3;
       plates[count] = index;
@@ -445,26 +464,28 @@ export class PropPiles {
       velocities[a] = v[o];
       velocities[a + 1] = v[o + 1];
       velocities[a + 2] = v[o + 2];
-      closeOf[count] = close.insert(index, x, y, z);
+      closeOf[count] =
+        ((Math.floor(x * fine) & side) * SWARM_CELL + (Math.floor(y * fine) & side)) * SWARM_CELL +
+        (Math.floor(z * fine) & side);
       count++;
-      field.packed[index] = 0;
+      packed[index] = 0;
     };
     const p = pile.pose;
     pile.drifting((index, velocity, v) => {
       const s = index * 7;
-      take(index, p[s], p[s + 1], p[s + 2], velocity, v);
+      take(index, flights.cellOf(index), p[s], p[s + 1], p[s + 2], velocity, v);
     });
     const flying = count;
     const read = [0, 0, 0];
     for (const index of field.live) {
-      if (field.kinds[field.props[index].kind].air !== 'plate') continue;
+      if (!this.isPlate(field, index)) continue;
       const body = field.bodies[index]!;
       const t = body.translation();
       const v = body.linvel();
       read[0] = v.x;
       read[1] = v.y;
       read[2] = v.z;
-      take(index, t.x, t.y, t.z, read, 0);
+      take(index, flights.cellOver(t.x, t.y, t.z), t.x, t.y, t.z, read, 0);
     }
     for (let slot = 0; slot < cells * CELL; slot += CELL) {
       for (let k = 1; k <= 6; k++) sums[slot + k] /= sums[slot];
@@ -498,16 +519,14 @@ export class PropPiles {
         sums[slot + 10 + k] += masses[n] * velocities[n * 3 + k];
       }
     }
-    drift.end();
-    close.end();
+    this.pack(field, count, cells, CELL);
     // What each plate's velocity changes by, the cell's momentum kept
     const change = (n: number, k: number) => {
       const slot = cellOf[n];
       return velocities[n * 3 + k] - sums[slot + 10 + k] / sums[slot];
     };
     let n = 0;
-    pile.drifting((index, velocity, v) => {
-      if (close.countOf(closeOf[n]) >= PACKED) field.packed[index] = 1;
+    pile.drifting((_, velocity, v) => {
       if (sums[cellOf[n] + 9] >= 2) {
         for (let k = 0; k < 3; k++) velocity[v + k] += change(n, k);
       }
@@ -515,7 +534,6 @@ export class PropPiles {
     });
     for (n = flying; n < count; n++) {
       const index = plates[n];
-      if (close.countOf(closeOf[n]) >= PACKED) field.packed[index] = 1;
       if (sums[cellOf[n] + 9] < 2) continue;
       const body = field.bodies[index]!;
       const v = body.linvel();
@@ -523,6 +541,36 @@ export class PropPiles {
         { x: v.x + change(n, 0), y: v.y + change(n, 1), z: v.z + change(n, 2) },
         false,
       );
+    }
+  }
+
+  private isPlate(field: PropField, index: number): boolean {
+    return field.kinds[field.props[index].kind].air === 'plate';
+  }
+
+  // Which of the swarm's first `count` plates lie PACKED to a plate's length: only a cell of the
+  // swarm with that many can hold them, and the lengths of it are counted apart
+  private pack(field: PropField, count: number, cells: number, CELL: number): void {
+    const sums = this.swarmSums;
+    const lengths = SWARM_CELL ** 3;
+    let crowded = 0;
+    for (let slot = 0; slot < cells * CELL; slot += CELL) {
+      sums[slot + 13] = sums[slot + 9] >= PACKED ? lengths * crowded++ : -1;
+    }
+    if (crowded === 0) return;
+    if (this.swarmCrowds.length < crowded * lengths) {
+      this.swarmCrowds = new Uint8Array(2 * crowded * lengths);
+    }
+    const crowds = this.swarmCrowds.fill(0, 0, crowded * lengths);
+    const { swarmCells: cellOf, swarmClose: closeOf, swarmPlates: plates } = this;
+    for (let n = 0; n < count; n++) {
+      const start = sums[cellOf[n] + 13];
+      // Past PACKED how many more there are makes no difference
+      if (start >= 0 && crowds[start + closeOf[n]] < PACKED) crowds[start + closeOf[n]]++;
+    }
+    for (let n = 0; n < count; n++) {
+      const start = sums[cellOf[n] + 13];
+      if (start >= 0 && crowds[start + closeOf[n]] >= PACKED) field.packed[plates[n]] = 1;
     }
   }
 
@@ -598,7 +646,7 @@ export class PropPiles {
       pile.merge(kept, gone);
     };
     for (;;) {
-      const pair = firstTouching(pile.clusters, touch, this.clusterGrid);
+      const pair = this.touching(field, touch);
       if (!pair) break;
       join(pair[0], pair[1]);
     }
@@ -626,6 +674,14 @@ export class PropPiles {
       );
       if (whole) pile.carry(cluster, posed);
     }
+  }
+
+  // The first two of a field's clusters that touch, by their centres
+  private touching(field: PropField, touch: number): [PropCluster, PropCluster] | undefined {
+    const pile = field.pile!;
+    const { clusters } = pile;
+    if (clusters.length < 2) return undefined;
+    return firstTouching(clusters, touch, pile.clustersWithin(touch));
   }
 
   // How hard what holds a cluster draws its members in at its surface, world units a second²:
@@ -1364,7 +1420,8 @@ export class PropPiles {
 // Whether a ball `r` across at `p` reaches into a region
 /**
  * The first pair of balls, in the order of `clusters`, whose surfaces are less than `touch`
- * apart: the pair one finds going through every pair in turn, found through `grid`.
+ * apart: the pair one finds going through every pair in turn, found through `grid`, which holds
+ * each as its place in `clusters`, its cells at least touchCell wide.
  */
 export function firstTouching<T extends { position: ReadonlyVec3; radius: number }>(
   clusters: readonly T[],
@@ -1373,17 +1430,6 @@ export function firstTouching<T extends { position: ReadonlyVec3; radius: number
 ): [T, T] | undefined {
   const n = clusters.length;
   if (n < 2) return undefined;
-  // Two balls that touch have centres no further apart along an axis than a cell
-  let widest = 0;
-  for (const cluster of clusters) widest = Math.max(widest, cluster.radius);
-  const cell = 2 * widest + touch;
-  if (!(cell > 0)) return undefined;
-  grid.begin(cell);
-  for (let i = 0; i < n; i++) {
-    const p = clusters[i].position;
-    grid.insert(i, p[0], p[1], p[2]);
-  }
-  grid.end();
   let first = Infinity;
   grid.pairs((a, b) => {
     const key = a < b ? a * n + b : b * n + a;

@@ -6,7 +6,6 @@ import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
 import type { FlightBatch } from '../../../components/physics/PropPile';
 import type { Vec3 } from '../../../types/types';
-import { flightDrag } from '../propAir';
 import { type PropFacts, WAKE_TURBULENCE } from './facts';
 import type { PropModels } from './models';
 import type { PropField } from './PropWorld';
@@ -99,16 +98,10 @@ export class PropFlight {
       moving.densities(density, batch.position, simulated, simulatedCount);
     }
 
+    const { drags, struck } = field;
     for (let slot = 0; slot < count; slot++) {
       const index = batch.index[slot];
-      const prop = field.props[index];
-      rate[slot] = flightDrag(
-        field.kinds[prop.kind],
-        prop.scale,
-        unit,
-        density[slot],
-        field.struck[index] !== 0,
-      );
+      rate[slot] = density[slot] * drags[index * 2 + (struck[index] !== 0 ? 1 : 0)];
     }
 
     if (count === 0) return;

@@ -1,3 +1,4 @@
+import { SpatialIndex } from '../../../core/spatial/SpatialIndex';
 import { PropPlaces } from './PropPlaces';
 import { type FieldOutput, POSE_FLOATS } from './protocol';
 
@@ -38,7 +39,7 @@ export interface RegisteredField {
 
 /**
  * A field of `count` props registered as `id`, its output in `output`, in a world of `unit` units a
- * metre, nothing drawn yet.
+ * metre, nothing drawn yet. Its props are looked for in `index`.
  */
 export function registeredField(
   id: number,
@@ -47,8 +48,10 @@ export function registeredField(
   unit: number,
   bulk: number | undefined,
   release: () => void,
+  index = new SpatialIndex(),
 ): RegisteredField {
   const to = new Float32Array(count * POSE_FLOATS);
+  const places = new PropPlaces(to, unit, index, `props:${id}`);
   return {
     id,
     output,
@@ -58,11 +61,14 @@ export function registeredField(
     shown: new Float32Array(count * POSE_FLOATS),
     from: new Float32Array(count * POSE_FLOATS),
     to,
-    places: new PropPlaces(to, unit),
+    places,
     blending: [],
     inBlend: new Uint8Array(count),
     placing: [],
     placed: [],
-    release,
+    release: () => {
+      places.leave();
+      release();
+    },
   };
 }

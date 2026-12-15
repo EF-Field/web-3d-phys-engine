@@ -4,9 +4,10 @@ import { uniformFloat64 } from 'pure-rand/distribution/uniformFloat64';
 import { mersenne } from 'pure-rand/generator/mersenne';
 import { KeptGrid } from '../../core/spatial/KeptGrid';
 import { Scope } from '../../core/spatial/Scope';
+import type { SpatialGrid } from '../../core/spatial/SpatialGrid';
 import { SpatialIndex } from '../../core/spatial/SpatialIndex';
 import type { Vec3 } from '../../types/types';
-import { PropCluster, radiusOf } from './PropCluster';
+import { touchCell, PropCluster, radiusOf } from './PropCluster';
 
 // The R2 sequence's steps (1 / g, 1 / g² for the plastic number g): the directions of a
 // cluster's slots, any run of which covers the sphere evenly
@@ -115,6 +116,8 @@ export class PropPile {
   // left)
   private readonly start: Float32Array;
   private readonly spin: Float32Array;
+  // Its spin's axis times the orientation it left at (quaternions): what turns it in `advance`
+  private readonly turn: Float32Array;
   private readonly born: Float32Array;
   private readonly floor: Float32Array;
   private readonly ballistic: Uint8Array;
@@ -130,10 +133,16 @@ export class PropPile {
   private slotOf = new Int32Array(0);
   // Where the props lie and fly: the heaps by the column each prop is counted in (its place in
   // the heap, wherever it is drawn while it settles), the highest crown first, and the flying
-  // props by the column each is over
+  // props by the cell each is in
   private readonly heaps: KeptGrid;
-  private readonly flights: KeptGrid;
-  private readonly index = new SpatialIndex();
+  readonly flights: KeptGrid;
+  // The index the two are populations of, and what they are called there
+  private readonly index: SpatialIndex;
+  private readonly lying: string;
+  private readonly aloft: string;
+  private readonly balls: string;
+  // World units apart two clusters touch at, as last asked (clustersWithin)
+  private touch = 0;
   // Where a cluster or a capsule is looked about
   private readonly about = new Scope();
   // Per prop: whether it has an entry in `flying`, one at most, however often it flies and is
@@ -163,6 +172,8 @@ export class PropPile {
   // Per prop: how much it adds to its heap's height
   private readonly layer: Float32Array;
   private readonly crown: Float32Array;
+  // No crown has been higher since the heaps were last empty: above it there is no heap to look for
+  private crest = -Infinity;
   private readonly state: Uint8Array;
   // Props leaving the heaps, oldest first, with the velocity each leaves with
   private queue: number[] = [];
@@ -172,13 +183,34 @@ export class PropPile {
   // Per prop: its mass, kept by whoever sizes the props; a cluster's is its members' (join)
   private readonly mass: Float64Array;
 
-  constructor(count: number, cellSize: number, mass = new Float64Array(count)) {
+  /**
+   * `flightCell`: how wide the cells are the flying props are kept by (world units). The pile's
+   * grids go into `index`, `name` telling them from another pile's.
+   */
+  constructor(
+    count: number,
+    cellSize: number,
+    mass = new Float64Array(count),
+    flightCell = 4 * cellSize,
+    index = new SpatialIndex(),
+    name = '',
+  ) {
     this.cellSize = cellSize;
     this.mass = mass;
+    this.index = index;
+    this.lying = `heaps:${name}`;
+    this.aloft = `flights:${name}`;
+    this.balls = `clusters:${name}`;
     this.heaps = new KeptGrid(cellSize, { planar: true, ordered: true });
-    this.flights = new KeptGrid(4 * cellSize, { planar: true });
-    this.index.keep('heaps', this.heaps);
-    this.index.keep('flights', this.flights);
+    this.flights = new KeptGrid(flightCell);
+    index.keep(this.lying, this.heaps);
+    index.keep(this.aloft, this.flights);
+    index.define(this.balls, {
+      cellSize: () => touchCell(this.clusters, this.touch),
+      fill: (grid) => {
+        this.clusters.forEach(({ position: p }, i) => grid.insert(i, p[0], p[1], p[2]));
+      },
+    });
     this.pose = new Float32Array(count * 7);
     this.layer = new Float32Array(count);
     this.crown = new Float32Array(count);
@@ -186,6 +218,7 @@ export class PropPile {
     this.velocity = new Float32Array(count * 3);
     this.start = new Float32Array(count * 7);
     this.spin = new Float32Array(count * 4);
+    this.turn = new Float32Array(count * 4);
     this.born = new Float32Array(count);
     this.floor = new Float32Array(count);
     this.ballistic = new Uint8Array(count);
@@ -197,6 +230,24 @@ export class PropPile {
     this.rank = new Int32Array(count);
     this.slot = new Float32Array(count * 3);
     this.movingIn = new Array(count).fill(undefined);
+  }
+
+  /** Takes the pile's grids out of the index: its field is gone. */
+  leave(): void {
+    this.index.drop(this.lying);
+    this.index.drop(this.aloft);
+    this.index.drop(this.balls);
+  }
+
+  /**
+   * The clusters by their centres, each as its place in `clusters`: any two whose surfaces are
+   * less than `touch` apart lie in neighbouring cells.
+   */
+  clustersWithin(touch: number): SpatialGrid {
+    this.touch = touch;
+    // Clusters come, go and grow between two askings of a step
+    this.index.moved(this.balls);
+    return this.index.grid(this.balls);
   }
 
   /** The pile's clock, seconds. */
@@ -239,9 +290,9 @@ export class PropPile {
     this.restated.push(index);
   }
 
-  // Visits the flying props in the columns `scope` reaches into, whatever `visit` does to them
+  // Visits the flying props in the cells `scope` reaches into, whatever `visit` does to them
   private flyingIn(scope: Scope, visit: (index: number) => void): void {
-    const { items, count } = this.index.select('flights', scope);
+    const { items, count } = this.index.select(this.aloft, scope);
     for (let n = 0; n < count; n++) {
       if (this.state[items[n]] === FLYING) visit(items[n]);
     }
@@ -403,6 +454,7 @@ export class PropPile {
     this.pose.set(rotation, index * 7 + 3);
     this.layer[index] = layer;
     this.crown[index] = position[1] + layer / 2;
+    this.crest = Math.max(this.heaps.count > 0 ? this.crest : -Infinity, this.crown[index]);
     this.become(index, PILED);
     this.heaps.put(index, position[0], position[1], position[2], this.crown[index]);
   }
@@ -510,7 +562,7 @@ export class PropPile {
       at[2] = pose[index * 7 + 2];
       return at;
     };
-    const { items, count } = this.index.selectCells('heaps', scope);
+    const { items, count } = this.index.selectCells(this.lying, scope);
     for (let n = 0; n < count; n++) {
       cell = items[n];
       found = -1;
@@ -1087,7 +1139,7 @@ export class PropPile {
     let taken = 0;
     const at: Vec3 = [0, 0, 0];
     this.about.clear().sphere(c[0], c[1], c[2], radius + this.cellSize);
-    const { items, count } = this.index.selectCells('heaps', this.about);
+    const { items, count } = this.index.selectCells(this.lying, this.about);
     for (let n = 0; n < count; n++) {
       for (let index = this.heaps.first(items[n]); index >= 0;) {
         const s = index * 7;
@@ -1295,7 +1347,6 @@ export class PropPile {
     }
     // Each where it has come to, turned by its tumble; landing changes the heaps the next lands on
     const q = quat.create();
-    const from = quat.create();
     const lean = quat.create();
     const normal = vec3.create();
     const axis = vec3.create();
@@ -1323,21 +1374,26 @@ export class PropPile {
       // Only one coming down lands, on the ground it left or on the heap under it
       const ground =
         vy < 0
-          ? Math.max(this.floor[index], this.topAt(position[0], position[2]) ?? -Infinity) +
+          ? Math.max(
+              this.floor[index],
+              position[1] > this.crest + this.layer[index]
+                ? -Infinity
+                : (this.topAt(position[0], position[2]) ?? -Infinity),
+            ) +
             this.layer[index] / 2
           : -Infinity;
       const lands = position[1] <= ground;
       const turns = lands || seen(position[0], position[1], position[2]);
       if (turns) {
+        // A turn by θ about an axis a, from q: cos(θ/2)·q + sin(θ/2)·(a·q)
         const r = index * 4;
-        const turned = this.spin[r + 3] * SPIN_DECAY * (1 - Math.exp(-t / SPIN_DECAY));
-        quat.setAxisAngle(
-          q,
-          vec3.set(axis, this.spin[r], this.spin[r + 1], this.spin[r + 2]),
-          turned,
-        );
-        quat.set(from, this.start[s + 3], this.start[s + 4], this.start[s + 5], this.start[s + 6]);
-        quat.multiply(q, q, from);
+        const half = (this.spin[r + 3] * SPIN_DECAY * (1 - Math.exp(-t / SPIN_DECAY))) / 2;
+        const c = Math.cos(half);
+        const n = Math.sin(half);
+        q[0] = c * this.start[s + 3] + n * this.turn[r];
+        q[1] = c * this.start[s + 4] + n * this.turn[r + 1];
+        q[2] = c * this.start[s + 5] + n * this.turn[r + 2];
+        q[3] = c * this.start[s + 6] + n * this.turn[r + 3];
       }
       if (lands) {
         position[1] = ground;
@@ -1411,6 +1467,12 @@ export class PropPile {
     ]);
     this.spin.set(axis, index * 4);
     this.spin[index * 4 + 3] = (TUMBLE * speed) / unit;
+    const p = this.pose;
+    const from = quat.fromValues(p[s + 3], p[s + 4], p[s + 5], p[s + 6]);
+    this.turn.set(
+      quat.multiply(from, quat.fromValues(axis[0], axis[1], axis[2], 0), from),
+      index * 4,
+    );
     this.become(index, FLYING);
   }
 

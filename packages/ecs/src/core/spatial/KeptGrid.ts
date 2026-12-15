@@ -78,6 +78,11 @@ export class KeptGrid {
     return this.filled;
   }
 
+  /** Every cell's number is below this: how long an array a caller keeps per cell has to be. */
+  get numbers(): number {
+    return this.heads.length;
+  }
+
   /** Changes whenever what a cell holds does. */
   get version(): number {
     return this.changes;
@@ -165,6 +170,16 @@ export class KeptGrid {
   cellAt(x: number, y: number, z: number): number {
     const s = this.inverse;
     return this.cellAtIndex(Math.floor(x * s), Math.floor(y * s), Math.floor(z * s));
+  }
+
+  /** The number of the cell at a point, given one if it has none: for what is not in the grid. */
+  cellOver(x: number, y: number, z: number): number {
+    const s = this.inverse;
+    const ix = Math.floor(x * s);
+    const iy = this.planar ? 0 : Math.floor(y * s);
+    const iz = Math.floor(z * s);
+    const block = this.blockOf(ix >> this.bitsX, iy >> this.bitsY, iz >> this.bitsZ, true);
+    return (block << this.bits) | this.localOf(ix, iy, iz);
   }
 
   /** The number of the cell at cell coordinates, -1 if nothing has been near it. */

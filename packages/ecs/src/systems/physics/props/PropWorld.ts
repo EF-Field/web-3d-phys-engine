@@ -3,6 +3,7 @@ import type { KernelModule } from '@kernels/module';
 import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { PropPile } from '../../../components/physics/PropPile';
+import { SpatialIndex } from '../../../core/spatial/SpatialIndex';
 import type { Vec3 } from '../../../types/types';
 import {
   type FieldChange,
@@ -18,7 +19,7 @@ import {
   type StaticChange,
   type StaticShape,
 } from './protocol';
-import { liftSpeed } from '../propAir';
+import { flightDrag, liftSpeed } from '../propAir';
 import { BROADSIDE } from './models';
 
 type Rapier = typeof RAPIER;
@@ -53,6 +54,11 @@ const BALL_DAMPING = 1.5;
 // the surface it would step through before the step that passes it
 const CCD_PREDICTION = 0.05;
 
+// Plate lengths: the cell over which a swarm of plates is taken to be evenly spread and to drift
+// as one (PropPiles.swarm), and which the flying plates are kept by. A power of two: a plate's
+// length of a cell is told by the low bits of its number
+export const SWARM_CELL = 4;
+
 /** A field of props in the simulation: their bodies, heaps and output. */
 export class PropField {
   // Per prop: its body, while it is in the world on its own. A prop asleep (dormant), in a heap,
@@ -73,6 +79,15 @@ export class PropField {
   readonly thrown = new Set<number>();
   // Per prop: its mass, its kind's at its scale (weigh)
   readonly masses: Float64Array;
+  // Per prop: its face across, world units², at its scale (weigh)
+  readonly faces: Float64Array;
+  // Per prop: the scale it is drawn at, and its drag rates flying without a body (flightDrag) in
+  // a fluid of density 1, broadside to its flow and, after it, tumbling in it: the rate goes as
+  // the density
+  private readonly drawn: Float64Array;
+  readonly drags: Float64Array;
+  // World units: the length of the field's longest kind of plate, 0 if it has none
+  readonly plate: number;
   readonly pile: PropPile | undefined;
   // The props' poses as last written, in the shared output: a call writes those of the props
   // that moved only (`write`), and lists them for the main thread
@@ -95,6 +110,7 @@ export class PropField {
     readonly props: FieldProp[],
     output: SharedArrayBuffer,
     pile: { cellSize: number; bulk: number } | undefined,
+    index: SpatialIndex,
   ) {
     const count = props.length;
     this.bodies = new Array<RAPIER.RigidBody | undefined>(count).fill(undefined);
@@ -108,9 +124,24 @@ export class PropField {
     this.listed = new Uint8Array(count);
     for (const prop of props) this.lifts(prop);
     this.masses = new Float64Array(count);
+    this.faces = new Float64Array(count);
+    this.drawn = new Float64Array(count);
+    this.drags = new Float64Array(count * 2);
     for (let index = 0; index < count; index++) this.weigh(index);
+    let plate = 0;
+    for (const kind of kinds) {
+      if (kind.air === 'plate') plate = Math.max(plate, 2 * Math.max(...kind.halfExtents));
+    }
+    this.plate = plate * unit;
     if (pile) {
-      this.pile = new PropPile(count, pile.cellSize, this.masses);
+      this.pile = new PropPile(
+        count,
+        pile.cellSize,
+        this.masses,
+        SWARM_CELL * (this.plate || pile.cellSize),
+        index,
+        `${id}`,
+      );
       this.pile.bulk = pile.bulk;
     }
   }
@@ -121,16 +152,16 @@ export class PropField {
     this.thrown.add(index);
   }
 
-  /** What a prop's pose is scaled by when drawn. */
-  drawScale(index: number): number {
-    const prop = this.props[index];
-    return this.kinds[prop.kind].drawUnit * prop.scale;
-  }
-
-  /** Takes a prop's mass at its scale into `masses`. */
+  /** Works out what a prop at its scale is in each of the numbers kept per prop. */
   weigh(index: number): void {
     const prop = this.props[index];
-    this.masses[index] = this.kinds[prop.kind].mass * prop.scale ** 3;
+    const kind = this.kinds[prop.kind];
+    const { mass, halfExtents } = kind;
+    this.drawn[index] = kind.drawUnit * prop.scale;
+    this.drags[index * 2] = flightDrag(kind, prop.scale, this.unit, 1);
+    this.drags[index * 2 + 1] = flightDrag(kind, prop.scale, this.unit, 1, true);
+    this.masses[index] = mass * prop.scale ** 3;
+    this.faces[index] = 4 * halfExtents[0] * halfExtents[2] * (this.unit * prop.scale) ** 2;
   }
 
   /** Takes a prop at its scale into `leastLift`. */
@@ -151,7 +182,7 @@ export class PropField {
     poses[to + 4] = pose[at + 4];
     poses[to + 5] = pose[at + 5];
     poses[to + 6] = pose[at + 6];
-    poses[to + 7] = this.drawScale(index);
+    poses[to + 7] = this.drawn[index];
     this.list(index);
   }
 
@@ -217,6 +248,9 @@ export class PropWorld {
   private readonly statics = new Map<number, RAPIER.Collider>();
   private readonly pushers = new Map<number, Pusher>();
   readonly fields = new Map<number, PropField>();
+  // Where everything in the simulation is looked for: whatever searches a population finds the
+  // one grid of it here
+  readonly index = new SpatialIndex();
   // Each prop body's field and index, by the body's handle
   private readonly owners = new Map<number, PropOwner>();
   private readonly pose = new Float32Array(7);
@@ -308,6 +342,7 @@ export class PropWorld {
           change.props,
           change.output,
           change.pile,
+          this.index,
         );
         this.createBodies(field);
         this.fields.set(field.id, field);
@@ -317,6 +352,7 @@ export class PropWorld {
         const field = this.fields.get(change.id);
         if (!field) break;
         for (const index of [...field.live]) this.leave(field, index);
+        field.pile?.leave();
         this.fields.delete(change.id);
         break;
       }
@@ -654,6 +690,7 @@ export class PropWorld {
     this.statics.clear();
     this.pushers.clear();
     this.fields.clear();
+    this.index.clear();
     this.owners.clear();
   }
 

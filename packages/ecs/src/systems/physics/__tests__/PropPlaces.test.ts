@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { Scope } from '../../../core/spatial/Scope';
+import { SpatialIndex } from '../../../core/spatial/SpatialIndex';
 import { PropPlaces } from '../props/PropPlaces';
 import { POSE_FLOATS } from '../props/protocol';
 
 describe('where the props are on the main thread', () => {
   it('finds the props where the last results left them, none that is out of the world', () => {
     const poses = new Float32Array(3 * POSE_FLOATS);
-    const places = new PropPlaces(poses, 4);
+    const places = new PropPlaces(poses, 4, new SpatialIndex(), 'props');
     const lay = (index: number, x: number, scale = 1) => {
       poses.set([x, 1, 0, 0, 0, 0, 1, scale], index * POSE_FLOATS);
       places.moved(index);

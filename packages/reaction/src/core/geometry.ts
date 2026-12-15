@@ -209,29 +209,39 @@ function liquidConductivity(rules: Rules, body: Body): number {
  * The joint between two surfaces is a gap, and conducts as what fills it does: air, or the
  * liquid on either body.
  */
-export function findContacts(rules: Rules, placed: readonly Placed[]): PlacedContact[] {
+export function findContacts(
+  rules: Rules,
+  placed: readonly Placed[],
+  grid?: SpatialGrid,
+): PlacedContact[] {
   const settings = rules.content.contact;
   const contacts: PlacedContact[] = [];
   const boxes = placed.map((item) => item.box);
-  nearPairs(boxes, settings.reach, settings.reach, (a, b) => {
-    const one = placed[a].body;
-    const other = placed[b].body;
-    if (!(one.mass > 0) || !(other.mass > 0)) return;
-    const area = touchingArea(placed[a].box, placed[b].box, settings.reach);
-    if (!(area > 0)) return;
-    const gap = Math.max(placed[a].gap ?? settings.gap, placed[b].gap ?? settings.gap);
-    const filling = Math.max(
-      liquidConductivity(rules, one),
-      liquidConductivity(rules, other),
-      settings.air,
-    );
-    contacts.push({
-      a,
-      b,
-      share: Math.min(1, area / Math.min(one.area, other.area)),
-      conductance: filling / gap,
-    });
-  });
+  nearPairs(
+    boxes,
+    settings.reach,
+    settings.reach,
+    (a, b) => {
+      const one = placed[a].body;
+      const other = placed[b].body;
+      if (!(one.mass > 0) || !(other.mass > 0)) return;
+      const area = touchingArea(placed[a].box, placed[b].box, settings.reach);
+      if (!(area > 0)) return;
+      const gap = Math.max(placed[a].gap ?? settings.gap, placed[b].gap ?? settings.gap);
+      const filling = Math.max(
+        liquidConductivity(rules, one),
+        liquidConductivity(rules, other),
+        settings.air,
+      );
+      contacts.push({
+        a,
+        b,
+        share: Math.min(1, area / Math.min(one.area, other.area)),
+        conductance: filling / gap,
+      });
+    },
+    grid,
+  );
   return contacts;
 }
 
@@ -337,7 +347,11 @@ export class SightMemo {
  * them most. A face has no more to give than its own area, and what is nearer takes it first:
  * a leaf in a heap sees the leaves next to it and not the ones behind them.
  */
-export function findSights(placed: readonly Placed[], memo?: SightMemo): PlacedSight[] {
+export function findSights(
+  placed: readonly Placed[],
+  memo?: SightMemo,
+  grid?: SpatialGrid,
+): PlacedSight[] {
   memo?.begin();
   const found: { sight: PlacedSight; gap: number; faces: [number, number] }[] = [];
   const left = new Float64Array(placed.length * 6);
@@ -428,6 +442,7 @@ export function findSights(placed: readonly Placed[], memo?: SightMemo): PlacedS
         faces: [a * 6 + axis * 2 + aSide, b * 6 + axis * 2 + (1 - aSide)],
       });
     },
+    grid,
   );
   found.sort((x, y) => x.gap - y.gap);
   const sights: PlacedSight[] = [];

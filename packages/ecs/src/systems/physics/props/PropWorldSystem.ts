@@ -13,6 +13,7 @@ import { System } from '../../../core/ecs/System';
 import type { Vec3 } from '../../../types/types';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
 import { placedZones } from '../physicsZones';
+import { SpatialGridComponent } from '../../../components/physics/SpatialGridComponent';
 import { PropActionSystem } from '../PropActionSystem';
 import { PropAnomalyLog } from './anomalies';
 import type { PropBackend } from './backend';
@@ -244,6 +245,9 @@ export class PropWorldSystem extends System {
       () => {
         this.pending.fields.push({ kind: 'remove', id });
       },
+      this.world
+        .getEntitiesWithComponents([SpatialGridComponent])[0]
+        ?.getComponent<SpatialGridComponent>(SpatialGridComponent.componentName).index,
     );
     this.pending.fields.push({
       kind: 'add',
