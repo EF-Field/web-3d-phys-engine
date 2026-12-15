@@ -1,9 +1,8 @@
-import { resolve } from 'path';
 import { defineConfig } from 'vitest/config';
+import { aliasesOf } from '../../scripts/vite-sources.ts';
 
 // The physics package imports nothing of the other packages, so it resolves only its own alias
-// (also declared in the root tsconfig, web-client's vite config and the ecs / hgrp / web-client
-// vitest configs). Node environment: the formulas are pure functions.
+// (scripts/vite-sources.ts). Node environment: the formulas are pure functions.
 export default defineConfig({
   test: {
     environment: 'node',
@@ -13,9 +12,6 @@ export default defineConfig({
     testTimeout: 10000,
   },
   resolve: {
-    alias: [
-      { find: /^@physics\/(.*)/, replacement: resolve(import.meta.dirname, 'src/$1') },
-      { find: /^@physics$/, replacement: resolve(import.meta.dirname, 'src') },
-    ],
+    alias: aliasesOf('physics'),
   },
 });

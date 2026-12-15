@@ -1,9 +1,8 @@
-import { resolve } from 'path';
 import { defineConfig } from 'vitest/config';
+import { aliasesOf } from '../../scripts/vite-sources.ts';
 
 // The animation package imports nothing of the other packages, so it resolves only its own
-// alias (also declared in the root tsconfig, web-client's vite config and the ecs / renderer
-// vitest configs). Node environment: animation is pure data code.
+// alias (scripts/vite-sources.ts). Node environment: animation is pure data code.
 export default defineConfig({
   test: {
     environment: 'node',
@@ -16,9 +15,6 @@ export default defineConfig({
     server: { deps: { inline: ['@noname0310/mmd-parser'] } },
   },
   resolve: {
-    alias: [
-      { find: /^@animation\/(.*)/, replacement: resolve(import.meta.dirname, 'src/$1') },
-      { find: /^@animation$/, replacement: resolve(import.meta.dirname, 'src') },
-    ],
+    alias: aliasesOf('animation'),
   },
 });
