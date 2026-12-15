@@ -491,7 +491,6 @@ export class WebGPURenderer implements IWebGPURenderer {
         getShadowMapSize: () => KEY_LIGHT_SHADOW_MAP_SIZE,
         getShadowFormat: () => KEY_LIGHT_SHADOW_FORMAT,
       },
-      characterShadowPass,
       instanceStage,
     );
     const bloomPass = new BloomPass({
@@ -1124,7 +1123,7 @@ export class WebGPURenderer implements IWebGPURenderer {
       frameData.scene.lights,
       this.materialFamilies,
     );
-    const casters = await this.characterShadowPass.prepare(frameData);
+    const casters = await this.characterShadowPass.prepare(frameData, this.sceneShadowPass.active);
     const prepassDraws = await this.depthPrepass.prepare(frameData);
     if (lightCount > 0) {
       this.device.queue.writeBuffer(
@@ -1147,7 +1146,7 @@ export class WebGPURenderer implements IWebGPURenderer {
           lookupOffsets: this.characterShadowPass.lookupOffsets(),
         },
         useTaa ? taaFrameIndex(frameData.globalUniforms.frameCount) : 0,
-        this.sceneShadowPass.lookup(),
+        this.sceneShadowPass.lookup(this.characterShadowPass.active),
         this.environmentBakePass.getKeyLight(),
       ),
     );
@@ -1176,7 +1175,7 @@ export class WebGPURenderer implements IWebGPURenderer {
       size.height,
     );
     this.characterShadowPass.execute(commandEncoder, frameData, casters);
-    this.sceneShadowPass.execute(commandEncoder, frameData, casters);
+    this.sceneShadowPass.execute(commandEncoder, frameData);
     this.depthPrepass.execute(commandEncoder, frameData, prepassDraws);
     await this.forwardPass.execute(commandEncoder, frameData);
     if (debugView === 'off' || debugView === 'diff') {

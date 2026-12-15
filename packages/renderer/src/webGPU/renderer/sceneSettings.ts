@@ -86,7 +86,7 @@ export const sceneSettings = {
   },
 
   // Scene shadow (passes/SceneShadowPass.ts): the key light's shadow on the scenery and the
-  // other Default Lit surfaces, cast by the scenery and the characters, over the camera's near
+  // other Default Lit surfaces, cast by the scenery (the characters cast from their own map), over the camera's near
   // range. Lengths are metres of the authored world (worldUnitsPerMetre converts them).
   sceneShadow: {
     enabled: true,
