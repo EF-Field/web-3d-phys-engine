@@ -18,7 +18,7 @@ export interface RigidPropKind {
   id: string;
   // Metres; a plate is thinnest along y
   halfExtents: Vec3;
-  // Kilograms
+  // Kilograms: what a prop placed from now on weighs at the kind's size, unless it is given its own
   mass: number;
   air: RigidPropAir;
   material: GLTFMaterial | ProceduralMaterial;
@@ -34,6 +34,8 @@ export interface RigidProp {
   seed?: number;
   // Times the kind's size, collider and look (1 when absent)
   scale?: number;
+  // Kilograms at its kind's size, as it was last placed (the kind's when absent)
+  mass?: number;
   // Not in the world yet: its body is off and it is not drawn until placed
   // (PropWorldSystem.placeProp). A kind's dormant props come after its live ones
   dormant?: boolean;

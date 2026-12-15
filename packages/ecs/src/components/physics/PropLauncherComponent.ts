@@ -13,13 +13,16 @@ export interface PropLauncherProps {
   spread: number;
   // What each prop's size is drawn from, times its kind's
   size: [number, number];
+  // Kilograms of a prop it throws, at its kind's size
+  mass: number;
   seed: number;
 }
 
 /**
- * Throws the props of another entity's field at the controlled character, from where its own
- * entity stands (PropLauncherSystem): `rate` a second, each on the arc that lands it about the
- * character, its dormant ones first and then the oldest thrown again.
+ * Throws the props of another entity's field at the controlled character (at what the camera looks
+ * at with none under control), from where its own entity stands (PropLauncherSystem): `rate` a
+ * second, each of its own `mass` and on the arc that lands it about the target, the field's
+ * dormant ones first and then the oldest thrown again.
  */
 export class PropLauncherComponent extends Component {
   static componentName = 'PropLauncher';
@@ -30,11 +33,10 @@ export class PropLauncherComponent extends Component {
   speed = 0;
   spread = 0;
   size: [number, number] = [1, 1];
+  mass = 0;
   // The prop thrown again next once none is dormant, and the fraction of a prop owed
   next = 0;
   owed = 0;
-  // Throws given up, the prop too light to get there through the air
-  missed = 0;
   generator = mersenne(0);
 
   constructor(props: PropLauncherProps) {
@@ -55,9 +57,9 @@ export class PropLauncherComponent extends Component {
     this.speed = 0;
     this.spread = 0;
     this.size = [1, 1];
+    this.mass = 0;
     this.next = 0;
     this.owed = 0;
-    this.missed = 0;
     this.generator = mersenne(0);
   }
 
@@ -68,6 +70,7 @@ export class PropLauncherComponent extends Component {
     this.speed = props.speed;
     this.spread = props.spread;
     this.size = [props.size[0], props.size[1]];
+    this.mass = props.mass;
     this.generator = mersenne(props.seed);
   }
 }

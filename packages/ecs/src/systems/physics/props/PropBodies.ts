@@ -56,7 +56,7 @@ export class PropBodies {
       for (const i of field.live) {
         const body = field.bodies[i]!;
         const prop = field.props[i];
-        this.blow(models, body, field.kinds[prop.kind], field.unit, prop.scale, eddies, deltaTime);
+        this.blow(models, body, field.made[i], field.unit, prop.scale, eddies, deltaTime);
       }
     }
     // After the air: it clears the forces left on each body before it leaves its own

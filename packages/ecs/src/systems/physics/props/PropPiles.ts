@@ -1258,7 +1258,7 @@ export class PropPiles {
         left -= time;
       }
     };
-    const kindOf = (index: number) => field.kinds[field.props[index].kind];
+    const kindOf = (index: number) => field.made[index];
     const peelOf = (index: number, position: Vec3 | vec3, exposure = exposureOf(index)) => {
       const kind = kindOf(index);
       if (kind.air !== 'plate') return { time: Infinity, speed: 0 };

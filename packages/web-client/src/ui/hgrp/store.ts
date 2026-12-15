@@ -1231,9 +1231,9 @@ export function removeAttractors(all?: boolean): void {
   if (connectedWorld) removeHGRPAttractors(connectedWorld, all);
 }
 
-/** How many cube launchers are laid, and the throws they gave up. */
-export function launchers(): { count: number; missed: number } {
-  return connectedWorld ? hgrpLaunchers(connectedWorld) : { count: 0, missed: 0 };
+/** How many cube launchers are laid. */
+export function launchers(): number {
+  return connectedWorld ? hgrpLaunchers(connectedWorld) : 0;
 }
 
 /** Lays a cube launcher ahead of what the middle of the screen looks at. */

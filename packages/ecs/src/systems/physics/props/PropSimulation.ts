@@ -47,6 +47,7 @@ export class PropSimulation {
           command.position,
           command.rotation,
           command.scale,
+          command.mass,
           command.velocity,
         );
       } else {

@@ -64,6 +64,8 @@ export class PropField {
   // Per prop: its body, while it is in the world on its own. A prop asleep (dormant), in a heap,
   // flying out of one or in a cluster has none: PropWorld makes and frees them (`enter`, `leave`)
   readonly bodies: (RAPIER.RigidBody | undefined)[];
+  // Per prop: what it is, its kind at the mass it was last placed with (make)
+  readonly made: FieldKind[];
   // The props that have a body
   readonly live = new Set<number>();
   // Per prop: the force fields' acceleration where its body last lay, world units a second², and
@@ -122,7 +124,8 @@ export class PropField {
     this.poses = this.output.poses;
     this.states = this.output.states;
     this.listed = new Uint8Array(count);
-    for (const prop of props) this.lifts(prop);
+    this.made = props.map((prop) => kinds[prop.kind]);
+    for (let index = 0; index < count; index++) this.lifts(index);
     this.masses = new Float64Array(count);
     this.faces = new Float64Array(count);
     this.drawn = new Float64Array(count);
@@ -152,10 +155,16 @@ export class PropField {
     this.thrown.add(index);
   }
 
+  /** A prop is its kind at `mass` kilograms from here on. */
+  make(index: number, mass: number): void {
+    const kind = this.kinds[this.props[index].kind];
+    this.made[index] = mass === kind.mass ? kind : { ...kind, mass };
+  }
+
   /** Works out what a prop at its scale is in each of the numbers kept per prop. */
   weigh(index: number): void {
     const prop = this.props[index];
-    const kind = this.kinds[prop.kind];
+    const kind = this.made[index];
     const { mass, halfExtents } = kind;
     this.drawn[index] = kind.drawUnit * prop.scale;
     this.drags[index * 2] = flightDrag(kind, prop.scale, this.unit, 1);
@@ -165,10 +174,10 @@ export class PropField {
   }
 
   /** Takes a prop at its scale into `leastLift`. */
-  lifts(prop: FieldProp): void {
-    const kind = this.kinds[prop.kind];
+  lifts(index: number): void {
+    const kind = this.made[index];
     if (kind.air === 'plate')
-      this.leastLift = Math.min(this.leastLift, liftSpeed(kind, prop.scale));
+      this.leastLift = Math.min(this.leastLift, liftSpeed(kind, this.props[index].scale));
   }
 
   /** Writes a prop's pose (position, then quaternion, at `at` in `pose`) at its drawn scale. */
@@ -374,14 +383,16 @@ export class PropWorld {
     position: Vec3,
     rotation: [number, number, number, number],
     scale: number,
+    mass: number,
     velocity?: ArrayLike<number>,
   ): void {
     field.pile?.remove(index);
     const prop = field.props[index];
     prop.scale = scale;
     prop.dormant = false;
+    field.make(index, mass);
     field.weigh(index);
-    field.lifts(prop);
+    field.lifts(index);
     this.leave(field, index);
     const body = this.enter(field, index, position, rotation);
     const v = velocity ?? [0, 0, 0];
@@ -391,7 +402,7 @@ export class PropWorld {
 
   /**
    * Puts a prop into the world as a body of its own at `position` / `rotation`, at rest; the one
-   * it has if it has one. Its size and mass are its kind's at its scale.
+   * it has if it has one. Its size is its kind's at its scale, its mass the one it was placed with.
    */
   enter(
     field: PropField,
@@ -405,7 +416,7 @@ export class PropWorld {
     const physics = this.physics;
     const unit = field.unit;
     const prop = field.props[index];
-    const kind = field.kinds[prop.kind];
+    const kind = field.made[index];
     const body = physics.createRigidBody(
       rapier.RigidBodyDesc.dynamic()
         .setTranslation(position[0], position[1], position[2])

@@ -46,7 +46,7 @@ const CUBES = 'hgrp-cubes';
 // How many cubes can be out at once
 const CUBE_CAPACITY = 1000;
 // Metres: a cube's edge at size 1, and the disc over the character added cubes drop from
-const CUBE_EDGE = 0.1;
+export const CUBE_EDGE = 0.1;
 const DROP_RADIUS = 3;
 const DROP_HEIGHT = 3;
 
@@ -75,7 +75,8 @@ function cubesOf(world: World): Entity | undefined {
     .find((entity) => entity.getLabel() === CUBES);
 }
 
-function massOf(density: number): number {
+/** Kilograms of a cube at size 1, of `density` kilograms a cubic metre. */
+export function massOf(density: number): number {
   return density * CUBE_EDGE ** 3;
 }
 

@@ -47,7 +47,7 @@ export interface PusherState {
 export interface FieldKind {
   // Metres
   halfExtents: Vec3;
-  // Kilograms
+  // Kilograms, of a prop not placed since the field was added: a placed one comes with its own
   mass: number;
   air: RigidPropAir;
   // What a prop's own scale is times when drawn (RigidPropsComponent.drawScale)
@@ -89,6 +89,8 @@ export type PropCommand =
       position: Vec3;
       rotation: [number, number, number, number];
       scale: number;
+      // Kilograms at its kind's size
+      mass: number;
       // World units a second: what it is let go at, at rest without one
       velocity?: Vec3;
     }

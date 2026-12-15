@@ -166,7 +166,7 @@ export class PropWorldSystem extends System {
   /**
    * Puts a prop of a field at `position` / `rotation` (world units), at `velocity` (world units
    * a second; at rest without one), `scale` times its kind's size, into the world if it was
-   * dormant.
+   * dormant. It weighs `mass` kilograms at its kind's size, and keeps to it until placed again.
    */
   placeProp(
     component: RigidPropsComponent,
@@ -175,9 +175,11 @@ export class PropWorldSystem extends System {
     rotation: [number, number, number, number],
     scale = 1,
     velocity?: Vec3,
+    mass = component.kinds[component.props[index].kind].mass,
   ): void {
     const prop = component.props[index];
     prop.scale = scale;
+    prop.mass = mass;
     prop.dormant = false;
     const field = this.register(component);
     field.placing.push(index);
@@ -188,6 +190,7 @@ export class PropWorldSystem extends System {
       position,
       rotation,
       scale,
+      mass,
       velocity,
     });
   }

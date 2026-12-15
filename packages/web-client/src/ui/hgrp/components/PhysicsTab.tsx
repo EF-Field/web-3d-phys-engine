@@ -87,7 +87,7 @@ export function PhysicsTab() {
   const [attractor, setAttractor] = useState<AttractorSettings>(() =>
     paramDefaults(ATTRACTOR_PARAMS),
   );
-  const { count: launchers, missed } = launchersLaid();
+  const launchers = launchersLaid();
   // What the next launcher is laid with: one laid is its entity's to change
   const [launcher, setLauncher] = useState<LauncherSettings>(() => paramDefaults(LAUNCHER_PARAMS));
 
@@ -368,11 +368,6 @@ export function PhysicsTab() {
                 <div className="hgrp-field-row">
                   <span className="hgrp-field-label">{t.attractorsOut(launchers)}</span>
                 </div>
-                {missed > 0 ? (
-                  <div className="hgrp-field-row">
-                    <span className="hgrp-field-label">{t.launchersMissed(missed)}</span>
-                  </div>
-                ) : null}
                 <div className="hgrp-field-row">
                   <Button
                     size="1"

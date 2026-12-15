@@ -164,7 +164,7 @@ export class AirWaveSystem extends System {
         wave.hit.add(key);
         const prop = props.props[i];
         const scale = prop.scale ?? 1;
-        spent += props.kinds[prop.kind].mass * scale ** 3 * speed * speed;
+        spent += (prop.mass ?? props.kinds[prop.kind].mass) * scale ** 3 * speed * speed;
       }
     }
     if (spent > 0) spendAirWave(wave, spent);

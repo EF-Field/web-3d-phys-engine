@@ -559,13 +559,13 @@ const en = {
     attractorsOut: (count: number) => `${count} laid`,
     launchers: 'Cube launchers',
     launchersNext:
-      'Settings for the next one added; it throws cubes at the controlled character. Edit a laid one in the entity list',
+      'Settings for the next one added; it throws cubes at the controlled character, or at the middle of the view with none under control. Edit a laid one in the entity list',
     launcherRate: 'Cubes a second',
     launcherSpeed: 'Speed along the ground (m/s)',
     launcherSpread: 'Spread about the character (m)',
     launcherHeight: 'Height (m)',
-    launchersMissed: (count: number) =>
-      `${count} throws given up: the cubes are too light to fly that far through the air (raise their density)`,
+    launcherSize: 'Size of its cubes (m)',
+    launcherDensity: 'Density of its cubes (kg/m³)',
     leafFall: 'Falling leaves',
     leavesFalling: 'Leaves falling',
     rate: 'Leaves a second',
@@ -1189,13 +1189,13 @@ const zh: Messages = {
     attractorsOut: (count: number) => `场上 ${count} 个`,
     launchers: '方块发射器',
     launchersNext:
-      '以下为下一个添加的发射器的参数，它会朝你操控的角色抛方块；已放置的请在 ECS 实体列表里改',
+      '以下为下一个添加的发射器的参数，它会朝你操控的角色抛方块（没有操控角色时朝画面中心）；已放置的请在 ECS 实体列表里改',
     launcherRate: '每秒方块数',
     launcherSpeed: '水平速度（m/s）',
     launcherSpread: '落点散布（米）',
     launcherHeight: '高度（米）',
-    launchersMissed: (count: number) =>
-      `已放弃 ${count} 次：方块太轻，穿过空气飞不了这么远（请调高方块密度）`,
+    launcherSize: '所发方块的边长（米）',
+    launcherDensity: '所发方块的密度（kg/m³）',
     leafFall: '落叶',
     leavesFalling: '落叶',
     rate: '每秒落叶',
