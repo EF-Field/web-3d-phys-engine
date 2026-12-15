@@ -1,13 +1,10 @@
 import { Button } from '@radix-ui/themes';
-import { useState } from 'react';
 import { getStageDebugOptions } from '../store';
 import { SelectField, SliderField, SwitchField } from './ControlFields';
 import { useMessages } from './messages';
 
 /** The shading debug views: a lighting term, a texture slot or a frame target in place of the picture. */
-export function DebugViewFields() {
-  const [, setTick] = useState(0);
-  const bump = () => setTick((n) => n + 1);
+export function DebugViewFields({ onChange: bump }: { onChange: () => void }) {
   const t = useMessages().stage;
   const opts = getStageDebugOptions();
   const { sceneSettings, hgrpRenderSettings } = opts;

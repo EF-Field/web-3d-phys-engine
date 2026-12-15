@@ -1,5 +1,5 @@
 import { Button, Dialog, IconButton } from '@radix-ui/themes';
-import { Bug, Camera, Gauge, Monitor, X } from 'lucide-react';
+import { Camera, Gauge, Monitor, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { HGRP_PASS_PARAMS } from '@hgrp/render/settings';
 import { PROP_RATES, type PropRate } from '@ecs/systems/physics/props/protocol';
@@ -21,27 +21,23 @@ import {
 } from '../store';
 import { CameraSettings } from './CameraSettings';
 import { SelectField, SwitchField } from './ControlFields';
-import { DebugViewFields } from './DebugViewFields';
 import { useLocale, useWorkbench } from './hooks';
 import { useMessages } from './messages';
 import { ParamFields } from './ParamFields';
 
-type SettingsGroupId = 'display' | 'camera' | 'interface' | 'debug';
+type SettingsGroupId = 'display' | 'camera' | 'interface';
 
 const GROUP_ICONS: Record<SettingsGroupId, ReactNode> = {
   display: <Gauge size={14} />,
   camera: <Camera size={14} />,
   interface: <Monitor size={14} />,
-  debug: <Bug size={14} />,
 };
 
-const GROUPS: readonly SettingsGroupId[] = ['display', 'camera', 'interface', 'debug'];
-// A phone has no keyboard and no use for the shading debug views
-const COMPACT_GROUPS: readonly SettingsGroupId[] = ['display', 'camera', 'interface'];
+const GROUPS: readonly SettingsGroupId[] = ['display', 'camera', 'interface'];
 
 /**
  * How the workbench draws and answers, apart from what the scene shows: quality and
- * performance, camera handling, the interface, the debug views.
+ * performance, camera handling, the interface.
  */
 export function SettingsDialog() {
   const open = useWorkbench((state) => state.settingsOpen);
@@ -75,7 +71,7 @@ export function SettingsBody({ compact = false }: { compact?: boolean }) {
   return (
     <div className={`hgrp-settings-body${compact ? ' hgrp-settings-body--compact' : ''}`}>
       <nav className="hgrp-settings-nav" aria-label={t.title}>
-        {(compact ? COMPACT_GROUPS : GROUPS).map((id) => (
+        {GROUPS.map((id) => (
           <button
             key={id}
             type="button"
@@ -91,11 +87,6 @@ export function SettingsBody({ compact = false }: { compact?: boolean }) {
         {group === 'display' && <DisplaySettings />}
         {group === 'camera' && <CameraSettings />}
         {group === 'interface' && <InterfaceSettings compact={compact} />}
-        {group === 'debug' && (
-          <section className="hgrp-settings-group">
-            <DebugViewFields />
-          </section>
-        )}
       </div>
     </div>
   );

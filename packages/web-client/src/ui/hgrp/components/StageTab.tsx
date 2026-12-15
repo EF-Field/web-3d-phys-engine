@@ -25,6 +25,7 @@ import {
   SwitchField,
   Vec3Field,
 } from './ControlFields';
+import { DebugViewFields } from './DebugViewFields';
 import { FLOOR_PARAMS, floorFields } from '../../../stages/backdrop';
 import { ParamFields } from './ParamFields';
 import { WeatherFields } from './WeatherFields';
@@ -624,6 +625,17 @@ export function StageTab() {
           />
         </div>
       ),
+    },
+    {
+      id: 'debug-view',
+      title: t.debugView,
+      badge:
+        sceneSettings.debugView.view !== 'off' ||
+        sceneSettings.debugView.slot >= 0 ||
+        sceneSettings.debugView.term !== 0
+          ? t.active
+          : undefined,
+      render: () => <DebugViewFields onChange={bump} />,
     },
   ];
 
