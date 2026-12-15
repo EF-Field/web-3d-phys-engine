@@ -264,7 +264,11 @@ export class ForwardPass {
       this.stages.sceneDepthResolve.encode(commandEncoder);
       const shadingFrame = this.targets.getShadingFrameBindGroup();
       this.stages.fieldMedia.march(commandEncoder, shadingFrame);
-      overOpaque = this.beginOverPass(commandEncoder, 'over_opaque_pass');
+      overOpaque = this.beginOverPass(
+        commandEncoder,
+        'over_opaque_pass',
+        this.gpuPassTimer.timestampWrites(commandEncoder, 'overOpaque'),
+      );
       if (aerial) this.stages.aerialPerspective.encode(overOpaque, shadingFrame);
       this.stages.fieldMedia.encode(overOpaque);
     }
@@ -274,7 +278,11 @@ export class ForwardPass {
     if (adjustmentStage.readsSceneColor(adjustment)) {
       overOpaque.end();
       this.copySceneColor(commandEncoder);
-      const adjustmentPass = this.beginOverPass(commandEncoder, 'scene_color_adjustment_pass');
+      const adjustmentPass = this.beginOverPass(
+        commandEncoder,
+        'scene_color_adjustment_pass',
+        this.gpuPassTimer.timestampWrites(commandEncoder, 'colorAdjustment'),
+      );
       adjustmentStage.encode(adjustmentPass, adjustment, sceneColorCopy);
       adjustmentPass.end();
     } else {

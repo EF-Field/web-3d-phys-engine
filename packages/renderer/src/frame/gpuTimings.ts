@@ -9,7 +9,7 @@ export const gpuTimingSettings = {
 export interface GPUTimingReport {
   /** Frames the means are taken over */
   frames: number;
-  /** Mean GPU milliseconds per frame, by pass label (passes sharing a label summed) */
+  /** Mean GPU milliseconds each pass adds to a frame, by label (passes sharing one summed) */
   passes: Record<string, number>;
   /** Sum of the passes */
   total: number;

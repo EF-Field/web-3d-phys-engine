@@ -1,8 +1,9 @@
-import { Tooltip } from '@radix-ui/themes';
+import { IconButton, Tooltip } from '@radix-ui/themes';
 import { gpuTimingSettings } from '@renderer/frame/gpuTimings';
-import { useEffect } from 'react';
+import { Check, ChevronDown, ChevronRight, Copy } from 'lucide-react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { TickTime } from '../../../game/tickWindow';
-import { healthOf, LOGIC_BUDGET_MS } from '../performance';
+import { healthOf, LOGIC_BUDGET_MS, performanceReport, performanceView } from '../performance';
 import { usePerformance } from './hooks';
 import { useMessages } from './messages';
 
@@ -20,6 +21,7 @@ export function PerformancePanel() {
     <div className="hgrp-performance hgrp-glass-panel">
       <div className="hgrp-performance-head">
         <FrameRate />
+        <CopyReport />
       </div>
       <RenderRows />
       <LogicRow />
@@ -34,26 +36,87 @@ function FrameRate() {
   return <span className="hgrp-performance-fps">{t.fps(fps)}</span>;
 }
 
+// How long the button shows that the copy was made
+const COPIED_MS = 1500;
+
+function CopyReport() {
+  const t = useMessages().performance;
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const label = copied ? t.copied : t.copy;
+  return (
+    <Tooltip content={label}>
+      <IconButton
+        size="1"
+        variant="ghost"
+        color="gray"
+        aria-label={label}
+        onClick={() => {
+          void navigator.clipboard
+            .writeText(performanceReport(performanceView.getState()))
+            .then(() => setCopied(true));
+        }}
+      >
+        {copied ? <Check size={13} /> : <Copy size={13} />}
+      </IconButton>
+    </Tooltip>
+  );
+}
+
+// Each pass's share of the GPU's frame, slowest first
+function GPUPasses() {
+  const passes = usePerformance((view) => view.gpuPasses);
+  const most = Math.max(...passes.map(([, ms]) => ms), 0.1);
+  return (
+    <div className="hgrp-performance-passes">
+      {passes.map(([pass, ms]) => (
+        <div key={pass} className="hgrp-performance-pass">
+          <span className="hgrp-performance-pass-bar" style={{ width: `${(100 * ms) / most}%` }} />
+          <span className="hgrp-performance-label">{pass}</span>
+          <span>{ms.toFixed(1)} ms</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function RenderRows() {
   const t = useMessages().performance;
   const budget = usePerformance((view) => view.renderBudgetMs);
   const render = usePerformance((view) => view.render);
   const submitMs = usePerformance((view) => view.submitMs);
   const gpuMs = usePerformance((view) => view.gpuMs);
-  const passes = usePerformance((view) =>
-    view.gpuPasses.map(([pass, ms]) => `${pass} ${ms.toFixed(1)}`).join(', '),
-  );
+  const [open, setOpen] = useState(false);
   return (
     <>
       <TickRow label={t.render} hint={t.renderHint} time={render} budget={budget} />
       <TickRow label={t.submit} hint={t.submitHint} ms={submitMs} budget={budget} />
       {gpuMs !== undefined && (
-        <TickRow
-          label={t.gpu}
-          hint={passes ? `${t.gpuHint} (${passes} ms)` : t.gpuHint}
-          ms={gpuMs}
-          budget={budget}
-        />
+        <>
+          <button
+            type="button"
+            className="hgrp-performance-toggle"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            <TickRow
+              label={
+                <>
+                  {t.gpu}
+                  {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                </>
+              }
+              hint={t.gpuHint}
+              ms={gpuMs}
+              budget={budget}
+            />
+          </button>
+          {open && <GPUPasses />}
+        </>
       )}
     </>
   );
@@ -80,7 +143,7 @@ function PhysicsRow() {
   );
 }
 
-type TickRowProps = { label: string; hint: string; budget: number; idle?: string } & (
+type TickRowProps = { label: ReactNode; hint: string; budget: number; idle?: string } & (
   | { time: TickTime; ms?: never }
   | { ms: number; time?: never }
 );

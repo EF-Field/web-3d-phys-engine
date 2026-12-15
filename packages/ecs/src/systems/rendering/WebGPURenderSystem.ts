@@ -245,6 +245,12 @@ export class WebGPURenderSystem extends System {
     return (this.pixelRatio ?? this.dpr) / this.dpr;
   }
 
+  /** Pixels the scene is rendered at. */
+  getRenderSize(): [number, number] {
+    const scale = this.renderScale();
+    return [Math.round(this.canvas.width * scale), Math.round(this.canvas.height * scale)];
+  }
+
   setActiveCamera(entity: Entity): void {
     this.activeCameraEntity = entity;
   }

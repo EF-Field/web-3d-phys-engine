@@ -1,6 +1,7 @@
 import { gpuTimingSettings, publishGPUTimings } from '../../frame/gpuTimings';
 import { ServiceTokens } from './decorators/DIContainer';
 import { Inject, Injectable } from './decorators/inject';
+import { passTimes } from './passTimes';
 import { WebGPUContext } from './WebGPUContext';
 
 // Two timestamps per pass; a frame's chain has well under this many passes (bloom's mip
@@ -29,7 +30,8 @@ interface FrameQueries {
  * a "current frame" lets two render() calls overlap (a frame awaiting a pipeline compile while
  * the next one encodes) without their queries interleaving.
  *
- * Passes sharing a label are summed (the bloom chain is one row). Reports are means over
+ * A pass's time is what it adds to the frame (passTimes), passes sharing a label summed (the
+ * bloom chain is one row). Reports are means over
  * REPORT_WINDOW frames, published to frame/gpuTimings. Chrome quantizes timestamps to 100 µs
  * unless WebGPU developer features are on; the error is per timestamp and averages out over
  * the window, but a single frame's value is only good to that grid.
@@ -117,7 +119,6 @@ export class GPUPassTimer {
   }
 
   private accumulate(labels: readonly string[], times: BigInt64Array): void {
-    const frameSums = new Map<string, number>();
     let first = times[0];
     let last = times[1];
     for (let i = 0; i < labels.length; i++) {
@@ -125,9 +126,8 @@ export class GPUPassTimer {
       const end = times[i * 2 + 1];
       if (begin < first) first = begin;
       if (end > last) last = end;
-      frameSums.set(labels[i], (frameSums.get(labels[i]) ?? 0) + Number(end - begin) / 1e6);
     }
-    for (const [label, ms] of frameSums) {
+    for (const [label, ms] of passTimes(labels, times)) {
       this.sums.set(label, (this.sums.get(label) ?? 0) + ms);
     }
     this.spanSum += Number(last - first) / 1e6;

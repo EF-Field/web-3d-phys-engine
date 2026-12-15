@@ -123,7 +123,10 @@ export class FieldMediumStage {
       this.draws.delete(id);
     }
     if (this.drawn.length === 0) return;
-    const pass = commandEncoder.beginComputePass({ label: 'field_medium_volume' });
+    const pass = commandEncoder.beginComputePass({
+      label: 'field_medium_volume',
+      timestampWrites: this.gpuPassTimer.timestampWrites(commandEncoder, 'fieldMediumVolume'),
+    });
     const dispatch = ({ size }: MediumDraw) =>
       pass.dispatchWorkgroups(
         Math.ceil(size[0] / 4),
