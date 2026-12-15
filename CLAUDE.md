@@ -82,7 +82,7 @@ Test infrastructure caveats:
   devDependencies, Vitest on the same Vite as the app (no second Vite in the lockfile); the package
   configs and test files resolve them from there.
 - Any vitest config that loads renderer/ecs source needs the shared `wgslLoader`/`gltfLoader`
-  plugins from `scripts/vite-asset-loaders.ts` and `lowerDecorators` from `scripts/vite-decorators.ts` (ecs's config uses them; web-client's vite config
+  plugins from `scripts/vite-asset-loaders.ts` and `lowerDecorators` from `scripts/vite-decorators.ts`, taken together as `sourcePlugins()` (`scripts/vite-sources.ts`; ecs's config uses them; web-client's vite config
   imports the same module — don't fork a second copy).
 - Several directories named `test/` contain manual console-logging harnesses, not real tests
   (`renderer/src/webGPU/core/pipeline/test/`, `renderer/src/webGPU/core/shaders/test/`). The
@@ -151,7 +151,7 @@ went into carving one working tree into six per-problem commits.
 
 ### Monorepo layout and module resolution (read this first)
 
-Nine source packages plus an asset submodule:
+Ten source packages plus an asset submodule:
 
 - `packages/ecs` — ECS core plus all game components/systems (including the render *systems*).
 - `packages/animation` — animation data and evaluation, no GPU and no ECS: the clip model and
@@ -177,6 +177,20 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   units are converted at the caller. Callers import only the namespace, `import { Physics } from
   '@physics'`, so every call names the subset it comes from (`Physics.Fluid.Plate.force`,
   `Physics.Grid.Staggered.velocityAt`). Design: the kb's `design/physics/physics-package.md`.
+- `packages/kernels` — batch kernels on the CPU, no GPU and no ECS: tables of rows in a
+  WebAssembly module's memory (`table.ts`: a column is one or more planes of one `f32` a row,
+  so a kernel reads four neighbouring rows as one vector) and the kernels that work on them
+  (`kernel.ts`: a kernel is an exported name and a params layout, `KernelCall` its params
+  block; `library.ts` declares the ones the module holds — staggered-grid and cell-field
+  sampling, 4D simplex noise matching `simplex-noise`, flight through air). The module is Rust
+  (`crate/`, `wide` over simd128, no wasm-bindgen) and is checked in prebuilt as base64
+  (`src/prebuilt.ts`, generated; `pnpm --filter @web-3d-phys-engine/kernels build:wasm`
+  rebuilds it, the only step that needs cargo), so `loadKernels` (`load.ts`) gives an instance
+  in a worker, a page and a test alike. No row's result depends on another's, so a run of rows
+  is a unit of work (`cutRows`). A kernel repeats a formula of `packages/physics` in `f32` and
+  its test holds it to that formula. It imports no package; ecs's prop simulation runs the
+  flying props' step and the air grid's velocity on it (`PropWorld.kernels`). Design: the
+  kb's `design/compute/compute-jobs.md`.
 - `packages/workers` — the engine's worker pool, no GPU and no ECS: `WorkerPool` (`pool.ts`:
   services shared by the least busy worker or leased to one caller) and what a worker runs to
   offer them (`serve.ts`), over comlink. It imports no package; callers import `@workers/pool` /
@@ -290,15 +304,18 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   live there too.
 
 **Nothing is ever built as a package.** All cross-package imports go through the `@ecs/*` /
-`@renderer/*` / `@animation/*` / `@factory/*` / `@physics/*` / `@workers/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
+`@renderer/*` / `@animation/*` / `@factory/*` / `@physics/*` / `@kernels/*` / `@workers/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
 across directories. Package-name imports (`@web-3d-phys-engine/*`) do not appear in source, and
 ecs/renderer deliberately declare no workspace dependency on each other (doing so created a pnpm
 cyclic-dependency warning). `packages/renderer`'s `main: dist` + `tsc -b` build script is
 vestigial — nothing consumes `dist`.
 
-Aliases are declared in **places that must stay in sync**: root `tsconfig.json` `paths`,
-`packages/web-client/vite.config.ts` `resolve.alias`, and the vitest configs of ecs, renderer,
-animation, factory, physics, workers, reaction, hgrp and web-client (a package's config lists the aliases of what it may import).
+Aliases are declared in **two places that must stay in sync**: root `tsconfig.json` `paths`
+(what the type checker resolves) and the table in `scripts/vite-sources.ts` (`IMPORTS`: what
+each package's source may import of the others), from which web-client's vite config and every
+package's vitest config take theirs (`aliasesOf('<package>')`; `sourcePlugins()` is the
+decorator lowering and the `.wgsl` / `.gltf` loaders together). A new package is a `paths` entry
+and a row of that table, no edit to any config.
 
 TypeScript uses `module: ESNext` + `moduleResolution: bundler`. Why (and why NodeNext doesn't
 work here, and how to handle a dependency whose `exports` map blocks deep type imports) is
@@ -309,7 +326,7 @@ documented in `docs/toolchain.md` — read it before touching module/resolution 
 Target rule: dependencies flow one way — `web-client → hgrp → ecs → renderer → animation →
 (third-party only)`; ecs, hgrp and web-client also import animation and factory directly
 (`packages/factory`, like animation, imports no other package; the renderer never imports it);
-`packages/physics` and `packages/workers` import no other package and any package may import them; and an `@hgrp`
+`packages/physics`, `packages/kernels` and `packages/workers` import no other package and any package may import them; and an `@hgrp`
 import below web-client is a layering violation. `packages/animation`
 imports no other package: a `@renderer` / `@ecs` import there is a layering violation.
 The renderer owns its input vocabulary (`geometry/`, `assets/`, `material/`, `frame/` — the

@@ -1,3 +1,4 @@
+import type { KernelModule } from '@kernels/module';
 import { vec3 } from 'gl-matrix';
 import type { PhysicsLevel } from '../../../components/physics/PhysicsZoneComponent';
 import {
@@ -135,8 +136,8 @@ export class SimulatedPropModel implements PropModel {
   private readonly along = vec3.create();
   private readonly normal = vec3.create();
 
-  constructor(facts: PropFacts) {
-    this.air = new SimulatedAir(facts);
+  constructor(facts: PropFacts, kernels: KernelModule) {
+    this.air = new SimulatedAir(facts, kernels);
   }
 
   // The blade meets the prop across itself: the contact's normal is the way the blade moves
@@ -220,7 +221,10 @@ export class PropModels {
   simulated: SimulatedPropModel | undefined;
   private zones: PlacedZone[] = [];
 
-  constructor(private readonly facts: PropFacts) {
+  constructor(
+    private readonly facts: PropFacts,
+    private readonly kernels: KernelModule,
+  ) {
     this.simple = new SimplePropModel(facts);
   }
 
@@ -228,7 +232,7 @@ export class PropModels {
   take(input: PropInput): void {
     this.simple.config = input.simple;
     if (input.flow) {
-      this.simulated ??= new SimulatedPropModel(this.facts);
+      this.simulated ??= new SimulatedPropModel(this.facts, this.kernels);
       this.simulated.air.renew(input.flow);
     } else {
       this.simulated = undefined;

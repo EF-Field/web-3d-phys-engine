@@ -1,0 +1,19 @@
+[package]
+name = "kernels"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Batch kernels of Web 3D Phys Engine, compiled to WebAssembly with simd128."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wide = "0.7"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

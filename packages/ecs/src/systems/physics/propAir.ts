@@ -347,10 +347,14 @@ export class FlowGusts {
     const fx = x - x0;
     const fy = y - y0;
     const fz = z - z0;
-    const a = this.cell(x0, y0, z0) + (this.cell(x1, y0, z0) - this.cell(x0, y0, z0)) * fx;
-    const b = this.cell(x0, y1, z0) + (this.cell(x1, y1, z0) - this.cell(x0, y1, z0)) * fx;
-    const c = this.cell(x0, y0, z1) + (this.cell(x1, y0, z1) - this.cell(x0, y0, z1)) * fx;
-    const d = this.cell(x0, y1, z1) + (this.cell(x1, y1, z1) - this.cell(x0, y1, z1)) * fx;
+    const c000 = this.cell(x0, y0, z0);
+    const c010 = this.cell(x0, y1, z0);
+    const c001 = this.cell(x0, y0, z1);
+    const c011 = this.cell(x0, y1, z1);
+    const a = c000 + (this.cell(x1, y0, z0) - c000) * fx;
+    const b = c010 + (this.cell(x1, y1, z0) - c010) * fx;
+    const c = c001 + (this.cell(x1, y0, z1) - c001) * fx;
+    const d = c011 + (this.cell(x1, y1, z1) - c011) * fx;
     const near = a + (b - a) * fy;
     return near + (c + (d - c) * fy - near) * fz;
   }
@@ -361,9 +365,13 @@ export class FlowGusts {
   // velocity half a cell either way give (flowStrain), without interpolating
   private cell(i: number, j: number, k: number): number {
     const field = this.field!;
+    const index = i + field.nx * (j + field.ny * k);
+    return this.known[index] ? this.strain[index] : this.work(i, j, k, index);
+  }
+
+  private work(i: number, j: number, k: number, index: number): number {
+    const field = this.field!;
     const { nx, ny, nz, u, v, w } = field;
-    const index = i + nx * (j + ny * k);
-    if (this.known[index]) return this.strain[index];
     const g = this.gradient;
     const at = [i, j, k];
     const sizes = [nx, ny, nz];

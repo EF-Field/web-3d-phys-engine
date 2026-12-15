@@ -1,3 +1,5 @@
+import { loadKernels } from '@kernels/load';
+import type { KernelModule } from '@kernels/module';
 import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { PropPile } from '../../../components/physics/PropPile';
@@ -181,13 +183,18 @@ export class PropWorld {
   private constructor(
     readonly rapier: Rapier,
     private readonly physics: RAPIER.World,
+    readonly kernels: KernelModule,
   ) {}
 
   static async create(): Promise<PropWorld> {
     const rapier = (await import('@dimforge/rapier3d-simd-compat')).default;
     await rapier.init();
     // Gravity in metres; each body scales it by its field's units per metre
-    return new PropWorld(rapier, new rapier.World({ x: 0, y: -Physics.const.GRAVITY, z: 0 }));
+    return new PropWorld(
+      rapier,
+      new rapier.World({ x: 0, y: -Physics.const.GRAVITY, z: 0 }),
+      await loadKernels(),
+    );
   }
 
   applyStatics(changes: readonly StaticChange[]): void {

@@ -35,13 +35,18 @@ export function sample(
   const x1 = Math.min(x0 + 1, sx - 1);
   const y1 = Math.min(y0 + 1, sy - 1);
   const z1 = Math.min(z0 + 1, sz - 1);
-  const at = (x: number, y: number, z: number) => field[x + sx * (y + sy * z)];
-  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-  return lerp(
-    lerp(lerp(at(x0, y0, z0), at(x1, y0, z0), fx), lerp(at(x0, y1, z0), at(x1, y1, z0), fx), fy),
-    lerp(lerp(at(x0, y0, z1), at(x1, y0, z1), fx), lerp(at(x0, y1, z1), at(x1, y1, z1), fx), fy),
-    fz,
-  );
+  const near = x0 + sx * (y0 + sy * z0);
+  const far = x0 + sx * (y0 + sy * z1);
+  const up = sx * (y1 - y0);
+  const along = x1 - x0;
+  const a = field[near];
+  const b = field[near + up];
+  const c = field[far];
+  const d = field[far + up];
+  const low = a + (field[near + along] - a) * fx;
+  const high = c + (field[far + along] - c) * fx;
+  const front = low + (b + (field[near + up + along] - b) * fx - low) * fy;
+  return front + (high + (d + (field[far + up + along] - d) * fx - high) * fy - front) * fz;
 }
 
 /**

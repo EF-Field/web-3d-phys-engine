@@ -22,7 +22,7 @@ export class PropSimulation {
 
   private constructor(readonly world: PropWorld) {
     this.facts = new PropFacts(world.rapier);
-    this.models = new PropModels(this.facts);
+    this.models = new PropModels(this.facts, world.kernels);
     this.piles = new PropPiles(world);
     this.bodies = new PropBodies(world);
   }

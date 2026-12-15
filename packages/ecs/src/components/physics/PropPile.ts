@@ -75,10 +75,23 @@ export interface LiftFlight {
 }
 
 /**
- * Moves flying prop `index`, at `position` with `velocity` (world units, a second), on by `dt`
- * seconds through the air, in place: the air's law, which the pile does not know.
+ * A pile's props flying through the air, packed for one step: slot `s` of the first `count` holds
+ * prop `index[s]`, at `position` (three numbers a slot, world units) with `velocity` (three a
+ * slot, world units a second). Every slot is a prop of its own, so a step may take any run of
+ * slots apart from the others.
  */
-export type Flight = (index: number, position: Vec3, velocity: vec3, dt: number) => void;
+export interface FlightBatch {
+  count: number;
+  index: Int32Array;
+  position: Float64Array;
+  velocity: Float32Array;
+}
+
+/**
+ * Moves the props of `batch` on by `dt` seconds through the air, their positions and velocities
+ * in place: the air's law, which the pile does not know.
+ */
+export type Flight = (batch: FlightBatch, dt: number) => void;
 
 // Cell coordinates are offset into 16 bits each, so a key is one exact number
 const CELL_OFFSET = 32768;
@@ -115,6 +128,15 @@ export class PropPile {
   private readonly floor: Float32Array;
   private readonly ballistic: Uint8Array;
   private flying: number[] = [];
+  // The flying props the air moves, packed for a step of their flight (advance), and where in
+  // it each of `flying` lies
+  private batch: FlightBatch = {
+    count: 0,
+    index: new Int32Array(0),
+    position: new Float64Array(0),
+    velocity: new Float32Array(0),
+  };
+  private slotOf = new Int32Array(0);
   // The flying props by the column each is over (flyingIn), while `columnsCurrent`
   private readonly columns: SpatialGrid;
   private columnsCurrent = false;
@@ -1277,18 +1299,52 @@ export class PropPile {
   ): void {
     this.time += deltaTime;
     this.settleOn(moved);
-    const q = quat.create();
-    const lean = quat.create();
-    const normal = vec3.create();
-    const axis = vec3.create();
-    const position: Vec3 = [0, 0, 0];
-    const velocity = vec3.create();
-    let kept = 0;
+    // The props still flying, in the order they took off, and of them those the air moves, packed
+    let flying = 0;
     for (const index of this.flying) {
       if (this.state[index] !== FLYING) {
         this.listed[index] = 0;
         continue;
       }
+      this.flying[flying++] = index;
+    }
+    this.flying.length = flying;
+    const batch = this.batchOf(flying);
+    const slots = this.slotOf;
+    let drifting = 0;
+    for (let i = 0; i < flying; i++) {
+      const index = this.flying[i];
+      if (this.ballistic[index]) continue;
+      const s = index * 7;
+      const v = index * 3;
+      const b = drifting * 3;
+      batch.index[drifting] = index;
+      batch.position[b] = this.pose[s];
+      batch.position[b + 1] = this.pose[s + 1];
+      batch.position[b + 2] = this.pose[s + 2];
+      batch.velocity[b] = this.velocity[v];
+      batch.velocity[b + 1] = this.velocity[v + 1];
+      batch.velocity[b + 2] = this.velocity[v + 2];
+      slots[i] = drifting++;
+    }
+    batch.count = drifting;
+    if (drifting > 0) flight(batch, deltaTime);
+    for (let b = 0; b < drifting; b++) {
+      const v = batch.index[b] * 3;
+      this.velocity[v] = batch.velocity[b * 3];
+      this.velocity[v + 1] = batch.velocity[b * 3 + 1];
+      this.velocity[v + 2] = batch.velocity[b * 3 + 2];
+    }
+    // Each where it has come to, turned by its tumble; landing changes the heaps the next lands on
+    const q = quat.create();
+    const from = quat.create();
+    const lean = quat.create();
+    const normal = vec3.create();
+    const axis = vec3.create();
+    const position: Vec3 = [0, 0, 0];
+    let kept = 0;
+    for (let i = 0; i < flying; i++) {
+      const index = this.flying[i];
       const t = this.time - this.born[index];
       const s = index * 7;
       const v = index * 3;
@@ -1300,13 +1356,11 @@ export class PropPile {
         position[1] -= 0.5 * gravity * t * t;
         vy = this.velocity[v + 1] - gravity * t;
       } else {
-        for (let k = 0; k < 3; k++) {
-          position[k] = this.pose[s + k];
-          velocity[k] = this.velocity[v + k];
-        }
-        flight(index, position, velocity, deltaTime);
-        this.velocity.set(velocity, v);
-        vy = velocity[1];
+        const b = slots[i] * 3;
+        position[0] = batch.position[b];
+        position[1] = batch.position[b + 1];
+        position[2] = batch.position[b + 2];
+        vy = this.velocity[v + 1];
       }
       const r = index * 4;
       const turned = this.spin[r + 3] * SPIN_DECAY * (1 - Math.exp(-t / SPIN_DECAY));
@@ -1315,10 +1369,15 @@ export class PropPile {
         vec3.set(axis, this.spin[r], this.spin[r + 1], this.spin[r + 2]),
         turned,
       );
-      quat.multiply(q, q, this.start.subarray(s + 3, s + 7) as unknown as quat);
-      const heap = this.topAt(position[0], position[2]);
-      const ground = Math.max(this.floor[index], heap ?? -Infinity) + this.layer[index] / 2;
-      if (vy < 0 && position[1] <= ground) {
+      quat.set(from, this.start[s + 3], this.start[s + 4], this.start[s + 5], this.start[s + 6]);
+      quat.multiply(q, q, from);
+      // Only one coming down lands, on the ground it left or on the heap under it
+      const ground =
+        vy < 0
+          ? Math.max(this.floor[index], this.topAt(position[0], position[2]) ?? -Infinity) +
+            this.layer[index] / 2
+          : -Infinity;
+      if (position[1] <= ground) {
         position[1] = ground;
         vec3.transformQuat(normal, UP, q);
         quat.rotationTo(lean, normal, normal[1] >= 0 ? UP : DOWN);
@@ -1332,13 +1391,33 @@ export class PropPile {
         moved(index);
         continue;
       }
-      this.pose.set(position, s);
-      this.pose.set(q, s + 3);
+      this.pose[s] = position[0];
+      this.pose[s + 1] = position[1];
+      this.pose[s + 2] = position[2];
+      this.pose[s + 3] = q[0];
+      this.pose[s + 4] = q[1];
+      this.pose[s + 5] = q[2];
+      this.pose[s + 6] = q[3];
       moved(index);
       this.flying[kept++] = index;
     }
     this.flying.length = kept;
     this.columnsCurrent = false;
+  }
+
+  // The flight batch and the slot of each flying prop in it, with room for `count` props
+  private batchOf(count: number): FlightBatch {
+    if (this.batch.index.length < count) {
+      const room = Math.max(count, 2 * this.batch.index.length);
+      this.batch = {
+        count: 0,
+        index: new Int32Array(room),
+        position: new Float64Array(room * 3),
+        velocity: new Float32Array(room * 3),
+      };
+      this.slotOf = new Int32Array(room);
+    }
+    return this.batch;
   }
 
   private fly(index: number, ground: number, ballistic: boolean, unit: number): void {
