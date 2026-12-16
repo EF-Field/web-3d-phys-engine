@@ -154,6 +154,38 @@ describe('PropPile', () => {
     expect(seen.pose.slice(3)).not.toEqual(seen.turnBefore);
   });
 
+  it('strikes a flying prop once, and again only when the blow is well past', () => {
+    const pile = new PropPile(1, 1);
+    pile.add(0, [0.5, 0.05, 0.5], FLAT, 0.1);
+    pile.lift(
+      new Scope().sphere(0.5, 0, 0.5, 1),
+      () => Infinity,
+      (out, offset) => out.set([0, 10, 0], offset),
+      { individual: 0 },
+      1,
+    );
+    const wind = flightIn([0, 1.05, 0]);
+    pile.advance(1 / 60, 9.81, wind, () => {});
+    let struck = 0;
+    const strike = () =>
+      pile.strikeFlying(
+        new Scope().sphere(0.5, 0, 0.5, 100),
+        () => true,
+        () => struck++,
+        1,
+      );
+    strike();
+    strike();
+    expect(struck).toBe(1);
+    // Three frames on the blade is still in it; a tenth of a second on, another blow lands
+    for (let frame = 0; frame < 3; frame++) pile.advance(1 / 60, 9.81, wind, () => {});
+    strike();
+    expect(struck).toBe(1);
+    for (let frame = 0; frame < 4; frame++) pile.advance(1 / 60, 9.81, wind, () => {});
+    strike();
+    expect(struck).toBe(2);
+  });
+
   it('slides what lands on a steep heap down its side, so heaps stand as cones', () => {
     const pile = new PropPile(200, 1);
     for (let i = 0; i < 200; i++) {

@@ -48,6 +48,9 @@ const TINTS: Record<number, [number, number]> = {
   [PropState.CLUSTERED]: encodeInstanceEmission(0.3, 2.4, 0.5),
 };
 const UNTINTED = encodeInstanceEmission(0, 0, 0);
+// A result that wrote more than one prop in this many has its poses taken as whole arrays: a
+// prop's pose copied by itself costs what tens of them cost copied in one block
+const WHOLE = 16;
 
 /**
  * The main thread's side of the loose props' simulation, which runs elsewhere (PropBackend: a
@@ -354,8 +357,6 @@ export class PropWorldSystem extends System {
     }
   }
 
-  // Takes the result that came in since the last frame: each prop it wrote is blended from where
-  // it is drawn now to where it was written, but one placed by the call, drawn where it was put
   // The planes about what the camera sees now, none without a camera
   private view(): Float32Array | undefined {
     const camera = this.world
@@ -364,6 +365,8 @@ export class PropWorldSystem extends System {
     return camera && viewPlanes(camera.viewProjectionMatrix);
   }
 
+  // Takes the result that came in since the last frame: each prop it wrote is blended from where
+  // it is drawn now to where it was written, but one placed by the call, drawn where it was put
   private take(): boolean {
     const result = this.result;
     this.result = undefined;
@@ -385,16 +388,25 @@ export class PropWorldSystem extends System {
       component.stats = fieldStats;
       const { poses, written } = field.output;
       const { shown, from, to, blending, inBlend } = field;
-      for (const i of blending) {
-        const at = i * POSE_FLOATS;
-        for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = shown[at + k];
+      // A result that wrote a good part of the field: the arrays are copied whole, which gives
+      // every prop what the props it wrote and those being blended are to get (a prop it did not
+      // write has in `poses` what `to` has of it, and is blended from nowhere)
+      const whole = written[0] * WHOLE > inBlend.length;
+      if (whole) {
+        from.set(shown);
+        to.set(poses);
+      } else {
+        for (const i of blending) {
+          const at = i * POSE_FLOATS;
+          for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = shown[at + k];
+        }
       }
       const beside = VIEW_BESIDE * component.unit;
       let left = false;
       for (let n = 1; n <= written[0]; n++) {
         const i = written[n];
         const at = i * POSE_FLOATS;
-        for (let k = 0; k < POSE_FLOATS; k++) to[at + k] = poses[at + k];
+        if (!whole) for (let k = 0; k < POSE_FLOATS; k++) to[at + k] = poses[at + k];
         field.places.moved(i);
         // One nobody can see before the next result is drawn where it is, once, not blended there
         if (view && !inView(view, to[at], to[at + 1], to[at + 2], beside)) {
@@ -407,7 +419,7 @@ export class PropWorldSystem extends System {
           continue;
         }
         if (inBlend[i]) continue;
-        for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = shown[at + k];
+        if (!whole) for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = shown[at + k];
         inBlend[i] = 1;
         blending.push(i);
       }

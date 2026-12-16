@@ -1,10 +1,10 @@
 import { KernelCall } from '@kernels/kernel';
-import { fluidFly } from '@kernels/library';
+import { fluidFly, spinTurn } from '@kernels/library';
 import type { KernelModule } from '@kernels/module';
 import { Table } from '@kernels/table';
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
-import type { FlightBatch } from '../../../components/physics/PropPile';
+import type { FlightBatch, TumbleBatch } from '../../../components/physics/PropPile';
 import type { Vec3 } from '../../../types/types';
 import { type PropFacts, WAKE_TURBULENCE } from './facts';
 import type { PropModels } from './models';
@@ -12,6 +12,8 @@ import type { PropField } from './PropWorld';
 
 // A batch as the flight kernel reads it
 const FLIGHT_ROWS = { position: 3, velocity: 3, flow: 3, rate: 1 } as const;
+// A batch of tumbles as the spin kernel reads it
+const TUMBLE_ROWS = { age: 1, rate: 1, cos: 1, sin: 1 } as const;
 
 /**
  * A step of the flight of a field's props that fly without bodies (FlightBatch), in the air that
@@ -37,10 +39,31 @@ export class PropFlight {
   // in the world the batch flies
   private readonly fly: KernelCall<typeof fluidFly.layout>;
   private rows: Table<typeof FLIGHT_ROWS>;
+  private readonly spin: KernelCall<typeof spinTurn.layout>;
+  private turns: Table<typeof TUMBLE_ROWS>;
 
   constructor(private readonly kernels: KernelModule) {
     this.fly = new KernelCall(kernels, fluidFly);
     this.rows = this.rowsFor(1);
+    this.spin = new KernelCall(kernels, spinTurn);
+    this.turns = this.turnsFor(1);
+  }
+
+  /** What the spins of `batch`, dying away with the time constant `decay`, have turned by. */
+  turn(batch: TumbleBatch, decay: number): void {
+    const { count } = batch;
+    if (count === 0) return;
+    if (this.turns.capacity < count) {
+      this.turns.release();
+      this.turns = this.turnsFor(count);
+    }
+    const turns = this.turns;
+    turns.count = count;
+    turns.plane('age').set(batch.age.subarray(0, count));
+    turns.plane('rate').set(batch.rate.subarray(0, count));
+    this.spin.set({ decay }).run(0, turns.rows);
+    batch.cos.set(turns.plane('cos').subarray(0, count));
+    batch.sin.set(turns.plane('sin').subarray(0, count));
   }
 
   /**
@@ -158,6 +181,17 @@ export class PropFlight {
       velocity: rows.addresses('velocity'),
     });
     return rows;
+  }
+
+  private turnsFor(count: number): Table<typeof TUMBLE_ROWS> {
+    const turns = new Table(this.kernels, TUMBLE_ROWS, count);
+    this.spin.set({
+      age: turns.address('age'),
+      rate: turns.address('rate'),
+      cos: turns.address('cos'),
+      sin: turns.address('sin'),
+    });
+    return turns;
   }
 
   private reserve(slots: number): void {

@@ -15,8 +15,10 @@ import { ParticleRandom } from '../../rendering/particles/random';
 import { ballDrag, flightDrag, peel, quatOf } from '../propAir';
 import type { AirSource } from '../propAir';
 import { type PropFacts, type PropSweep, WAKE_TURBULENCE } from './facts';
+import { segmentDistance } from './hull';
 import { kickVelocity } from './kick';
 import { BROADSIDE, LEAF_RESTITUTION, type PropModels } from './models';
+import { FieldRows } from './fieldRows';
 import { PropFlight } from './flight';
 import { type FieldKind, type KickInput, PropState } from './protocol';
 import { type PropField, type PropWorld, SWARM_CELL } from './PropWorld';
@@ -71,6 +73,7 @@ export class PropPiles {
   private readonly reached: RAPIER.RigidBody[] = [];
   private readonly random = new ParticleRandom(0x9e1e);
   private readonly flight: PropFlight;
+  private readonly fields: FieldRows;
   // swarm's plates and cells, a step's worth, kept for the next to fill
   private swarmPlates = new Int32Array(0);
   private swarmCells = new Int32Array(0);
@@ -96,6 +99,9 @@ export class PropPiles {
   private readonly lean = quat.create();
   private readonly along = vec3.create();
   private readonly way = vec3.create();
+  // A blow's driven members and the way each goes (blow), by place among the members
+  private drove = new Uint8Array(0);
+  private ways = new Float32Array(0);
   private readonly normal = vec3.create();
   private readonly gained = new Float32Array(3);
   // Where the action at hand reaches, filled anew for each
@@ -106,6 +112,7 @@ export class PropPiles {
 
   constructor(private readonly world: PropWorld) {
     this.flight = new PropFlight(world.kernels);
+    this.fields = new FieldRows(world.kernels);
   }
 
   private timed(stage: string, run: () => void): void {
@@ -149,6 +156,7 @@ export class PropPiles {
             (batch, dt) => this.flight.step(facts, models, field, batch, dt),
             posed,
             (x, y, z) => facts.sees(x, y, z, field.unit),
+            (batch, decay) => this.flight.turn(batch, decay),
           );
         });
         this.timed('meet', () => this.meet(field, pile, deltaTime));
@@ -169,7 +177,10 @@ export class PropPiles {
     const flight = { carried: 0, packed: 0, slow: 0, speed: 0 };
     let n = 0;
     field.pile?.drifting((index, velocity, v) => {
-      const speed = Math.hypot(velocity[v], velocity[v + 1], velocity[v + 2]) / field.unit;
+      const x = velocity[v];
+      const y = velocity[v + 1];
+      const z = velocity[v + 2];
+      const speed = Math.sqrt(x * x + y * y + z * z) / field.unit;
       if (field.struck[index] !== 0) flight.carried++;
       if (field.packed[index]) flight.packed++;
       if (speed < RESTING) flight.slow++;
@@ -501,7 +512,7 @@ export class PropPiles {
         for (let k = 0; k < 3; k++) velocities[a + k] -= (out / away) * places[a + k];
       }
       sums[slot + 8] +=
-        masses[n] * Math.hypot(velocities[a], velocities[a + 1], velocities[a + 2]) ** 2;
+        masses[n] * (velocities[a] ** 2 + velocities[a + 1] ** 2 + velocities[a + 2] ** 2);
     }
     const share = (1 + LEAF_RESTITUTION) / 2 / wide ** 3;
     for (let n = 0; n < count; n++) {
@@ -937,12 +948,13 @@ export class PropPiles {
     }
     pile.holdFlying(
       facts.held,
-      (out, offset, position, index) => {
-        if (field.struck[index] !== 0) {
-          out.fill(0, offset, offset + 3);
-          return 0;
+      (batch) => {
+        this.fields.sample(sum, batch);
+        for (let n = 0; n < batch.count; n++) {
+          if (field.struck[batch.index[n]] === 0) continue;
+          batch.gained.fill(0, n * 3, n * 3 + 3);
+          batch.rate[n] = 0;
         }
-        return Physics.Field.sample(out, offset, sum, position);
       },
       deltaTime,
       gravity,
@@ -1097,6 +1109,7 @@ export class PropPiles {
     const struck = (out: Float32Array, offset: number, position: Vec3, index: number) => {
       out.fill(0, offset, offset + 3);
       flying(out, offset, position, index);
+      pile.hit(index);
     };
     // What a blade throws out of a ball flies through open air, where the blow and the air are
     // all that move it: it needs no body. What it throws off a heap skims the ground it lay on,
@@ -1171,12 +1184,26 @@ export class PropPiles {
       vec3.normalize(way, way);
       return true;
     };
+    // Which members the blow drives and which way, by their place among the members: worked out
+    // once a member
+    const count = cluster.members.length;
+    if (this.drove.length < count) {
+      this.drove = new Uint8Array(2 * count);
+      this.ways = new Float32Array(6 * count);
+    }
+    const drove = this.drove;
+    const ways = this.ways;
     let drivenMass = 0;
     let mass = 0;
-    pile.visit(cluster, (position, index) => {
+    pile.visit(cluster, (position, index, k) => {
       const m = massOf(index);
       mass += m;
-      if (driven(position)) drivenMass += m;
+      drove[k] = driven(position) ? 1 : 0;
+      if (!drove[k]) return;
+      drivenMass += m;
+      ways[k * 3] = way[0];
+      ways[k * 3 + 1] = way[1];
+      ways[k * 3 + 2] = way[2];
     });
     if (!(drivenMass > 0)) return false;
     // The blade's speed across itself where it comes nearest the ball's middle
@@ -1192,14 +1219,13 @@ export class PropPiles {
     const from = vec3.clone(target);
     pile.strip(
       cluster,
-      (position) => apart > 0 || driven(position),
-      (out, offset, position, index) => {
-        if (driven(position)) {
+      (_, __, k) => apart > 0 || drove[k] === 1,
+      (out, offset, position, index, k) => {
+        if (drove[k]) {
           // Each as fast across the blade as the blade there goes, shared likewise
-          const here = vec3.length(normal) > 0 ? shared : 0;
-          out[offset] = way[0] * here;
-          out[offset + 1] = way[1] * here;
-          out[offset + 2] = way[2] * here;
+          out[offset] = ways[k * 3] * shared;
+          out[offset + 1] = ways[k * 3 + 1] * shared;
+          out[offset + 2] = ways[k * 3 + 2] * shared;
         } else {
           vec3.subtract(way, position, from);
           vec3.scaleAndAdd(way, way, axis, -vec3.dot(way, axis));
@@ -1210,6 +1236,7 @@ export class PropPiles {
           out[offset + 2] = way[2] * apart;
         }
         field.strike(index);
+        pile.hit(index);
       },
       { individual: 0 },
       field.unit,
@@ -1437,22 +1464,6 @@ export function firstTouching<T extends { position: ReadonlyVec3; radius: number
   });
   if (first === Infinity) return undefined;
   return [clusters[Math.floor(first / n)], clusters[first % n]];
-}
-
-// How far `p` lies from the segment `a` → `b`
-function segmentDistance(p: ReadonlyVec3, a: ReadonlyVec3, b: ReadonlyVec3): number {
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
-  const dz = b[2] - a[2];
-  const length = dx * dx + dy * dy + dz * dz;
-  const along =
-    length > 0
-      ? Math.min(
-          1,
-          Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy + (p[2] - a[2]) * dz) / length),
-        )
-      : 0;
-  return Math.hypot(a[0] + dx * along - p[0], a[1] + dy * along - p[1], a[2] + dz * along - p[2]);
 }
 
 function reaches(region: Physics.Volume.Shape, p: Vec3 | vec3, r: number): boolean {

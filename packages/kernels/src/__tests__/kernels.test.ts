@@ -2,7 +2,17 @@ import { Physics } from '@physics';
 import { createNoise4D } from 'simplex-noise';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { cutRows, KernelCall } from '../kernel';
-import { fluidFly, gridScalar, gridVelocity, simplexNoise4, simplexNoise4Vector } from '../library';
+import {
+  FIELD_LAW,
+  FIELD_SHAPE,
+  fieldSource,
+  fluidFly,
+  gridScalar,
+  gridVelocity,
+  simplexNoise4,
+  simplexNoise4Vector,
+  spinTurn,
+} from '../library';
 import { loadKernels } from '../load';
 import type { KernelModule } from '../module';
 import { simplexTables } from '../noise';
@@ -275,5 +285,117 @@ describe('the module', () => {
       [0, quad],
       [quad, 2 * quad],
     ]);
+  });
+});
+
+describe('the spin kernel', () => {
+  it('turns each body as far as a spin dying away has, as half-angle cosine and sine', () => {
+    const random = seeded(5);
+    const decay = 0.8;
+    const table = new Table(kernels, { age: 1, rate: 1, cos: 1, sin: 1 }, ROWS);
+    table.count = ROWS;
+    for (let row = 0; row < ROWS; row++) {
+      table.plane('age')[row] = row % 11 === 0 ? 0 : random() * 20;
+      table.plane('rate')[row] = random() * 60 - 30;
+    }
+    new KernelCall(kernels, spinTurn)
+      .set({
+        decay,
+        age: table.address('age'),
+        rate: table.address('rate'),
+        cos: table.address('cos'),
+        sin: table.address('sin'),
+      })
+      .run(0, table.rows);
+    for (let row = 0; row < ROWS; row++) {
+      const age = table.plane('age')[row];
+      const half = (table.plane('rate')[row] * decay * Physics.approach(age, decay)) / 2;
+      expect(table.plane('cos')[row]).toBeCloseTo(Math.cos(half), 5);
+      expect(table.plane('sin')[row]).toBeCloseTo(Math.sin(half), 5);
+    }
+  });
+});
+
+describe('the field kernel', () => {
+  it('adds up what the sources that reach each point give it, as Physics.Field.sample does', () => {
+    const random = seeded(9);
+    const sum = Physics.Field.sum([
+      {
+        region: { kind: 'sphere', center: [1, 2, -1], radius: 3 },
+        law: { kind: 'radial', strength: -40, core: 0.5 },
+        at: [1, 2, -1],
+        damping: 2,
+      },
+      {
+        region: { kind: 'cylinder', base: [-2, -1, 0], radius: 2.5, height: 4 },
+        law: { kind: 'uniform', acceleration: [0, 12, -3] },
+        at: [0, 0, 0],
+        damping: 0,
+      },
+      {
+        region: { kind: 'capsule', from: [-3, 0, -3], to: [2, 3, 1], radius: 1.5 },
+        law: { kind: 'radial', strength: 25, core: 1, falloff: 'inverseSquare' },
+        at: [0, 1, -1],
+        damping: 0.5,
+      },
+      {
+        region: { kind: 'box', center: [2, 0, 2], size: [4, 3, 5] },
+        law: { kind: 'radial', strength: 9, core: 0 },
+        at: [2, 0, 2],
+        damping: 1,
+      },
+    ]);
+    const table = new Table(kernels, { point: 3, gained: 3, rate: 1 }, ROWS);
+    table.count = ROWS;
+    for (let row = 0; row < ROWS; row++) {
+      for (let k = 0; k < 3; k++) table.plane('point', k)[row] = random() * 9 - 4.5;
+    }
+    // A point on a radial source itself
+    for (let k = 0; k < 3; k++) table.plane('point', k)[7] = [2, 0, 2][k];
+    const call = new KernelCall(kernels, fieldSource).set({
+      point: table.addresses('point'),
+      gained: table.addresses('gained'),
+      rate: table.address('rate'),
+    });
+    sum.sources.forEach(({ region, law, at, damping }, i) => {
+      const [low, high] = sum.bounds[i];
+      call.set({ low, high, damping });
+      if (region.kind === 'sphere') {
+        call.set({ shape: FIELD_SHAPE.sphere, a: region.center, radius: region.radius });
+      } else if (region.kind === 'cylinder') {
+        call.set({
+          shape: FIELD_SHAPE.cylinder,
+          a: region.base,
+          b: [0, region.height, 0],
+          radius: region.radius,
+        });
+      } else if (region.kind === 'capsule') {
+        call.set({ shape: FIELD_SHAPE.capsule, a: region.from, b: region.to, radius: region.radius });
+      } else if (region.kind === 'box') {
+        call.set({ shape: FIELD_SHAPE.box, a: region.center, b: region.size.map((s) => s / 2) });
+      }
+      if (law.kind === 'uniform') call.set({ law: FIELD_LAW.uniform, at: law.acceleration });
+      else {
+        call.set({
+          law: law.falloff === 'inverseSquare' ? FIELD_LAW.inverseSquare : FIELD_LAW.constant,
+          at,
+          strength: law.strength,
+          core: law.core,
+        });
+      }
+      call.run(0, table.rows);
+    });
+    const expected = [0, 0, 0];
+    let reached = 0;
+    for (let row = 0; row < ROWS; row++) {
+      const point = [0, 1, 2].map((k) => table.plane('point', k)[row]);
+      const rate = Physics.Field.sample(expected, 0, sum, point);
+      if (rate > 0 || expected.some((value) => value !== 0)) reached++;
+      for (let k = 0; k < 3; k++) {
+        expect(table.plane('gained', k)[row]).toBeCloseTo(expected[k], 3);
+      }
+      expect(table.plane('rate')[row]).toBeCloseTo(rate, 5);
+    }
+    expect(reached).toBeGreaterThan(ROWS / 4);
   });
 });

@@ -20,6 +20,9 @@ const QUEUED = 2;
 const FLYING = 3;
 const CLUSTERED = 4;
 
+// Seconds: how long after a blow has struck a prop no other strikes it. A blade goes on through
+// what it has just struck for some frames, and what it struck goes on with it
+const STRUCK_IMMUNE = 0.1;
 // Seconds: how fast a flying prop's tumble dies down
 const SPIN_DECAY = 0.8;
 // Radians a second of tumble a flying prop takes per world unit a second it leaves with,
@@ -90,11 +93,54 @@ export interface FlightBatch {
   velocity: Float32Array;
 }
 
+const byIndex = (a: number, b: number): number => a - b;
+
 /**
  * Moves the props of `batch` on by `dt` seconds through the air, their positions and velocities
  * in place: the air's law, which the pile does not know.
  */
 export type Flight = (batch: FlightBatch, dt: number) => void;
+
+/**
+ * The flying props' tumbles, a prop a slot: how long each has flown (`age`, seconds) and the
+ * rate it left spinning at (`rate`, radians a second), and what its spin has turned it by since,
+ * as the cosine and sine of half the angle (`cos`, `sin`).
+ */
+export interface TumbleBatch {
+  count: number;
+  age: Float32Array;
+  rate: Float32Array;
+  cos: Float32Array;
+  sin: Float32Array;
+}
+
+/** Fills `cos` and `sin` of `batch` for a spin dying away with the time constant `decay`. */
+export type Tumble = (batch: TumbleBatch, decay: number) => void;
+
+/**
+ * The flying props force fields may reach, a prop a slot: which each is and where (three numbers
+ * a slot), and what the fields give it there: the acceleration it gains (`gained`, three numbers
+ * a slot, world units a second²) and the rate its motion dies away at (`rate`, per second).
+ */
+export interface HeldBatch {
+  count: number;
+  index: Int32Array;
+  position: Float64Array;
+  gained: Float32Array;
+  rate: Float32Array;
+}
+
+/** Fills `gained` and `rate` of `batch`: the fields' law, which the pile does not know. */
+export type Hold = (batch: HeldBatch) => void;
+
+/** The tumble by the formula itself, a slot at a time. */
+export const tumbleBySlot: Tumble = (batch, decay) => {
+  for (let slot = 0; slot < batch.count; slot++) {
+    const half = (batch.rate[slot] * decay * Physics.approach(batch.age[slot], decay)) / 2;
+    batch.cos[slot] = Math.cos(half);
+    batch.sin[slot] = Math.sin(half);
+  }
+};
 
 /**
  * The props of a field lying in heaps: out of the collision world (their bodies off), their poses
@@ -119,9 +165,19 @@ export class PropPile {
   // Its spin's axis times the orientation it left at (quaternions): what turns it in `advance`
   private readonly turn: Float32Array;
   private readonly born: Float32Array;
+  // When a blow last struck it, the pile's time
+  private readonly struckAt: Float32Array;
   private readonly floor: Float32Array;
   private readonly ballistic: Uint8Array;
   private flying: number[] = [];
+  private tookOff = false;
+  private held: HeldBatch = {
+    count: 0,
+    index: new Int32Array(0),
+    position: new Float64Array(0),
+    gained: new Float32Array(0),
+    rate: new Float32Array(0),
+  };
   // The flying props the air moves, packed for a step of their flight (advance), and where in
   // it each of `flying` lies
   private batch: FlightBatch = {
@@ -131,6 +187,13 @@ export class PropPile {
     velocity: new Float32Array(0),
   };
   private slotOf = new Int32Array(0);
+  private tumble: TumbleBatch = {
+    count: 0,
+    age: new Float32Array(0),
+    rate: new Float32Array(0),
+    cos: new Float32Array(0),
+    sin: new Float32Array(0),
+  };
   // Where the props lie and fly: the heaps by the column each prop is counted in (its place in
   // the heap, wherever it is drawn while it settles), the highest crown first, and the flying
   // props by the cell each is in
@@ -220,6 +283,7 @@ export class PropPile {
     this.spin = new Float32Array(count * 4);
     this.turn = new Float32Array(count * 4);
     this.born = new Float32Array(count);
+    this.struckAt = new Float32Array(count).fill(-Infinity);
     this.floor = new Float32Array(count);
     this.ballistic = new Uint8Array(count);
     this.listed = new Uint8Array(count);
@@ -295,6 +359,22 @@ export class PropPile {
     const { items, count } = this.index.select(this.aloft, scope);
     for (let n = 0; n < count; n++) {
       if (this.state[items[n]] === FLYING) visit(items[n]);
+    }
+  }
+
+  // Visits the flying props in the cells `scope` reaches into, and when those are most of the
+  // flying props, every flying prop in the order they lie in memory: for a visit that tells by
+  // itself which of them it acts on, and reads enough of each that the order is what it costs
+  private flyingAbout(scope: Scope, visit: (index: number) => void): void {
+    const { items, count } = this.index.select(this.aloft, scope);
+    if (count * 2 < this.flying.length) {
+      for (let n = 0; n < count; n++) {
+        if (this.state[items[n]] === FLYING) visit(items[n]);
+      }
+      return;
+    }
+    for (const index of this.flying) {
+      if (this.state[index] === FLYING) visit(index);
     }
   }
 
@@ -625,13 +705,16 @@ export class PropPile {
     const v = index * 3;
     // A ballistic prop's velocity now is its throw's less what gravity has taken since
     const fall = this.ballistic[index] ? gravity * (this.time - this.born[index]) : 0;
-    return Math.hypot(this.velocity[v], this.velocity[v + 1] - fall, this.velocity[v + 2]);
+    const x = this.velocity[v];
+    const y = this.velocity[v + 1] - fall;
+    const z = this.velocity[v + 2];
+    return Math.sqrt(x * x + y * y + z * z);
   }
 
   /**
    * The flying props force fields reach, which lie in `scope`, are held for `dt` seconds: each gains the acceleration
-   * `sample` gives the prop `index` where it is (world units a second², into
-   * `out` at `offset`) and its motion dies away at the rate `sample` returns, per second. One it
+   * `sample` gives it where it is and its motion dies away at the rate `sample` gives it (HeldBatch:
+   * all of them at once, for where they are when the stage begins). One it
    * gives neither flies on as it was.
    * One slower than `still` goes into the cluster `rests` names for it, if any, where it is: it
    * has come to rest in the air. `rests` is told whether something holds it there (`held`): what
@@ -640,7 +723,7 @@ export class PropPile {
    */
   holdFlying(
     scope: Scope,
-    sample: (out: Float32Array, offset: number, position: Vec3, index: number) => number,
+    sample: Hold,
     dt: number,
     gravity: number,
     still: number,
@@ -654,18 +737,38 @@ export class PropPile {
     const position: Vec3 = [0, 0, 0];
     const gained = new Float32Array(3);
     const p = this.pose;
-    this.flyingIn(scope, (index) => {
+    const velocity = this.velocity;
+    let held = this.heldFor(this.flights.count);
+    let count = 0;
+    this.flyingAbout(scope, (index) => {
+      if (count === held.index.length) held = this.heldFor(2 * count);
       const s = index * 7;
-      position[0] = p[s];
-      position[1] = p[s + 1];
-      position[2] = p[s + 2];
+      const a = count * 3;
+      held.index[count++] = index;
+      held.position[a] = p[s];
+      held.position[a + 1] = p[s + 1];
+      held.position[a + 2] = p[s + 2];
+    });
+    held.count = count;
+    sample(held);
+    for (let n = 0; n < count; n++) {
+      const index = held.index[n];
+      // One an earlier of them took into its cluster flies no more
+      if (this.state[index] !== FLYING) continue;
+      const a = n * 3;
+      const rate = held.rate[n];
+      gained[0] = held.gained[a];
+      gained[1] = held.gained[a + 1];
+      gained[2] = held.gained[a + 2];
+      if (rate === 0 && gained[0] === 0 && gained[1] === 0 && gained[2] === 0) continue;
+      const s = index * 7;
       const v = index * 3;
-      const velocity = this.velocity;
+      position[0] = held.position[a];
+      position[1] = held.position[a + 1];
+      position[2] = held.position[a + 2];
       // A ballistic prop's velocity now is its throw's less what gravity has taken since
       const fall = this.ballistic[index] ? gravity * (this.time - this.born[index]) : 0;
       const speed = this.speedOf(index, gravity);
-      const rate = sample(gained, 0, position, index);
-      if (rate === 0 && gained[0] === 0 && gained[1] === 0 && gained[2] === 0) return;
       // A throw rises against no drag to the height it was given, the fields' accelerations added
       // to it; once it has risen, a field takes it over and it flies freely from there
       const rising = this.ballistic[index] === 1 && velocity[v + 1] - fall > 0;
@@ -674,7 +777,9 @@ export class PropPile {
         this.ballistic[index] = 0;
       }
       if (speed < still) {
-        const net = Math.hypot(gained[0], gained[1] - gravity, gained[2]);
+        const net = Math.sqrt(
+          gained[0] * gained[0] + (gained[1] - gravity) ** 2 + gained[2] * gained[2],
+        );
         const held = net * (this.time - this.born[index]) > 2 * still;
         const cluster = rests(position, gained, index, held);
         if (cluster) {
@@ -685,7 +790,7 @@ export class PropPile {
             p.subarray(s + 3, s + 7),
             this.layer[index],
           );
-          return;
+          continue;
         }
       }
       const kept = Math.exp(-rate * dt);
@@ -699,14 +804,37 @@ export class PropPile {
           velocity[v + k] += dv;
           this.start[s + k] -= dv * t;
         }
-        return;
+        continue;
       }
       for (let k = 0; k < 3; k++) velocity[v + k] = (velocity[v + k] + gained[k] * dt) * kept;
-    });
+    }
+  }
+
+  // The batch of the props the fields may reach, with room for `count`, what it holds kept
+  private heldFor(count: number): HeldBatch {
+    const was = this.held;
+    if (was.index.length >= count) return was;
+    const room = Math.max(count, 2 * was.index.length);
+    this.held = {
+      count: was.count,
+      index: new Int32Array(room),
+      position: new Float64Array(room * 3),
+      gained: new Float32Array(room * 3),
+      rate: new Float32Array(room),
+    };
+    this.held.index.set(was.index);
+    this.held.position.set(was.position);
+    return this.held;
+  }
+
+  /** A blow has struck a prop: no other strikes it while it flies for STRUCK_IMMUNE. */
+  hit(index: number): void {
+    this.struckAt[index] = this.time;
   }
 
   /**
-   * The flying props in `scope` that `inside` holds are struck:
+   * The flying props in `scope` that `inside` holds are struck, but those a blow struck too
+   * lately (`hit`):
    * each takes the velocity `struck` gives it (world units a second, into `out` at `offset`, for
    * the prop `index` at `position`) and flies on from where it is through the air, tumbling as a
    * prop leaving that fast does (`unit` world units a metre).
@@ -719,12 +847,14 @@ export class PropPile {
   ): void {
     const position: Vec3 = [0, 0, 0];
     this.flyingIn(scope, (index) => {
+      if (this.time - this.struckAt[index] < STRUCK_IMMUNE) return;
       const s = index * 7;
       position[0] = this.pose[s];
       position[1] = this.pose[s + 1];
       position[2] = this.pose[s + 2];
       if (!inside(position)) return;
       struck(this.velocity, index * 3, position, index);
+      this.struckAt[index] = this.time;
       this.launch(index, this.floor[index], false, unit);
     });
   }
@@ -1066,31 +1196,42 @@ export class PropPile {
     pose[s + 6] = turn[3];
   }
 
-  /** Visits a cluster's members, each with where it is in the world. */
-  visit(cluster: PropCluster, each: (position: Vec3, index: number) => void): void {
+  /**
+   * Visits a cluster's members in the order `strip` goes through them, each with where it is in
+   * the world and its place `k` in that order.
+   */
+  visit(cluster: PropCluster, each: (position: Vec3, index: number, k: number) => void): void {
     const turn = quat.create();
     const at = vec3.create();
     const position: Vec3 = [0, 0, 0];
-    for (const index of cluster.members) {
-      this.place(cluster, index, at, turn);
+    const members = cluster.members;
+    for (let k = 0; k < members.length; k++) {
+      this.place(cluster, members[k], at, turn);
       position[0] = at[0];
       position[1] = at[1];
       position[2] = at[2];
-      each(position, index);
+      each(position, members[k], k);
     }
   }
 
   /**
-   * Strips a cluster of the members `leaves(position, depth)` picks (`depth` how far in from the
-   * ball's surface it sits), each leaving with the velocity `velocityOf` gives at its position
+   * Strips a cluster of the members `leaves(position, depth, k)` picks (`depth` how far in from
+   * the ball's surface it sits, `k` its place among the members as `visit` goes through them),
+   * each leaving with the velocity `velocityOf` gives at its position
    * plus the ball's own, as a lift's props do (`flight`); the outermost of the rest move into the
    * slots they left (vacate).
    * How many left.
    */
   strip(
     cluster: PropCluster,
-    leaves: (position: Vec3, depth: number) => boolean,
-    velocityOf: (out: Float32Array, offset: number, position: Vec3, index: number) => void,
+    leaves: (position: Vec3, depth: number, k: number) => boolean,
+    velocityOf: (
+      out: Float32Array,
+      offset: number,
+      position: Vec3,
+      index: number,
+      k: number,
+    ) => void,
     flight: LiftFlight,
     unit: number,
   ): number {
@@ -1109,10 +1250,10 @@ export class PropPile {
       position[0] = at[0];
       position[1] = at[1];
       position[2] = at[2];
-      if (!leaves(position, depth)) continue;
+      if (!leaves(position, depth, k)) continue;
       gone.push(k);
       const v = index * 3;
-      velocityOf(this.velocity, v, position, index);
+      velocityOf(this.velocity, v, position, index, k);
       this.become(index, NONE);
       this.owner[index] = undefined;
       cluster.volume -= this.volumeOf(this.layer[index]);
@@ -1306,6 +1447,7 @@ export class PropPile {
     flight: Flight,
     moved: (index: number) => void,
     seen: (x: number, y: number, z: number) => boolean = () => true,
+    tumble: Tumble = tumbleBySlot,
   ): void {
     this.time += deltaTime;
     this.settleOn(moved);
@@ -1319,11 +1461,18 @@ export class PropPile {
       this.flying[flying++] = index;
     }
     this.flying.length = flying;
+    if (this.tookOff) {
+      this.flying.sort(byIndex);
+      this.tookOff = false;
+    }
     const batch = this.batchOf(flying);
     const slots = this.slotOf;
+    const turned = this.tumble;
     let drifting = 0;
     for (let i = 0; i < flying; i++) {
       const index = this.flying[i];
+      turned.age[i] = this.time - this.born[index];
+      turned.rate[i] = this.spin[index * 4 + 3];
       if (this.ballistic[index]) continue;
       const s = index * 7;
       const v = index * 3;
@@ -1339,6 +1488,8 @@ export class PropPile {
     }
     batch.count = drifting;
     if (drifting > 0) flight(batch, deltaTime);
+    turned.count = flying;
+    tumble(turned, SPIN_DECAY);
     for (let b = 0; b < drifting; b++) {
       const v = batch.index[b] * 3;
       this.velocity[v] = batch.velocity[b * 3];
@@ -1387,9 +1538,8 @@ export class PropPile {
       if (turns) {
         // A turn by θ about an axis a, from q: cos(θ/2)·q + sin(θ/2)·(a·q)
         const r = index * 4;
-        const half = (this.spin[r + 3] * SPIN_DECAY * (1 - Math.exp(-t / SPIN_DECAY))) / 2;
-        const c = Math.cos(half);
-        const n = Math.sin(half);
+        const c = turned.cos[i];
+        const n = turned.sin[i];
         q[0] = c * this.start[s + 3] + n * this.turn[r];
         q[1] = c * this.start[s + 4] + n * this.turn[r + 1];
         q[2] = c * this.start[s + 5] + n * this.turn[r + 2];
@@ -1438,6 +1588,13 @@ export class PropPile {
         velocity: new Float32Array(room * 3),
       };
       this.slotOf = new Int32Array(room);
+      this.tumble = {
+        count: 0,
+        age: new Float32Array(room),
+        rate: new Float32Array(room),
+        cos: new Float32Array(room),
+        sin: new Float32Array(room),
+      };
     }
     return this.batch;
   }
@@ -1449,6 +1606,7 @@ export class PropPile {
     if (this.listed[index]) return;
     this.listed[index] = 1;
     this.flying.push(index);
+    this.tookOff = true;
   }
 
   // Sets prop `index` flying from where it is now, at its velocity
@@ -1459,20 +1617,34 @@ export class PropPile {
     this.floor[index] = ground;
     this.ballistic[index] = ballistic ? 1 : 0;
     const v = index * 3;
-    const speed = Math.hypot(this.velocity[v], this.velocity[v + 1], this.velocity[v + 2]);
-    const axis = vec3.normalize(vec3.create(), [
-      this.random() - 0.5,
-      this.random() - 0.5,
-      this.random() - 0.5,
-    ]);
-    this.spin.set(axis, index * 4);
-    this.spin[index * 4 + 3] = (TUMBLE * speed) / unit;
+    const vx = this.velocity[v];
+    const vy = this.velocity[v + 1];
+    const vz = this.velocity[v + 2];
+    const speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
+    let ax = this.random() - 0.5;
+    let ay = this.random() - 0.5;
+    let az = this.random() - 0.5;
+    const length = Math.sqrt(ax * ax + ay * ay + az * az);
+    if (length > 0) {
+      ax /= length;
+      ay /= length;
+      az /= length;
+    }
+    const r = index * 4;
+    this.spin[r] = ax;
+    this.spin[r + 1] = ay;
+    this.spin[r + 2] = az;
+    this.spin[r + 3] = (TUMBLE * speed) / unit;
+    // The axis as a quaternion times the pose's: what the tumble turns the pose toward
     const p = this.pose;
-    const from = quat.fromValues(p[s + 3], p[s + 4], p[s + 5], p[s + 6]);
-    this.turn.set(
-      quat.multiply(from, quat.fromValues(axis[0], axis[1], axis[2], 0), from),
-      index * 4,
-    );
+    const bx = p[s + 3];
+    const by = p[s + 4];
+    const bz = p[s + 5];
+    const bw = p[s + 6];
+    this.turn[r] = ax * bw + ay * bz - az * by;
+    this.turn[r + 1] = ay * bw + az * bx - ax * bz;
+    this.turn[r + 2] = az * bw + ax * by - ay * bx;
+    this.turn[r + 3] = -ax * bx - ay * by - az * bz;
     this.become(index, FLYING);
   }
 

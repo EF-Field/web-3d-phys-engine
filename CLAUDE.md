@@ -182,7 +182,8 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   so a kernel reads four neighbouring rows as one vector) and the kernels that work on them
   (`kernel.ts`: a kernel is an exported name and a params layout, `KernelCall` its params
   block; `library.ts` declares the ones the module holds — staggered-grid and cell-field
-  sampling, 4D simplex noise matching `simplex-noise`, flight through air). The module is Rust
+  sampling, 4D simplex noise matching `simplex-noise`, flight through air, a dying spin's turn,
+  a force field's source over the points it reaches). The module is Rust
   (`crate/`, `wide` over simd128, no wasm-bindgen) and is checked in prebuilt
   (`wasm/kernels.wasm`; `pnpm --filter @web-3d-phys-engine/kernels build:wasm` rebuilds it,
   the only step that needs cargo) and `loadKernels` (`load.ts`) instantiates it through Vite's

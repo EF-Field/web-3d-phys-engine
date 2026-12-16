@@ -11,6 +11,7 @@ import { ParticleRandom } from '../../rendering/particles/random';
 import { inAirWave } from '../airWave';
 import type { AirSource, BlastWave, Eddies } from '../propAir';
 import type { AirWaveInput, KickInput, PropInput, SweepInput } from './protocol';
+import { hullDistance } from './hull';
 import { inView, VIEW_BESIDE } from './view';
 import { ShedVortices } from './vortices';
 
@@ -307,13 +308,9 @@ function sweptBy(rapier: typeof RAPIER, sweep: SweepInput, hits: Set<number>): P
           (p[2] - from[2]) * normal[2];
         if (Math.abs(out) > off + within) return false;
       }
-      const point = { x: p[0], y: p[1], z: p[2] };
-      const place = { x: at[0], y: at[1], z: at[2] };
-      if (reach <= 0) return shape.containsPoint(place, rotation, point);
-      const projection = shape.projectPoint(place, rotation, point, true);
-      if (projection.isInside) return true;
-      const q = projection.point;
-      return Math.hypot(q.x - p[0], q.y - p[1], q.z - p[2]) <= reach;
+      // The volume is its corners' hull grown by the blade's thickness: worked out here, a query
+      // of the shape costing a call a point, and its hull falling short of a flat sweep's quad
+      return hullDistance(hull, p[0], p[1], p[2]) <= within;
     },
     bladeAt: (point, target, velocity, along) => {
       vec3.subtract(offset, point, from);

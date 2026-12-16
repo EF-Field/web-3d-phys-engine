@@ -198,9 +198,11 @@ describe('the air flow as the props read it', () => {
       await t.run(0.5);
       lifted.push(piled - field.stats!.piled);
     }
-    // Under the lift speed the heap holds; over it its top layers go with the wind
+    // Under the lift speed the heap holds; over it its top layers go with the wind: more than
+    // one layer of its six leaves. How many more follows the order the flying leaves are worked
+    // through, which no law fixes
     expect(lifted[0]).toBe(0);
-    expect(lifted[1]).toBeGreaterThan(10);
+    expect(lifted[1]).toBeGreaterThan(6);
   });
 
   it('kicks every leaf of a heap within its column at once, in still air', async () => {

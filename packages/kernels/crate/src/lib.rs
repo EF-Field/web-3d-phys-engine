@@ -12,10 +12,12 @@
 //! (`src/__tests__`); the constants they need come in through the params.
 
 mod column;
+mod field;
 mod fluid;
 mod grid;
 mod memory;
 mod noise;
+mod spin;
 
 /// Rows a kernel takes at once: runs of rows begin and end on a multiple of it.
 pub const QUAD: usize = 4;

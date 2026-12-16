@@ -79,3 +79,45 @@ export const fluidFly = defineKernel('fluid_fly', {
   position: ['address', 3],
   velocity: ['address', 3],
 });
+
+/**
+ * A spin of `rate` radians a second dying away with the time constant `decay`, `age` seconds on,
+ * for each row: it has turned its body by rate · decay · Physics.approach(age, decay), and the
+ * cosine and sine of half that angle (a quaternion's) go into `cos` and `sin`.
+ */
+export const spinTurn = defineKernel('spin_turn', {
+  decay: 'f32',
+  age: 'address',
+  rate: 'address',
+  cos: 'address',
+  sin: 'address',
+});
+
+/** What a field source's region is (`shape` of `fieldSource`), and its law (`law`). */
+export const FIELD_SHAPE = { sphere: 0, cylinder: 1, capsule: 2, box: 3 } as const;
+export const FIELD_LAW = { uniform: 0, constant: 1, inverseSquare: 2 } as const;
+
+/**
+ * One source of a field (Physics.Field.Source) added to each row it reaches: its acceleration
+ * at the row's `point` to `gained`, its `damping` to `rate`; a row outside its region keeps what
+ * it had, so a field is a call a source over planes that start at zero (Physics.Field.sample).
+ * `low` and `high` are the region's bounds. The region is a sphere (`a` its center), an upright
+ * cylinder (`a` its base, `b[1]` its height), a capsule (from `a` to `b`) or a box (`a` its
+ * center, `b` half its size); the law uniform (`at` the acceleration) or radial from `at`.
+ */
+export const fieldSource = defineKernel('field_source', {
+  low: ['f32', 3],
+  high: ['f32', 3],
+  shape: 'i32',
+  a: ['f32', 3],
+  b: ['f32', 3],
+  radius: 'f32',
+  law: 'i32',
+  at: ['f32', 3],
+  strength: 'f32',
+  core: 'f32',
+  damping: 'f32',
+  point: ['address', 3],
+  gained: ['address', 3],
+  rate: 'address',
+});
