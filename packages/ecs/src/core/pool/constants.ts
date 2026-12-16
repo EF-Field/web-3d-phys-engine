@@ -35,6 +35,7 @@ import { ForceFieldViewComponent } from '../../components/physics/ForceFieldView
 import { StrikeTraceComponent } from '../../components/physics/StrikeTraceComponent';
 import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
 import { BlastComponent } from '../../components/physics/BlastComponent';
+import { WindMotorComponent } from '../../components/physics/WindMotorComponent';
 import { ImpulseComponent } from '../../components/physics/ImpulseComponent';
 import { HeatFieldComponent } from '../../components/physics/HeatFieldComponent';
 import { SpatialGridComponent } from '../../components/physics/SpatialGridComponent';
@@ -219,6 +220,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   ForceFieldComponent,
   BlastComponent,
   ImpulseComponent,
+  WindMotorComponent,
   HeatFieldComponent,
   AirFlowComponent,
   PhysicsZoneComponent,

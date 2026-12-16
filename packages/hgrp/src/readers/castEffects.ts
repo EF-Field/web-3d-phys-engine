@@ -22,6 +22,11 @@ export const HGRP_SWEEP: Extract<CastEffect, { kind: 'sweep' }> = {
 // launches one target, not a heap of leaves)
 export const HGRP_LAUNCH_SPREAD = 0.3;
 
+// m a blow-off or a crush lifts what it throws when its action gives no height of its own: the game
+// then plays the target's own blow-off animation, whatever the distance, and this is the height the
+// common mob's tops out at (EnemyAnimExtraData blowOffConfig of eny_0053_hsmob)
+export const HGRP_BLOW_OFF_HEIGHT = 0.66;
+
 // m under a landing's or a slam's center the ground it hits is found: a body lands on the ground it
 // is at (one hitting in the air sets nothing off), a slam strikes down from wherever the caster is
 const LANDING_REACH = 0.5;

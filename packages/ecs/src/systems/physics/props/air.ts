@@ -60,7 +60,7 @@ const FLOW_ROWS = { point: 3, air: 3, swirl: 3 } as const;
 /**
  * What the airs share of working a batch out: the point and the velocity of the slot at hand,
  * and one point's batch. The air the frame's actions leave on top of any air, a part at a time:
- * the vortices the blades shed, and the air blades, within which their air is all there is.
+ * the winds blowing, the vortices the blades shed, and the air blades, within which their air is all there is.
  */
 abstract class BatchedAir {
   protected readonly at = new Float64Array(3);
@@ -113,9 +113,41 @@ abstract class BatchedAir {
     }
   }
 
+  // Adds the winds' air to each slot of `out`, swirling as a wake does
+  protected addWinds(
+    out: Float32Array,
+    positions: Float64Array,
+    slots: Int32Array,
+    count: number,
+    turbulence: number,
+    eddies: Eddies,
+    swirl: vec3,
+  ): void {
+    const { winds } = this.facts;
+    if (winds.length === 0) return;
+    const { at, air } = this;
+    for (let i = 0; i < count; i++) {
+      const s = slots[i] * 3;
+      at[0] = positions[s];
+      at[1] = positions[s + 1];
+      at[2] = positions[s + 2];
+      vec3.zero(air);
+      let reached = false;
+      for (const wind of winds) reached = Physics.Wind.addVelocity(air, wind, at) || reached;
+      if (!reached) continue;
+      if (turbulence > 0) {
+        const gust = vec3.length(air) * turbulence;
+        vec3.scaleAndAdd(air, air, eddies.at(swirl, at), gust);
+      }
+      out[s] += air[0];
+      out[s + 1] += air[1];
+      out[s + 2] += air[2];
+    }
+  }
+
   // A bound on the speed the frame's actions add to the air at `point`, world units a second:
-  // what each wake whose sphere holds the point, each blast wave whose ring runs under it and the
-  // vortices about it can add (an air blade's air is all there is, and is not added)
+  // what each wake whose sphere holds the point, each blast wave whose ring runs under it, the winds
+  // and the vortices about it can add (an air blade's air is all there is, and is not added)
   protected stirredAt(point: Vec3 | vec3, wakes: readonly AirSource[]): number {
     const { facts } = this;
     let bound = facts.vortices.bound(point);
@@ -127,6 +159,11 @@ abstract class BatchedAir {
       const behind = (wave.front - d) / wave.width;
       const above = Math.max(0, point[1] - wave.center[1]) / wave.depth;
       if (behind >= 0 && behind < 1 && above < 1) bound += wave.peak;
+    }
+    for (const wind of facts.winds) {
+      const [low, high] = Physics.Wind.bounds(wind);
+      const within = low.every((value, axis) => point[axis] >= value && point[axis] <= high[axis]);
+      if (within) bound += Math.abs(wind.motor.speed);
     }
     return bound;
   }
@@ -144,6 +181,10 @@ abstract class BatchedAir {
     }
     for (const { center, front } of facts.waves) {
       scope.columns(center[0] - front, center[2] - front, center[0] + front, center[2] + front);
+    }
+    for (const wind of facts.winds) {
+      const [low, high] = Physics.Wind.bounds(wind);
+      scope.columns(low[0], low[2], high[0], high[2]);
     }
     facts.vortices.cover(scope);
   }
@@ -173,7 +214,7 @@ abstract class BatchedAir {
 /**
  * The simple level's air: nothing but what the frame's actions stir, in still air of the
  * standard density — the wakes, each its velocity about its point (airAt), the blast waves
- * running and the vortices the blades shed.
+ * running, the winds blowing and the vortices the blades shed.
  */
 export class SimpleAir extends BatchedAir implements PropAir {
   velocities(
@@ -201,6 +242,7 @@ export class SimpleAir extends BatchedAir implements PropAir {
       out[s + 1] = air[1];
       out[s + 2] = air[2];
     }
+    this.addWinds(out, positions, slots, count, turbulence, eddies, swirl);
     this.addVortices(out, positions, slots, count);
     this.withinAirWaves(out, positions, slots, count);
   }
@@ -211,7 +253,9 @@ export class SimpleAir extends BatchedAir implements PropAir {
       if (facts.airWaveAt(this.waveAir, point)) return vec3.length(this.waveAir) >= speed;
       return this.stirredAt(point, facts.wakes) >= speed;
     }
-    if (facts.airWaveSpeed() >= speed || facts.waves.length > 0) return true;
+    if (facts.airWaveSpeed() >= speed || facts.waves.length > 0 || facts.winds.length > 0) {
+      return true;
+    }
     let fastest = 0;
     for (const wake of facts.wakes) fastest = Math.max(fastest, vec3.length(wake.velocity));
     return fastest + facts.vortices.bound(point) >= speed;
@@ -234,7 +278,8 @@ export class SimpleAir extends BatchedAir implements PropAir {
  * The simulated level's air: the scene's air flow (FlowInput), which the moves push and which
  * resolves its own eddies down to its cells, with the gusts of the eddies smaller (flowGust) on
  * the eddy field; on top of it what the grid cannot hold: the blast waves, whose outward rush is
- * the air compressed, which the grid's projection takes out whole, of each wake the part finer
+ * the air compressed, which the grid's projection takes out whole, the winds, which blow out of
+ * their place or into it likewise, of each wake the part finer
  * than its cells (subgridOf), and the vortices the blades shed, their cores finer than any cell
  * and carried on the flow. The wakes still take up room and the blades still hit: those
  * are contact, not air.
@@ -339,6 +384,7 @@ export class SimulatedAir extends BatchedAir implements PropAir {
         out[s + 2] += local[2];
       }
     }
+    this.addWinds(out, positions, slots, count, turbulence, eddies, swirl);
     this.addVortices(out, positions, slots, count);
     if (turbulence > 0) {
       // The rows' points are measured from the grid's corner: the noise is read where they are

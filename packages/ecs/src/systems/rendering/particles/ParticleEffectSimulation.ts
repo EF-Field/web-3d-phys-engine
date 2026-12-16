@@ -1,5 +1,5 @@
 import type { ParticleEffectResources } from '@renderer/assets/vfx/resources';
-import type { VfxEffect } from '@renderer/assets/vfx/types';
+import type { VfxEffect, VfxWindMotor } from '@renderer/assets/vfx/types';
 import {
   type LightData,
   LightType,
@@ -667,6 +667,20 @@ export class ParticleEffectSimulation {
   }
 
   /**
+   * Wind motor `motor` at the time the last advance reached, its node's transform to the effect
+   * root into `out`; none while it is off.
+   */
+  windAt(motor: VfxWindMotor, out: mat4): VfxWindMotor | undefined {
+    if (this.pose) {
+      this.pose.at(this.effectTime, this.stop);
+      this.pose.nodeToRoot(motor.node, out);
+      return this.pose.windAt(motor);
+    }
+    const { active } = effectNodeToRoot(this.effect, motor.node, out);
+    return active && motor.enabled && motor.speed !== 0 ? motor : undefined;
+  }
+
+  /**
    * Raises `out` to each of the effect's VFXPP components that is on at the time the last
    * advance reached, where it is more intense than what `out` holds of its kind: a component is
    * on while it is enabled and every node on its chain active.
@@ -779,17 +793,18 @@ export class ParticleEffectSimulation {
   /**
    * The effect is over, or its systems are done: nothing alive, nothing more to emit. An effect
    * that darkens the scene, sets a screen effect or lights it holds that until its end, whatever
-   * its systems do.
+   * its systems do; one with a wind motor lasts until its clips have run, when it has an end.
    */
   finished(stopEmittingAt: number | undefined): boolean {
     if (this.ended) return true;
     if (!this.started) return false;
-    const { sceneDarks, screenEffects, lights } = this.effect;
+    const { sceneDarks, screenEffects, lights, windMotors } = this.effect;
     if (sceneDarks?.length || screenEffects?.length || lights?.length) return false;
     const emitting = this.time < this.stopsEmittingAt(stopEmittingAt);
     // A switched-off system is done once no clip can switch it on again
     const stop = this.stopsAt(stopEmittingAt);
     const settled = !this.pose || this.pose.settled(this.effectTime, stop);
+    if (windMotors?.length && !settled && Number.isFinite(this.end)) return false;
     const trailsDone =
       this.effectTime >= stop + this.outlives ||
       this.trails.every((t) => t.simulation.idle(this.effectTime));

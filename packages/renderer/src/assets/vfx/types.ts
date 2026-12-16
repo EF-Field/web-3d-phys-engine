@@ -328,6 +328,7 @@ export interface VfxEffect {
   meshRenderers: VfxMeshRenderer[];
   trailRenderers?: VfxTrailRenderer[];
   sceneDarks?: VfxSceneDark[];
+  windMotors?: VfxWindMotor[];
   screenEffects?: VfxScreenEffect[];
   lights?: VfxLight[];
   // Names of entity render VFX the effect applies to its host (`_vfx/entity/<name>`)
@@ -366,6 +367,25 @@ export interface VfxSceneDark {
   saturation: number | null;
   stopAutoExposure: boolean;
 }
+
+/**
+ * An HGWindMotor: while its node is active and it is enabled it blows the air about its node, at
+ * `speed` m/s (Physics.Wind.Motor has the law). A ball reaches `radius` about the node, only
+ * within `angle` degrees about the node's +z; a box runs along the node's +z for `length`,
+ * reaching `halfSize` to either side across (x) and up and down (y). Sizes in the node's frame: its
+ * scale applies. `ramp` is in metres for a
+ * ball, a share of the length for a box.
+ */
+export type VfxWindMotor = {
+  node: number; // index into VfxEffect.nodes
+  enabled: boolean;
+  speed: number;
+  ramp: number;
+  inward: boolean;
+} & (
+  | { shape: 'ball'; radius: number; angle: number }
+  | { shape: 'box'; halfSize: [number, number]; length: number; bothWays: boolean }
+);
 
 /**
  * A VFXPP component: while its node is active and it is enabled, it sets that effect of the
@@ -507,6 +527,14 @@ export interface VfxNodeTrack {
     dark?: number[]; // 1 per frame
     color?: number[]; // 3 per frame
     saturation?: number[]; // 1 per frame
+    enabled?: number[]; // 1 / 0 per frame
+  };
+  // The node's HGWindMotor fields the clip keys
+  wind?: {
+    speed?: number[]; // 1 per frame, as the two below
+    ramp?: number[];
+    radius?: number[];
+    inward?: number[]; // 1 / 0 per frame
     enabled?: number[]; // 1 / 0 per frame
   };
   // The node's VFXPP components' fields the clip keys, by kind

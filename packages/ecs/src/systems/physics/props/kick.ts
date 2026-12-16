@@ -1,11 +1,11 @@
 import { Physics } from '@physics';
 import type { Vec3 } from '../../../types/types';
 import type { ParticleRandom } from '../../rendering/particles/random';
-import type { KickInput } from './protocol';
+import type { AwayInput, KickInput } from './protocol';
 
 /**
  * The velocity `kick` gives one prop at `position`, into `out` at `offset`: the kick's own, or
- * its throw's from there (LobInput), plus a part drawn uniformly from the ball `spread` times its
+ * its throw's from there (LobInput, AwayInput), plus a part drawn uniformly from the ball `spread` times its
  * speed across, so no two props fly alike. A jolt's is turned, `outward` of its speed, away from where it set off along the ground.
  */
 export function kickVelocity(
@@ -18,7 +18,11 @@ export function kickVelocity(
   const { spread, jolt } = kick;
   const given = kick.velocity;
   let [vx, vy, vz] =
-    'to' in given ? Physics.Motion.lob(position, given.to, given.rise, given.gravity) : given;
+    'to' in given
+      ? Physics.Motion.lob(position, given.to, given.rise, given.gravity)
+      : 'away' in given
+        ? awayFrom(given, position)
+        : given;
   if (jolt) {
     const dx = position[0] - jolt.center[0];
     const dz = position[2] - jolt.center[2];
@@ -46,4 +50,11 @@ export function kickVelocity(
   out[offset] = vx + x;
   out[offset + 1] = vy + y;
   out[offset + 2] = vz + z;
+}
+
+function awayFrom({ from, away, up }: AwayInput, position: Vec3): Vec3 {
+  const dx = position[0] - from[0];
+  const dz = position[2] - from[2];
+  const across = Math.hypot(dx, dz);
+  return across > 0 ? [(dx * away) / across, up, (dz * away) / across] : [0, up, 0];
 }

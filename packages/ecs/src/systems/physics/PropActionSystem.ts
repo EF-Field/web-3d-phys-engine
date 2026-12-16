@@ -8,6 +8,7 @@ import { WaveComponent, waveFront, waveSpeed } from '../../components/physics/Wa
 import { VortexComponent } from '../../components/physics/VortexComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../components/physics/WakeEmitterComponent';
+import { WindMotorComponent } from '../../components/physics/WindMotorComponent';
 import { dealtSince, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
@@ -28,6 +29,7 @@ import type {
   KickInput,
   SweepInput,
   VortexInput,
+  WindInput,
 } from './props/protocol';
 
 /**
@@ -44,6 +46,7 @@ export interface PropFrameActions {
   holds: HoldInput[];
   airWaves: AirWaveInput[];
   vortices: VortexInput[];
+  winds: WindInput[];
   strikes: number[];
 }
 
@@ -52,7 +55,8 @@ export interface PropFrameActions {
  * poses, what the casts and moves did to the world (WorldActionsComponent: the wakes' air, each
  * kick and blade sweep dealt since the last frame) and what is in it now: the force fields laid
  * in it (ForceFieldComponent), the air waves flying (AirWaveComponent), the vortices turning
- * (VortexComponent) and the waves through the air running (WaveComponent).
+ * (VortexComponent), the winds blowing (WindMotorComponent) and the waves through the air running
+ * (WaveComponent).
  */
 export class PropActionSystem extends System {
   static readonly systemName = 'PropActionSystem';
@@ -65,6 +69,7 @@ export class PropActionSystem extends System {
     holds: [],
     airWaves: [],
     vortices: [],
+    winds: [],
     strikes: [],
   };
   // The serial of the last action of each scene's actions dealt to the props
@@ -82,6 +87,7 @@ export class PropActionSystem extends System {
     this.gatherFields();
     this.gatherAirWaves();
     this.gatherVortices();
+    this.gatherWinds();
     this.gatherBlasts();
   }
 
@@ -142,6 +148,32 @@ export class PropActionSystem extends System {
     }
   }
 
+  // The winds running now: the air their motors move
+  private gatherWinds(): void {
+    const { winds } = this.actions;
+    winds.length = 0;
+    const unit =
+      this.world
+        .getEntitiesWithComponents([WorldActionsComponent])[0]
+        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    for (const entity of this.world.getEntitiesWithComponents([
+      WindMotorComponent,
+      Transform3DComponent,
+    ])) {
+      const { motor, forward } = entity.getComponent<WindMotorComponent>(
+        WindMotorComponent.componentName,
+      );
+      const { position } = entity.getComponent<Transform3DComponent>(
+        Transform3DComponent.componentName,
+      );
+      winds.push({
+        at: [position[0], position[1], position[2]],
+        forward: [forward[0], forward[1]],
+        motor: Physics.Wind.scaled(motor, unit),
+      });
+    }
+  }
+
   // The air blades flying now: the air of their crescents
   private gatherAirWaves(): void {
     const { airWaves } = this.actions;
@@ -195,7 +227,9 @@ export class PropActionSystem extends System {
                     rise: v.rise * unit,
                     gravity: Physics.const.GRAVITY * unit,
                   }
-                : [v[0] * unit, v[1] * unit, v[2] * unit],
+                : 'away' in v
+                  ? { from: [...v.from], away: v.away * unit, up: v.up * unit }
+                  : [v[0] * unit, v[1] * unit, v[2] * unit],
             spread: action.spread,
             ballistic: action.ballistic,
             ...(action.jolt && {

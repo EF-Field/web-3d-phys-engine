@@ -117,6 +117,7 @@ export const SystemPriorities = {
   AIR_WAVE_VIEW: base(SystemGroup.SKILLS) + 66, // Show the air waves where they are now, when asked to
 
   PARTICLES: base(SystemGroup.EFFECTS) + 0, // Simulate particle effects on the frame's final transforms (sockets placed)
+  EFFECT_WIND: base(SystemGroup.EFFECTS) + 5, // Run the playing effects' wind motors as winds of the world, where their clips pose them
   EFFECT_MESH: base(SystemGroup.EFFECTS) + 10, // Place and show effect mesh renderers from the frame's simulated effects
   ENTITY_VFX: base(SystemGroup.EFFECTS) + 20, // Evaluate entity render VFX on the frame's final transforms
   LIGHT_GROUPS: base(SystemGroup.EFFECTS) + 30, // Step light group cross-fades into the member lights' weights

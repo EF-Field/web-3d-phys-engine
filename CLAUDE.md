@@ -169,7 +169,8 @@ Ten source packages plus an asset submodule:
   (`relax.ts`), the laws of force fields (`field/`: a plane field's uniform acceleration, a point
 source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid drag (`fluid/`: the law and its exact step in `drag.ts`, one file per
   shape for its C_d·A and forces — `plate`, `box`, `sphere`, `upright` — the momentum a body
-  sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`), the shapes things act on
+  sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`), wind motors
+  (`wind/`: the air a ball or a box of wind blows at a point), the shapes things act on
   (`volume/`: sphere, cylinder, capsule, box — containment, bounds, volume) throws (`motion/launch.ts`: the velocity that lands a body
   at a point, aimed through drag) and the grids
   (`grid/staggered.ts`: staggered-grid sampling; `grid/uniform.ts`: the volume of a shape in each
@@ -359,7 +360,7 @@ any new renderer→ecs import as a layering violation, not a convenience.
   step's grid) and `SpatialGridSystem` (SPATIAL_GRID: starts each step); the dormant 2D gameplay
   systems search the screen-plane populations of `systems/screenPopulations.ts`.
 - **A physical effect is an entity, laid through one entry**: `createWorldEffect`
-  (`entities/areaEffects/worldEffect.ts`; `WorldEffect`: blast, impulse, field, heat, wave, air
+  (`entities/areaEffects/worldEffect.ts`; `WorldEffect`: blast, impulse, field, heat, wave, wind, air
   blade, in SI) is what a cast, a projectile's hit or a stage calls; each effect's own system runs
   it and none knows who set it off. A move lays one through a cast's `lay` effect
   (`CastEffectSystem`), and which move lays what is a row of hgrp's `HGRP_MOVE_EFFECTS`

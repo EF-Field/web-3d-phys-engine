@@ -5,6 +5,7 @@ import type {
   VfxNodeTrack,
   VfxSceneDark,
   VfxScreenEffect,
+  VfxWindMotor,
 } from '@renderer/assets/vfx/types';
 import type { RenderMaterialOverride } from '@renderer/frame/types';
 import { mat4, quat, vec3 } from 'gl-matrix';
@@ -287,6 +288,25 @@ export class EffectPose {
       if (keyed.enabled) enabled = keyed.enabled[i] !== 0;
     }
     return this.compose(sceneDark.node, 0) && enabled;
+  }
+
+  /** `motor` at the posed time, as its node's clips key it; none while it is off. */
+  windAt(motor: VfxWindMotor): VfxWindMotor | undefined {
+    const now = { ...motor };
+    for (const { animation, slot, track } of this.tracks[motor.node] ?? []) {
+      const keyed = track.wind;
+      const clipTime = this.clipTimes[slot];
+      if (!keyed || animation.frames < 1 || Number.isNaN(clipTime)) continue;
+      this.frame(animation, clipTime);
+      const { i, j, u } = this;
+      const between = (values: number[]) => values[i] * (1 - u) + values[j] * u;
+      if (keyed.speed) now.speed = between(keyed.speed);
+      if (keyed.ramp) now.ramp = between(keyed.ramp);
+      if (keyed.radius && now.shape === 'ball') now.radius = between(keyed.radius);
+      if (keyed.inward) now.inward = keyed.inward[i] !== 0;
+      if (keyed.enabled) now.enabled = keyed.enabled[i] !== 0;
+    }
+    return this.compose(motor.node, 0) && now.enabled && now.speed !== 0 ? now : undefined;
   }
 
   /**

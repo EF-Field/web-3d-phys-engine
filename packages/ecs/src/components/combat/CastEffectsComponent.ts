@@ -1,6 +1,7 @@
 import type { Physics } from '@physics';
 import { Component } from '../../core/ecs/Component';
 import type { WorldEffect } from '../../entities/areaEffects/worldEffect';
+import type { KickAway } from '../physics/WorldActionsComponent';
 
 /** How heavy a move is: an attack's, a skill's or an ultimate's. */
 export type MoveTier = 'attack' | 'skill' | 'ultimate';
@@ -88,7 +89,7 @@ export type CastWorldEffect =
   | Exclude<WorldEffect, { kind: 'blast' | 'impulse' }>
   | { kind: 'blast'; energy: number | CastEnergy; ground?: number }
   | (Omit<Extract<WorldEffect, { kind: 'impulse' }>, 'velocity'> & {
-      velocity: Physics.Vec3 | CastLob;
+      velocity: Physics.Vec3 | CastLob | Omit<KickAway, 'from'>;
     });
 
 /**

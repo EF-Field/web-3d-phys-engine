@@ -33,7 +33,7 @@ export type DealtAction = { serial: number } & (
   | {
       kind: 'kick';
       shape: Physics.Volume.Shape;
-      velocity: Physics.Vec3 | KickLob;
+      velocity: Physics.Vec3 | KickLob | KickAway;
       spread: number;
       ballistic: boolean;
       jolt?: KickJolt;
@@ -64,6 +64,13 @@ export type DealtAction = { serial: number } & (
 export interface KickLob {
   to: Physics.Vec3;
   rise: number;
+}
+
+/** A throw away from `from` (world units) along the ground at `away` m/s, and `up` at once. */
+export interface KickAway {
+  from: Physics.Vec3;
+  away: number;
+  up: number;
 }
 
 /**

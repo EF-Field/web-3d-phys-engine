@@ -5,7 +5,13 @@ import type { HGRPBattle, HGRPMontage, HGRPSkill, HGRPSkillAction } from '../../
 import { hgrpClipCasts, hgrpCombat, hgrpCombatCasts, hgrpCombatPlan } from '../combat';
 import { Physics } from '@physics';
 import { HGRP_FIRE_HEAT } from '../../physique/data';
-import { groundSlam, HGRP_LANDING, HGRP_LAUNCH_SPREAD, HGRP_SWEEP } from '../castEffects';
+import {
+  groundSlam,
+  HGRP_LANDING,
+  HGRP_BLOW_OFF_HEIGHT,
+  HGRP_LAUNCH_SPREAD,
+  HGRP_SWEEP,
+} from '../castEffects';
 
 const montage = (clip: string, length: number, loop = false): HGRPMontage => ({
   kind: 'clip',
@@ -1391,7 +1397,80 @@ describe('cast effects', () => {
         },
       },
     ]);
-    expect(plan.notes.some((note) => note.includes('a1 launches at frame 41'))).toBe(true);
+    expect(plan.notes.some((note) => note.includes('a1 throws at frame 41'))).toBe(true);
+  });
+
+  it('throws what lies in a hit’s volumes as its data throws the enemies it blows off or pushes', () => {
+    const at = (start: number) => ({ start, end: start + 1 });
+    const target = { kind: 'context', key: 'tar' };
+    const blow = (type: string, height: number | null, start: number) => ({
+      kind: 'blowOff',
+      target,
+      distance: 4,
+      distanceRandom: 0,
+      height,
+      direction: { type, between: null, betweenMounts: false, invert: false, clampToXZ: true },
+      duration: 0,
+      ...at(start),
+    });
+    const search = {
+      center: { kind: 'owner' },
+      finder: {
+        kind: 'hitBox',
+        faction: 'anti',
+        shapes: [
+          {
+            kind: 'sphere',
+            positionRef: 0,
+            positionMount: 'None',
+            offset: [0, 0, 1],
+            rotation: [0, 0, 0, 1],
+            radius: 2,
+          },
+        ],
+      },
+    };
+    const throwing = {
+      ...battle,
+      skills: {
+        ...battle.skills,
+        a1: skill(90, 10, [
+          animation(0, 90, 'Attack01'),
+          { kind: 'findTarget', key: 'tar', search, ...at(10) },
+          // One hit's throws: the last of them stands
+          blow('sourceForward', 2, 10),
+          blow('sourceForward', null, 11),
+          blow('sourceToTarget', 2, 30),
+          {
+            kind: 'pushBack',
+            target,
+            from: { kind: 'source' },
+            direction: 'sourceToTarget',
+            distance: 2,
+            duration: 0.5,
+            distanceCurve: false,
+            ...at(50),
+          },
+          blow('cameraForward', 2, 70),
+        ] as unknown as HGRPSkillAction[]),
+      },
+    } as unknown as HGRPBattle;
+    const plan = hgrpCombatPlan(throwing, {});
+    const thrown = laid(plan, 'impulse').map(({ at: time, effect }) => {
+      if (effect.kind !== 'lay' || effect.effect.kind !== 'impulse') throw new Error('no impulse');
+      return { time, velocity: effect.effect.velocity, ballistic: effect.effect.ballistic };
+    });
+    expect(thrown).toHaveLength(3);
+    const g = Physics.const.GRAVITY;
+    const flat = thrown[0].velocity as number[];
+    expect(thrown[0].time).toBeCloseTo(11 / 30);
+    expect(flat[1]).toBeCloseTo(Math.sqrt(2 * g * HGRP_BLOW_OFF_HEIGHT));
+    expect((flat[2] * 2 * flat[1]) / g).toBeCloseTo(4);
+    const away = thrown[1].velocity as { away: number; up: number };
+    expect(away.up).toBeCloseTo(Math.sqrt(2 * g * 2));
+    expect((away.away * 2 * away.up) / g).toBeCloseTo(4);
+    expect(thrown[2]).toMatchObject({ velocity: { away: 4, up: 0 }, ballistic: false });
+    expect(plan.notes.some((note) => note.includes('a1 throws at frame 70'))).toBe(true);
   });
 
   it('lays heat in the volumes of the hits that burn, as hot as their move’s tier', () => {

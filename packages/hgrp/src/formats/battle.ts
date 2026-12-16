@@ -420,11 +420,13 @@ export type HGRPSkillAction = { start: number; end: number } & (
       search: HGRPSearch;
     }
   | {
-      // The targets `from` names are kept under `key`, as they are (`keeps`) or transformed
+      // The targets `from` names are kept under `key`, as they are (`keeps`), as the places they
+      // stand at (`toPosition`) or transformed some other way
       kind: 'convertTarget';
       key: string;
       from: HGRPTarget;
       keeps: boolean;
+      toPosition: boolean;
     }
   // What a hit does to the targets it reaches, at its frames (the hit reactions): thrown up,
   // blown off, knocked or taken down, pushed back, pulled. Seconds and metres
@@ -437,6 +439,23 @@ export type HGRPSkillAction = { start: number; end: number } & (
       height: HGRPValue;
       duration: HGRPValue;
       speedFactor: number;
+    }
+  | {
+      // Thrown straight up to `height`, kept aloft `duration`
+      kind: 'launchUpward';
+      target: HGRPTarget;
+      height: HGRPValue;
+      duration: HGRPValue;
+    }
+  | {
+      // As a crush, of a target that need not go down
+      kind: 'blowOff';
+      target: HGRPTarget;
+      distance: HGRPValue;
+      distanceRandom: HGRPValue;
+      height: HGRPValue | null;
+      direction: HGRPDirection;
+      duration: HGRPValue;
     }
   | {
       // Blown off `distance` (give or take `distanceRandom`) along `direction`, rising `height`
@@ -465,13 +484,12 @@ export type HGRPSkillAction = { start: number; end: number } & (
       immobilized: number;
     }
   | {
-      // Pushed `distance` over `duration` away from `from`; `direction` is the source's
-      // PushBackDirection value, which its enums do not name; `distanceCurve`: the distance
+      // Pushed `distance` over `duration` along `direction`, whose source is `from`; `distanceCurve`: the distance
       // follows a curve the contract does not carry
       kind: 'pushBack';
       target: HGRPTarget;
       from: HGRPTarget;
-      direction: number;
+      direction: HGRPDirection['type'];
       distance: HGRPValue;
       duration: HGRPValue;
       distanceCurve: boolean;

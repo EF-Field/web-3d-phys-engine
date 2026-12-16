@@ -157,6 +157,7 @@ export class PropWorldSystem extends System {
       input.vortices = [...actions.vortices];
       input.holds = [...actions.holds];
       input.airWaves = [...actions.airWaves];
+      input.winds = [...actions.winds];
       input.strikes = [...actions.strikes];
     }
     this.send();

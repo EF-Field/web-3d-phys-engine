@@ -103,16 +103,23 @@ export interface LobInput {
   gravity: number;
 }
 
+/** A throw away from `from` along the ground at `away`, and `up` at once, world units. */
+export interface AwayInput {
+  from: Vec3;
+  away: number;
+  up: number;
+}
+
 /**
  * A kick: every prop within `region` (world units) gains `velocity` (or that of its own throw to
- * one place, LobInput) at once, whatever holds it,
+ * one place, LobInput, or away from one, AwayInput) at once, whatever holds it,
  * scattered about it by up to `spread` of its speed, each prop its own way. A `ballistic` kick
  * carries what it lifts clear of the air: each flies on its velocity and gravity alone until it
  * lands or a field takes it. A `jolt` (KickJolt) reaches only what rests on the ground.
  */
 export interface KickInput {
   region: Physics.Volume.Shape;
-  velocity: Vec3 | LobInput;
+  velocity: Vec3 | LobInput | AwayInput;
   spread: number;
   ballistic: boolean;
   // The ground's: only what rests in the region, turned partly away from where it set off
@@ -165,6 +172,9 @@ export interface VortexInput {
   age: number[];
   unit: number;
 }
+
+/** A wind running now (WindMotorComponent), world units. */
+export type WindInput = Physics.Wind.PlacedMotor;
 
 /**
  * A blade's sweep under one of its wielder's sweeps (`strike`: the move's number): its ends a
@@ -254,6 +264,7 @@ export interface PropInput {
   holds: HoldInput[];
   // The air waves flying now
   airWaves: AirWaveInput[];
+  winds: WindInput[];
   // The vortices turning now
   vortices: VortexInput[];
   // The moves going on: what a sweep has hit is forgotten once its move ends
@@ -363,6 +374,7 @@ export function emptyInput(): PropInput {
     sweeps: [],
     holds: [],
     airWaves: [],
+    winds: [],
     vortices: [],
     strikes: [],
     view: undefined,

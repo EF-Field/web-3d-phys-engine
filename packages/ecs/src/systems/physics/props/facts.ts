@@ -10,7 +10,7 @@ import type { Vec3 } from '../../../types/types';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { inAirWave } from '../airWave';
 import type { AirSource, BlastWave, Eddies } from '../propAir';
-import type { AirWaveInput, KickInput, PropInput, SweepInput } from './protocol';
+import type { AirWaveInput, KickInput, PropInput, SweepInput, WindInput } from './protocol';
 import { hullDistance } from './hull';
 import { inView, VIEW_BESIDE } from './view';
 import { ShedVortices } from './vortices';
@@ -77,6 +77,7 @@ export class PropFacts {
   readonly held = new Scope();
   // Air waves are air of their own: within one, its air is all there is, whatever air lies about
   airWaves: AirWaveInput[] = [];
+  winds: WindInput[] = [];
   // The planes about what the camera sees, none when everything counts as seen
   view: Float32Array | undefined;
   readonly vortices = new ShedVortices();
@@ -110,6 +111,7 @@ export class PropFacts {
       this.held.box(low[0], low[1], low[2], high[0], high[1], high[2]);
     }
     this.airWaves = input.airWaves;
+    this.winds = input.winds;
     this.view = input.view;
     const live = new Set(input.strikes);
     for (const id of this.hits.keys()) if (!live.has(id)) this.hits.delete(id);

@@ -1,6 +1,6 @@
 import type { Physics } from '@physics';
 import { Component } from '../../core/ecs/Component';
-import type { KickLob } from './WorldActionsComponent';
+import type { KickAway, KickLob } from './WorldActionsComponent';
 
 const EMPTY: Physics.Volume.Shape = { kind: 'sphere', center: [0, 0, 0], radius: 0 };
 
@@ -8,7 +8,7 @@ export interface ImpulseProps {
   // World units, about its entity's position: the place it fills
   region: Physics.Volume.Shape;
   // m/s in the world, or the throw each prop is given its own for
-  velocity: Physics.Vec3 | KickLob;
+  velocity: Physics.Vec3 | KickLob | KickAway;
   // How far apart what it throws flies, a share of its speed
   spread: number;
   // Whether what it lifts flies clear of the air, on its velocity and gravity alone
@@ -25,7 +25,7 @@ export class ImpulseComponent extends Component {
   static componentName = 'Impulse';
 
   region: Physics.Volume.Shape = EMPTY;
-  velocity: Physics.Vec3 | KickLob = [0, 0, 0];
+  velocity: Physics.Vec3 | KickLob | KickAway = [0, 0, 0];
   spread: number = 0;
   ballistic: boolean = false;
 

@@ -2,7 +2,7 @@ import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
 import type { MoveTier } from '../../components/combat/CastEffectsComponent';
 import type { WaveMedium } from '../../components/physics/WaveComponent';
-import type { KickLob } from '../../components/physics/WorldActionsComponent';
+import type { KickAway, KickLob } from '../../components/physics/WorldActionsComponent';
 import type { Entity } from '../../core/ecs/Entity';
 import type { World } from '../../core/ecs/World';
 import { airBladeOf, createAirWaveEntity } from './airWave';
@@ -10,6 +10,7 @@ import { createBlastEntity, createImpulseEntity } from './burst';
 import { createForceFieldEntity } from './forceField';
 import { createHeatFieldEntity } from './heatField';
 import { createWaveEntity } from './wave';
+import { createWindMotorEntity } from './windMotor';
 
 /**
  * A physical effect on the world, by what it is and how strong, never by what sets it off: SI
@@ -17,11 +18,13 @@ import { createWaveEntity } from './wave';
  * becomes an entity of its own (createWorldEffect), which its own system runs:
  * - `blast`: an explosion on the ground, or a hit on it, of `energy` J, the part `ground` of it
  *   into the ground (BlastComponent);
- * - `impulse`: every prop in `region` gains `velocity`, or that of its own throw to one place:
- *   a launch, a push, a pull (ImpulseComponent);
+ * - `impulse`: every prop in `region` gains `velocity`, or that of its own throw to one place
+ *   or away from where it is laid: a launch, a push, a pull (ImpulseComponent);
  * - `field`: a force field over `region` for `seconds` once its `delay` is over, a radial law's
  *   source where it is laid (ForceFieldComponent);
  * - `heat`: matter at `temperature` K fills `region` for `seconds` (HeatFieldComponent);
+ * - `wind`: the air about where it is laid blows as its motor has it, for `seconds`
+ *   (WindMotorComponent);
  * - `wave`: a wave through the ground or the air alone (WaveComponent);
  * - `airBlade`: an air blade about `arc` (points x, y, z) flying forward, as strong as its `tier`
  *   (AirWaveComponent).
@@ -31,7 +34,7 @@ export type WorldEffect =
   | {
       kind: 'impulse';
       region: Physics.Volume.Shape;
-      velocity: Physics.Vec3 | KickLob;
+      velocity: Physics.Vec3 | KickLob | Omit<KickAway, 'from'>;
       spread?: number;
       ballistic?: boolean;
     }
@@ -50,6 +53,7 @@ export type WorldEffect =
       conductance: number;
       seconds: number;
     }
+  | { kind: 'wind'; motor: Physics.Wind.Motor; seconds: number }
   | { kind: 'wave'; medium: WaveMedium; energy: number; width?: number }
   | { kind: 'airBlade'; arc: number[]; tier: MoveTier };
 
@@ -81,7 +85,12 @@ export function createWorldEffect(
       return createImpulseEntity(world, {
         at,
         region: regionOf(effect.region),
-        velocity: 'to' in velocity ? velocity : turn(velocity, facing),
+        velocity:
+          'to' in velocity
+            ? velocity
+            : 'away' in velocity
+              ? { ...velocity, from: at }
+              : turn(velocity, facing),
         spread,
         ballistic,
       });
@@ -100,6 +109,12 @@ export function createWorldEffect(
     }
     case 'heat':
       return createHeatFieldEntity(world, { ...effect, at, region: regionOf(effect.region) });
+    case 'wind': {
+      const [x, , z] = turn([0, 0, 1], facing);
+      const flat = Math.hypot(x, z) || 1;
+      const forward: [number, number] = [x / flat, z / flat];
+      return createWindMotorEntity(world, { ...effect, at, forward });
+    }
     case 'wave':
       return createWaveEntity(world, { ...effect, center: at });
     case 'airBlade': {

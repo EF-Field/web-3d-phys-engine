@@ -7,6 +7,7 @@ import type {
 import {
   type CastCenter,
   type CastEffect,
+  type CastWorldEffect,
   type CastHitShape,
   hitVolumes,
   type MoveTier,
@@ -44,6 +45,7 @@ import {
   groundSlam,
   HGRP_LANDING,
   HGRP_LAUNCH_SPREAD,
+  HGRP_BLOW_OFF_HEIGHT,
   HGRP_MOVE_EFFECTS,
   HGRP_SWEEP,
   moveEffectHooks,
@@ -631,15 +633,15 @@ function castHooks(
       hook(id, slam.effect, slam.start, slam.end),
     );
   });
-  const launched = [...new Set([...attacks.flat(), ...Object.values(keys).flat()])].flatMap(
-    (id) => {
-      const skill = battle.skills[id];
-      if (!skill || HGRP_MOVE_EFFECTS[id]?.only) return [];
-      return launches(id, skill, notes).map((launch) =>
-        hook(id, launch.effect, launch.start, launch.end),
-      );
-    },
-  );
+  const launchers = new Set([...attacks.flat(), ...Object.values(keys).flat()]);
+  if (landing) launchers.add(landing);
+  const launched = [...launchers].flatMap((id) => {
+    const skill = battle.skills[id];
+    if (!skill || HGRP_MOVE_EFFECTS[id]?.only) return [];
+    return launches(id, skill, notes).map((launch) =>
+      hook(id, launch.effect, launch.start, launch.end),
+    );
+  });
   // A hit burns by its damage's type, whatever move it is of: an attack's as a skill's
   const burns = damageTypeOf(battle) === FIRE;
   const heated = [...tiers].flatMap(([id, tier]) => {
@@ -797,11 +799,68 @@ function fireHits(
   });
 }
 
-// A skill's launches: each hit that throws its targets up (`airborne`) throws what lies in the
-// hit volumes its targets were found in, up to the height the data throws them to, against
-// gravity alone. The volumes are those of the last hit box search to keep its targets before
-// the throw, on the caster's root (CastHitShape `known`), or on the search's center where that is
-// the caster; a launch with a volume placed anywhere else is noted, not dealt.
+// s within which the throws of a move are one hit's: the target takes the last, not their sum
+const ONE_THROW = 0.1;
+
+type Throw = Extract<CastWorldEffect, { kind: 'impulse' }>['velocity'];
+
+// The velocity a hit's reaction throws its targets at, m/s in the caster's frame or away from it:
+// `airborne` and `launchUpward` up to their height against gravity alone; `blowOff` and `crush`
+// to land their distance off, up to their height or, with none of their own,
+// HGRP_BLOW_OFF_HEIGHT
+function throwOf(
+  action: HGRPSkillAction,
+  values: SkillValues,
+): { velocity: Throw; ballistic: boolean } | 'unknown' | undefined {
+  const g = Physics.const.GRAVITY;
+  switch (action.kind) {
+    case 'airborne':
+    case 'launchUpward': {
+      const height = values.of(action.height);
+      if (!(height !== undefined && height > 0)) return undefined;
+      return { velocity: [0, Math.sqrt(2 * g * height), 0], ballistic: true };
+    }
+    case 'blowOff':
+    case 'crush': {
+      const distance = values.of(action.distance);
+      if (!(distance !== undefined && distance > 0)) return undefined;
+      const height = (action.height !== null && values.of(action.height)) || HGRP_BLOW_OFF_HEIGHT;
+      const [, up, along] = Physics.Motion.lob([0, 0, 0], [0, 0, distance], height, g);
+      const { type, between, invert } = action.direction;
+      const turn = invert ? -1 : 1;
+      if (between) return 'unknown';
+      if (type === 'sourceForward' || type === 'ownerForward') {
+        return { velocity: [0, up, along * turn], ballistic: true };
+      }
+      if (type === 'sourceToTarget' || type === 'ownerToTarget') {
+        return { velocity: { away: along * turn, up }, ballistic: true };
+      }
+      return 'unknown';
+    }
+    case 'pushBack': {
+      const distance = values.of(action.distance);
+      const duration = values.of(action.duration);
+      if (!(distance && duration)) return undefined;
+      if (action.from.kind !== 'source' && action.from.kind !== 'owner') return 'unknown';
+      const speed = distance / duration;
+      if (action.direction === 'sourceForward') {
+        return { velocity: [0, 0, speed], ballistic: false };
+      }
+      if (action.direction === 'sourceToTarget') {
+        return { velocity: { away: speed, up: 0 }, ballistic: false };
+      }
+      return 'unknown';
+    }
+    default:
+      return undefined;
+  }
+}
+
+// A skill's throws: each hit that throws, blows off or pushes its targets (throwOf) does so to
+// what lies in the hit volumes its targets were found in. The volumes are those of the last hit
+// box search to keep its targets before the throw (any targets, for a hit on the one it found),
+// on the caster's root (CastHitShape `known`), or on the search's center where that is the
+// caster; a throw with a volume or a direction the data does not place is noted, not dealt.
 function launches(
   id: string,
   skill: HGRPSkill,
@@ -809,28 +868,29 @@ function launches(
 ): { effect: CastEffect; start: number; end: number }[] {
   const values = new SkillValues(skill);
   const actions = flatActions(skill.actions);
-  return actions.flatMap((action) => {
-    if (action.kind !== 'airborne' || action.target.kind !== 'context') return [];
-    const height = values.of(action.height);
-    if (!(height !== undefined && height > 0)) return [];
-    const shapes = placedVolumes(actions, action.start, action.target.key);
-    if (shapes.length === 0) {
-      notes.push(`${id} launches at frame ${action.start} from volumes it cannot place`);
+  const thrown = actions.flatMap((action) => {
+    const given = throwOf(action, values);
+    if (!given || !('target' in action)) return [];
+    const { target } = action;
+    if (action.kind === 'airborne' && target.kind !== 'context') return [];
+    const key = target.kind === 'context' ? target.key : undefined;
+    const shapes = placedVolumes(actions, action.start, key);
+    if (given === 'unknown' || shapes.length === 0) {
+      const what = given === 'unknown' ? 'in a direction' : 'from volumes';
+      notes.push(`${id} throws at frame ${action.start} ${what} it cannot place`);
       return [];
     }
-    const speed = Math.sqrt(2 * Physics.const.GRAVITY * height);
     const effect: CastEffect = {
       kind: 'lay',
       center: 'caster',
-      effect: {
-        kind: 'impulse',
-        region: hitVolumes(shapes),
-        velocity: [0, speed, 0],
-        spread: HGRP_LAUNCH_SPREAD,
-        ballistic: true,
-      },
+      effect: { kind: 'impulse', region: hitVolumes(shapes), spread: HGRP_LAUNCH_SPREAD, ...given },
     };
     return [{ effect, start: action.start, end: action.end }];
+  });
+  thrown.sort((a, b) => a.start - b.start);
+  return thrown.filter(({ start }, i) => {
+    const next = thrown[i + 1];
+    return !next || (next.start - start) / skill.frameRate >= ONE_THROW;
   });
 }
 
