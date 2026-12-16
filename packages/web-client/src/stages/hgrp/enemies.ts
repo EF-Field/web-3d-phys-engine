@@ -11,7 +11,7 @@ import { ShatterSystem } from '@ecs/systems/physics/ShatterSystem';
 import type { Vec3 } from '@ecs/types/types';
 import { applyHGRPClipCloth } from '@hgrp/prefabs/animator';
 import { hgrpCharacterBreakable, makeHGRPBreakable } from '@hgrp/prefabs/breakable';
-import { HGRPCharacter, hasHGRPAvatar } from '@hgrp/prefabs/character';
+import { HGRPCharacter, type HGRPLoadProgress, hasHGRPAvatar } from '@hgrp/prefabs/character';
 import {
   type HGRPEnemyLibrary,
   hgrpEnemyBreakable,
@@ -30,6 +30,7 @@ import {
   hgrpOnStage,
   hgrpStage,
   type HGRPStageCharacter,
+  notifyLoadProgress,
 } from './characters';
 import { hgrpBodyTypeOf, hgrpBodyTypes, loadHGRPLocomotion } from './control';
 import { hgrpLightRig } from './lightPage';
@@ -87,6 +88,8 @@ export interface HGRPEnemyModel {
 interface EnemyModel extends HGRPEnemyModel {
   // The model to keep loaded while its body is away
   assetId?: string;
+  // Its body reports its load
+  reports: boolean;
   // Metres about its middle its body takes
   radius: number;
   // A body of its own for one enemy
@@ -94,14 +97,15 @@ interface EnemyModel extends HGRPEnemyModel {
 }
 
 interface EnemyBody {
-  // Loads it and sets it going about `wander` from `home`, still hidden; undefined when `gone`
-  // turned true meanwhile, nothing of it left in the world then
+  // Loads it, telling `report`, and sets it going about `wander` from `home`, still hidden;
+  // undefined when `gone` turned true meanwhile, nothing of it left in the world then
   enter(
     world: World,
     home: Vec3,
     wander: WanderProps,
     breaks: BreakOptions,
     gone: () => boolean,
+    report?: LoadReport,
   ): Promise<Entity | undefined>;
   // Takes it off the world; nothing once it is off
   leave(world: World): void;
@@ -121,7 +125,18 @@ interface Enemy {
   returning?: ReturnType<typeof setTimeout>;
 }
 
+type LoadReport = (progress: HGRPLoadProgress) => void;
+
+export interface HGRPEnemyLoad {
+  assetId: string;
+  name: Text;
+  progress: HGRPLoadProgress;
+}
+
 const enemies: Enemy[] = [];
+// The models being loaded, by asset id. One is listed until its load ends, its enemy taken away
+// or not: a load is not cut short
+const loads = new Map<string, HGRPEnemyLoad>();
 // Enemies broken since the page opened
 let broken = 0;
 const listeners = new Set<() => void>();
@@ -143,6 +158,36 @@ export interface EnemyCounts {
   broken: number;
   // What the last one put on the stage breaks into
   shards: number;
+}
+
+/** The models loading for an enemy; onHGRPLoadProgress hears them change. */
+export function hgrpEnemyLoads(): HGRPEnemyLoad[] {
+  return [...loads.values()];
+}
+
+// Lists the load of `model` while `load` runs, from the start: what comes before the first bytes
+// is waited for as well. A model that is loaded, or listed by another enemy, is not listed
+async function listed(model: EnemyModel, load: (report?: LoadReport) => Promise<void>) {
+  const { assetId, name, reports } = model;
+  if (
+    !reports ||
+    assetId === undefined ||
+    loads.has(assetId) ||
+    assetRegistry.getAssetDescriptor(assetId)
+  ) {
+    return load();
+  }
+  const report: LoadReport = (progress) => {
+    loads.set(assetId, { assetId, name, progress });
+    notifyLoadProgress();
+  };
+  report({ phase: 'download', loaded: 0, total: 0, files: 0, filesDone: 0 });
+  try {
+    await load(report);
+  } finally {
+    loads.delete(assetId);
+    notifyLoadProgress();
+  }
 }
 
 /** The enemies on the stage, counted. */
@@ -183,6 +228,7 @@ function enemyModels(): EnemyModel[] {
       name: gameText(name),
       height,
       assetId: library!.source(id).assetId,
+      reports: true,
       radius: capsule.radius * scale,
       body: () => ownBody(id),
     }),
@@ -249,8 +295,10 @@ export async function addHGRPEnemy(
   // Its model stays while it is away, so it comes back without a load
   if (model.assetId !== undefined) assetRegistry.acquire(model.assetId);
   emit();
-  if (!hgrpAir().airMomentum) await setHGRPAir(world, 'airMomentum', true);
-  await enter(world, enemy);
+  await listed(model, async (report) => {
+    if (!hgrpAir().airMomentum) await setHGRPAir(world, 'airMomentum', true);
+    await enter(world, enemy, report);
+  });
 }
 
 /** Takes every enemy away. */
@@ -265,7 +313,7 @@ export function removeHGRPEnemies(world: World): void {
   emit();
 }
 
-async function enter(world: World, enemy: Enemy): Promise<void> {
+async function enter(world: World, enemy: Enemy, report?: LoadReport): Promise<void> {
   const { model, body, settings, home } = enemy;
   if (enemy.removed) return;
   enemy.entering = true;
@@ -289,6 +337,7 @@ async function enter(world: World, enemy: Enemy): Promise<void> {
         lifetime: settings.shardLife,
       },
       () => enemy.removed,
+      report,
     );
     if (!entity) return;
     enemy.entity = entity;
@@ -336,10 +385,10 @@ function ownBody(id: string): EnemyBody {
   return {
     leave,
     lost: () => (entity = undefined),
-    async enter(world, home, wander, breaks, gone) {
+    async enter(world, home, wander, breaks, gone, report) {
       const source = library!.source(id);
       const { movement } = await hgrpContent().gameplaySettings();
-      entity = await loadHGRPEnemy(world, source);
+      entity = await loadHGRPEnemy(world, source, report);
       await Promise.all([
         makeHGRPBreakable(world, hgrpEnemyBreakable(source, entity), breaks),
         preloadEntities([entity]),
@@ -366,6 +415,7 @@ function objectModel(object: HGRPObject): EnemyModel {
     id: object.id,
     name: object.name,
     assetId: 'file' in object.source ? object.id : undefined,
+    reports: false,
     radius: 0.7,
     body: () => objectBody(object),
   };
@@ -394,6 +444,7 @@ function characterModel(model: HGRPStageCharacter): EnemyModel {
     id: model.label,
     name: hgrpCharacterName(model),
     assetId: model.assetId,
+    reports: true,
     radius: 0.35,
     body: () => characterBody(model),
   };
@@ -405,7 +456,7 @@ function characterBody({ assetId, label, source }: HGRPStageCharacter): EnemyBod
   return {
     leave: (world) => unloadHGRPCharacter(world, character),
     lost: () => character.reset(),
-    async enter(world, home, wander, breaks, gone) {
+    async enter(world, home, wander, breaks, gone, report) {
       const bodyType = await hgrpBodyTypeOf(character);
       const stand = source.clips.find(
         ({ folder, use }) =>
@@ -419,6 +470,7 @@ function characterBody({ assetId, label, source }: HGRPStageCharacter): EnemyBod
         lightScreen: hgrpLightRig.page,
         weaveCloth: true,
         clip: stand?.name,
+        onProgress: () => character.loadProgress && report?.(character.loadProgress),
       });
       const [{ byName, set, pivot, body, movement }] = await Promise.all([
         loadHGRPLocomotion(character, bodyType),

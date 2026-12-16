@@ -15,7 +15,7 @@ import { roam, roamGraph } from '@ecs/entities/roamer';
 import { type ByteSource, readJson } from '@renderer/assets/download';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
 import { modelBounds } from '@renderer/assets/modelBounds';
-import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
+import { AssetLoader, type AssetLoadProgress } from '@renderer/webGPU/core/AssetLoader';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import type { HGRPAssetSet } from '../assets/assetSet';
 import {
@@ -28,6 +28,7 @@ import type { HGRPPreset } from '../formats/preset';
 import { HGRP_ENEMY_DENSITY } from '../physique/data';
 import { hgrpMovementTuning } from '../readers/movement';
 import type { HGRPBreakable } from './breakable';
+import type { HGRPLoadProgress } from './character';
 import { loadHGRPModel } from './model';
 
 // The set's enemies (`_enemies/`, formats/enemies.ts): models on skeletons of their own, so they go
@@ -117,16 +118,29 @@ export async function openHGRPEnemyLibrary(
   };
 }
 
-/** Loads an enemy's model and clips and puts it in the world, hidden and standing at the origin. */
-export async function loadHGRPEnemy(world: World, source: HGRPEnemySource): Promise<Entity> {
+/**
+ * Loads an enemy's model and clips and puts it in the world, hidden and standing at the origin.
+ * `onProgress` hears nothing when the model is loaded already, or another call is loading it.
+ */
+export async function loadHGRPEnemy(
+  world: World,
+  source: HGRPEnemySource,
+  onProgress?: (progress: HGRPLoadProgress) => void,
+): Promise<Entity> {
   const { assetId } = source;
+  let downloaded: AssetLoadProgress | undefined;
   await loadHGRPModel({
     model: source.model,
     assetId,
     preset: await readJson<HGRPPreset>(source.preset),
     textures: source.textures,
     flags: {},
+    onProgress: (progress) => {
+      downloaded = progress;
+      onProgress?.(progress);
+    },
   });
+  if (downloaded) onProgress?.({ ...downloaded, phase: 'setup' });
   const model = assetRegistry.getAssetDescriptor<'gltf'>(assetId)?.rawData as GLTFModel | undefined;
   if (!model) throw new Error(`[hgrp] ${assetId} loaded but is not in the asset registry`);
   if (source.avatar && !model.humanoid) {

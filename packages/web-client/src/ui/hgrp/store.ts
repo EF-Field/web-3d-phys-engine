@@ -84,6 +84,7 @@ import {
   type EnemySettings,
   hgrpDefaultEnemy,
   hgrpEnemies,
+  hgrpEnemyLoads,
   hgrpEnemyModels,
   type HGRPEnemyModel,
   onHGRPEnemiesChange,
@@ -672,12 +673,16 @@ function scheduleLoadRefresh(): void {
   loadFrame = requestAnimationFrame(() => {
     loadFrame = 0;
     patch({
-      loads: hgrpStage.characters.flatMap((character) => {
-        const progress = character.loadProgress;
-        return progress
-          ? [{ assetId: character.assetId, name: hgrpCharacterName(character), progress }]
-          : [];
-      }),
+      loads: [
+        ...hgrpStage.characters.flatMap((character) => {
+          const progress = character.loadProgress;
+          return progress
+            ? [{ assetId: character.assetId, name: hgrpCharacterName(character), progress }]
+            : [];
+        }),
+        // Apart from the characters': one standing in for an enemy is not its roster entry
+        ...hgrpEnemyLoads().map((load) => ({ ...load, assetId: `enemy:${load.assetId}` })),
+      ],
     });
   });
 }
