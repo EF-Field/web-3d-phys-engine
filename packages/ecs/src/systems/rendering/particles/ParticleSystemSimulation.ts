@@ -2,6 +2,7 @@ import { Physics } from '@physics';
 import type { VfxParticleSystem, VfxTrails } from '@renderer/assets/vfx/types';
 import { PARTICLE_INSTANCE, PARTICLE_INSTANCE_FLOATS } from '@renderer/frame/types';
 import { mat3, mat4, quat, vec3 } from 'gl-matrix';
+import { matrixRotation } from '../../../utils/matrixRotation';
 import { evalCurve, evalCurve3, evalGradient, evalKeyedCurve, isZeroCurve } from './curves';
 import type { EmissionKeys } from './effectPose';
 import { fractalNoise } from './noise';
@@ -253,8 +254,7 @@ export class ParticleSystemSimulation {
     this.time += sysDt;
     const e1 = this.time - this.delay;
 
-    mat4.getRotation(rotationCurrent, input.current);
-    quat.normalize(rotationCurrent, rotationCurrent);
+    matrixRotation(rotationCurrent, input.current);
     quat.invert(rotationInverse, rotationCurrent);
     vec3.set(
       emitterVelocity,
@@ -374,8 +374,7 @@ export class ParticleSystemSimulation {
   // The sub-emitter's pose in simulation space, moving from world `previous` to `current`: at
   // the parent particle, turned as the system's own node (world space) or not at all (local)
   private placeSubEmitter(previous: vec3, current: vec3): void {
-    mat4.getRotation(rotationCurrent, this.current);
-    quat.normalize(rotationCurrent, rotationCurrent);
+    matrixRotation(rotationCurrent, this.current);
     quat.invert(rotationInverse, rotationCurrent);
     const dt = this.stepDt > 0 ? this.stepDt : 1;
     vec3.set(
