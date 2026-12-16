@@ -21,6 +21,7 @@ import type { GLTFModel } from '@renderer/assets/GltfModel';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import { cameraViews } from '../../ui/camera/views';
 import type { Text } from '../../ui/i18n/text';
+import { hgrpHooksByFire } from './fire';
 import {
   homeHGRPCharacter,
   hgrpCharacterName,
@@ -382,7 +383,7 @@ async function controlOptions(
     combat: combat && {
       slots: { ...combat.slots, allows: combat.allows },
       modes: combat.modes,
-      hooks: hooks ?? combat.hooks,
+      hooks: hgrpHooksByFire(hooks ?? combat.hooks),
       moves: combat.moves,
       dives: plunge && dive && new Map([[plunge.skill, dive]]),
       body: { ...hgrpMotionSource(character), jumpHeight: movement.jumpHeight },

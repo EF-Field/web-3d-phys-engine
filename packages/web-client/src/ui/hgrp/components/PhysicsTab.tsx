@@ -76,6 +76,9 @@ const LEAF_LOOK_FIELDS = Object.keys(PROCEDURAL_SHAPE_PARAMS.leaf).filter(
   (name) => name !== 'palette',
 );
 
+// Whether heaps of leaves can be dropped by hand: kept for trying the physics on, not offered
+const LEAF_PILES_SHOWN: boolean = false;
+
 export function PhysicsTab() {
   const t = useMessages().physics;
   const [, setTick] = useState(0);
@@ -246,7 +249,7 @@ export function PhysicsTab() {
           },
         ]
       : []),
-    ...(piles
+    ...(LEAF_PILES_SHOWN && piles
       ? [
           {
             id: 'leafPiles',
