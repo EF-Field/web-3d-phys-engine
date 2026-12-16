@@ -9,6 +9,7 @@ import { RosterPanel } from './RosterPanel';
 import { SequenceEditor } from './SequenceEditor';
 import { SettingsDialog } from './SettingsDialog';
 import { SiteCorner } from './SiteCorner';
+import { ShortcutsButton } from './ShortcutsButton';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { SquadBar } from './SquadBar';
 import { StateMachinePanel } from './StateMachinePanel';
@@ -45,6 +46,7 @@ export function WorkbenchApp() {
         {controlling ? <StateMachinePanel /> : editing ? <SequenceEditor /> : <TransportBar />}
         {controlling && <CombatStatusBar />}
         <SquadBar />
+        <ShortcutsButton />
         <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
         <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
         <SettingsDialog />

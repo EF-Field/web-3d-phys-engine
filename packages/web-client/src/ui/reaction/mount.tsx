@@ -18,6 +18,7 @@ export function mountReactionUI(controls: ReactionControls): () => void {
   const offPanel = registerShortcut({
     code: 'KeyP',
     key: 'P',
+    group: 'general',
     description: { en: 'Open or close the experiment panel', zh: '打开或关闭实验面板' },
     handler: controls.togglePanel,
   });

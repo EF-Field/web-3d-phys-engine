@@ -49,12 +49,14 @@ export function mountHGRPWorkbench(world: World): () => void {
   const offInspector = registerShortcut({
     code: 'KeyP',
     key: 'P',
+    group: 'general',
     description: { en: 'Open or close the inspector panel', zh: '打开或关闭检查器面板' },
     handler: toggleInspector,
   });
   const offHelp = registerShortcut({
     code: 'Question',
     key: '?',
+    group: 'general',
     description: { en: 'Keyboard shortcuts', zh: '键盘快捷键' },
     handler: toggleShortcuts,
   });
@@ -63,9 +65,10 @@ export function mountHGRPWorkbench(world: World): () => void {
     registerShortcut({
       code: `Digit${index + 1}`,
       key: `${index + 1}`,
+      group: 'character',
       description: {
-        en: `Control squad member ${index + 1} (control mode)`,
-        zh: `操控编队第 ${index + 1} 位角色（操控模式）`,
+        en: 'Control the squad member in that place',
+        zh: '切换到编队中对应位置的角色',
       },
       handler: () => switchControl(index),
       // A freed camera is the orbit camera, whose views take the digits
@@ -76,9 +79,10 @@ export function mountHGRPWorkbench(world: World): () => void {
   const offTimeStop = registerShortcut({
     code: 'KeyZ',
     key: 'Z',
+    group: 'time',
     description: {
-      en: 'Stop or resume time; the camera stays free (control mode)',
-      zh: '时停或恢复；相机仍可自由移动（操控模式）',
+      en: 'Stop or resume time; the camera stays free',
+      zh: '时停或恢复；相机仍可自由移动',
     },
     handler: toggleTimeStop,
     when: isControlling,
@@ -87,6 +91,7 @@ export function mountHGRPWorkbench(world: World): () => void {
   const offFreeCamera = registerShortcut({
     code: 'KeyX',
     key: 'X',
+    group: 'time',
     description: {
       en: 'Free the camera from the character, or give it back (time stopped)',
       zh: '让相机脱离角色，或回到角色（时停中）',
@@ -98,9 +103,10 @@ export function mountHGRPWorkbench(world: World): () => void {
   const offStateMachine = registerShortcut({
     code: 'KeyM',
     key: 'M',
+    group: 'character',
     description: {
-      en: 'Fold or unfold the state machine panel (control mode)',
-      zh: '折叠或展开状态机面板（操控模式）',
+      en: 'Fold or unfold the state machine panel',
+      zh: '折叠或展开状态机面板',
     },
     handler: toggleStateMachine,
     when: isControlling,
@@ -110,21 +116,26 @@ export function mountHGRPWorkbench(world: World): () => void {
   // held so no stage key takes them while a character is controlled
   const offSkills = (
     [
-      ['KeyE', 'E', { en: 'Skill (controlled character)', zh: '战技（操控角色）' }],
-      ['KeyQ', 'Q', { en: 'Ultimate skill (controlled character)', zh: '终结技（操控角色）' }],
-      ['KeyR', 'R', { en: 'Combo skill (controlled character)', zh: '连携技（操控角色）' }],
+      ['KeyE', 'E', { en: 'Skill', zh: '战技' }],
+      ['KeyQ', 'Q', { en: 'Ultimate skill', zh: '终结技' }],
+      ['KeyR', 'R', { en: 'Combo skill', zh: '连携技' }],
     ] as const
   ).map(([code, key, description]) =>
-    registerShortcut({ code, key, description: { ...description }, when: isControlling }),
+    registerShortcut({
+      code,
+      key,
+      group: 'character',
+      description: { ...description },
+      when: isControlling,
+    }),
   );
 
+  const timeStep = { en: 'Slow time down / speed it up a step', zh: '时间流速降 / 升一档' };
   const offSlower = registerShortcut({
     code: 'BracketLeft',
     key: '[',
-    description: {
-      en: 'Slow time down a step (control mode)',
-      zh: '时间流速降一档（操控模式）',
-    },
+    group: 'time',
+    description: timeStep,
     handler: () => stepTimeScale(-1),
     when: isControlling,
   });
@@ -132,10 +143,8 @@ export function mountHGRPWorkbench(world: World): () => void {
   const offFaster = registerShortcut({
     code: 'BracketRight',
     key: ']',
-    description: {
-      en: 'Speed time up a step (control mode)',
-      zh: '时间流速升一档（操控模式）',
-    },
+    group: 'time',
+    description: timeStep,
     handler: () => stepTimeScale(1),
     when: isControlling,
   });

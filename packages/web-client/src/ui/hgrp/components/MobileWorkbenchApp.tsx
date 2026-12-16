@@ -1,4 +1,4 @@
-import { TextField, Theme } from '@radix-ui/themes';
+import { DropdownMenu, TextField, Theme } from '@radix-ui/themes';
 import { gpuTimingSettings } from '@renderer/frame/gpuTimings';
 import {
   Compass,
@@ -6,6 +6,8 @@ import {
   EyeOff,
   Film,
   Focus,
+  Info,
+  Languages,
   Loader2,
   Pause,
   Play,
@@ -21,7 +23,13 @@ import {
   CloudSnow,
   UserCog,
 } from 'lucide-react';
-import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useState } from 'react';
+import {
+  type ComponentProps,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useEffect,
+  useState,
+} from 'react';
 import { CAMERA_VIEW_PRESETS, cameraViews } from '../../camera/views';
 import {
   applyCameraView,
@@ -40,8 +48,10 @@ import {
   toggleCharacterOnStage,
 } from '../store';
 import { AboutDialog } from './AboutDialog';
-import { CharacterTab, ClothSwitch } from './CharacterTab';
+import { CharacterTab } from './CharacterTab';
 import { ClipBrowser } from './ClipBrowser';
+import { BorrowedClothSwitch } from './ClothFields';
+import { LanguageMenuContent } from './LanguageMenu';
 import { LoadToast } from './LoadProgress';
 import { Portrait } from './Portrait';
 import { SettingsBody } from './SettingsDialog';
@@ -55,7 +65,7 @@ type SheetId = 'roster' | 'character' | 'clips' | 'looks' | 'environment' | 'vie
 /**
  * The workbench on a phone: the scene takes the screen; round buttons on the left edge open
  * what is on stage (characters, motions, looks), those on the right how it is seen (camera,
- * screenshot, settings), one sheet at a time from the bottom. No inspector, timeline or
+ * screenshot, language, settings, about), one sheet at a time from the bottom. No inspector, timeline or
  * control mode; the stage state is the same store the desktop workbench reads.
  */
 export function MobileWorkbenchApp() {
@@ -185,12 +195,23 @@ export function MobileWorkbenchApp() {
               >
                 <Camera size={18} />
               </RoundButton>
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger>
+                  <RoundButton label={m.common.language}>
+                    <Languages size={18} />
+                  </RoundButton>
+                </DropdownMenu.Trigger>
+                <LanguageMenuContent />
+              </DropdownMenu.Root>
               <RoundButton
                 label={t.settings}
                 active={sheet === 'settings'}
                 onClick={() => toggle('settings')}
               >
                 <Settings size={18} />
+              </RoundButton>
+              <RoundButton label={m.corner.aboutLabel} onClick={() => setAboutOpen(true)}>
+                <Info size={18} />
               </RoundButton>
               <RoundButton
                 label={t.hideUI}
@@ -229,23 +250,21 @@ export function MobileWorkbenchApp() {
   );
 }
 
-interface RoundButtonProps {
+interface RoundButtonProps extends ComponentProps<'button'> {
   label: string;
   active?: boolean;
   small?: boolean;
-  className?: string;
-  onClick: () => void;
-  children: ReactNode;
 }
 
-function RoundButton({ label, active, small, className, onClick, children }: RoundButtonProps) {
+// What is not its own goes to the button, so it can be the trigger of a menu
+function RoundButton({ label, active, small, className, children, ...button }: RoundButtonProps) {
   return (
     <button
       type="button"
       className={`hgrp-mobile-round${small ? ' hgrp-mobile-round--small' : ''}${active ? ' is-active' : ''}${className ? ` ${className}` : ''}`}
       aria-label={label}
       aria-pressed={active}
-      onClick={onClick}
+      {...button}
     >
       {children}
     </button>
@@ -527,7 +546,7 @@ function MobileClips({ onPicked }: { onPicked: () => void }) {
   if (!subjectId) return <div className="hgrp-readout-pill">{t.noSubject}</div>;
   return (
     <div className="hgrp-mobile-clips">
-      <ClothSwitch hint={false} />
+      <BorrowedClothSwitch />
       <ClipBrowser
         clips={clips}
         subjectName={subjectName ? tx(subjectName) : ''}

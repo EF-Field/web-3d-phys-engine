@@ -1,6 +1,4 @@
 import { bloomSettings } from '@renderer/webGPU/renderer/passes/BloomPass';
-import { sharpenSettings } from '@renderer/webGPU/renderer/passes/SharpenPass';
-import { taaSettings } from '@renderer/webGPU/renderer/passes/TAAPass';
 import { tonemapSettings } from '@renderer/webGPU/renderer/passes/TonemapPass';
 import { paramDefaults } from '@renderer/params/schema';
 import {
@@ -11,7 +9,7 @@ import {
   EnvironmentSource,
   sceneEnvironment,
 } from '@renderer/webGPU/renderer/sceneEnvironment';
-import { AntiAliasingMode, sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
+import { sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
 import type { HGRPLightRigSettings } from '@hgrp/render/settings';
 
 import { untranslated, type Text } from '../../ui/i18n/text';
@@ -28,7 +26,8 @@ import { hgrpRenderSettings } from './renderSettings';
 type Rgb = [number, number, number];
 
 // Everything about the picture that is not a character: the lighting rig the scene settings
-// hold, the environment, the self-shadow and the post chain. One look is one
+// hold, the environment, the self-shadow and the grading of the post chain (anti-aliasing and
+// sharpening are the user's preferences, ui/hgrp/preferences.ts). One look is one
 // calibrated state of these, so a session's dialled-in values can be kept and compared.
 export interface HGRPLook {
   lighting: {
@@ -51,15 +50,6 @@ export interface HGRPLook {
   };
   post: {
     exposure: number;
-    antiAliasing: AntiAliasingMode;
-    taaBlend: number;
-    sharpen?: {
-      enabled: boolean;
-      amount: number;
-      radius: number;
-      threshold: number;
-      taps: 1 | 2 | 4;
-    };
     bloom: {
       threshold: number;
       characterThreshold: number;
@@ -114,9 +104,6 @@ export function currentLook(): HGRPLook {
     },
     post: {
       exposure: sceneSettings.exposure,
-      antiAliasing: sceneSettings.antiAliasing,
-      taaBlend: taaSettings.blend,
-      sharpen: { ...sharpenSettings },
       bloom: {
         threshold: bloomSettings.threshold,
         characterThreshold: bloomSettings.characterThreshold,
@@ -187,9 +174,6 @@ export function applyLook(look: Partial<HGRPLook>): void {
   const post = look.post;
   if (post) {
     if (isFinite(post.exposure)) sceneSettings.exposure = post.exposure;
-    if (post.antiAliasing) sceneSettings.antiAliasing = post.antiAliasing;
-    if (isFinite(post.taaBlend)) taaSettings.blend = post.taaBlend;
-    if (post.sharpen) Object.assign(sharpenSettings, post.sharpen);
     if (post.bloom) {
       const { tint, ...scalars } = post.bloom;
       Object.assign(bloomSettings, scalars);

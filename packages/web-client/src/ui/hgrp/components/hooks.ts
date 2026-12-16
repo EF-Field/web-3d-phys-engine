@@ -10,11 +10,17 @@ import { type CombatStatusView, combatStatus } from '../combatStatus';
 import { type ControlStateView, controlState } from '../controlState';
 import { editor, editorTime, type EditorState } from '../editor';
 import { type PerformanceView, performanceView } from '../performance';
+import { preferences, type PreferenceState } from '../preferences';
 import { playhead, type ViewBasis, viewBasis, workbench, type WorkbenchState } from '../store';
 
 /** Subscribes a component to one slice of the workbench; it re-renders when that slice changes. */
 export function useWorkbench<T>(selector: (state: WorkbenchState) => T): T {
   return useStore(workbench, selector);
+}
+
+/** One part of the user's preferences; it re-renders when that part changes. */
+export function usePreferences<T>(selector: (state: PreferenceState) => T): T {
+  return useStore(preferences, selector);
 }
 
 /** One part of the scenery selection, re-rendering the component when it changes. */

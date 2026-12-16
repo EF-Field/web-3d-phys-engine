@@ -229,33 +229,44 @@ function registerCameraShortcuts(views: CameraViews): void {
   registerShortcut({
     code: 'KeyF',
     key: 'F',
+    group: 'camera',
     description: { en: 'Frame the character', zh: '框住角色全身' },
     handler: () => views.focus(),
   });
   registerShortcut({
     code: 'KeyG',
     key: 'G',
+    group: 'camera',
     description: { en: 'Face close-up', zh: '面部特写' },
     handler: () => views.face(),
   });
   registerShortcut({
     code: 'KeyL',
     key: 'L',
+    group: 'camera',
     description: { en: 'Lock the camera on the framed character', zh: '相机锁定在框住的角色上' },
     handler: () => views.setLocked(!views.isLocked()),
   });
   registerShortcut({
     code: 'Home',
     key: 'Home',
+    group: 'camera',
     description: { en: 'Reset the view', zh: '重置视角' },
     handler: () => views.reset(),
   });
-  for (const preset of CAMERA_VIEW_PRESETS) {
-    if (!preset.key) continue;
+  const keyed = CAMERA_VIEW_PRESETS.flatMap(({ key, ...preset }) =>
+    key ? [{ key, ...preset }] : [],
+  );
+  const description = {
+    en: `${keyed.map((preset) => preset.label.en).join(' / ')} view`,
+    zh: `${keyed.map((preset) => preset.label.zh).join(' / ')}视角`,
+  };
+  for (const preset of keyed) {
     registerShortcut({
       code: `Digit${preset.key}`,
       key: preset.key,
-      description: { en: `${preset.label.en} view`, zh: `${preset.label.zh}视角` },
+      group: 'camera',
+      description,
       handler: () => views.preset(preset.id),
       when: () => views.isOrbiting(),
     });

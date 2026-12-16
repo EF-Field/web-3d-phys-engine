@@ -12,7 +12,6 @@ import {
   setCharacterPhysique,
 } from '../../../stages/hgrp/physics';
 import { EntityBlackboardComponent } from '@ecs/components/combat/EntityBlackboardComponent';
-import { resolveGLTFModel } from '@ecs/systems/animation/skeletonModel';
 import { hgrpHasPotentialEffects } from '@hgrp/prefabs/displayEffects';
 import { hgrpWeaponsFor } from '@hgrp/prefabs/weapon';
 import {
@@ -41,8 +40,6 @@ import {
   setCharacterMaxPotential,
   setCharacterWeaponRefined,
   setHGRPWeaponVisible,
-  setBorrowedClipCloth,
-  setOwnClipCloth,
 } from '../store';
 import {
   ColorField,
@@ -278,12 +275,6 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
           : undefined,
       render: () => (
         <div className="hgrp-section-stack">
-          {character.entity && resolveGLTFModel(character.entity)?.cloth && (
-            <>
-              <OwnClothSwitch />
-              <ClothSwitch />
-            </>
-          )}
           <Text size="1" color="gray">
             {t.physique}
           </Text>
@@ -465,26 +456,5 @@ export function CharacterTab() {
       )}
       <LazyAccordion sections={sections} />
     </div>
-  );
-}
-
-function OwnClothSwitch() {
-  const on = useWorkbench((state) => state.layout.clothOwnClips);
-  const t = useMessages().character;
-  return <SwitchField label={t.ownCloth} checked={on} onCheckedChange={setOwnClipCloth} />;
-}
-
-export function ClothSwitch({ hint = true }: { hint?: boolean }) {
-  const on = useWorkbench((state) => state.layout.clothBorrowedClips);
-  const t = useMessages().character;
-  return (
-    <>
-      <SwitchField label={t.cloth} checked={on} onCheckedChange={setBorrowedClipCloth} />
-      {hint && (
-        <Text size="1" color="gray">
-          {t.clothHint}
-        </Text>
-      )}
-    </>
   );
 }

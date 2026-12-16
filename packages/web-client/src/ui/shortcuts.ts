@@ -10,10 +10,23 @@ import { isTypingTarget } from '@ecs/utils/sceneSurface';
 import type { Text } from './i18n/text';
 import { text } from './i18n/locale';
 
+const GROUP_TITLES = {
+  general: { en: 'Interface', zh: '界面' },
+  camera: { en: 'Camera', zh: '相机' },
+  character: { en: 'Controlled character', zh: '操控角色' },
+  time: { en: 'Time (control mode)', zh: '时间（操控模式）' },
+  editor: { en: 'Sequence editor', zh: '编辑器' },
+  factory: { en: 'Factory', zh: '工厂' },
+} as const satisfies Record<string, Text>;
+
+export type ShortcutGroup = keyof typeof GROUP_TITLES;
+
 export interface Shortcut {
   code: string;
   // What the hint shows for the key: 'F', 'Home', '1', '?'
   key: string;
+  group: ShortcutGroup;
+  // Bindings of one group with the same description are listed as one row
   description: Text;
   handler?: () => void;
   // The binding answers only while this holds. Two bindings may share a key only when both
@@ -33,7 +46,7 @@ export function registerShortcut(shortcut: Shortcut): () => void {
   if (clash) {
     throw new Error(`[shortcuts] ${shortcut.key} is already bound to "${clash.description.en}"`);
   }
-  const taken = sharing[0];
+  const taken = sharing.find((existing) => existing.group === shortcut.group);
   if (taken && !taken.handler && !shortcut.handler) {
     taken.description = shortcut.description;
     return () => {};
@@ -49,8 +62,26 @@ export function registerShortcut(shortcut: Shortcut): () => void {
   };
 }
 
-export function listShortcuts(): readonly Shortcut[] {
-  return shortcuts;
+export interface ShortcutSection {
+  group: ShortcutGroup;
+  title: Text;
+  rows: { keys: string[]; description: Text }[];
+}
+
+/** The bindings in effect as they are shown: by group, a group with none left out. */
+export function shortcutSections(): ShortcutSection[] {
+  return (Object.keys(GROUP_TITLES) as ShortcutGroup[])
+    .map((group) => {
+      const rows = new Map<string, ShortcutSection['rows'][number]>();
+      for (const { key, description, ...entry } of shortcuts) {
+        if (entry.group !== group) continue;
+        const row = rows.get(description.en);
+        if (row) row.keys.push(key);
+        else rows.set(description.en, { keys: [key], description });
+      }
+      return { group, title: GROUP_TITLES[group], rows: [...rows.values()] };
+    })
+    .filter((section) => section.rows.length > 0);
 }
 
 function dispatch(event: KeyboardEvent): void {
@@ -69,39 +100,53 @@ function dispatch(event: KeyboardEvent): void {
 registerShortcut({
   code: 'KeyW',
   key: 'W A S D',
-  description: {
-    en: 'Move the camera target, or the controlled character',
-    zh: '移动相机目标点，或移动操控的角色',
-  },
+  group: 'camera',
+  description: { en: 'Move the camera target', zh: '移动相机目标点' },
 });
 registerShortcut({
   code: 'Space',
   key: 'Space / C',
-  description: {
-    en: 'Target up / down, or jump (controlled character)',
-    zh: '目标点上升 / 下降，或跳跃（操控角色）',
-  },
+  group: 'camera',
+  description: { en: 'Raise / lower the camera target', zh: '目标点上升 / 下降' },
 });
 registerShortcut({
   code: 'ShiftLeft',
   key: 'Shift',
+  group: 'camera',
+  description: { en: 'Move faster', zh: '加速移动' },
+});
+registerShortcut({
+  code: 'KeyW',
+  key: 'W A S D',
+  group: 'character',
+  description: { en: 'Move', zh: '移动' },
+});
+registerShortcut({
+  code: 'Space',
+  key: 'Space',
+  group: 'character',
+  description: { en: 'Jump', zh: '跳跃' },
+});
+registerShortcut({
+  code: 'ShiftLeft',
+  key: 'Shift',
+  group: 'character',
   description: {
-    en: 'Move faster; dodge or dash (press), sprint (hold, controlled character)',
-    zh: '加速移动；闪避或冲刺（点按），疾跑（按住，操控角色）',
+    en: 'Dodge or dash (press), sprint (hold)',
+    zh: '闪避或冲刺（点按），疾跑（按住）',
   },
 });
 registerShortcut({
   code: 'ControlLeft',
   key: 'Ctrl',
-  description: { en: 'Walk / run toggle (controlled character)', zh: '走 / 跑切换（操控角色）' },
+  group: 'character',
+  description: { en: 'Walk / run toggle', zh: '走 / 跑切换' },
 });
 registerShortcut({
   code: 'AltLeft',
   key: 'Alt',
-  description: {
-    en: 'Free the cursor while held (control mode)',
-    zh: '按住时释放鼠标指针（操控模式）',
-  },
+  group: 'character',
+  description: { en: 'Free the cursor while held', zh: '按住时释放鼠标指针' },
 });
 
 const HINT_STYLE = `
@@ -127,6 +172,7 @@ const HINT_STYLE = `
 #shortcut-list[hidden] { display: none; }
 #shortcut-list table { border-collapse: collapse; }
 #shortcut-list td { padding: 1px 10px 1px 0; vertical-align: top; }
+#shortcut-list th { padding: 6px 0 1px; text-align: left; color: #999; font-weight: normal; }
 #shortcut-list td:first-child { color: #fff; font-weight: bold; white-space: nowrap; }
 `;
 
@@ -153,8 +199,16 @@ export function mountShortcutHint(): () => void {
   const toggle = () => {
     list.hidden = !list.hidden;
     if (list.hidden) return;
-    const rows = listShortcuts()
-      .map((entry) => `<tr><td>${entry.key}</td><td>${text(entry.description)}</td></tr>`)
+    const rows = shortcutSections()
+      .map(
+        ({ title, rows }) =>
+          `<tr><th colspan="2">${text(title)}</th></tr>` +
+          rows
+            .map(
+              (row) => `<tr><td>${row.keys.join(' ')}</td><td>${text(row.description)}</td></tr>`,
+            )
+            .join(''),
+      )
       .join('');
     list.innerHTML = `<table>${rows}</table>`;
   };
@@ -162,12 +216,14 @@ export function mountShortcutHint(): () => void {
   registerShortcut({
     code: 'Question',
     key: '?',
+    group: 'general',
     description: { en: 'This list', zh: '本列表' },
     handler: toggle,
   });
   registerShortcut({
     code: 'Escape',
     key: 'Esc',
+    group: 'general',
     description: { en: 'Close this list', zh: '关闭本列表' },
     handler: () => {
       list.hidden = true;

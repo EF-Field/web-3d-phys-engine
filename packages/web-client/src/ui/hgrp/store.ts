@@ -26,7 +26,6 @@ import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { Game } from '../../game/Game';
 import type { GameLoop } from '../../game/GameLoop';
 import { extractLights } from '@ecs/systems/rendering/lightExtraction';
-import { ultimateShowSettings } from '@ecs/systems/rendering/visibility';
 import { AnimationClip } from '@animation/clip/types';
 import { createStore } from 'zustand/vanilla';
 import { GLTFModel } from '@renderer/assets/GltfModel';
@@ -47,8 +46,6 @@ import {
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import { bloomSettings } from '@renderer/webGPU/renderer/passes/BloomPass';
 import { requestFrameHold } from '@renderer/webGPU/renderer/passes/DebugViewPass';
-import { sharpenSettings } from '@renderer/webGPU/renderer/passes/SharpenPass';
-import { taaSettings } from '@renderer/webGPU/renderer/passes/TAAPass';
 import { tonemapSettings } from '@renderer/webGPU/renderer/passes/TonemapPass';
 import { sceneEnvironment } from '@renderer/webGPU/renderer/sceneEnvironment';
 import {
@@ -115,11 +112,7 @@ import type { ProceduralParams } from '@renderer/material/procedural';
 import { SCENE_LIGHT_CAPACITY } from '@renderer/webGPU/renderer/sceneLights';
 import { countHGRPLights } from '@hgrp/render/lights';
 import { hgrpRenderSettings } from '../../stages/hgrp/renderSettings';
-import {
-  AntiAliasingMode,
-  DEBUG_VIEW_MODES,
-  sceneSettings,
-} from '@renderer/webGPU/renderer/sceneSettings';
+import { DEBUG_VIEW_MODES, sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
 import {
   applyAllHGRPPlacements,
   setHGRPStageScale,
@@ -206,9 +199,18 @@ import type { Text } from '../i18n/text';
 import { frameSampleStore } from './frameSample';
 import { motionFileId } from './motionFile';
 import { keepEqual } from './keepEqual';
+import { connectPreferences } from './preferences';
 import { isUIHidden, onUIHiddenChange, setUIHidden } from '../visibility';
 
-const INSPECTOR_TABS = ['stage', 'character', 'camera', 'scene', 'physics', 'mmd'] as const;
+const INSPECTOR_TABS = [
+  'stage',
+  'character',
+  'camera',
+  'scene',
+  'physics',
+  'mmd',
+  'debug',
+] as const;
 export type InspectorTabId = (typeof INSPECTOR_TABS)[number];
 
 function isInspectorTab(value: unknown): value is InspectorTabId {
@@ -273,8 +275,6 @@ export interface WorkbenchControl {
   // for the orbit camera meanwhile
   timeStopped: boolean;
   freeCamera: boolean;
-  // Whether an ultimate's show keeps the squad in view (the game hides it with the level)
-  ultimateShowsSquad: boolean;
   // How fast time runs against real time (control mode only)
   timeScale: number;
 }
@@ -308,8 +308,8 @@ export const PIXEL_RATIOS: readonly PixelRatio[] = [0.5, 0.75, 1, 1.5, 2, 0];
 
 const LAYOUT_STORAGE_KEY = 'hgrp-workbench-layout-v2';
 
-function readLayoutMemory(): WorkbenchLayoutState {
-  const defaults: WorkbenchLayoutState = {
+function layoutDefaults(): WorkbenchLayoutState {
+  return {
     topBarOpen: true,
     rosterOpen: true,
     transportOpen: true,
@@ -326,6 +326,10 @@ function readLayoutMemory(): WorkbenchLayoutState {
     clothBorrowedClips: false,
     stateMachineOpen: true,
   };
+}
+
+function readLayoutMemory(): WorkbenchLayoutState {
+  const defaults = layoutDefaults();
   try {
     const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
     if (!raw) return defaults;
@@ -447,7 +451,6 @@ export const workbench = createStore<WorkbenchState>()(() => ({
     squad: [],
     timeStopped: false,
     freeCamera: false,
-    ultimateShowsSquad: false,
     timeScale: 1,
   },
   looks: [],
@@ -545,7 +548,6 @@ function readControl(subject: HGRPStageCharacter | undefined): WorkbenchControl 
     squad: readSquad(),
     timeStopped: connectedWorld?.isTimeStopped() ?? false,
     freeCamera: hgrpFreeCamera(),
-    ultimateShowsSquad: ultimateShowSettings.showSquad,
     timeScale: connectedWorld?.getTimeScale() ?? 1,
   };
 }
@@ -613,6 +615,7 @@ function refreshLooks(): void {
 export function connectHGRPWorkbench(world: World): () => void {
   connectedWorld = world;
   connectedLoop = Game.getInstance().getGameLoop();
+  connectPreferences(getActiveCameraComponents);
   const layout = readLayoutMemory();
   connectedLoop.setRenderFrameRate(layout.frameCap);
   const props = propWorldOf(world);
@@ -834,6 +837,21 @@ export function setPhysicsRate(rate: PropRate): void {
   const props = propWorldOf(connectedWorld);
   if (props) props.rate = rate;
   setLayout({ physicsRate: rate });
+}
+
+/** Puts the rendering's share of the settings back to their defaults. */
+export function resetDisplayLayout(): void {
+  const defaults = layoutDefaults();
+  setPixelRatio(defaults.pixelRatio);
+  setFrameCap(defaults.frameCap);
+  setPhysicsRate(defaults.physicsRate);
+  setFpsVisible(defaults.fpsVisible);
+}
+
+export function resetClipCloth(): void {
+  const defaults = layoutDefaults();
+  setOwnClipCloth(defaults.clothOwnClips);
+  setBorrowedClipCloth(defaults.clothBorrowedClips);
 }
 
 export function setInspectorOpen(open: boolean): void {
@@ -1100,12 +1118,6 @@ export function toggleFreeCamera(): void {
 /** Whether the squad's keys hand control: under the follow camera, not a freed one. */
 export function isLeadingSquad(): boolean {
   return isControlling() && !hgrpFreeCamera();
-}
-
-/** Whether an ultimate's show keeps the caster's squad mates in view. */
-export function setUltimateShowsSquad(shown: boolean): void {
-  ultimateShowSettings.showSquad = shown;
-  refreshStage();
 }
 
 /** Hands control to the squad's `index`th member, as numbered on the squad bar. */
@@ -1437,7 +1449,6 @@ export function getStageDebugOptions() {
     channels: HGRP_DEBUG_CHANNELS,
     terms: HGRP_DEBUG_TERMS,
     views: DEBUG_VIEW_MODES,
-    aaModes: ['off', 'fxaa', 'taa', 'taa+fxaa'] as AntiAliasingMode[],
     sceneSettings,
     sceneEnvironment,
     hgrpEnvironment,
@@ -1446,8 +1457,6 @@ export function getStageDebugOptions() {
     setHGRPSky,
     bloomSettings,
     tonemapSettings,
-    taaSettings,
-    sharpenSettings,
     hgrpRenderSettings,
     // The lights the rig would feed the shading now, under its current switches
     activeSceneLightCount: () =>

@@ -282,9 +282,10 @@ export function connectEditor(): () => void {
     registerShortcut({
       code: 'KeyB',
       key: 'B',
+      group: 'editor',
       description: {
-        en: 'Cut the selected clip at the playhead (editor)',
-        zh: '在播放头处切开选中的片段（编辑器）',
+        en: 'Cut the selected clip at the playhead',
+        zh: '在播放头处切开选中的片段',
       },
       handler: splitSelected,
       when: editing,
@@ -293,7 +294,8 @@ export function connectEditor(): () => void {
       registerShortcut({
         code,
         key: code === 'Delete' ? 'Delete' : 'Backspace',
-        description: { en: 'Remove the selected clip (editor)', zh: '删除选中的片段（编辑器）' },
+        group: 'editor',
+        description: { en: 'Remove the selected clip', zh: '删除选中的片段' },
         handler: removeSelected,
         when: editing,
       }),

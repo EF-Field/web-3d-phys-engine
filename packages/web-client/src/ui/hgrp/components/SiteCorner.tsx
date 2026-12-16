@@ -1,9 +1,11 @@
-import { IconButton, Tooltip } from '@radix-ui/themes';
-import { Gamepad2, LogOut, Settings, Sliders } from 'lucide-react';
+import { DropdownMenu, IconButton, Tooltip } from '@radix-ui/themes';
+import { Gamepad2, Info, Languages, LogOut, Settings, Sliders } from 'lucide-react';
+import { LanguageMenuContent } from './LanguageMenu';
 import { useMessages } from './messages';
 import {
   enterControl,
   exitControl,
+  setAboutOpen,
   setInspectorOpen,
   setInspectorTab,
   setSettingsOpen,
@@ -13,7 +15,8 @@ import { ToggleIconButton } from './ToggleIconButton';
 
 /**
  * The page's own controls in the top-right corner, apart from the tools that act on the scene:
- * control mode in and out, the inspector and the settings. The inspector opens under it.
+ * control mode in and out, the inspector and the settings, then the language and the about
+ * page. The inspector opens under it.
  */
 export function SiteCorner() {
   const m = useMessages();
@@ -67,6 +70,28 @@ export function SiteCorner() {
           aria-label={t.settingsLabel}
         >
           <Settings size={13} />
+        </IconButton>
+      </Tooltip>
+      <span className="hgrp-divider-v" />
+      <DropdownMenu.Root>
+        <Tooltip content={m.common.language}>
+          <DropdownMenu.Trigger>
+            <IconButton size="1" variant="ghost" color="gray" aria-label={m.common.language}>
+              <Languages size={13} />
+            </IconButton>
+          </DropdownMenu.Trigger>
+        </Tooltip>
+        <LanguageMenuContent />
+      </DropdownMenu.Root>
+      <Tooltip content={t.about}>
+        <IconButton
+          size="1"
+          variant="ghost"
+          color="gray"
+          onClick={() => setAboutOpen(true)}
+          aria-label={t.aboutLabel}
+        >
+          <Info size={13} />
         </IconButton>
       </Tooltip>
     </nav>
