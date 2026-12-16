@@ -464,7 +464,15 @@ fn clear_push(@builtin(global_invocation_id) id: vec3<u32>) {
 // 1/s: the expansion a cell's pressure above the atmosphere's asks of it over the step
 fn expansion(i: u32) -> f32 {
     let pressure = field(F_PRESSURE, i);
-    return select(0.0, (pressure / p.reservoir_pressure - 1.0) / p.dt, pressure > 0.0);
+    if (pressure <= 0.0) {
+        return 0.0;
+    }
+    let over = pressure / p.reservoir_pressure;
+    if (over <= 1.0) {
+        return (over - 1.0) / p.dt;
+    }
+    let steps = f32(TRANSPORT_STEPS);
+    return steps * (1.0 - pow(over, -1.0 / steps)) / p.dt;
 }
 
 var<workgroup> sums: array<vec2<f32>, 64>;
@@ -517,7 +525,9 @@ fn buoy(@builtin(global_invocation_id) id: vec3<u32>) {
     let below = field(F_DENSITY, i);
     let density = select(0.5 * (below + field(F_DENSITY, i + n.x)), below, top);
     if (density > 0.0) {
-        add_field(F_TOP, i, p.dt * GRAVITY * (around - density) / density);
+        // What a round parcel moving half the mass it displaces along with it is given ahead of
+        // the projection (air/step.ts buoyancy)
+        add_field(F_TOP, i, p.dt * 3.0 * GRAVITY * (around - density) / (2.0 * density + around));
     }
 }
 
@@ -1064,7 +1074,11 @@ fn diffuse(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
         let capacity_across = select(field(F_CAPACITY, other) / v, p.reservoir_capacity, outside);
-        moved += reach * 0.5 * (capacity + capacity_across) * (temperature - across);
+        // Two half cells in series: the harmonic mean of their heat capacities
+        if (capacity > 0.0 && capacity_across > 0.0) {
+            moved += reach * 2.0 * capacity * capacity_across / (capacity + capacity_across)
+                * (temperature - across);
+        }
         add_field(F_HEAT, i, -moved);
         if (outside) {
             add_field(F_EDGE_HEAT, i, -moved);

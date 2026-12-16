@@ -1,7 +1,7 @@
 import { fieldOf, type FieldJob } from '@renderer/frame/fields';
 import type { Medium } from '../core/medium';
 import type { Rules } from '../core/rules';
-import { evenStep } from '../solver/pipes';
+import { owedSteps } from '../solver/pipes';
 import { SURFACE_SAFETY, surfaceStableStep } from '../surface/step';
 import { settleSurface, type Surface } from '../surface/surface';
 import {
@@ -108,9 +108,8 @@ export class SurfaceField {
     let steps = 0;
     let dt = 0;
     if (this.owed > 0) {
-      dt = evenStep(this.owed, SURFACE_SAFETY * surfaceStableStep(rules, surface, medium));
-      steps = dt > 0 ? Math.min(MAX_STEPS, Math.round(this.owed / dt)) : 0;
-      this.owed = Math.max(0, this.owed - steps * dt);
+      const stable = SURFACE_SAFETY * surfaceStableStep(rules, surface, medium);
+      ({ steps, dt, owed: this.owed } = owedSteps(this.owed, stable, MAX_STEPS));
     }
     if (steps > 0 || write.size > 0) this.worked = frame;
     else if (this.seen > this.worked) return undefined;

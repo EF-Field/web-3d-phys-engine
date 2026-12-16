@@ -7,6 +7,7 @@ import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { PropWorldSystem } from '@ecs/systems/physics/props/main/PropWorldSystem';
 import type { ProceduralMaterial, ProceduralParams } from '@renderer/material/procedural';
 import type { ParamSchema, ParamValues } from '@renderer/params/schema';
+import { ReactivePropsComponent } from '@reaction/ecs/ReactivePropsComponent';
 import { hgrpStage } from './characters';
 import {
   LEAF_PALETTE_NAMES,
@@ -14,7 +15,7 @@ import {
   type LeafPalette,
   leafPaletteColors,
 } from './proceduralLooks';
-import { hgrpLeafProp } from './props';
+import { hgrpLeafMatter, hgrpLeafProp } from './props';
 
 // Leaves that fall about the character while the weather's leavesFalling asks for them, and
 // stay where they land: loose props the wind, walking and skills move like the others
@@ -98,6 +99,7 @@ function build(
         height: HEIGHT * unit,
         seed: 11,
       }),
+      new ReactivePropsComponent({ matter: [hgrpLeafMatter(kind)] }),
     ],
   );
   if (pile) {

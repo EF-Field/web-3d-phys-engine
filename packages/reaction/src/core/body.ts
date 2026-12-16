@@ -73,6 +73,16 @@ export interface Flows {
   emission: Float64Array;
 }
 
+/** Where a body stands within the jump of a transition. */
+export interface Plateau {
+  // J it takes up, and gives off, before its temperature moves
+  up: number;
+  down: number;
+  // J/K past either end
+  above: number;
+  below: number;
+}
+
 /**
  * One carrier of conserved quantities, lumped: a mass of each substance and one enthalpy, in
  * thermal equilibrium with itself. Everything below `enthalpy` is derived from the two by
@@ -96,6 +106,8 @@ export interface Body {
   phaseMass: Float64Array;
   // J/K; infinite while a substance is part-way through a transition
   heatCapacity: number;
+  // Set while a transition holds the temperature (`heatCapacity` is infinite)
+  plateau: Plateau;
   mass: number;
   // m³ of the condensed phases, m²
   volume: number;
@@ -156,6 +168,7 @@ export function createBody(rules: Rules, props: BodyProps): Body {
     temperature: props.temperature,
     phaseMass: new Float64Array(count * PHASE_SLOTS),
     heatCapacity: 0,
+    plateau: { up: 0, down: 0, above: 0, below: 0 },
     mass: 0,
     volume: 0,
     area: 0,
@@ -302,6 +315,11 @@ export function equilibrate(rules: Rules, body: Body): void {
       phaseMass[slot + phase + 1] = mass * share;
       body.temperature = transition.temperature;
       body.heatCapacity = Infinity;
+      const { plateau } = body;
+      plateau.down = body.enthalpy - before;
+      plateau.up = jump - plateau.down;
+      plateau.below = capacity;
+      plateau.above = capacity + mass * (substance.cp[phase + 1] - substance.cp[phase]);
       return;
     }
     phaseMass[slot + phase] = 0;
@@ -311,6 +329,35 @@ export function equilibrate(rules: Rules, body: Body): void {
   }
   body.temperature = (body.enthalpy - offset) / capacity;
   body.heatCapacity = capacity;
+}
+
+/** J that bring the body from where it is to `temperature`; negative to cool it there. */
+export function heatTo(body: Body, temperature: number): number {
+  const difference = temperature - body.temperature;
+  if (Number.isFinite(body.heatCapacity)) return body.heatCapacity * difference;
+  const { plateau } = body;
+  if (difference > 0) return plateau.up + plateau.above * difference;
+  return difference < 0 ? plateau.below * difference - plateau.down : 0;
+}
+
+/**
+ * J that cross a body's surface in `dt` seconds, starting at `power` W, where what it exchanges
+ * with pulls on its temperature with `pull` W/K: the body closes on it and does not go past it,
+ * however little of it there is. A transition holds the temperature, and the power, for as long
+ * as its heat lasts.
+ */
+export function heatCrossing(body: Body, power: number, pull: number, dt: number): number {
+  let { heatCapacity } = body;
+  let held = 0;
+  if (!Number.isFinite(heatCapacity)) {
+    const { plateau } = body;
+    held = (power > 0 ? plateau.up : plateau.down) / Math.abs(power);
+    if (!(held < dt)) return power * dt;
+    heatCapacity = power > 0 ? plateau.above : plateau.below;
+  }
+  const times = (pull * (dt - held)) / heatCapacity;
+  const share = times > 1e-9 ? -Math.expm1(-times) / times : 1;
+  return power * (held + share * (dt - held));
 }
 
 /** Size, surface and liquid holding from the phase split. */

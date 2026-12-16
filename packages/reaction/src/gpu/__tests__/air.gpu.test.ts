@@ -2,6 +2,7 @@ import { airVelocityAt, pushAir, type Push } from '../../air/momentum';
 import type { FieldJob } from '@renderer/frame/fields';
 import { FieldStage } from '@renderer/webGPU/renderer/compute/fields/FieldStage';
 import { HeadlessCompute } from '@renderer/webGPU/renderer/compute/HeadlessCompute';
+import { Physics } from '@physics';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   type Air,
@@ -234,6 +235,77 @@ describe('the air on the GPU', () => {
     }
   });
 
+  it('takes a body’s drag on the flow it has, as the reference does', async () => {
+    const id = ++entity;
+    const reference = room();
+    const mirror = room();
+    const field = new AirField(rules, mirror);
+    field.watchAll = true;
+    field.owed = 0.05;
+    await frame(field, id, reference);
+
+    const shape = {
+      kind: 'box' as const,
+      center: [0.75, 1, 0.75] as [number, number, number],
+      size: [0.6, 0.8, 0.6] as [number, number, number],
+    };
+    for (let i = 0; i < 6; i++) {
+      // A gust, then a body standing in it, each drag sized on a wind as strong as the gust was
+      const push: Push =
+        i === 0 ? { shape, impulse: [2, 0.3, 0] } : { shape, toward: [0, 0, 0.5], taken: 0.7 };
+      pushAir(reference, [push]);
+      field.addPushes([push]);
+      field.owed = 0.02;
+      await frame(field, id, reference);
+    }
+    await bringBack(field, id);
+
+    let fastest = 0;
+    for (const value of reference.u) fastest = Math.max(fastest, Math.abs(value));
+    for (const axis of ['u', 'v', 'w'] as const) {
+      for (let i = 0; i < reference[axis].length; i++) {
+        expect(Math.abs(mirror[axis][i] - reference[axis][i])).toBeLessThan(
+          2e-3 * Math.max(fastest, 0.5),
+        );
+      }
+    }
+  });
+
+  it('fills a place blown empty as the reference does, without making air or a gale', async () => {
+    const id = ++entity;
+    const open = { open: { sides: true, top: true } };
+    const empty = (air: Air) => {
+      for (let c = 0; c < air.cells; c++) {
+        const x = c % 6;
+        const y = Math.floor(c / 6) % 8;
+        const z = Math.floor(c / 48);
+        if (x < 1 || x > 4 || y < 1 || y > 4 || z < 1 || z > 4) continue;
+        for (const s of air.gases) air.masses[s * air.cells + c] *= 1e-15;
+        air.enthalpy[c] *= 1e-15;
+        air.condensedEnthalpy[c] *= 1e-15;
+      }
+      settleAir(rules, air);
+      return air;
+    };
+    const mirror = empty(room(open));
+    const whole = mirror.cells * 1.2 * 0.25 ** 3;
+    const field = new AirField(rules, mirror);
+    field.watchAll = true;
+    for (let i = 0; i < 30; i++) {
+      field.owed += 1 / 30;
+      const job = field.frame(id);
+      if (job) await compute.run({ fields: [job] });
+      await new Promise((resolve) => setTimeout(resolve));
+      for (const values of [mirror.u, mirror.v, mirror.w]) {
+        for (const value of values) expect(Math.abs(value)).toBeLessThan(60);
+      }
+    }
+    await bringBack(field, id);
+    const held = airTotals(mirror).masses.reduce((sum, mass) => sum + mass, 0);
+    expect(held / whole).toBeGreaterThan(0.9);
+    expect(held / whole).toBeLessThan(1.05);
+  });
+
   it('brings a gust to the wind in the layer along the open boundary as the reference does', async () => {
     const id = ++entity;
     const windy: Partial<AirProps> = {
@@ -401,7 +473,7 @@ describe('the air on the GPU', () => {
   });
 
   it.each([NaN, Infinity])(
-    'starts over as the atmosphere once a face is %d, and steps on',
+    'starts over once as the atmosphere once a face is %d, and steps on',
     async (bad) => {
       const id = ++entity;
       const open = { open: { sides: true, top: true } };
@@ -410,10 +482,21 @@ describe('the air on the GPU', () => {
       const errors: string[] = [];
       const error = console.error;
       console.error = (message: string) => errors.push(message);
+      // Beside the face that goes bad: u[40] parts cells 4 and 5 of the row y 5, z 0
+      const at: [number, number, number] = [1.25, 1.375, 0.125];
+      let standing: Push | undefined;
       try {
         for (let i = 0; i < 6; i++) {
           // A face past what f32 holds, as a copy of a step that blew up brings it
           if (i === 2) mirror.u[40] = bad;
+          // A body standing in the flow the copy shows, its drag dealt a frame later
+          if (standing) field.addPushes([standing]);
+          const speed = Math.hypot(...airVelocityAt(mirror, at));
+          const taken = 1 - Physics.Fluid.dragKept(3, speed, 1 / 15);
+          standing =
+            speed > 0
+              ? { shape: { kind: 'sphere', center: at, radius: 0.3 }, toward: [0, 0, 0], taken }
+              : undefined;
           field.owed += 0.02;
           const job = field.frame(id);
           if (job) await compute.run({ fields: [job] });
@@ -424,7 +507,7 @@ describe('the air on the GPU', () => {
         console.error = error;
       }
 
-      expect(errors.some((message) => message.startsWith('[air]'))).toBe(true);
+      expect(errors.filter((message) => message.startsWith('[air]'))).toHaveLength(1);
       for (const values of [mirror.u, mirror.v, mirror.w, mirror.density, mirror.masses]) {
         expect(values.every(Number.isFinite)).toBe(true);
       }
@@ -432,6 +515,76 @@ describe('the air on the GPU', () => {
       expect(Math.abs(mass - books(room(open)).mass)).toBeLessThan(1e-5);
     },
   );
+
+  it('tells no body what it got of an air that went non-finite', async () => {
+    const id = ++entity;
+    const mirror = room({ open: { sides: true, top: true } });
+    const field = new AirField<string>(rules, mirror);
+    const cell = cellOf(mirror, 2, 3, 2);
+    const ties = new Map([['body', { cells: [cell], conductances: [0.1], temperature: 400 }]]);
+    const exchanged: number[] = [];
+    const errors: string[] = [];
+    const error = console.error;
+    console.error = (message: string) => errors.push(message);
+    try {
+      for (let i = 0; i < 8; i++) {
+        field.setTies(ties);
+        if (i === 3) addHeat(mirror, cell, NaN);
+        field.owed += 0.02;
+        const job = field.frame(id);
+        if (job) await compute.run({ fields: [job] });
+        await new Promise((resolve) => setTimeout(resolve));
+        exchanged.push(...field.takeExchanged().values());
+      }
+      field.setTies(new Map());
+      await bringBack(field, id);
+    } finally {
+      console.error = error;
+    }
+    expect(errors.filter((message) => message.startsWith('[air]'))).toHaveLength(1);
+    expect(exchanged.length).toBeGreaterThan(0);
+    expect(exchanged.every(Number.isFinite)).toBe(true);
+    expect(mirror.enthalpy.every(Number.isFinite)).toBe(true);
+  });
+
+  it('takes no step of the rounding left of a time it has stepped', async () => {
+    // Three ticks cut into 19: 19 of them summed fall short of the three by 7e-18 s
+    const owed = 1 / 60 + 1 / 60 + 1 / 60;
+    const blast = (outward: number): Push => ({
+      shape: { kind: 'cylinder', base: [1, 0, 1], radius: 0.6, height: 0.5 },
+      outward,
+    });
+    const open = { open: { sides: true, top: true } };
+    let outward = 0;
+    let steps = 0;
+    while (steps < 19) {
+      outward += 0.1;
+      const probe = new AirField(rules, room(open));
+      probe.addPushes([blast(outward)]);
+      probe.owed = owed;
+      steps = probe.frame(0)!.steps;
+    }
+    expect(steps).toBe(19);
+
+    const id = ++entity;
+    const mirror = room(open);
+    const field = new AirField(rules, mirror);
+    let fastest = 0;
+    for (let i = 0; i < 6; i++) {
+      if (i === 0) field.addPushes([blast(outward)]);
+      // The second frame is drawn before another tick
+      if (i !== 1) field.owed += owed;
+      const job = field.frame(id);
+      if (job) await compute.run({ fields: [job] });
+      await new Promise((resolve) => setTimeout(resolve));
+      for (const flow of [mirror.u, mirror.v, mirror.w]) {
+        for (const speed of flow) fastest = Math.max(fastest, Math.abs(speed));
+      }
+    }
+    await bringBack(field, id);
+    expect(fastest).toBeGreaterThan(0);
+    expect(fastest).toBeLessThan(100);
+  });
 
   it('gives up no more heat than a cell holds, and books what it did not', async () => {
     const id = ++entity;
@@ -1001,10 +1154,12 @@ describe('the air on the GPU', () => {
     const whole = await run(true);
     const part = await run(false);
 
+    // The unwatched tiles come back as f32 sums of some 6 kg and 2 MJ each: the books close
+    // to a few units in the last place of those, over the 54 kg and 16 MJ of the grid
     for (const { air, start } of [whole, part]) {
       const { mass, energy } = books(air);
-      expect(Math.abs(mass - start.mass)).toBeLessThan(1e-6);
-      expect(Math.abs(energy - start.energy)).toBeLessThan(0.5);
+      expect(Math.abs(mass - start.mass)).toBeLessThan(1e-5);
+      expect(Math.abs(energy - start.energy)).toBeLessThan(3);
     }
     for (const axis of ['u', 'v', 'w', 'density'] as const) {
       for (let i = 0; i < whole.air[axis].length; i++) {

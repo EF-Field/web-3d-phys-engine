@@ -2,6 +2,8 @@ import { Physics } from '@physics';
 import {
   disperse,
   equilibrate,
+  heatCrossing,
+  heatTo,
   heldEnthalpy,
   measure,
   phaseMassOf,
@@ -9,7 +11,7 @@ import {
   shedLiquid,
   type Body,
 } from './body';
-import { measureFlame } from './flame';
+import { flameRiseTime, measureFlame } from './flame';
 import { measurePlume } from './plume';
 import { vaporPressure } from './vapor';
 import {
@@ -92,11 +94,8 @@ export function airCoupling(rules: Rules, body: Body, medium: Medium): number {
  */
 export function takeConvected(rules: Rules, body: Body, heat: number, temperature: number): number {
   if (!(body.mass > 0) || heat === 0) return 0;
-  let kept = heat;
-  if (Number.isFinite(body.heatCapacity)) {
-    const most = body.heatCapacity * (temperature - body.temperature);
-    kept = heat > 0 ? Math.min(heat, Math.max(most, 0)) : Math.max(heat, Math.min(most, 0));
-  }
+  const most = heatTo(body, temperature);
+  const kept = heat > 0 ? Math.min(heat, Math.max(most, 0)) : Math.max(heat, Math.min(most, 0));
   body.exchange.heat += heat - kept;
   body.enthalpy += kept;
   body.ledger.convection += kept;
@@ -144,6 +143,28 @@ export function settle(rules: Rules, body: Body): number {
 }
 
 /**
+ * Burns in a body what the air served of what it asked for (`granted`). It was asked of the body
+ * as it stood: where the body's layers are cut anew, this comes first, or the heat that stays in
+ * a thick layer's burning would all go into what is left of a thin one.
+ */
+export function burnGranted(rules: Rules, body: Body, burning: Burning): void {
+  if (burning.granted.length === 0) return;
+  for (const burn of burning.granted) {
+    const reaction = rules.reactions[burn.reaction];
+    burning.reserved[reaction.reactant] -= burn.mass;
+    const mass = Math.min(burn.mass, body.masses[reaction.reactant]);
+    if (!(mass > 0)) continue;
+    body.enthalpy += react(rules, body, reaction, mass, body.temperature, 0);
+    burning.rising[reaction.index] += mass;
+  }
+  burning.granted.length = 0;
+  for (let s = 0; s < burning.reserved.length; s++) {
+    if (!(burning.reserved[s] > 1e-15)) burning.reserved[s] = 0;
+  }
+  settle(rules, body);
+}
+
+/**
  * Advance one body by `dt` seconds in a medium. A sub-step reads every rate off the settled
  * state at its start and commits them together; its length keeps the temperature change
  * small, and reactions deplete their reactant exponentially, so no rate can overdraw what it
@@ -165,34 +186,32 @@ export function stepBody(
   flows.conduction = 0;
   flows.flame = 0;
   flows.electric = 0;
-  // While the air has not answered what was asked of it, how fast the body burns is not known
-  // anew: the rates and the flame stay as the last answer left them
-  const unanswered =
-    !!burning && !(burning.answered > 0) && burning.reserved.some((mass) => mass > 0);
-  const kept = unanswered
-    ? { rate: flows.reactionRate.slice(), power: flows.reactionPower.slice() }
-    : undefined;
   flows.reactionRate.fill(0);
   flows.reactionPower.fill(0);
   flows.emission.fill(0);
   if (burning) {
-    // What the air served of what was asked burns now; the air has its share of it already.
-    // It is the burning of the time the answer covers, which may be several steps come at once
-    const share = burning.answered > 0 ? Math.min(1, dt / burning.answered) : 1;
+    // What the air served of what was asked has left the body as gas; the air has its share
+    // of it already. It burns as it rises through the flame, and an answer may cover several
+    // steps come at once: what is granted shows as the body's burning over the longer of the
+    // two, not within the step its answer came in. A flame is the gas in it, so its power
+    // and what it can give its fuel do not stop for a step the air served nothing in
+    if (burning.answered > 0) burning.covered = burning.answered;
     burning.answered = 0;
-    // What the last answer's burning gave off lasts until the next answer
-    if (!unanswered) burning.flame = 0;
-    for (const burn of burning.granted) {
-      const reaction = rules.reactions[burn.reaction];
-      burning.reserved[reaction.reactant] -= burn.mass;
-      const mass = Math.min(burn.mass, body.masses[reaction.reactant]);
+    burnGranted(rules, body, burning);
+    const over = Math.max(burning.covered, flameRiseTime(body.flame, medium));
+    const shown = over > dt ? dt / over : 1;
+    burning.flame = 0;
+    for (const reaction of rules.reactions) {
+      const mass = burning.rising[reaction.index] * shown;
       if (!(mass > 0)) continue;
-      body.enthalpy += react(rules, body, reaction, mass, body.temperature, share);
-      burning.flame += mass * reaction.def.heat * (1 - reaction.def.retained);
-    }
-    burning.granted.length = 0;
-    for (let s = 0; s < burning.reserved.length; s++) {
-      if (!(burning.reserved[s] > 1e-15)) burning.reserved[s] = 0;
+      burning.rising[reaction.index] -= mass;
+      const released = mass * reaction.def.heat;
+      if (reaction.exhaustSubstance >= 0) {
+        flows.emission[reaction.exhaustSubstance] += mass * reaction.exhaust;
+      }
+      flows.reactionRate[reaction.index] += mass;
+      flows.reactionPower[reaction.index] += released;
+      burning.flame += released * (1 - reaction.def.retained);
     }
   }
 
@@ -209,6 +228,11 @@ export function stepBody(
     hottestSource,
   );
 
+  // J a pilot gave that are there to be spent: what the air or another body has had of it since,
+  // the body no longer holds over what it would at the temperature of its surroundings. (Not of
+  // the air: a gust leaves that far colder for a moment, and the body's own warmth is no pilot's)
+  const spare = Math.min(exposed.heat, Math.max(0, -heatTo(body, medium.surroundings)));
+
   let remaining = dt;
   for (let i = 0; i < MAX_SUBSTEPS && remaining > 0; i++) {
     runoff += settle(rules, body);
@@ -217,18 +241,29 @@ export function stepBody(
     // The share of the surface a body's own flame washes over is in the flame, not in the air
     const inFlame = body.flame.power > 0 ? rules.content.flame.feedback : 0;
     const exchange = heatTransferCoefficient(medium) * body.area * (1 - inFlame);
-    const convection = medium.tied ? 0 : exchange * (medium.temperature - T);
-    const radiation =
+    let convection = medium.tied ? 0 : exchange * (medium.temperature - T);
+    let radiation =
       body.emissivity *
       Physics.const.STEFAN_BOLTZMANN *
       body.area *
       medium.open *
       (medium.surroundings ** 4 - T ** 4);
     let heat = 0;
+    // W/K, each exchange over the difference it runs down
+    let pull =
+      (medium.tied ? 0 : exchange) +
+      body.emissivity *
+        Physics.const.STEFAN_BOLTZMANN *
+        body.area *
+        medium.open *
+        (medium.surroundings ** 2 + T ** 2) *
+        (medium.surroundings + T);
     // For the sub-step length
     const coupling = surfaceCoupling(rules, body, medium, sources);
     for (const source of sources) {
-      if (source.kind === 'bath') heat += source.conductance * body.area * (source.temperature - T);
+      if (source.kind !== 'bath') continue;
+      heat += source.conductance * body.area * (source.temperature - T);
+      pull += source.conductance * body.area;
     }
     // The body's own flame heats the share of its surface it washes over, as a hot grey gas
     // against a wall. This is the feedback that keeps a fire going, and it is a flux through a
@@ -249,6 +284,7 @@ export function stepBody(
       feedback = Math.min(Math.max(feedback, 0), flame.power);
       // No more than this step's burning has given off and nothing else has taken
       if (burning) feedback = Math.min(feedback, burning.flame / remaining);
+      if (feedback > 0) pull += feedback / (flame.temperature - T);
     }
 
     // Fire takes hold of a body part by part. What a source or another's flame reaches is
@@ -272,7 +308,7 @@ export function stepBody(
       }
       if (exposed.share > 0) {
         reached = Math.max(reached, exposed.share);
-        reaching += exposed.power;
+        reaching += spare / dt;
       }
       const alight = reached > 0 ? Math.min(1, lit / reached) : 1;
       frontPower = lit * feedback + alight * reaching;
@@ -314,10 +350,24 @@ export function stepBody(
         h = Math.min(h, (MAX_TEMPERATURE_STEP * body.heatCapacity) / Math.abs(power));
       // An explicit step of a relaxation overshoots past half its time constant
       if (coupling > 0) h = Math.min(h, (0.5 * body.heatCapacity) / coupling);
+    } else if (power !== 0) {
+      // To the end of the transition, where the temperature moves again
+      h = Math.min(h, (power > 0 ? body.plateau.up : body.plateau.down) / Math.abs(power));
     }
     // The alight share is advanced over no more than this at a time
     if (frontPower > 0 || body.lit > 0 || body.kindling > 0) h = Math.min(h, LIT_STEP);
     h = Math.min(remaining, Math.max(h, dt / MAX_SUBSTEPS));
+
+    // A body too thin for its shortest sub-step closes on what it faces within it
+    const arriving = convection + radiation + heat + feedback;
+    if (arriving !== 0) {
+      const share = heatCrossing(body, arriving, pull, h) / (arriving * h);
+      convection *= share;
+      radiation *= share;
+      heat *= share;
+      feedback *= share;
+      frontPower *= share;
+    }
 
     let dH = (convection + radiation + heat + feedback) * h;
     // What the flame gives its fuel comes out of the flame: where the air settles the burning
@@ -325,7 +375,7 @@ export function stepBody(
     body.exchange.heat -= convection * h;
     if (burning) {
       burning.fed += feedback * h;
-      burning.flame -= feedback * h;
+      burning.flame = Math.max(0, burning.flame - feedback * h);
     } else body.exchange.heat -= feedback * h;
     ledger.flame += feedback * h;
     ledger.convection += convection * h;
@@ -485,16 +535,11 @@ export function stepBody(
     flows.reactionPower[i] *= per;
   }
   for (let i = 0; i < flows.emission.length; i++) flows.emission[i] *= per;
-  if (kept) {
-    for (let i = 0; i < flows.reactionRate.length; i++) {
-      flows.reactionRate[i] += kept.rate[i];
-      flows.reactionPower[i] += kept.power[i];
-    }
-  } else measureFlame(rules, body, medium);
+  measureFlame(rules, body, medium);
   // Nothing stays alight without a flame of its own or another's to keep it so
   if (!(body.flame.power > 0) && !(pilotTemperature > 0)) body.lit = 0;
   exposed.temperature = 0;
-  exposed.power = 0;
+  exposed.heat = 0;
   exposed.share = 0;
   measurePlume(rules, body, medium);
   deriveStates(rules, body);
@@ -605,6 +650,10 @@ export interface Burning {
   flame: number;
   // Seconds of asking the air has answered since the last step: what `granted` covers
   answered: number;
+  // Seconds of asking the last answer covered
+  covered: number;
+  // kg by reaction index that has burnt and has yet to show as the body's burning
+  rising: Float64Array;
 }
 
 /**

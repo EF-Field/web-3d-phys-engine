@@ -18,14 +18,18 @@ import { compileRules, type Rules } from '@reaction/core/rules';
 import { vaporPressure } from '@reaction/core/vapor';
 import { SIMULATED_PHYSICS, simulatedPhysicsSystems } from '@reaction/ecs/bundle';
 import { ReactionMediumComponent } from '@reaction/ecs/ReactionMediumComponent';
+import { RemoteReactions } from '@reaction/world/remote';
+import { pooledReactions } from '@reaction/world/service';
 import { type ParamSchema, type ParamValues, paramDefaults } from '@renderer/params/schema';
+import { Game } from '../../game/Game';
 import { hgrpStage } from './characters';
 import { hgrpFocus, hgrpGroundUnder } from './props';
 
 // The stage's physics level: on, the air is cells that carry momentum (simulatedPhysicsSystems),
 // what the characters' moves and casts do to the world (WorldActionsComponent: a blade's sweep,
 // a landing, a skill's magic) moves it, and the loose props within its grid are worked out at the
-// simulated level. Off, the bundle is not loaded and everything is simple.
+// simulated level, and what heat reaches within it burns. Off, the bundle is not loaded and
+// everything is simple: momentum alone, nothing reacts.
 export const AIR_PARAMS = {
   airMomentum: { type: 'bool', default: false },
   // Metres: a cell's edge, the grid's side along the ground (laid around the controlled character
@@ -230,9 +234,12 @@ export function setHGRPAir<K extends keyof AirSettings>(
           origin: [corner(0), 0, corner(2)],
           open: { sides: true, top: true },
           absorb: WINDOW_ABSORB,
+          // The reactions read the cells from their worker
+          shared: true,
           atmosphere: atmosphere(airFog > 0 ? fogHumidity(rules, airFog / 1000) : 1),
         });
         scene.airOnGpu = true;
+        scene.reactions = new RemoteReactions(pooledReactions(Game.getInstance().workers));
         scene.airFollowsPlayer = true;
         scene.placement = { unit: hgrpStage.globalScale, offset: [0, hgrpStage.groundY, 0] };
         return scene;

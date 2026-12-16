@@ -43,6 +43,9 @@ function cellOf(x: number, z: number, size: number): number {
   return (Math.floor(x / size) + CELL_OFFSET) * 65536 + (Math.floor(z / size) + CELL_OFFSET);
 }
 
+// No cell of the ground
+const NOWHERE: ReadonlySet<number> = new Set();
+
 // A field of loose props as one update works on it
 interface Field {
   entity: Entity;
@@ -90,7 +93,7 @@ export class ReactivePropsSystem extends System {
     super(ReactivePropsSystem.systemName, SystemPriorities.REACTION_PROPS, 'logic');
   }
 
-  update(): void {
+  update(deltaTime: number): void {
     const scene = this.world
       .getEntitiesWithComponents([ReactionMediumComponent])[0]
       ?.tryGetComponent(ReactionMediumComponent);
@@ -102,6 +105,7 @@ export class ReactivePropsSystem extends System {
       InstanceRenderComponent,
     ]) as Entity[];
     const heats = actingHeat(this.world);
+    const span = scene.paused ? 0 : deltaTime * scene.timeScale;
     let reacting = 0;
     for (const entity of entities) {
       const props = entity.getComponent<ReactivePropsComponent>(
@@ -133,19 +137,38 @@ export class ReactivePropsSystem extends System {
       carriers.ambient = scene.medium.temperature;
       fields.push({ entity, props, rigid, carriers, poses });
     }
-    const glows = new Map<number, Glow>();
     for (const field of fields) {
       this.retire(field);
-      this.follow(scene, scene.air, field, heats, glows);
+      this.leave(field);
+    }
+    // What the props are told and drawn by changes only from step to step, but for the heat laid
+    // among them: it counts by the second
+    if (!fields.some(({ carriers }) => carriers.listening)) {
+      if (heats.length === 0) return;
+      this.reached.clear();
+      this.reach(heats);
+      for (const field of fields) {
+        for (const index of field.props.reacting.keys()) this.heat(field, index, heats, span);
+        this.wake(scene, scene.air, field, heats, span, NOWHERE);
+      }
+      return;
+    }
+    const glows = new Map<number, Glow>();
+    for (const field of fields) {
+      this.follow(scene, scene.air, field, heats, span, glows);
     }
     const { reached } = this;
     const warm = warmed(scene, glows, reached.clear());
-    for (const { low, high } of heats) {
-      reached.box(low[0], low[1], low[2], high[0], high[1], high[2]);
-    }
+    this.reach(heats);
     for (const field of fields) {
       this.settle(scene, field, heats, warm);
-      this.wake(scene, scene.air, field, heats, warm);
+      this.wake(scene, scene.air, field, heats, span, warm);
+    }
+  }
+
+  private reach(heats: readonly ActingHeat[]): void {
+    for (const { low, high } of heats) {
+      this.reached.box(low[0], low[1], low[2], high[0], high[1], high[2]);
     }
   }
 
@@ -187,32 +210,33 @@ export class ReactivePropsSystem extends System {
     gone.length = 0;
   }
 
-  // Lets go of the props that left the world or the air, lays every other reacting prop where
+  // Lets go of the props that left the world, with what they held: a prop's index may be another's
+  // by the next update
+  private leave({ props, rigid, carriers }: Field): void {
+    for (const held of [props.parked, props.reacting]) {
+      for (const index of held.keys()) {
+        if (!rigid.props[index].dormant) continue;
+        carriers.discard(index);
+        held.delete(index);
+      }
+    }
+  }
+
+  // Lets go of the props that left the air, lays every other reacting prop where
   // it is with the heat laid there, and adds the burning ones' flames to the fires of their cells
   private follow(
     scene: ReactionMediumComponent,
     air: Air,
     field: Field,
     heats: readonly ActingHeat[],
+    span: number,
     glows: Map<number, Glow>,
   ): void {
     const { props, rigid, carriers } = field;
     const { unit, offset } = scene.placement;
     const at: Vec3 = [0, 0, 0];
-    for (const index of props.parked) {
-      if (!rigid.props[index].dormant) continue;
-      // Out of the world, with what it held
-      carriers.discard(index);
-      props.parked.delete(index);
-    }
     const size = WARM_CELL * unit;
     for (const index of props.reacting.keys()) {
-      if (rigid.props[index].dormant) {
-        // Out of the world, with what it held
-        carriers.discard(index);
-        props.reacting.delete(index);
-        continue;
-      }
       placeOf(scene, field, index, at);
       if (!withinAir(air, at)) {
         carriers.park(index);
@@ -220,7 +244,7 @@ export class ReactivePropsSystem extends System {
         props.reacting.delete(index);
         continue;
       }
-      this.lay(scene, field, index, heats);
+      this.lay(scene, field, index, heats, span);
       const row = carriers.rowOf(index);
       if (row < 0) continue;
       const { rows } = carriers;
@@ -305,6 +329,7 @@ export class ReactivePropsSystem extends System {
     air: Air,
     field: Field,
     heats: readonly ActingHeat[],
+    span: number,
     warm: ReadonlySet<number>,
   ): void {
     const { reached } = this;
@@ -334,17 +359,18 @@ export class ReactivePropsSystem extends System {
       carriers.enter(index, prop.kind, (prop.scale ?? 1) ** 2);
       props.parked.delete(index);
       props.reacting.set(index, carriers.applied);
-      this.lay(scene, field, index, heats);
+      this.lay(scene, field, index, heats, span);
     }
   }
 
-  // Lays a reacting prop in the upright box it takes where it lies, with the heat laid there:
+  // Lays a reacting prop in the upright box it takes where it lies, with `span` s of the heat there:
   // the hottest of the heats, which laid over one another are one body of hot gas
   private lay(
     scene: ReactionMediumComponent,
     field: Field,
     index: number,
     heats: readonly ActingHeat[],
+    span: number,
   ): void {
     const { rigid, carriers, poses } = field;
     const { unit, offset } = scene.placement;
@@ -387,13 +413,28 @@ export class ReactivePropsSystem extends System {
       2 * half[1],
       2 * half[2],
     );
+    this.heat(field, index, heats, span);
+  }
+
+  // Gives a reacting prop `span` s of the heat laid where it lies: the hottest of the heats, which
+  // laid over one another are one body of hot gas
+  private heat(
+    { carriers, poses }: Field,
+    index: number,
+    heats: readonly ActingHeat[],
+    span: number,
+  ): void {
+    if (heats.length === 0 || !(span > 0)) return;
+    const at = index * POSE_FLOATS;
+    const place: [number, number, number] = [poses[at], poses[at + 1], poses[at + 2]];
     let hottest: BathSource | undefined;
     for (const heat of heats) {
       if (!heatReaches(heat, place)) continue;
       if (!hottest || heat.source.temperature > hottest.temperature) hottest = heat.source;
     }
-    if (hottest) carriers.heat(index, hottest.temperature, hottest.conductance);
-    else carriers.unheat(index);
+    if (hottest) {
+      carriers.heat(index, hottest.temperature, hottest.conductance, span);
+    }
   }
 
   // A kind's colour before anything burnt, in the scene's air

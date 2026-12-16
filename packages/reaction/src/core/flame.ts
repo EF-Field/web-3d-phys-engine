@@ -34,14 +34,15 @@ export function noFlame(): Flame {
 export interface Pilot {
   // K; 0 when there is none
   temperature: number;
-  // W it gives the body
-  power: number;
+  // J it gave the body that stayed there: not a rate, since the step that spends it may be of another length than
+  // the one it was given in
+  heat: number;
   // Share of the body's surface it reaches
   share: number;
 }
 
 export function noPilot(): Pilot {
-  return { temperature: 0, power: 0, share: 0 };
+  return { temperature: 0, heat: 0, share: 0 };
 }
 
 /** How a body stands to another body's flame. */
@@ -70,6 +71,20 @@ export function flameReach(base: number, power: number): { diameter: number; hei
   const diameter = Math.sqrt(base / Math.PI);
   const height = power > 0 ? 0.235 * (power / 1000) ** 0.4 - 1.02 * diameter : 0;
   return { diameter, height: Math.max(0, height) };
+}
+
+/**
+ * Seconds the gas of a flame takes from its base to its tip, rising as buoyancy speeds it over
+ * the base's width: how long what burns in it takes to burn. Zero for no flame.
+ */
+export function flameRiseTime(flame: Flame, medium: Pick<Medium, 'temperature'>): number {
+  if (!(flame.height > 0)) return 0;
+  const speed = Physics.Fluid.Plume.riseSpeed(
+    flame.diameter,
+    flame.temperature,
+    medium.temperature,
+  );
+  return speed > 0 ? flame.height / speed : 0;
 }
 
 /** How much of a black body's radiation a flame `diameter` m across gives off: its soot's. */

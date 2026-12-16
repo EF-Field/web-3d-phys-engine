@@ -28,6 +28,9 @@ export interface Carrier {
   base: Vec3;
   room: Vec3 | undefined;
   gap: number | undefined;
+  // One of a great many small ones: what it and the others radiate at each other goes through
+  // the cells of a grid (core/crowd.ts) and not from body to body
+  readonly crowded?: boolean;
   drain: Carrier | undefined;
   burning: Burning | undefined;
   awaiting: { burns: Burn[]; outside: number; fed: number; span: number }[];

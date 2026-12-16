@@ -10,6 +10,7 @@ import {
 import { cellCount, cellIndex, createGrid } from '../grid';
 import { diffuseImplicit, jacobiSolve } from '../jacobi';
 import {
+  owedSteps,
   applyPipeFlow,
   createPipeFlow,
   flowLiquid,
@@ -200,6 +201,28 @@ describe('jacobi', () => {
         expect(left).toBeCloseTo(rhs[i], 9);
       }
     }
+  });
+});
+
+describe('the steps of owed time', () => {
+  it('leaves nothing owed once they take all of it, however it is cut', () => {
+    let owed = 0;
+    for (let ticks = 1; ticks <= 6; ticks++) {
+      owed += 1 / 60;
+      for (let cuts = 1; cuts <= 64; cuts++) {
+        const cut = owedSteps(owed, owed / (cuts - 0.5), 64);
+        expect(cut.steps).toBe(cuts);
+        expect(cut.steps * cut.dt).toBeCloseTo(owed, 12);
+        expect(cut.owed).toBe(0);
+      }
+    }
+  });
+
+  it('keeps owed what is past the most it may take, never less than a step', () => {
+    const cut = owedSteps(0.05, 0.05 / 64.5, 64);
+    expect(cut.steps).toBe(64);
+    expect(cut.owed).toBeGreaterThan(0.99 * cut.dt);
+    expect(owedSteps(0.05, 0, 64)).toEqual({ steps: 0, dt: 0, owed: 0.05 });
   });
 });
 

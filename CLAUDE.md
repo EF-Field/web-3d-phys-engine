@@ -71,6 +71,12 @@ SwiftShader loses its device compiling the character shaders) against the gitign
 and for every character does what entering control mode does — the model, every clip its
 locomotion and skills play, every skill effect, their pipelines compiled — failing on anything the
 stage throws or logs as an error. It is skipped without a set. Run it after a re-cook.
+Its `leafFire` suite is the smoke test of burning (`pnpm --filter @web-3d-phys-engine/web-client
+exec vitest run --config vitest.assets.config.ts leafFire --reporter=verbose`, about a minute and a half on an idle
+machine): ten thousand leaves on fire under a character's strikes, held to no error, no value that is
+no number, and the logic tick's budget. Run it when the reactions, the air or the loose props change.
+`leafFireBall` beside it burns a ball of leaves an attractor holds while the character walks and casts;
+what it looks for comes by chance, so run it a few times.
 
 Tests that load a converted glb (clip sampling, root motion, gait speeds, the humanoid binding)
 live in renderer's `assets/__tests__/`: they need the glTF import, which is the renderer's, and

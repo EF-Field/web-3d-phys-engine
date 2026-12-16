@@ -149,7 +149,7 @@ export class ReactionWorld {
       props.ambient = field.ambient;
       replayPropCalls(props, field.calls, field.count);
       props.applied = field.applied;
-      props.prepare();
+      props.prepare(input.span);
       for (const prop of props.carriers) carriers.push(prop);
     }
     relay.carriers = carriers;

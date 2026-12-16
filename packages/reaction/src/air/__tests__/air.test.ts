@@ -8,7 +8,7 @@ import { airTotals, cellOf, createAirGrid, settleAir, type Air, type AirProps } 
 import { depositIntoAir, drainFallen, sampleAir } from '../coupling';
 import { createGrid } from '../../solver/grid';
 import { createSurface } from '../../surface/surface';
-import { stepAir } from '../step';
+import { buoyancy, stepAir } from '../step';
 
 const rules = compileRules(STANDARD_CONTENT);
 const oxygen = rules.substance('oxygen');
@@ -81,7 +81,61 @@ function heatCentre(air: Air): number {
   return weight > 0 ? sum / weight : 0;
 }
 
+/** The cells of a block in the grid's middle emptied to `share` of what they held. */
+function emptied(air: Air, share: number): Air {
+  for (let z = 1; z < 5; z++) {
+    for (let y = 1; y < 5; y++) {
+      for (let x = 1; x < 5; x++) {
+        const c = cellOf(air, x, y, z);
+        for (const s of air.gases) {
+          air.masses[s * air.cells + c] *= share;
+          air.condensed[s * air.cells + c] *= share;
+        }
+        air.enthalpy[c] *= share;
+        air.condensedEnthalpy[c] *= share;
+      }
+    }
+  }
+  settleAir(rules, air);
+  return air;
+}
+
 describe('air grid', () => {
+  it('lifts thin air by no more than the air it has to move out of its way allows', () => {
+    // A parcel barely lighter than the air around it: g·Δρ/ρ
+    expect(buoyancy(1.2, 1.199) / ((9.80665 * 0.001) / 1.2)).toBeCloseTo(1, 2);
+    expect(buoyancy(1.2, 1e-30)).toBeCloseTo(3 * 9.80665, 1);
+    expect(buoyancy(1.2, 1.2)).toBe(0);
+    expect(buoyancy(1.2, 1e6)).toBeCloseTo(-1.5 * 9.80665, 1);
+  });
+
+  it('fills a place blown empty again without making air or a gale', () => {
+    const air = emptied(room({ open: { sides: true, top: true } }), 1e-18);
+    const whole = air.cells * 1.2 * air.cellSize ** 3;
+    for (let i = 0; i < 60; i++) {
+      stepAir(rules, air, DT);
+      let fastest = 0;
+      for (const field of [air.u, air.v, air.w]) {
+        for (const value of field) fastest = Math.max(fastest, Math.abs(value));
+      }
+      expect(fastest).toBeLessThan(60);
+      const held = airTotals(air).masses.reduce((sum, mass) => sum + mass, 0);
+      expect(held).toBeLessThan(1.05 * whole);
+    }
+    for (const density of air.density) expect(density / 1.19).toBeCloseTo(1, 1);
+  });
+
+  it('conducts no more heat out of an all but empty cell than it holds', () => {
+    // Heat poured into one cell blows it all but empty, and what is left of it very hot
+    const air = room({ open: { sides: true, top: true } });
+    const c = cellOf(air, 3, 0, 3);
+    for (let i = 0; i < 12; i++) {
+      heat(air, c, 8e4);
+      stepAir(rules, air, DT);
+      for (const temperature of air.temperature) expect(temperature).toBeGreaterThan(250);
+    }
+  });
+
   it('still air at the atmosphere’s state stays still', () => {
     const air = room();
     for (let i = 0; i < 30; i++) stepAir(rules, air, DT);
@@ -263,5 +317,21 @@ describe('air and bodies', () => {
     const { mass, energy } = imbalance(air, start);
     expect(mass).toBeLessThan(1e-15);
     expect(Math.abs(energy)).toBeLessThan(1e-6);
+  });
+});
+
+describe("a cell far above the atmosphere's pressure", () => {
+  it('gives out in one step what brings it to that pressure, and no more', () => {
+    for (const joules of [2e3, 2e4, 2e5]) {
+      const air = room();
+      const cell = cellOf(air, 3, 3, 3);
+      heat(air, cell, joules);
+      const hot = air.temperature[cell];
+      stepAir(rules, air, 1 / 60);
+      expect(air.cellPressure[cell] / air.reservoir.pressure).toBeGreaterThan(0.95);
+      expect(air.cellPressure[cell] / air.reservoir.pressure).toBeLessThan(1.05);
+      // What stays is the hot gas it held, not the cold air an emptied cell draws back in
+      expect(air.temperature[cell]).toBeGreaterThan(0.8 * hot);
+    }
   });
 });

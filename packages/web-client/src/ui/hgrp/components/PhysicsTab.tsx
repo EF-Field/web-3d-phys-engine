@@ -18,10 +18,16 @@ import {
   type FieldViewSettings,
 } from '../../../stages/hgrp/attractors';
 import { ENEMY_PARAMS, type EnemySettings } from '../../../stages/hgrp/enemies';
+import { HGRP_FIRE_OPEN } from '../../../stages/hgrp/fire';
 import { LAUNCHER_PARAMS, type LauncherSettings } from '../../../stages/hgrp/launchers';
 import { LEAF_FALL_PARAMS, type LeafFallSettings } from '../../../stages/hgrp/leafFall';
 import { LEAF_PALETTES } from '../../../stages/hgrp/proceduralLooks';
-import { CUBE_PARAMS, type CubeSettings } from '../../../stages/hgrp/props';
+import {
+  CUBE_PARAMS,
+  type CubeSettings,
+  FIRE_PARAMS,
+  type FireSettings,
+} from '../../../stages/hgrp/props';
 import { STRIKE_VIEW_PARAMS, type StrikeViewSettings } from '../../../stages/hgrp/strikeView';
 import {
   addAttractor,
@@ -44,6 +50,7 @@ import {
   leafFallStats,
   leafLook,
   leafPiles,
+  lightFire,
   removeAttractors,
   removeClouds,
   removeCubes,
@@ -91,6 +98,8 @@ export function PhysicsTab() {
   const [count, setCount] = useState(20);
   // What the next cloud is laid with
   const [cloud, setCloud] = useState<CloudSettings>(() => paramDefaults(CLOUD_PARAMS));
+  // What the next fire is lit with
+  const [fire, setFire] = useState<FireSettings>(() => paramDefaults(FIRE_PARAMS));
   const piles = leafPiles();
   // How many leaves one press lets down in a heap
   const [pileCount, setPileCount] = useState(300);
@@ -158,6 +167,35 @@ export function PhysicsTab() {
         </div>
       ),
     },
+    ...(HGRP_FIRE_OPEN
+      ? [
+          {
+            id: 'fire',
+            title: t.fire,
+            render: () => (
+              <div className="hgrp-field-list">
+                <ParamFields
+                  schema={FIRE_PARAMS}
+                  values={fire}
+                  labels={t}
+                  onChange={(name, value) => setFire((held) => ({ ...held, [name]: value }))}
+                />
+                <div className="hgrp-field-row">
+                  <Button
+                    size="1"
+                    variant="soft"
+                    color="orange"
+                    disabled={!stageAir().airMomentum}
+                    onClick={() => lightFire(fire)}
+                  >
+                    {t.lightFire}
+                  </Button>
+                </div>
+              </div>
+            ),
+          },
+        ]
+      : []),
     {
       id: 'enemies',
       defaultOpen: true,

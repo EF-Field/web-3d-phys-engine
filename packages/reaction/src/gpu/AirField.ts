@@ -16,7 +16,7 @@ import { type CellForces, forcedSpeed } from '../air/forces';
 import { AIR_TILE, AIR_TILE_CELLS, type AirChanges, movedCell, TileSet } from '../air/tiles';
 import type { AirTie } from '../air/ties';
 import { moveCells, moveOrigin, slideAir, slideFallen, slideFlow } from '../air/window';
-import { evenStep } from '../solver/pipes';
+import { owedSteps } from '../solver/pipes';
 import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
 
 // Steps a frame asks of the GPU at most; time owed past them waits for the next frame
@@ -383,9 +383,7 @@ export class AirField<K = unknown> {
         this.restart(frame);
         return undefined;
       }
-      dt = evenStep(this.owed, stable);
-      steps = dt > 0 ? Math.min(MAX_STEPS, Math.round(this.owed / dt)) : 0;
-      this.owed = Math.max(0, this.owed - steps * dt);
+      ({ steps, dt, owed: this.owed } = owedSteps(this.owed, stable, MAX_STEPS));
       if (steps > 0) this.stepped.push({ frame, time: steps * dt });
     }
     const scatter = this.scatterOf(changes);
@@ -830,6 +828,12 @@ export class AirField<K = unknown> {
   ): void {
     const { air, program, references, slots } = this;
     if (!this.uploaded || frame <= this.seen) return;
+    // Ahead of everything else: what the bodies are told they got must not be of a lost air,
+    // which they would hand back to the one that starts over
+    if (!finite(copy)) {
+      this.restart(frame);
+      return;
+    }
     this.seen = frame;
     const { nx, ny, nz, cells, gases, ledger } = air;
     const { tiling } = air.changes;
@@ -969,6 +973,15 @@ export class AirField<K = unknown> {
     this.loadFlow((name) => fieldOf(program, cells, copy.state, name, copy.first));
     for (const { dx, dz } of this.shifts) slideFlow(air, dx, dz);
   }
+}
+
+// Whether every value of a copy is a number: a sum takes on any that is not
+function finite({ state, tiles, sums }: FieldReadback): boolean {
+  let sum = 0;
+  for (const values of [state, tiles, sums]) {
+    for (let i = 0; i < values.length; i++) sum += values[i];
+  }
+  return Number.isFinite(sum);
 }
 
 // The most any cell's faces gained (m/s) from all the pushes on their way together

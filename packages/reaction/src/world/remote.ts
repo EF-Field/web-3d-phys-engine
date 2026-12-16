@@ -27,7 +27,8 @@ export interface ReactionLink {
 }
 
 // The props of a field stepped elsewhere: the calls are kept for the next input, the rows are
-// those of the last output
+// those of the last output. However long that input waits, it holds one place and one heat of a
+// prop since it last came: a later place stands for the earlier, a later heat adds its time
 class RemoteProps implements PropStore {
   ambient = 293.15;
   applied = 0;
@@ -38,6 +39,9 @@ class RemoteProps implements PropStore {
   readonly burnt: number[] = [];
   private calls = new Float64Array(PROP_CALL_FLOATS * 256);
   private pending = 0;
+  // By prop, where in `calls` its place and its heat are
+  private readonly placeAt = new Map<number, number>();
+  private readonly heatAt = new Map<number, number>();
   private described = false;
   private spareCalls: Float64Array | undefined;
   private spareRows: Float64Array | undefined;
@@ -46,19 +50,27 @@ class RemoteProps implements PropStore {
   constructor(
     readonly rules: Rules,
     private readonly matter: readonly (PropMatter | undefined)[],
+    private readonly awaited: () => boolean,
   ) {
     this.stride = propStride(rules);
   }
 
+  get listening(): boolean {
+    return !this.awaited();
+  }
+
   enter(index: number, kind: number, scale: number): void {
+    this.forget(index);
     this.call(PROP_CALL.enter, index, kind, scale);
   }
 
   park(index: number): void {
+    this.forget(index);
     this.call(PROP_CALL.park, index);
   }
 
   discard(index: number): void {
+    this.forget(index);
     this.call(PROP_CALL.discard, index);
   }
 
@@ -71,18 +83,20 @@ class RemoteProps implements PropStore {
     high: number,
     deep: number,
   ): void {
-    this.call(PROP_CALL.place, index, x, y, z, wide, high, deep);
+    const at = this.placeAt.get(index) ?? this.reserve(this.placeAt, index);
+    this.write(at, PROP_CALL.place, index, x, y, z, wide, high, deep);
   }
 
-  heat(index: number, temperature: number, conductance: number): void {
-    this.call(PROP_CALL.heat, index, temperature, conductance);
-  }
-
-  unheat(index: number): void {
-    this.call(PROP_CALL.unheat, index);
+  heat(index: number, temperature: number, conductance: number, seconds: number): void {
+    const known = this.heatAt.get(index);
+    const given = known === undefined ? 0 : this.calls[known + 4];
+    const at = known ?? this.reserve(this.heatAt, index);
+    this.write(at, PROP_CALL.heat, index, temperature, conductance, given + seconds);
   }
 
   clear(): void {
+    this.placeAt.clear();
+    this.heatAt.clear();
     this.call(PROP_CALL.clear);
     this.count = 0;
     this.rowAt.clear();
@@ -111,6 +125,8 @@ class RemoteProps implements PropStore {
     this.spareCalls = undefined;
     this.spareRows = undefined;
     this.pending = 0;
+    this.placeAt.clear();
+    this.heatAt.clear();
     return input;
   }
 
@@ -127,10 +143,25 @@ class RemoteProps implements PropStore {
     }
   }
 
-  private call(op: number, a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0): void {
+  // What was said of a prop before it came or went no longer stands for what is said after
+  private forget(index: number): void {
+    this.placeAt.delete(index);
+    this.heatAt.delete(index);
+  }
+
+  private reserve(kept: Map<number, number>, index: number): number {
+    const at = this.pending++ * PROP_CALL_FLOATS;
+    kept.set(index, at);
+    return at;
+  }
+
+  private call(op: number, a = 0, b = 0, c = 0): void {
+    this.write(this.pending++ * PROP_CALL_FLOATS, op, a, b, c);
+  }
+
+  private write(at: number, op: number, a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0): void {
     this.applied++;
     let { calls } = this;
-    const at = this.pending++ * PROP_CALL_FLOATS;
     if (at + PROP_CALL_FLOATS > calls.length) {
       calls = new Float64Array(calls.length * 2);
       calls.set(this.calls);
@@ -180,14 +211,14 @@ export class RemoteReactions implements Reactions {
   private watched = new Float64Array(0);
   private watches = 0;
   // Answers to askings the air could not be given: their cells had left its grid
-  private unplaced: [number, AirDrawn][] = [];
+  private unplaced = new Map<number, AirDrawn>();
 
   constructor(private readonly open: () => Promise<ReactionLink>) {}
 
   props(field: string, rules: Rules, matter: readonly (PropMatter | undefined)[]): PropStore {
     let props = this.fields.get(field);
     if (props?.rules !== rules) {
-      props = new RemoteProps(rules, matter);
+      props = new RemoteProps(rules, matter, () => this.running || !this.link);
       this.fields.set(field, props);
     }
     return props;
@@ -267,7 +298,7 @@ export class RemoteReactions implements Reactions {
       sent.push([props, id]);
     }
     const drawn = this.unplaced;
-    this.unplaced = [];
+    this.unplaced = new Map();
     for (const [uid, answer] of stepper.takeDrawn()) addDrawn(drawn, uid as number, answer);
     const span = Math.min(this.owed, MAX_SPAN);
     const input: ReactionInput = {
@@ -282,7 +313,7 @@ export class RemoteReactions implements Reactions {
         reservoir: air.reservoir,
       },
       fields,
-      drawn,
+      drawn: [...drawn],
       exchanged: [...stepper.takeExchanged()] as [number, number][],
     };
     this.air = air;
@@ -415,10 +446,10 @@ function unserved(draw: AirDraw): AirDrawn {
 }
 
 // One answer per carrier: a further one for the same is added to it
-function addDrawn(answers: [number, AirDrawn][], uid: number, more: AirDrawn): void {
-  const known = answers.find(([key]) => key === uid)?.[1];
+function addDrawn(answers: Map<number, AirDrawn>, uid: number, more: AirDrawn): void {
+  const known = answers.get(uid);
   if (!known) {
-    answers.push([uid, more]);
+    answers.set(uid, more);
     return;
   }
   for (const [substance, mass] of more.masses) {

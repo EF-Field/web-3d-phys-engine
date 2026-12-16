@@ -1,5 +1,5 @@
 import { Physics } from '@physics';
-import { heldEnthalpy, phaseMassOf, type Body } from './body';
+import { heatCrossing, heldEnthalpy, phaseMassOf, type Body } from './body';
 import { settleDraws, settleLinks, type Carrier, type Draw } from './channel';
 import { type Flame, type FlameExposure, flameSurface } from './flame';
 import type { Rules } from './rules';
@@ -131,7 +131,7 @@ export function conductAmong(rules: Rules, contacts: readonly Touching[], dt: nu
  * link's `a`. Bodies that are linked settle together: a body between two others passes heat on
  * within the step, and a link far faster than the step leaves its two bodies at one temperature
  * rather than swinging past each other (`settleNetwork`). A body on a phase plateau holds its
- * temperature over the step: its heat capacity is infinite.
+ * temperature for as long as the transition takes up or gives off what comes.
  */
 export function conductThrough(rules: Rules, links: readonly HeatLink[], dt: number): number[] {
   if (links.length === 0) return [];
@@ -157,6 +157,12 @@ export function conductThrough(rules: Rules, links: readonly HeatLink[], dt: num
     })),
     dt,
   );
+  // J that stayed in each body: one between a hotter and a colder passes heat on
+  const kept = new Map<Body, number>();
+  links.forEach((link, k) => {
+    kept.set(link.a, (kept.get(link.a) ?? 0) + heats[k]);
+    kept.set(link.b, (kept.get(link.b) ?? 0) - heats[k]);
+  });
   links.forEach((link, k) => {
     const heat = heats[k];
     if (heat === 0 || !(link.share > 0)) return;
@@ -166,8 +172,12 @@ export function conductThrough(rules: Rules, links: readonly HeatLink[], dt: num
     if (!(cold.area > 0)) return;
     const { pilot } = cold;
     pilot.temperature = Math.max(pilot.temperature, hot);
-    pilot.power += Math.abs(heat) / dt;
     pilot.share = Math.max(pilot.share, Math.min(1, link.share / cold.area));
+    // What came in through its contacts, as far as it stayed
+    const left = Math.max(0, kept.get(cold)!);
+    const held = Math.min(Math.abs(heat), left);
+    pilot.heat += held;
+    kept.set(cold, left - held);
   });
   return heats;
 }
@@ -184,7 +194,12 @@ export function bodyCarrier(rules: Rules, body: Body): Carrier<HeatBook> {
   return {
     read: (quantity) => {
       if (quantity === 'heat') {
-        return { amount: body.enthalpy, capacity: body.heatCapacity, potential: body.temperature };
+        return {
+          amount: body.enthalpy,
+          capacity: body.heatCapacity,
+          potential: body.temperature,
+          plateau: Number.isFinite(body.heatCapacity) ? undefined : body.plateau,
+        };
       }
       if (quantity === 'charge') return undefined;
       const { substance, phase } = quantity;
@@ -273,7 +288,7 @@ export function wickAmong(rules: Rules, contacts: readonly Touching[], dt: numbe
     return carrier;
   };
   const draws: Draw<HeatBook>[] = [];
-  const drawn: number[] = [];
+  const drawn: { index: number; toward: number }[] = [];
   for (const { index, into, from, volume } of wicks) {
     const room = Math.max(0, into.liquidCapacity - into.liquidVolume);
     const share = (volume * Math.min(1, room / asked.get(into)!)) / from.liquidVolume;
@@ -289,15 +304,12 @@ export function wickAmong(rules: Rules, contacts: readonly Touching[], dt: numbe
         tier: 0,
         book: 'conduction',
       });
-      drawn.push(index);
+      drawn.push({ index, toward: into === contacts[index].a ? 1 : -1 });
     }
   }
   settleDraws(draws, dt).forEach((granted, k) => {
-    const index = drawn[k];
-    moved[index] +=
-      wicks.find((each) => each.index === index)!.into === contacts[index].a
-        ? granted.amount
-        : -granted.amount;
+    const { index, toward } = drawn[k];
+    moved[index] += toward * granted.amount;
   });
   return moved;
 }
@@ -313,9 +325,87 @@ export interface FlameSource {
   burning?: Burning;
 }
 
+// The factor on a fire's flames below which it is written out
+const SPENT = 1e-6;
+
 /**
- * Heat a body takes over `dt` seconds from the fire `flame` that the flames of `sources` stand
- * in: from the fire's gases where they wash over it, and from its radiation where it falls on
+ * The heat the flames of one fire have to give over a step, while the bodies about it take of it
+ * one after another (`exposeToFire`). Each taking comes off every flame by what it has, so it is
+ * kept as one factor on them all and written back to the flames at the end (`close`): what a
+ * body costs does not go by how many burn in the fire.
+ */
+export class FireHeat {
+  // J each flame had as the step began, and has over `factor`
+  private readonly had: Float64Array;
+  private readonly held: Float64Array;
+  private readonly indices = new Map<Body, number>();
+  private factor = 1;
+  // J in all, over `factor`
+  private whole = 0;
+
+  constructor(
+    private readonly sources: readonly FlameSource[],
+    dt: number,
+  ) {
+    this.had = new Float64Array(sources.length);
+    sources.forEach(({ body, burning }, index) => {
+      this.had[index] = burning ? burning.flame : body.flame.power * dt;
+      this.whole += this.had[index];
+      this.indices.set(body, index);
+    });
+    this.held = this.had.slice();
+  }
+
+  /** J the flames have. */
+  get all(): number {
+    return this.whole * this.factor;
+  }
+
+  /** J the flames other than the one `body` burns with have. */
+  beside(body?: Body): number {
+    const own = body && this.indices.get(body);
+    if (own === undefined) return this.all;
+    // All but one may be spent, and what is left then rounds to either side of nothing
+    return this.sources.length > 1 ? Math.max(0, this.whole - this.held[own]) * this.factor : 0;
+  }
+
+  /**
+   * Takes `heat` of the flames other than the one `body` burns with: no more than they have.
+   * Less than nothing from a body hotter than the fire, which heats it.
+   */
+  take(heat: number, body?: Body): void {
+    const budget = this.beside(body);
+    if (heat === 0 || !(budget > 0)) return;
+    const own = body && this.indices.get(body);
+    const kept = own === undefined ? 0 : this.held[own] * this.factor;
+    const left = Math.max(0, 1 - heat / budget);
+    this.factor *= left;
+    if (this.factor < SPENT) {
+      // Next to nothing is left to keep a factor on: the flames are written out with it
+      for (let i = 0; i < this.held.length; i++) this.held[i] *= this.factor;
+      this.factor = 1;
+    }
+    this.whole = (budget * left + kept) / this.factor;
+    if (own !== undefined) this.held[own] = kept / this.factor;
+  }
+
+  /** Takes off each flame what was taken of it. */
+  close(): void {
+    this.sources.forEach(({ body, burning }, index) => {
+      const taken = this.had[index] - this.held[index] * this.factor;
+      if (burning) {
+        burning.flame = Math.max(0, burning.flame - taken);
+        burning.fed += taken;
+      } else {
+        body.exchange.heat -= taken;
+      }
+    });
+  }
+}
+
+/**
+ * Heat a body takes over `dt` seconds from the fire `flame` that the flames of `sources` (or the
+ * heat they have left to give this step) stand in: from the fire's gases where they wash over it, and from its radiation where it falls on
  * it. It is heat the flames would otherwise have given the air, and no more than they have,
  * taken of each by what it has. A body that burns in the fire takes of the others' flames: its
  * own feeds it where it burns. Returns the J taken.
@@ -323,26 +413,18 @@ export interface FlameSource {
 export function exposeToFire(
   rules: Rules,
   flame: Flame,
-  sources: readonly FlameSource[],
+  sources: readonly FlameSource[] | FireHeat,
   target: Body,
   exposure: FlameExposure,
   dt: number,
 ): number {
   if (!(flame.power > 0) || !(target.mass > 0)) return 0;
-  let whole = 0;
-  let budget = 0;
-  for (const source of sources) {
-    const has = source.burning ? source.burning.flame : source.body.flame.power * dt;
-    whole += has;
-    if (source.body !== target) budget += has;
-  }
+  const fire = sources instanceof FireHeat ? sources : new FireHeat(sources, dt);
+  const whole = fire.all;
+  const budget = fire.beside(target);
   if (!(budget > 0)) return 0;
   const washed = rules.content.flame.convection * exposure.immersed * target.area;
   const difference = flame.temperature - target.temperature;
-  // The body relaxes toward the flame's temperature; exact, so a thin leaf does not overshoot
-  const convected = Number.isFinite(target.heatCapacity)
-    ? target.heatCapacity * difference * -Math.expm1((-washed * dt) / target.heatCapacity)
-    : washed * difference * dt;
   // The share of the flame's radiation that falls on the body, as from the flame's axis. Close
   // by that says more than a flame can give: no surface takes more per m² than the flame's own
   // surface sends out, on the half of it that faces the flame. And the body sends its own
@@ -354,28 +436,27 @@ export function exposeToFire(
     surface > 0 ? (flame.radiated / surface) * facing : 0,
   );
   const net = Math.max(0, 1 - (target.temperature / flame.temperature) ** 4);
-  const radiated = reaching * target.emissivity * net * dt;
-  const heat = Math.min(((convected + radiated) * budget) / whole, budget);
-  target.enthalpy += heat;
-  target.ledger.flame += heat;
-  target.flows.flame += heat / dt;
+  // The body relaxes toward the flame's temperature, so a thin leaf does not overshoot
+  const power = washed * difference + reaching * target.emissivity * net;
+  const crossing =
+    power === 0 ? 0 : heatCrossing(target, power, difference > 0 ? power / difference : washed, dt);
+  const heat = Math.min((crossing * budget) / whole, budget);
   if (exposure.immersed > 0) {
     const { pilot } = target;
     pilot.temperature = Math.max(pilot.temperature, flame.temperature);
-    pilot.power += heat / dt;
+    pilot.heat += heat;
     pilot.share = Math.max(pilot.share, exposure.immersed);
   }
-  for (const source of sources) {
-    if (source.body === target) continue;
-    const { burning } = source;
-    if (burning) {
-      const taken = (heat * burning.flame) / budget;
-      burning.flame -= taken;
-      burning.fed += taken;
-    } else {
-      source.body.exchange.heat -= (heat * source.body.flame.power * dt) / budget;
-    }
-  }
-  settle(rules, target);
+  fire.take(heat, target);
+  if (fire !== sources) fire.close();
+  giveFlameHeat(rules, target, heat, dt);
   return heat;
+}
+
+/** Gives a body `heat` J of a fire's over `dt` seconds. */
+export function giveFlameHeat(rules: Rules, target: Body, heat: number, dt: number): void {
+  target.enthalpy += heat;
+  target.ledger.flame += heat;
+  target.flows.flame += heat / dt;
+  settle(rules, target);
 }

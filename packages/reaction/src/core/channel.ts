@@ -1,4 +1,9 @@
-import { settleNetwork, type NetworkLink, type PotentialNetwork } from '../solver/network';
+import {
+  settleNetwork,
+  type NetworkLink,
+  type PotentialNetwork,
+  type Settlement,
+} from '../solver/network';
 
 // What carriers pass between them goes through channels, and one settlement works them all
 // out (the kb's design/reaction/structure.md): a law says what channel there is, never how
@@ -20,6 +25,9 @@ export interface Store {
   capacity: number;
   // K, V or Pa
   potential: number;
+  // Where the capacity is infinite only within a range: how much comes in (`up`) or goes out
+  // (`down`) before the potential moves, and the capacity past either end
+  plateau?: Readonly<{ up: number; down: number; above: number; below: number }>;
 }
 
 /** Anything that holds conserved quantities: a body's layer, a cell, a node. */
@@ -110,7 +118,7 @@ export function settleLinks<Book extends string>(
         network.held[node] = store.potential;
       }
     });
-    const { flow } = settleNetwork(network, wires, dt);
+    const { flow } = settleOffPlateaus(network, stores, wires, dt);
     wired.forEach((index, k) => {
       const amount = -flow[k] * dt;
       if (amount === 0) return;
@@ -124,6 +132,41 @@ export function settleLinks<Book extends string>(
   }
   for (const carrier of touched) carrier.settle();
   return moved;
+}
+
+/**
+ * The network's settlement with no store taken past the end of its plateau at the plateau's
+ * potential: one that more than fits comes to has the capacity it has past that end, as if it
+ * had started that much short of it, and the network is settled again.
+ */
+function settleOffPlateaus(
+  network: PotentialNetwork,
+  stores: readonly Store[],
+  wires: readonly NetworkLink[],
+  dt: number,
+): Settlement {
+  const { amount, capacity, held } = network;
+  const taken = new Float64Array(stores.length);
+  for (;;) {
+    const settled = settleNetwork(network, wires, dt);
+    taken.fill(0);
+    wires.forEach(({ a, b }, k) => {
+      taken[a] -= settled.flow[k] * dt;
+      taken[b] += settled.flow[k] * dt;
+    });
+    // Each store leaves its plateau at most once, so this comes to an end
+    let left = false;
+    stores.forEach(({ plateau, potential }, node) => {
+      if (!plateau || Number.isNaN(held[node])) return;
+      const up = taken[node] > plateau.up;
+      if (!up && !(-taken[node] > plateau.down)) return;
+      left = true;
+      held[node] = NaN;
+      capacity[node] = up ? plateau.above : plateau.below;
+      amount[node] = capacity[node] * potential + (up ? -plateau.up : plateau.down);
+    });
+    if (!left) return settled;
+  }
 }
 
 /** Something put into a carrier for good: a reaction's heat, its products, Joule heat. */

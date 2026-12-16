@@ -95,8 +95,10 @@ import {
   addHGRPCubes,
   addHGRPLeafPile,
   type CubeSettings,
+  type FireSettings,
   hgrpCubes,
   hgrpLeafPiles,
+  lightHGRPFire,
   removeHGRPCubes,
   removeHGRPLeafPiles,
   setHGRPCube,
@@ -1242,6 +1244,11 @@ export function leafPiles(): { count: number; capacity: number } | undefined {
 /** Lets a heap of `count` leaves down at the controlled character (the camera's target without one). */
 export function addLeafPile(count: number): void {
   if (connectedWorld) addHGRPLeafPile(connectedWorld, count);
+}
+
+/** Lights a fire on the ground at the controlled character (the camera's target without one). */
+export function lightFire(settings: FireSettings): void {
+  if (connectedWorld) lightHGRPFire(connectedWorld, settings);
 }
 
 /** Takes every leaf of the heaps dropped by hand away. */
