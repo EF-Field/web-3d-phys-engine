@@ -217,11 +217,13 @@ export type SkillSpawnAction =
       finder: SkillTargetFinder;
     }
   | {
-      // Keeps under `key` the targets `from` names (ConvertToTargetContext, no operation)
+      // Keeps under `key` the target `from` names, or with `placed` the place it stands at then,
+      // which no longer moves with it (ConvertToTargetContext: None, ConvertEntityToPosition)
       kind: 'keep';
       start: number;
       key: string;
       from: SkillSpawnAnchor;
+      placed?: boolean;
     }
   | {
       // A write to the host's own model's animation graph (SetAnimatorParamAction)

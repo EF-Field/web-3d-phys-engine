@@ -74,4 +74,29 @@ describe('skill spawn contexts', () => {
     expect(keys).toEqual(['ahead', 'beyond']);
     expect(skips.counts.get('stands on a context no read action of its cast fills')).toBe(2);
   });
+
+  it('keeps a target as it is or as the place it stands at, over what its key held', () => {
+    const convert = (start: number, keeps: boolean, toPosition: boolean) =>
+      ({
+        kind: 'convertTarget',
+        start,
+        end: start,
+        key: 'pos',
+        from: { kind: 'target' },
+        keeps,
+        toPosition,
+      }) as HGRPTimelineAction;
+    const { spawns, skips } = read([
+      find(0, 'pos', { kind: 'source' }, point),
+      convert(11, false, true),
+      convert(12, true, false),
+      convert(13, false, false),
+    ]);
+    const keeps = spawns.bySkill.get('cast')!.slice(1);
+    expect(keeps).toEqual([
+      { kind: 'keep', start: 11 / 30, key: 'pos', from: 'target', placed: true },
+      { kind: 'keep', start: 12 / 30, key: 'pos', from: 'target', placed: false },
+    ]);
+    expect(skips.counts.get('converted targets')).toBe(1);
+  });
 });

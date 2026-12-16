@@ -459,6 +459,22 @@ describe('SkillSpawnSystem', () => {
     // The aim: 4 m along the caster's forward
     expect(pointOf(spawned)).toEqual([13, 0, 0]);
   });
+
+  it('keeps an entity, or the place it stood at', async () => {
+    setUp([
+      { kind: 'keep', start: 0, key: 'entity', from: 'owner' },
+      { kind: 'keep', start: 0, key: 'place', from: 'owner', placed: true },
+    ]);
+    cast.begin('ult');
+    await at(0);
+    const { context } = caster.getComponent<SkillSpawnsComponent>(
+      SkillSpawnsComponent.componentName,
+    );
+    expect(context.get('entity')).toEqual([{ entity: caster.id }]);
+    const [place] = context.get('place')!;
+    expect('point' in place && [...place.point]).toEqual([5, 0, 0]);
+  });
+
   it('branches on a value the cast wrote and on a distance', async () => {
     const field = (from: SkillSpawnAnchor): SkillSpawnAction => ({
       kind: 'entity',

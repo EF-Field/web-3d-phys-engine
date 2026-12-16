@@ -244,7 +244,9 @@ export class SkillSpawnSystem extends System {
       case 'keep': {
         const from = this.resolve(frame, action.from);
         if (!from) return void frame.context.delete(action.key);
-        frame.context.set(action.key, [contextTarget(from)]);
+        frame.context.set(action.key, [
+          action.placed ? { point: vec3.clone(anchoredPoint(from)) } : contextTarget(from),
+        ]);
         return;
       }
       case 'animator': {
