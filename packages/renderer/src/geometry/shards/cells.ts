@@ -82,6 +82,7 @@ export function fillCells(
       }
     }
   }
+  dropApart(state, grid);
 
   const at = new Int32Array(state.length).fill(-1);
   let count = 0;
@@ -227,14 +228,45 @@ function span(p: Float32Array, a: number, b: number): number {
 }
 
 // Marks what is reached from the grid's corner without crossing the surface
-function flood(state: Uint8Array, { cells: [nx, ny, nz] }: Grid): void {
-  const queue = new Int32Array(state.length);
-  let tail = 1;
+function flood(state: Uint8Array, grid: Grid): void {
   state[0] = OUTSIDE;
-  const reach = (cell: number) => {
-    if (state[cell] !== UNREACHED) return;
+  spread(state, grid, [0], (cell) => {
+    if (state[cell] !== UNREACHED) return false;
     state[cell] = OUTSIDE;
-    queue[tail++] = cell;
+    return true;
+  });
+}
+
+// Leaves out the inner cells no chain of cells joins to the surface, such as the middle of a hollow
+// the fine cells let the outside into and the coarse ones close: nothing says which node carries them
+function dropApart(state: Uint8Array, grid: Grid): void {
+  const joined = new Uint8Array(state.length);
+  const surface: number[] = [];
+  for (let cell = 0; cell < state.length; cell++) {
+    if (state[cell] !== SURFACE) continue;
+    joined[cell] = 1;
+    surface.push(cell);
+  }
+  spread(state, grid, surface, (cell) => {
+    if (state[cell] !== UNREACHED || joined[cell]) return false;
+    joined[cell] = 1;
+    return true;
+  });
+  for (let cell = 0; cell < state.length; cell++) if (!joined[cell]) state[cell] = OUTSIDE;
+}
+
+// Goes from `seeds` to the six cells about each, on from those `take` says to
+function spread(
+  state: Uint8Array,
+  { cells: [nx, ny, nz] }: Grid,
+  seeds: readonly number[],
+  take: (cell: number) => boolean,
+): void {
+  const queue = new Int32Array(state.length);
+  queue.set(seeds);
+  let tail = seeds.length;
+  const reach = (cell: number) => {
+    if (take(cell)) queue[tail++] = cell;
   };
   for (let head = 0; head < tail; head++) {
     const cell = queue[head];

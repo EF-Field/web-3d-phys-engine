@@ -1,5 +1,6 @@
 import { quat, vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
+import { fillCells } from '../cells';
 import { shardPattern } from '../pattern';
 import type { ShardMesh, ShardPattern } from '../types';
 
@@ -103,6 +104,25 @@ describe('shardPattern', () => {
         expect(pattern.colors[i]).toBe(0x0000ff);
       }
     }
+  });
+
+  it('fills no cell that nothing joins to a surface', () => {
+    // A small box open along its edges, by less than the coarse outline tells: the fine cells let
+    // the outside in, the coarse ones close over its middle
+    const [low, high, gap] = [0.302, 0.332, 0.006];
+    const walls = [0, 1, 2].flatMap((k) =>
+      [low, high].map((at) => {
+        const from = [low + gap, low + gap, low + gap];
+        const to = [high - gap, high - gap, high - gap];
+        from[k] = at - 0.0005;
+        to[k] = at + 0.0005;
+        return box(from, to, 1);
+      }),
+    );
+    const base = box([0, 0, 0], [1, 0.02, 0.1], 0);
+    const cells = fillCells([base, ...walls], [], () => 100_000);
+    expect(cells.count).toBeGreaterThan(10_000);
+    expect(Math.min(...new Set(cells.nodes))).toBe(0);
   });
 
   it('reads the colour of a texture where the surface shows it', () => {
