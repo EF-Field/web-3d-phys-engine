@@ -1,7 +1,7 @@
-import { KeptGrid } from '../../../core/spatial/KeptGrid';
-import type { Scope, Selection } from '../../../core/spatial/Scope';
-import { SpatialIndex } from '../../../core/spatial/SpatialIndex';
-import { POSE_FLOATS } from './protocol';
+import { KeptGrid } from '../../../../core/spatial/KeptGrid';
+import type { Scope, Selection } from '../../../../core/spatial/Scope';
+import { SpatialIndex } from '../../../../core/spatial/SpatialIndex';
+import { POSE_FLOATS } from '../protocol';
 
 // Metres: how wide the columns are that a field's props are found by on the main thread
 const COLUMN = 0.5;

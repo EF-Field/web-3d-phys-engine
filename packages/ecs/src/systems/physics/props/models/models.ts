@@ -1,17 +1,17 @@
 import type { KernelModule } from '@kernels/module';
 import { vec3 } from 'gl-matrix';
-import type { PhysicsLevel } from '../../../components/physics/PhysicsZoneComponent';
+import type { PhysicsLevel } from '../../../../components/physics/PhysicsZoneComponent';
 import {
   SIMPLE_PHYSICS,
   type SimplePhysicsConfig,
-} from '../../../components/physics/SimplePhysicsComponent';
-import type { Scope } from '../../../core/spatial/Scope';
-import type { Vec3 } from '../../../types/types';
-import { levelAt, type PlacedZone } from '../physicsZones';
-import type { AirSource } from '../propAir';
+} from '../../../../components/physics/SimplePhysicsComponent';
+import type { Scope } from '../../../../core/spatial/Scope';
+import type { Vec3 } from '../../../../types/types';
+import { levelAt, type PlacedZone } from '../../physicsZones';
+import type { AirSource } from '../../propAir';
 import { type PropAir, SimpleAir, SimulatedAir } from './air';
-import type { PropFacts, PropSweep } from './facts';
-import type { PropInput } from './protocol';
+import type { PropFacts, PropSweep } from '../facts/facts';
+import type { PropInput } from '../protocol';
 
 // What of their relative speed along the contact a leaf keeps off a blade or a limb: a leaf is
 // limp and soaks up a blow
@@ -31,7 +31,7 @@ type VelocityOut = { [k: number]: number };
 
 /**
  * How one level of physics answers what happens to a loose prop (PropFacts): the air it moves
- * in, and what a blade, a body passing and a force field do to it. PropPiles and PropBodies keep
+ * in, and what a blade, a body passing and a force field do to it. The modules (PropModule) and PropBodies keep
  * the props and carry out the answers; each prop is answered by the model of the level where it
  * lies (PropModels.at).
  */

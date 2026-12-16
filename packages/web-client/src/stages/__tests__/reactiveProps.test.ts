@@ -7,7 +7,7 @@ import type { World } from '@ecs/core/ecs/World';
 import { createHeatFieldEntity } from '@ecs/entities/areaEffects/heatField';
 import { createRigidProps } from '@ecs/entities/rigidProps';
 import { fieldOutput, outputBytes, POSE_FLOATS } from '@ecs/systems/physics/props/protocol';
-import { registeredField } from '@ecs/systems/physics/props/registeredField';
+import { registeredField } from '@ecs/systems/physics/props/main/registeredField';
 import { createAirGrid, settleAir } from '@reaction/air/air';
 import { airVelocityAt } from '@reaction/air/momentum';
 import { STANDARD_CONTENT } from '@reaction/content/standard';

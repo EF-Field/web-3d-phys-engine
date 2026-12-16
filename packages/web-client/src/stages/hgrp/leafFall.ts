@@ -4,7 +4,7 @@ import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createRigidProps } from '@ecs/entities/rigidProps';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
-import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
+import { PropWorldSystem } from '@ecs/systems/physics/props/main/PropWorldSystem';
 import type { ProceduralMaterial, ProceduralParams } from '@renderer/material/procedural';
 import type { ParamSchema, ParamValues } from '@renderer/params/schema';
 import { hgrpStage } from './characters';
@@ -103,10 +103,10 @@ function build(
   if (pile) {
     // A cell about a leaf of the middle size long
     const length = 2 * kind.halfExtents[0] * unit * ((size[0] + size[1]) / 2);
-    entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).pile = {
-      cellSize: length,
-      bulk: LEAF_FALL_PARAMS.bulk.default,
-      highlight: false,
+    entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).modules = {
+      heap: { cellSize: length, bulk: LEAF_FALL_PARAMS.bulk.default },
+      clusters: true,
+      crowd: true,
     };
   }
 }
@@ -132,9 +132,9 @@ export function hgrpLeafFall(world: World): LeafFallSettings | undefined {
     rate: emitter.rate,
     capacity: field.props.length,
     radius: emitter.radius / hgrpStage.globalScale,
-    pile: field.pile !== undefined,
-    bulk: field.pile?.bulk ?? LEAF_FALL_PARAMS.bulk.default,
-    showPile: field.pile?.highlight ?? false,
+    pile: field.modules !== undefined,
+    bulk: field.modules?.heap.bulk ?? LEAF_FALL_PARAMS.bulk.default,
+    showPile: field.highlight,
     size: [emitter.size[0], emitter.size[1]],
     palette,
   };
@@ -161,12 +161,12 @@ export function setHGRPLeafFall<K extends keyof LeafFallSettings>(
       break;
     case 'bulk': {
       const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-      if (field.pile) field.pile.bulk = value as number;
+      if (field.modules) field.modules.heap.bulk = value as number;
       break;
     }
     case 'showPile': {
       const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-      if (field.pile) field.pile.highlight = value as boolean;
+      field.highlight = value as boolean;
       break;
     }
     case 'palette':
@@ -176,7 +176,7 @@ export function setHGRPLeafFall<K extends keyof LeafFallSettings>(
     case 'pile': {
       const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
       const capacity = name === 'capacity' ? (value as number) : field.props.length;
-      const pile = name === 'pile' ? (value as boolean) : field.pile !== undefined;
+      const pile = name === 'pile' ? (value as boolean) : field.modules !== undefined;
       world.removeEntity(entity);
       build(
         world,

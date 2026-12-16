@@ -12,7 +12,7 @@ import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
 import { slotOwners } from '../../entities/rigidProps';
 import type { Vec3 } from '../../types/types';
-import { PropWorldSystem } from './props/PropWorldSystem';
+import { PropWorldSystem } from './props/main/PropWorldSystem';
 
 /**
  * Lets the props of every emitter's field fall at its rate while the weather asks for them

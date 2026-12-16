@@ -175,7 +175,7 @@ function dragArea(kind: AirShape, scale: number, tumbling = false): number {
 }
 
 /**
- * The drag rate of a prop flying whose orientation is not followed (a pile's flying props),
+ * The drag rate of a prop flying whose orientation is not followed (those flying without bodies),
  * per world unit: ½·ρ·C_d·A / m of aeroForce's law at full drag, for the prop drawn `scale`
  * times its kind's size (its area goes as scale², its mass as scale³). A flying plate is
  * broadside to its relative flow, which is also why its fall in still air is a leaf's, slow:

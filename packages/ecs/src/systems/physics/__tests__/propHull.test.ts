@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-simd-compat';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ParticleRandom } from '../../rendering/particles/random';
-import { hullDistance, segmentDistance } from '../props/hull';
+import { hullDistance, segmentDistance } from '../props/facts/hull';
 
 const ORIGIN = { x: 0, y: 0, z: 0 };
 const UNTURNED = { x: 0, y: 0, z: 0, w: 1 };

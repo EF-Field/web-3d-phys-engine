@@ -352,13 +352,25 @@ any new renderer→ecs import as a layering violation, not a convenience.
   **What acts somewhere iterates a scope, never the whole field**: whoever knows where something
   acts this step lays it as boxes in a `Scope`, and a pass goes through what `select` /
   `selectCells` give for it, its own exact test on top. What changed is handed over as a list
-  (`FieldOutput.written` / `restated`, `PropPile.restated`), never found by looking at
+  (`FieldOutput.written` / `restated`, `PropRows.restated`), never found by looking at
   everything. A pass that does work on every thing (the flight of all that flies, a self-check)
   says why in its comment. Design: the kb's `design/engine-architecture/spatial-scope.md`.
   The world's entities are searched through `SpatialGridComponent` (a system `track`s a
   population: components, types, how an entity is placed; `near` / `grid` / `members` read the
   step's grid) and `SpatialGridSystem` (SPATIAL_GRID: starts each step); the dormant 2D gameplay
   systems search the screen-plane populations of `systems/screenPopulations.ts`.
+- **A field of loose props is composed of modules** (`systems/physics/props/modules/`): columns
+  every module reads (`PropRows`: pose, velocity, and which module holds each prop, changed only
+  through `give`) and one `PropModule` for each way props are or thing they do together (`Heap`,
+  `Flight`, `Clusters`, `Embodied`, `Crowd`), each answering the stages of a call for the props it
+  holds. Modules hand props on by role (`PropRoles`), never naming one another; a cluster is in
+  turn an `Arrangement`, a `Cohesion` and a `Burst`. `RigidPropsComponent.modules` says which a
+  field has, `FieldModules` builds them, `PropStages` runs the stages. A new kind of behaviour is
+  a module, never a subclass or a branch on the kind of prop. Design: the kb's
+  `design/physics/prop-pile-review.md`. The rest of `props/` goes by where it runs and what it
+  answers: `main/` the main thread's side, `simulation/` the world in the worker and its step,
+  `facts/` what acts on the props this call, `models/` how each physics level answers it; at the
+  root only what both threads read (`protocol.ts`, `view.ts`, the backends).
 - **A physical effect is an entity, laid through one entry**: `createWorldEffect`
   (`entities/areaEffects/worldEffect.ts`; `WorldEffect`: blast, impulse, field, heat, wave, wind, air
   blade, in SI) is what a cast, a projectile's hit or a stage calls; each effect's own system runs

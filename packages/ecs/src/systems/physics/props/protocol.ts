@@ -10,7 +10,7 @@ import type { Vec3 } from '../../../types/types';
 import type { AirFlowGrid } from '../airFlow';
 import type { PlacedZone } from '../physicsZones';
 import type { AirSource } from '../propAir';
-import type { PropAnomaly } from './anomalies';
+import type { PropAnomaly } from './simulation/anomalies';
 
 /**
  * What passes between the main thread and the prop simulation (PropSimulation, run in a worker):
@@ -62,10 +62,18 @@ export interface FieldProp {
   dormant: boolean;
 }
 
-/** How a field heaps its plates (PropPile): its cells' size, world units, and how loose a heap is. */
-export interface PileSettings {
-  cellSize: number;
-  bulk: number;
+/**
+ * What a field's props do together, out of the world as bodies of their own: the modules the field
+ * is composed of (FieldModules), each there or not.
+ */
+export interface PropModuleSettings {
+  // Those that come to rest lie in heaps, over columns `cellSize` world units across, each adding
+  // its thickness times `bulk` to its heap: how loose it is
+  heap: { cellSize: number; bulk: number };
+  // Those force fields bring together in the air gather into balls
+  clusters?: boolean;
+  // Those in the air collide where they crowd
+  crowd?: boolean;
 }
 
 export type FieldChange =
@@ -75,7 +83,7 @@ export type FieldChange =
       unit: number;
       kinds: FieldKind[];
       props: FieldProp[];
-      pile?: PileSettings;
+      modules?: PropModuleSettings;
       output: SharedArrayBuffer;
     }
   | { kind: 'remove'; id: number }
@@ -283,7 +291,7 @@ export interface FieldStats {
   clusters: number;
   moving: number;
   sleeping: number;
-  // Lifted out of the pile to come back as bodies, not yet handed out
+  // Lifted out of the heaps to come back as bodies, not yet handed out
   queued: number;
   // Of the flying: how many a blow still carries, how many lie packed among others, how many
   // are slow enough to come to rest, and their mean speed, m/s
@@ -295,10 +303,10 @@ export interface FieldStats {
 
 /** Milliseconds a call spent in each part of the simulation. */
 export interface PropPhases {
-  piles: number;
+  modules: number;
   bodies: number;
   world: number;
-  // The piles' part by stage (PropPiles.spent)
+  // The modules' part by stage (PropStages.spent)
   stages: Record<string, number>;
 }
 

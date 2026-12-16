@@ -1,8 +1,7 @@
 import { vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
 import { SpatialGrid } from '../../../core/spatial/SpatialGrid';
-import { touchCell } from '../../../components/physics/PropCluster';
-import { firstTouching } from '../props/PropPiles';
+import { firstTouching, touchCell } from '../props/modules/cluster/touching';
 
 // The pair going through every pair in turn finds first
 function byEveryPair<T extends { position: [number, number, number]; radius: number }>(
@@ -34,7 +33,7 @@ describe('the first pair of clusters that touch', () => {
         position: [next() * 20, next() * 2, next() * 20] as [number, number, number],
         radius: 0.1 + next() * (round % 4 === 0 ? 3 : 0.6),
       }));
-      // Merging as clump does: the second goes, the first grows
+      // Merging as the clusters do: the second goes, the first grows
       for (;;) {
         const expected = byEveryPair(balls, 0.05);
         grid.begin(touchCell(balls, 0.05));

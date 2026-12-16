@@ -5,7 +5,7 @@ import { Table } from '@kernels/table';
 import RAPIER from '@dimforge/rapier3d-simd-compat';
 import { vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
-import { PropFacts } from '../props/facts';
+import { PropFacts } from '../props/facts/facts';
 import { emptyInput } from '../props/protocol';
 
 describe('the eddies of the air', () => {

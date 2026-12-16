@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { POSE_FLOATS } from '../props/protocol';
-import { blendPose, writeRows } from '../props/rows';
+import { blendPose, writeRows } from '../props/main/rows';
 
 const ROW_FLOATS = 12;
 const rowsOf = (pose: ArrayLike<number>, scale: number) => {

@@ -1,7 +1,7 @@
 import { Physics } from '@physics';
-import type { Vec3 } from '../../../types/types';
-import type { ParticleRandom } from '../../rendering/particles/random';
-import type { AwayInput, KickInput } from './protocol';
+import type { Vec3 } from '../../../../types/types';
+import type { ParticleRandom } from '../../../rendering/particles/random';
+import type { AwayInput, KickInput } from '../protocol';
 
 /**
  * The velocity `kick` gives one prop at `position`, into `out` at `offset`: the kick's own, or

@@ -13,7 +13,7 @@ import { System } from '../../core/ecs/System';
 import type { Vec3 } from '../../types/types';
 import { showLive, slotOwners } from '../../entities/rigidProps';
 import { flightDrag } from './propAir';
-import { PropWorldSystem } from './props/PropWorldSystem';
+import { PropWorldSystem } from './props/main/PropWorldSystem';
 
 /**
  * Throws the launchers' props (PropLauncherComponent) at the controlled character, or at what the

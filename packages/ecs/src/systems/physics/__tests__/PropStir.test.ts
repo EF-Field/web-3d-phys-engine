@@ -67,7 +67,7 @@ async function heapUnder(flow: (field: AirFlowComponent) => void) {
     })),
   });
   const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-  field.pile = { cellSize: 0.08, bulk: 1, highlight: false };
+  field.modules = { heap: { cellSize: 0.08, bulk: 1 }, clusters: true, crowd: true };
   await t.run(2);
   const piled = field.stats!.piled;
   flow(component);

@@ -1,22 +1,25 @@
 import { encodeInstanceEmission, MESH_INSTANCE, MESH_INSTANCE_FLOATS } from '@renderer/frame/types';
-import { AirFlowComponent, type AirFlowField } from '../../../components/physics/AirFlowComponent';
+import {
+  AirFlowComponent,
+  type AirFlowField,
+} from '../../../../components/physics/AirFlowComponent';
 import {
   SIMPLE_PHYSICS,
   SimplePhysicsComponent,
-} from '../../../components/physics/SimplePhysicsComponent';
-import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
-import { ActiveCameraTag } from '../../../components/rendering/camera/ActiveCameraTag';
-import { Camera3DComponent } from '../../../components/rendering/camera/Camera3DComponent';
-import { InstanceRenderComponent } from '../../../components/rendering/InstanceRenderComponent';
-import { SystemPriorities } from '../../../constants/systemPriorities';
-import { System } from '../../../core/ecs/System';
-import type { Vec3 } from '../../../types/types';
-import { CollisionWorldSystem } from '../CollisionWorldSystem';
-import { placedZones } from '../physicsZones';
-import { SpatialGridComponent } from '../../../components/physics/SpatialGridComponent';
-import { PropActionSystem } from '../PropActionSystem';
-import { PropAnomalyLog } from './anomalies';
-import type { PropBackend } from './backend';
+} from '../../../../components/physics/SimplePhysicsComponent';
+import { RigidPropsComponent } from '../../../../components/physics/RigidPropsComponent';
+import { ActiveCameraTag } from '../../../../components/rendering/camera/ActiveCameraTag';
+import { Camera3DComponent } from '../../../../components/rendering/camera/Camera3DComponent';
+import { InstanceRenderComponent } from '../../../../components/rendering/InstanceRenderComponent';
+import { SystemPriorities } from '../../../../constants/systemPriorities';
+import { System } from '../../../../core/ecs/System';
+import type { Vec3 } from '../../../../types/types';
+import { CollisionWorldSystem } from '../../CollisionWorldSystem';
+import { placedZones } from '../../physicsZones';
+import { SpatialGridComponent } from '../../../../components/physics/SpatialGridComponent';
+import { PropActionSystem } from '../../PropActionSystem';
+import { PropAnomalyLog } from '../simulation/anomalies';
+import type { PropBackend } from '../backend';
 import { type RegisteredField, registeredField } from './registeredField';
 import {
   emptyInput,
@@ -34,11 +37,11 @@ import {
   type PropRate,
   PropState,
   STEP,
-} from './protocol';
+} from '../protocol';
 import { blendPose, writeRows } from './rows';
-import { inView, VIEW_BESIDE, viewPlanes } from './view';
+import { inView, VIEW_BESIDE, viewPlanes } from '../view';
 
-// A pile's highlight (PropPileSettings.highlight): a prop's tint by its state
+// A field's highlight (RigidPropsComponent.highlight): a prop's tint by its state
 const TINTS: Record<number, [number, number]> = {
   [PropState.DORMANT]: encodeInstanceEmission(0, 0, 0),
   [PropState.MOVING]: encodeInstanceEmission(2.5, 0.25, 0.25),
@@ -104,8 +107,8 @@ export class PropWorldSystem extends System {
   // its props are blended
   private since = 0;
   private span = 0;
-  // Of it, by part: the piles, the forces on the bodies, the world's steps
-  phases: PropPhases = { piles: 0, bodies: 0, world: 0, stages: {} };
+  // Of it, by part: the fields' modules, the forces on the bodies, the world's steps
+  phases: PropPhases = { modules: 0, bodies: 0, world: 0, stages: {} };
   // What the simulation's self-checks found, reported on the console
   readonly anomalies = new PropAnomalyLog();
 
@@ -229,7 +232,7 @@ export class PropWorldSystem extends System {
     for (const entity of this.world.getEntitiesWithComponents([RigidPropsComponent])) {
       const component = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
       const field = this.register(component);
-      const bulk = component.pile?.bulk;
+      const bulk = component.modules?.heap.bulk;
       if (bulk !== undefined && bulk !== field.bulk) {
         field.bulk = bulk;
         this.pending.fields.push({ kind: 'bulk', id: field.id, bulk });
@@ -249,7 +252,7 @@ export class PropWorldSystem extends System {
       fieldOutput(output, count),
       count,
       unit,
-      component.pile?.bulk,
+      component.modules?.heap.bulk,
       () => {
         this.pending.fields.push({ kind: 'remove', id });
       },
@@ -274,7 +277,7 @@ export class PropWorldSystem extends System {
         scale: prop.scale ?? 1,
         dormant: prop.dormant ?? false,
       })),
-      pile: component.pile && { cellSize: component.pile.cellSize, bulk: component.pile.bulk },
+      modules: component.modules,
       output,
     });
     component.field = field;
@@ -456,8 +459,7 @@ export class PropWorldSystem extends System {
       const batches = entity.getComponent<InstanceRenderComponent>(
         InstanceRenderComponent.componentName,
       ).batches;
-      const pile = component.pile;
-      const highlight = pile?.highlight ?? false;
+      const { modules, highlight } = component;
       const every = fresh && field.tinted !== highlight;
       if (fresh) field.tinted = highlight;
       const show = (i: number) => {
@@ -469,7 +471,7 @@ export class PropWorldSystem extends System {
         const data = records.data;
         const pose = i * POSE_FLOATS;
         writeRows(data, at + MESH_INSTANCE.row0, shown, pose, shown[pose + 7]);
-        if (pile && (every || highlight))
+        if (modules && (every || highlight))
           data.set(highlight ? TINTS[states[i]] : UNTINTED, at + MESH_INSTANCE.params + 2);
       };
       for (const i of blending) blendPose(shown, from, to, i * POSE_FLOATS, t);

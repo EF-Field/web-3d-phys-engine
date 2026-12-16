@@ -1,13 +1,13 @@
+import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import type { Physics } from '@physics';
 import { quat, vec3 } from 'gl-matrix';
-import type { Vec3 } from '../../types/types';
+import type { Vec3 } from '../../../../../types/types';
 
 /**
- * Props of a pile gathered into one clump: a ball as big as their loose volume, the volume they
- * would take up lying in a heap, so a clump and the heap it falls into hold the same leaves in the
- * same room. Its members sit in shells by when they came, the last outermost, each posed in the
- * ball's frame; the ball moves as one body in the world. PropPile keeps the members, the world
- * system the body.
+ * Props gathered into one clump: a ball as big as their loose volume, the volume they would take
+ * up lying in a heap, so a clump and the heap it falls into hold the same props in the same room.
+ * Its members are posed in the ball's frame, each in a slot of the clusters' Arrangement; the ball
+ * moves as one body in the world. Clusters keeps them.
  */
 export class PropCluster {
   readonly members: number[] = [];
@@ -19,9 +19,11 @@ export class PropCluster {
   readonly position = vec3.create();
   readonly rotation = quat.create();
   readonly velocity = vec3.create();
+  // Its body in the world, from its first step on (Clusters)
+  ball: RAPIER.RigidBody | undefined = undefined;
   // The height of the ground under it
   floor: number;
-  // Pile seconds until which a gather is still bringing props in
+  // Seconds of the rows' clock until which a gather is still bringing props in
   gathering = 0;
   // The converging force fields that reach it this step, world units
   readonly pulls: Physics.Field.Source[] = [];
@@ -29,10 +31,10 @@ export class PropCluster {
   // brought to rest there. The well stops what runs into it, which goes into this cluster
   anchor: Vec3 | undefined = undefined;
   // The force fields' acceleration where its ball last lay, world units a second², and the one
-  // they last moved it by, worked out where the step gives it (PropWorld.lead)
-  readonly held = vec3.create();
-  readonly forced = vec3.create();
-  // Members making their way to their slots in its frame (PropPile.seat)
+  // they last moved it by (BodyHold)
+  readonly held = new Float32Array(3);
+  readonly forced = new Float32Array(3);
+  // Members making their way to their slots in its frame
   readonly moving: number[] = [];
   // The ball's pose its members were last posed at
   readonly posedAt = vec3.create();
@@ -62,14 +64,4 @@ export class PropCluster {
 /** The radius of a ball of `volume`. */
 export function radiusOf(volume: number): number {
   return Math.cbrt((3 * volume) / (4 * Math.PI));
-}
-
-/**
- * How wide the cells of a grid are for balls that touch, their surfaces less than `touch` apart,
- * to have their centres in neighbouring cells of it, whatever two they are.
- */
-export function touchCell(balls: readonly { radius: number }[], touch: number): number {
-  let widest = 0;
-  for (const { radius } of balls) widest = Math.max(widest, radius);
-  return 2 * widest + touch || 1;
 }

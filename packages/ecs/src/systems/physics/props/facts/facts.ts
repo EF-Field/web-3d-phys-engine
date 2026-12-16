@@ -4,15 +4,15 @@ import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
 import { quat, vec3 } from 'gl-matrix';
 import { createNoise4D } from 'simplex-noise';
-import type { MoveTier } from '../../../components/combat/CastEffectsComponent';
-import { Scope } from '../../../core/spatial/Scope';
-import type { Vec3 } from '../../../types/types';
-import { ParticleRandom } from '../../rendering/particles/random';
-import { inAirWave } from '../airWave';
-import type { AirSource, BlastWave, Eddies } from '../propAir';
-import type { AirWaveInput, KickInput, PropInput, SweepInput, WindInput } from './protocol';
+import type { MoveTier } from '../../../../components/combat/CastEffectsComponent';
+import { Scope } from '../../../../core/spatial/Scope';
+import type { Vec3 } from '../../../../types/types';
+import { ParticleRandom } from '../../../rendering/particles/random';
+import { inAirWave } from '../../airWave';
+import type { AirSource, BlastWave, Eddies } from '../../propAir';
+import type { AirWaveInput, KickInput, PropInput, SweepInput, WindInput } from '../protocol';
 import { hullDistance } from './hull';
-import { inView, VIEW_BESIDE } from './view';
+import { inView, VIEW_BESIDE } from '../view';
 import { ShedVortices } from './vortices';
 
 // The size of the air's eddies (metres) and how fast they turn over (a second)

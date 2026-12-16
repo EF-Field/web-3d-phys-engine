@@ -6,7 +6,7 @@ import { PropActionSystem } from './PropActionSystem';
 import { PropEmitterSystem } from './PropEmitterSystem';
 import { PropLauncherSystem } from './PropLauncherSystem';
 import type { PropBackend } from './props/backend';
-import { PropWorldSystem } from './props/PropWorldSystem';
+import { PropWorldSystem } from './props/main/PropWorldSystem';
 import { Transform3DSystem } from './Transform3DSystem';
 import { VortexSystem } from './VortexSystem';
 import { WaveSystem } from './WaveSystem';

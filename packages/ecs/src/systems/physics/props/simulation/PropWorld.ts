@@ -2,9 +2,8 @@ import { loadKernels } from '@kernels/load';
 import type { KernelModule } from '@kernels/module';
 import { Physics } from '@physics';
 import type RAPIER from '@dimforge/rapier3d-simd-compat';
-import { PropPile } from '../../../components/physics/PropPile';
-import { SpatialIndex } from '../../../core/spatial/SpatialIndex';
-import type { Vec3 } from '../../../types/types';
+import { SpatialIndex } from '../../../../core/spatial/SpatialIndex';
+import type { Vec3 } from '../../../../types/types';
 import {
   type FieldChange,
   type FieldKind,
@@ -12,15 +11,17 @@ import {
   type FieldOutput,
   fieldOutput,
   type Pose,
+  type PropModuleSettings,
   type PusherState,
   MAX_STEPS,
   POSE_FLOATS,
   STEP,
   type StaticChange,
   type StaticShape,
-} from './protocol';
-import { flightDrag, liftSpeed } from '../propAir';
-import { BROADSIDE } from './models';
+} from '../protocol';
+import { flightDrag, liftSpeed } from '../../propAir';
+import { BROADSIDE } from '../models/models';
+import { FieldModules } from '../modules/FieldModules';
 
 type Rapier = typeof RAPIER;
 
@@ -28,9 +29,9 @@ type Rapier = typeof RAPIER;
 // A character's pusher shoves the props it walks into; props never push back. Plates (leaves)
 // meet everything but one another: loose in the air they hardly touch, and where they lie on each
 // other they are a heap or a cluster. Where they crowd, what their many collisions come to is
-// worked out for the crowd as a whole (PropPiles.swarm), not contact by contact. A cluster's
+// worked out for the crowd as a whole (Crowd), not contact by contact. A cluster's
 // ball no plate meets as a body: what lands on it goes into it, its momentum with it
-// (PropPiles.land), which a contact worked out besides would count twice.
+// (Clusters.land), which a contact worked out besides would count twice.
 const STATIC = 1 << 0;
 const CHARACTER = 1 << 1;
 const PROP = 1 << 2;
@@ -48,16 +49,12 @@ const GROUND_QUERY = groups(0xffff, STATIC);
 // The air's resistance to a plate (a leaf) spinning, a second⁻¹; its drag along the flow is
 // PropBodies'
 const PLATE_SPIN_DAMPING = 2;
+const UPRIGHT = { x: 0, y: 0, z: 0, w: 1 };
 // A clump of props is mostly air: it loses its motion to it, and rolls reluctantly
 const BALL_DAMPING = 1.5;
 // Metres a body looks ahead for what it is about to hit (soft CCD): a thin, fast plate reaches
 // the surface it would step through before the step that passes it
 const CCD_PREDICTION = 0.05;
-
-// Plate lengths: the cell over which a swarm of plates is taken to be evenly spread and to drift
-// as one (PropPiles.swarm), and which the flying plates are kept by. A power of two: a plate's
-// length of a cell is told by the low bits of its number
-export const SWARM_CELL = 4;
 
 /** A field of props in the simulation: their bodies, heaps and output. */
 export class PropField {
@@ -72,7 +69,7 @@ export class PropField {
   // the one they last moved it by, worked out where the step gives it (PropWorld.lead)
   readonly held: Float32Array;
   readonly forced: Float32Array;
-  // Per prop: whether it, a plate in the air, lies packed among others (PropPiles.swarm)
+  // Per prop: whether it, a plate in the air, lies packed among others (Crowd)
   readonly packed: Uint8Array;
   // Per prop a blade's blow still carries: how fast it last moved (world units a second), 0 for
   // one no blow carries (carried)
@@ -88,9 +85,12 @@ export class PropField {
   // the density
   private readonly drawn: Float64Array;
   readonly drags: Float64Array;
-  // World units: the length of the field's longest kind of plate, 0 if it has none
-  readonly plate: number;
-  readonly pile: PropPile | undefined;
+  // World units: how far from its middle a prop of the field's kinds reaches across at most, and
+  // half the thickness of the thinnest
+  readonly reach: number;
+  readonly thinnest: number;
+  // What its props do together, if anything
+  readonly modules: FieldModules | undefined;
   // The props' poses as last written, in the shared output: a call writes those of the props
   // that moved only (`write`), and lists them for the main thread
   readonly poses: Float32Array;
@@ -111,8 +111,8 @@ export class PropField {
     readonly kinds: FieldKind[],
     readonly props: FieldProp[],
     output: SharedArrayBuffer,
-    pile: { cellSize: number; bulk: number } | undefined,
-    index: SpatialIndex,
+    modules: PropModuleSettings | undefined,
+    world: ConstructorParameters<typeof FieldModules>[4],
   ) {
     const count = props.length;
     this.bodies = new Array<RAPIER.RigidBody | undefined>(count).fill(undefined);
@@ -131,21 +131,21 @@ export class PropField {
     this.drawn = new Float64Array(count);
     this.drags = new Float64Array(count * 2);
     for (let index = 0; index < count; index++) this.weigh(index);
-    let plate = 0;
-    for (const kind of kinds) {
-      if (kind.air === 'plate') plate = Math.max(plate, 2 * Math.max(...kind.halfExtents));
+    let length = 0;
+    let reach = 0;
+    let thinnest = Infinity;
+    for (const { halfExtents } of kinds) {
+      length = Math.max(length, 2 * Math.max(...halfExtents));
+      reach = Math.max(reach, halfExtents[0], halfExtents[2]);
+      thinnest = Math.min(thinnest, ...halfExtents);
     }
-    this.plate = plate * unit;
-    if (pile) {
-      this.pile = new PropPile(
-        count,
-        pile.cellSize,
-        this.masses,
-        SWARM_CELL * (this.plate || pile.cellSize),
-        index,
-        `${id}`,
-      );
-      this.pile.bulk = pile.bulk;
+    this.reach = reach * unit;
+    this.thinnest = thinnest * unit;
+    if (modules) {
+      const thickness = (index: number) =>
+        2 * kinds[props[index].kind].halfExtents[1] * unit * props[index].scale;
+      const of = { unit, thickness, masses: this.masses };
+      this.modules = new FieldModules(count, modules, of, length * unit, world, `${id}`);
     }
   }
 
@@ -263,6 +263,7 @@ export class PropWorld {
   // Each prop body's field and index, by the body's handle
   private readonly owners = new Map<number, PropOwner>();
   private readonly pose = new Float32Array(7);
+  private readonly reached: RAPIER.RigidBody[] = [];
 
   private constructor(
     readonly rapier: Rapier,
@@ -350,8 +351,8 @@ export class PropWorld {
           change.kinds,
           change.props,
           change.output,
-          change.pile,
-          this.index,
+          change.modules,
+          this,
         );
         this.createBodies(field);
         this.fields.set(field.id, field);
@@ -361,13 +362,13 @@ export class PropWorld {
         const field = this.fields.get(change.id);
         if (!field) break;
         for (const index of [...field.live]) this.leave(field, index);
-        field.pile?.leave();
+        field.modules?.leave();
         this.fields.delete(change.id);
         break;
       }
       case 'bulk': {
-        const pile = this.fields.get(change.id)?.pile;
-        if (pile) pile.bulk = change.bulk;
+        const modules = this.fields.get(change.id)?.modules;
+        if (modules) modules.rows.bulk = change.bulk;
         break;
       }
     }
@@ -386,7 +387,7 @@ export class PropWorld {
     mass: number,
     velocity?: ArrayLike<number>,
   ): void {
-    field.pile?.remove(index);
+    field.modules?.remove(index);
     const prop = field.props[index];
     prop.scale = scale;
     prop.dormant = false;
@@ -456,7 +457,7 @@ export class PropWorld {
   /**
    * Visits what a plate can run into that only a body of its own answers: the props that are no
    * plates, each as the sphere about it (world units). The ground, a heap, a cluster and a
-   * character's capsule a plate without a body meets too (PropPile).
+   * character's capsule a plate without a body meets too (Flight, Heap, Clusters).
    */
   solids(visit: (center: { x: number; y: number; z: number }, radius: number) => void): void {
     for (const field of this.fields.values()) {
@@ -503,7 +504,7 @@ export class PropWorld {
 
   /** Takes a prop out of the world: its body off, the prop dormant. */
   retireProp(field: PropField, index: number): void {
-    field.pile?.remove(index);
+    field.modules?.remove(index);
     this.leave(field, index);
     field.props[index].dormant = true;
     // Its slot may be drawn before the main thread knows: drawn degenerate, it does not show
@@ -663,6 +664,16 @@ export class PropWorld {
       PROP_QUERY,
     );
     return out;
+  }
+
+  /** The props of `field` whose bodies meet `shape` about `position`. */
+  propsOf(field: PropField, position: ArrayLike<number>, shape: RAPIER.Shape): number[] {
+    const found: number[] = [];
+    for (const body of this.propsIn(position, UPRIGHT, shape, this.reached)) {
+      const owner = this.propOf(body);
+      if (owner?.field === field) found.push(owner.index);
+    }
+    return found;
   }
 
   /**

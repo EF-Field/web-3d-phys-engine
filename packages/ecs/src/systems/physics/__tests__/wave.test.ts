@@ -5,7 +5,7 @@ import { WorldActionsComponent } from '../../../components/physics/WorldActionsC
 import { World } from '../../../core/ecs/World';
 import { createWaveEntity } from '../../../entities/areaEffects/wave';
 import { WaveSystem } from '../WaveSystem';
-import { kickVelocity } from '../props/kick';
+import { kickVelocity } from '../props/facts/kick';
 
 const UNIT = 4;
 

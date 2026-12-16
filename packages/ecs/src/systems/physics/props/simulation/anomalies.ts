@@ -1,7 +1,7 @@
 import { Physics } from '@physics';
-import type { AirFlowGrid } from '../airFlow';
+import type { AirFlowGrid } from '../../airFlow';
 import type { PropWorld } from './PropWorld';
-import { flowViews, type PropInput, POSE_FLOATS, PropState } from './protocol';
+import { flowViews, type PropInput, POSE_FLOATS, PropState } from '../protocol';
 
 /**
  * Something a call of the prop simulation found wrong, or so sudden it is worth a look: what it
@@ -31,7 +31,7 @@ export interface PropAnomaly {
 const THIN = 0.01;
 // World units from the origin past which a prop has flown off the scene
 const FAR = 1e5;
-// A pile that loses this share of what it held, and at least DROP_MIN props, in one call
+// Heaps that lose this share of what they held, and at least DROP_MIN props, in one call
 const DROP_SHARE = 0.25;
 const DROP_MIN = 50;
 
@@ -54,7 +54,7 @@ interface Track {
 
 /**
  * The prop simulation's self-checks, run once a call in the worker after the world stepped and
- * the states were written: the air it was handed, the poses it wrote, what left the piles and
+ * the states were written: the air it was handed, the poses it wrote, what left the heaps and
  * what hangs in the air. Their findings go back in the call's output for the main thread to
  * report (PropAnomalyLog).
  */
@@ -102,7 +102,7 @@ export class PropWatch {
           position: new Float32Array(count * 3),
           still: new Uint16Array(count),
           aloft: new Uint8Array(count),
-          piled: field.pile?.size ?? 0,
+          piled: field.modules?.heap.size ?? 0,
         };
         this.tracks.set(field.id, track);
       }
@@ -113,7 +113,7 @@ export class PropWatch {
       let firstFrozen: Record<string, unknown> | undefined;
       let aloft = 0;
       let firstAloft: Record<string, unknown> | undefined;
-      // What left the piles this call: where it lay, and where it is now
+      // What left the heaps this call: where it lay, and where it is now
       let left = 0;
       const low = [Infinity, Infinity, Infinity];
       const high = [-Infinity, -Infinity, -Infinity];
@@ -211,10 +211,10 @@ export class PropWatch {
       if (gone >= DROP_MIN) {
         found.push({ kind: 'retiredBurst', call, field: id, count: gone, detail: context });
       }
-      const pile = field.pile;
-      if (pile) {
+      const { modules } = field;
+      if (modules) {
         const before = track.piled;
-        const now = pile.size;
+        const now = modules.heap.size;
         if (before - now >= DROP_MIN && before - now >= DROP_SHARE * before) {
           found.push({
             kind: 'pileDrop',
@@ -228,8 +228,8 @@ export class PropWatch {
               left,
               into,
               from: left > 0 ? { low, high } : undefined,
-              airborne: pile.airborne,
-              queued: pile.queued,
+              airborne: modules.flight.size,
+              queued: modules.embodied.size,
               live: field.live.size,
               retired: gone,
               flow: this.history.slice(-6),

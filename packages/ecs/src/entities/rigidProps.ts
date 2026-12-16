@@ -15,7 +15,7 @@ import { InstanceRenderComponent } from '../components/rendering/InstanceRenderC
 import type { Component } from '../core/ecs/Component';
 import type { Entity } from '../core/ecs/Entity';
 import type { World } from '../core/ecs/World';
-import type { PropWorldSystem } from '../systems/physics/props/PropWorldSystem';
+import type { PropWorldSystem } from '../systems/physics/props/main/PropWorldSystem';
 import type { Vec3 } from '../types/types';
 
 export interface RigidPropsFieldProps {

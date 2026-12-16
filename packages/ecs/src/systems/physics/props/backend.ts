@@ -1,5 +1,5 @@
 import type { PropInput, PropOutput } from './protocol';
-import { PropSimulation } from './PropSimulation';
+import { PropSimulation } from './simulation/PropSimulation';
 
 /** Where the prop simulation runs, as the main thread sees it: one call in flight at a time. */
 export interface PropBackend {

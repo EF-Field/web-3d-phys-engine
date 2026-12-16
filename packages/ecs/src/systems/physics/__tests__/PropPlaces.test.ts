@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Scope } from '../../../core/spatial/Scope';
 import { SpatialIndex } from '../../../core/spatial/SpatialIndex';
-import { PropPlaces } from '../props/PropPlaces';
+import { PropPlaces } from '../props/main/PropPlaces';
 import { POSE_FLOATS } from '../props/protocol';
 
 describe('where the props are on the main thread', () => {

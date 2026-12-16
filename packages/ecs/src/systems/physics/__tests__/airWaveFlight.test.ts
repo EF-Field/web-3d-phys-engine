@@ -7,7 +7,7 @@ import { airBladeOf, createAirWaveEntity } from '../../../entities/areaEffects/a
 import { WaveComponent } from '../../../components/physics/WaveComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
 import { fieldOutput, outputBytes, POSE_FLOATS } from '../props/protocol';
-import { registeredField } from '../props/registeredField';
+import { registeredField } from '../props/main/registeredField';
 import { ColliderComponent } from '../../../components/physics/ColliderComponent';
 import { AirWaveSystem } from '../AirWaveSystem';
 import { BurstSystem } from '../BurstSystem';

@@ -5,7 +5,7 @@ import type { Entity } from '@ecs/core/ecs/Entity';
 import { System } from '@ecs/core/ecs/System';
 import { Scope } from '@ecs/core/spatial/Scope';
 import { retirePropsAt } from '@ecs/entities/rigidProps';
-import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
+import { PropWorldSystem } from '@ecs/systems/physics/props/main/PropWorldSystem';
 import { POSE_FLOATS } from '@ecs/systems/physics/props/protocol';
 import { encodeInstanceEmission, MESH_INSTANCE, MESH_INSTANCE_FLOATS } from '@renderer/frame/types';
 import type { Air } from '../air/air';

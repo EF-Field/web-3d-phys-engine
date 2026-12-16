@@ -3,11 +3,23 @@ import { FIELD_LAW, FIELD_SHAPE, fieldSource } from '@kernels/library';
 import type { KernelModule } from '@kernels/module';
 import { Table } from '@kernels/table';
 import { Physics } from '@physics';
-import type { HeldBatch } from '../../../components/physics/PropPile';
-import type { Vec3 } from '../../../types/types';
+import type { Vec3 } from '../../../../types/types';
 
 // A batch as the field kernel reads it
 const FIELD_ROWS = { point: 3, gained: 3, rate: 1 } as const;
+
+/**
+ * The flying props force fields may reach, a prop a slot: which each is and where (three numbers
+ * a slot), and what the fields give it there: the acceleration it gains (`gained`, three numbers
+ * a slot, world units a second²) and the rate its motion dies away at (`rate`, per second).
+ */
+export interface HeldBatch {
+  count: number;
+  index: Int32Array;
+  position: Float64Array;
+  gained: Float32Array;
+  rate: Float32Array;
+}
 
 /**
  * A field of a space sampled at many points at once (Physics.Field.sample at each): the points

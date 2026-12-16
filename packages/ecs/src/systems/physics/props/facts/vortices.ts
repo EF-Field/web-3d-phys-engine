@@ -1,8 +1,8 @@
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
-import type { Scope } from '../../../core/spatial/Scope';
-import { sweptVortex, VORTEX_END, vortexEnergy, vortexTurning } from '../vortex';
-import type { VortexInput } from './protocol';
+import type { Scope } from '../../../../core/spatial/Scope';
+import { sweptVortex, VORTEX_END, vortexEnergy, vortexTurning } from '../../vortex';
+import type { VortexInput } from '../protocol';
 
 // m/s: the air speed at which what a vortex moves is too slow to reckon
 const VORTEX_FAINT = 0.05;

@@ -19,7 +19,7 @@ import { CameraControlComponent } from '@ecs/components/rendering/camera/CameraC
 import { Entity } from '@ecs/core/ecs/Entity';
 import { World } from '@ecs/core/ecs/World';
 import { PROP_RATES, type PropRate } from '@ecs/systems/physics/props/protocol';
-import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
+import { PropWorldSystem } from '@ecs/systems/physics/props/main/PropWorldSystem';
 import type { WebGPURenderSystem } from '@ecs/systems/rendering/WebGPURenderSystem';
 import { isMobileDevice } from '@ecs/utils/platform';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';

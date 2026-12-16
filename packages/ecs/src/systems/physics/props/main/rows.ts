@@ -1,4 +1,4 @@
-import { POSE_FLOATS } from './protocol';
+import { POSE_FLOATS } from '../protocol';
 
 /**
  * A pose (position, then quaternion, at `at` in `pose`) as the rows of an instance record at

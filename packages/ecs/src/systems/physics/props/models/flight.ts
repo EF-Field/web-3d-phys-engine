@@ -4,16 +4,41 @@ import type { KernelModule } from '@kernels/module';
 import { Table } from '@kernels/table';
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
-import type { FlightBatch, TumbleBatch } from '../../../components/physics/PropPile';
-import type { Vec3 } from '../../../types/types';
-import { type PropFacts, WAKE_TURBULENCE } from './facts';
+import type { Vec3 } from '../../../../types/types';
+import { type PropFacts, WAKE_TURBULENCE } from '../facts/facts';
 import type { PropModels } from './models';
-import type { PropField } from './PropWorld';
+import type { PropField } from '../simulation/PropWorld';
 
 // A batch as the flight kernel reads it
 const FLIGHT_ROWS = { position: 3, velocity: 3, flow: 3, rate: 1 } as const;
 // A batch of tumbles as the spin kernel reads it
 const TUMBLE_ROWS = { age: 1, rate: 1, cos: 1, sin: 1 } as const;
+
+/**
+ * A field's props flying through the air, packed for one step: slot `s` of the first `count` holds
+ * prop `index[s]`, at `position` (three numbers a slot, world units) with `velocity` (three a
+ * slot, world units a second). Every slot is a prop of its own, so a step may take any run of
+ * slots apart from the others.
+ */
+export interface FlightBatch {
+  count: number;
+  index: Int32Array;
+  position: Float64Array;
+  velocity: Float32Array;
+}
+
+/**
+ * The flying props' tumbles, a prop a slot: how long each has flown (`age`, seconds) and the
+ * rate it left spinning at (`rate`, radians a second), and what its spin has turned it by since,
+ * as the cosine and sine of half the angle (`cos`, `sin`).
+ */
+export interface TumbleBatch {
+  count: number;
+  age: Float32Array;
+  rate: Float32Array;
+  cos: Float32Array;
+  sin: Float32Array;
+}
 
 /**
  * A step of the flight of a field's props that fly without bodies (FlightBatch), in the air that

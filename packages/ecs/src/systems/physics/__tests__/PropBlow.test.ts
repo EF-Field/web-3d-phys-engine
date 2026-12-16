@@ -8,6 +8,7 @@ import {
 } from '../../../components/physics/RigidPropsComponent';
 import { createForceFieldEntity } from '../../../entities/areaEffects/forceField';
 import { createRigidProps } from '../../../entities/rigidProps';
+import { moduleView } from './moduleView';
 import { propTestWorld } from './propTestWorld';
 
 const LEAF: RigidPropKind = {
@@ -65,7 +66,7 @@ async function held() {
     })),
   });
   const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-  field.pile = { cellSize: 0.08, bulk: 3, highlight: false };
+  field.modules = { heap: { cellSize: 0.08, bulk: 3 }, clusters: true, crowd: true };
   createForceFieldEntity(world, {
     at: WELL,
     region: { kind: 'sphere', center: [0, 0, 0], radius: 12 },
@@ -76,8 +77,8 @@ async function held() {
     await world.updateLogic(1 / 60);
     await world.updateRender(1 / 60);
   }
-  const pile = t.field(field).pile!;
-  expect(pile.clusters.find((cluster) => cluster.members.length > 0)!.members).toHaveLength(COUNT);
+  const { clusters, flight } = moduleView(t.field(field).modules!);
+  expect(clusters.list.find((cluster) => cluster.members.length > 0)!.members).toHaveLength(COUNT);
   /**
    * A fist of `mass` kg through the ball's middle at `speed` m/s, the world's time running at
    * `scale`. The most members a cluster is left with.
@@ -102,30 +103,30 @@ async function held() {
       await world.updateLogic(frame);
       await world.updateRender(frame);
     }
-    return Math.max(0, ...pile.clusters.map((cluster) => cluster.members.length));
+    return Math.max(0, ...clusters.list.map((cluster) => cluster.members.length));
   };
-  return { pile, punch };
+  return { flight, punch };
 }
 
 describe('a blow on a ball of leaves', () => {
   it.each([1, 0.5, 0.25])(
     'breaks the ball up where it outdoes what holds the ball, with time at %f',
     async (scale) => {
-      const { pile, punch } = await held();
+      const { flight, punch } = await held();
       // An ultimate's fist: more energy into the ball than brings its leaves out of the pull
       const left = await punch(70, 15, scale);
       expect(left).toBeLessThan(COUNT * 0.01);
-      expect(pile.airborne).toBeGreaterThan(COUNT * 0.99);
+      expect(flight.size).toBeGreaterThan(COUNT * 0.99);
     },
     60000,
   );
 
   it('drives a jet out of the ball and leaves the rest whole where what holds the ball outdoes it', async () => {
-    const { pile, punch } = await held();
+    const { flight, punch } = await held();
     const left = await punch(17.5, 15, 1);
     expect(left).toBeGreaterThan(COUNT * 0.2);
-    expect(pile.airborne).toBeGreaterThan(COUNT * 0.4);
-    expect(left + pile.airborne).toBe(COUNT);
+    expect(flight.size).toBeGreaterThan(COUNT * 0.4);
+    expect(left + flight.size).toBe(COUNT);
   }, 60000);
 
   it('moves only what the fist meets when it comes too slowly to bring any out', async () => {

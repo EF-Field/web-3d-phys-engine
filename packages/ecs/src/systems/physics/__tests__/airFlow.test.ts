@@ -190,7 +190,7 @@ describe('the air flow as the props read it', () => {
         })),
       });
       const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-      field.pile = { cellSize: 0.08, bulk: 1, highlight: false };
+      field.modules = { heap: { cellSize: 0.08, bulk: 1 }, clusters: true, crowd: true };
       await t.run(2);
       const piled = field.stats!.piled;
       expect(piled).toBeGreaterThan(40);
@@ -238,7 +238,7 @@ describe('the air flow as the props read it', () => {
       props: [...leaves(0), ...leaves(3)],
     });
     const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-    field.pile = { cellSize: 0.08, bulk: 1, highlight: false };
+    field.modules = { heap: { cellSize: 0.08, bulk: 1 }, clusters: true, crowd: true };
     await t.run(2);
     const piled = field.stats!.piled;
     expect(piled).toBeGreaterThan(100);
@@ -256,10 +256,10 @@ describe('the air flow as the props read it', () => {
     expect(piled - field.stats!.piled).toBeGreaterThan(55);
     expect(field.stats!.piled).toBeGreaterThan(40);
     // Thrown up: a leaf's drag slows it fast, but it has risen well clear of the ground
-    // How high each leaf is: its body's height, or its pose in the pile, flying without one
-    const pile = t.field(field).pile!;
+    // How high each leaf is: its body's height, or its pose, flying without one
+    const { rows } = t.field(field).modules!;
     const heights = () =>
-      t.bodies(field).map((body, i) => (body ? body.translation().y : pile.pose[i * 7 + 1]));
+      t.bodies(field).map((body, i) => (body ? body.translation().y : rows.pose[i * 7 + 1]));
     expect(heights().filter((y) => y > 0.2).length).toBeGreaterThan(5);
     // Read once: a later frame kicks nothing again
     await t.run(0.3);
@@ -300,7 +300,7 @@ describe('the air flow as the props read it', () => {
         })),
       });
       const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-      field.pile = { cellSize: 0.08, bulk: 1, highlight: false };
+      field.modules = { heap: { cellSize: 0.08, bulk: 1 }, clusters: true, crowd: true };
       await t.run(2);
       if (simulated) flow.field = grid(10, 0.5, 1, [-2.5, 0, -2.5], () => 0);
       const caster = t.world.createEntity('object');

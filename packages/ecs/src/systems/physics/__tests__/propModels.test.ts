@@ -12,8 +12,8 @@ import {
   RigidPropsComponent,
 } from '../../../components/physics/RigidPropsComponent';
 import { createRigidProps } from '../../../entities/rigidProps';
-import { PropFacts, type PropSweep } from '../props/facts';
-import { type PropModel, SimplePropModel, SimulatedPropModel } from '../props/models';
+import { PropFacts, type PropSweep } from '../props/facts/facts';
+import { type PropModel, SimplePropModel, SimulatedPropModel } from '../props/models/models';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
 
 const UNIT = 4;
@@ -147,7 +147,11 @@ describe('a blade through a heap, at each level', () => {
       })),
     });
     const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-    field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+    field.modules = {
+      heap: { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3 },
+      clusters: true,
+      crowd: true,
+    };
     await t.run(4);
     return field;
   };
@@ -162,15 +166,16 @@ describe('a blade through a heap, at each level', () => {
         t.world.addEntity(air);
       }
       const field = await heap(t);
-      const pile = t.field(field).pile!;
-      expect(pile.size).toBe(16);
+      const { modules } = t.field(field);
+      const { pose } = modules!.rows;
+      expect(modules!.heap.size).toBe(16);
       // A blade standing through the row at x = 0.75, across it along z at 30 m/s in a frame
       // Where each leaf is along z, world units: in its heap, flying or a body of its own
       const along = () =>
         Array.from({ length: 16 }, (_, i) => {
           const body = t.bodies(field)[i];
           if (body) return body.translation().z;
-          return pile.pose[i * 7 + 2];
+          return pose[i * 7 + 2];
         });
       const before = along();
       const x = 0.75;

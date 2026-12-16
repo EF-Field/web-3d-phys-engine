@@ -16,7 +16,7 @@ import {
   type PropOutput,
   STEP,
 } from '../props/protocol';
-import { PropWorldSystem } from '../props/PropWorldSystem';
+import { PropWorldSystem } from '../props/main/PropWorldSystem';
 
 const STILL: FieldStats = {
   piled: 0,
@@ -49,7 +49,7 @@ class HeldBackend implements PropBackend {
     this.answer?.({
       stepped,
       callMs: 0,
-      phases: { piles: 0, bodies: 0, world: 0, stages: {} },
+      phases: { modules: 0, bodies: 0, world: 0, stages: {} },
       stats: moved.map((id) => ({ id, stats: STILL })),
       anomalies: [],
     });

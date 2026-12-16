@@ -2,7 +2,8 @@ import type { GLTFMaterial } from '@renderer/assets/GltfModel';
 import type { ProceduralMaterial } from '@renderer/material/procedural';
 import { Component } from '../../core/ecs/Component';
 import type { Vec3 } from '../../types/types';
-import type { RegisteredField } from '../../systems/physics/props/registeredField';
+import type { PropModuleSettings } from '../../systems/physics/props/protocol';
+import type { RegisteredField } from '../../systems/physics/props/main/registeredField';
 
 /**
  * How moving air acts on a prop: on a flat `plate` (a leaf) the air presses on its face, so a
@@ -41,17 +42,6 @@ export interface RigidProp {
   dormant?: boolean;
 }
 
-/**
- * How a field heaps its plates (the simulation's PropPile): cells `cellSize` world units across,
- * a plate adding its thickness times `bulk` to its heap; `highlight` tints each prop by where it
- * is (in a heap, a cluster, flying, moving, asleep).
- */
-export interface PropPileSettings {
-  cellSize: number;
-  bulk: number;
-  highlight: boolean;
-}
-
 /** Where a field's props were at the simulation's last result. */
 export interface RigidPropsStats {
   piled: number;
@@ -87,8 +77,10 @@ export class RigidPropsComponent extends Component {
   props: RigidProp[] = [];
   // Each prop's place in its kind's batch
   slots = new Int32Array(0);
-  // Whether and how the field's plates come to rest in heaps, out of the world
-  pile?: PropPileSettings;
+  // What the field's props do together out of the world, every one of them: heaps, clusters
+  modules?: PropModuleSettings;
+  // Tints each prop by where it is: in a heap, a cluster, flying, moving, asleep
+  highlight = false;
   stats: RigidPropsStats | undefined;
   // The field in the prop simulation, while it is registered there
   field: RegisteredField | undefined = undefined;
@@ -140,7 +132,8 @@ export class RigidPropsComponent extends Component {
     this.kinds = [];
     this.props = [];
     this.slots = new Int32Array(0);
-    this.pile = undefined;
+    this.modules = undefined;
+    this.highlight = false;
     this.stats = undefined;
     this.field = undefined;
   }

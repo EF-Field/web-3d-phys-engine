@@ -4,15 +4,15 @@ import type { Block, KernelModule } from '@kernels/module';
 import { Table } from '@kernels/table';
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
-import type { Scope } from '../../../core/spatial/Scope';
-import type { Vec3 } from '../../../types/types';
-import { type AirFlowSample, airFlowDensity, FlowPeaks } from '../airFlow';
-import { type AirSource, airAt, type Eddies, FlowGusts } from '../propAir';
-import type { PropFacts } from './facts';
-import { type FlowInput, flowViews } from './protocol';
+import type { Scope } from '../../../../core/spatial/Scope';
+import type { Vec3 } from '../../../../types/types';
+import { type AirFlowSample, airFlowDensity, FlowPeaks } from '../../airFlow';
+import { type AirSource, airAt, type Eddies, FlowGusts } from '../../propAir';
+import type { PropFacts } from '../facts/facts';
+import { type FlowInput, flowViews } from '../protocol';
 
 /**
- * The air a level's props move in, world units: what PropPiles and PropBodies read to blow, peel
+ * The air a level's props move in, world units: what PropStages and PropBodies read to blow, peel
  * and fly them. Within an air wave its air is all there is, at either level.
  */
 export interface PropAir {

@@ -12,8 +12,8 @@ import { VortexSystem } from '../VortexSystem';
 import { WaveSystem } from '../WaveSystem';
 import { PropActionSystem } from '../PropActionSystem';
 import { LocalPropBackend } from '../props/backend';
-import type { PropField } from '../props/PropWorld';
-import { PropWorldSystem } from '../props/PropWorldSystem';
+import type { PropField } from '../props/simulation/PropWorld';
+import { PropWorldSystem } from '../props/main/PropWorldSystem';
 
 /**
  * A world with a floor, the collision world, what the casts do to the world (`actions`, `unit`
@@ -24,7 +24,7 @@ export interface PropTestWorld {
   actions: WorldActionsComponent;
   collision: CollisionWorldSystem;
   props: PropWorldSystem;
-  /** A field as the simulation holds it (its bodies, its pile); it must have been sent. */
+  /** A field as the simulation holds it (its bodies, its modules); it must have been sent. */
   field(component: RigidPropsComponent): PropField;
   /** A field's bodies by prop: none for a prop out of the world on its own (dormant, piled, flying, clustered). */
   bodies(component: RigidPropsComponent): (RAPIER.RigidBody | undefined)[];

@@ -1,6 +1,6 @@
-import { SpatialIndex } from '../../../core/spatial/SpatialIndex';
+import { SpatialIndex } from '../../../../core/spatial/SpatialIndex';
 import { PropPlaces } from './PropPlaces';
-import { type FieldOutput, POSE_FLOATS } from './protocol';
+import { type FieldOutput, POSE_FLOATS } from '../protocol';
 
 /**
  * A RigidPropsComponent's field as registered with the prop simulation (PropWorldSystem): the
@@ -13,7 +13,7 @@ export interface RegisteredField {
   output: FieldOutput;
   // The heap looseness last passed on to the simulation
   bulk: number | undefined;
-  // Whether its props are drawn tinted by their states (a pile's highlight); undefined till first
+  // Whether its props are drawn tinted by their states (RigidPropsComponent.highlight); undefined till first
   // drawn
   tinted: boolean | undefined;
   // Props to draw once as they are shown: drawn at another slot of their batch since the last

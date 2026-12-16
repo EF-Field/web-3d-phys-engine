@@ -14,6 +14,7 @@ import { createForceFieldEntity } from '../../../entities/areaEffects/forceField
 import { createRigidProps } from '../../../entities/rigidProps';
 import { LifecycleSystem } from '../../core/LifecycleSystem';
 import { PropState } from '../props/protocol';
+import { moduleView } from './moduleView';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
 
 const UNIT = 4;
@@ -25,12 +26,12 @@ const LEAF: RigidPropKind = {
   material: GLTF_DEFAULT_MATERIAL,
 };
 
-describe('prop piles', () => {
+describe('the modules of a prop field', () => {
   let t: PropTestWorld;
   let world: World;
 
   const run = (seconds: number) => t.run(seconds);
-  const pileOf = (field: RigidPropsComponent) => t.field(field).pile!;
+  const viewOf = (field: RigidPropsComponent) => moduleView(t.field(field).modules!);
 
   beforeEach(async () => {
     t = await propTestWorld();
@@ -50,7 +51,11 @@ describe('prop piles', () => {
       })),
     });
     const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-    field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+    field.modules = {
+      heap: { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3 },
+      clusters: true,
+      crowd: true,
+    };
     return { entity, field };
   };
 
@@ -59,7 +64,7 @@ describe('prop piles', () => {
     await run(4);
     const bodies = t.bodies(field);
     for (let i = 0; i < 8; i++) {
-      expect(pileOf(field).holds(i)).toBe(true);
+      expect(viewOf(field).holds(i)).toBe(true);
       expect(bodies[i]).toBeUndefined();
     }
     // The record shows the heap's pose, not the body's
@@ -68,7 +73,7 @@ describe('prop piles', () => {
     ).batches[0];
     const slot = field.slots[3];
     expect(records.kind === 'upload' && records.data[slot * 16 + 7]).toBeCloseTo(
-      pileOf(field).pose[3 * 7 + 1],
+      viewOf(field).pose[3 * 7 + 1],
       5,
     );
   });
@@ -95,10 +100,10 @@ describe('prop piles', () => {
     const bodies = t.bodies(field);
     for (let i = 0; i < 6; i++) {
       expect(bodies[i]!.translation().y).toBeGreaterThan(0.2 * UNIT);
-      expect(pileOf(field).holds(i)).toBe(false);
+      expect(viewOf(field).holds(i)).toBe(false);
     }
-    expect(pileOf(field).holds(6)).toBe(true);
-    expect(pileOf(field).holds(7)).toBe(true);
+    expect(viewOf(field).holds(6)).toBe(true);
+    expect(viewOf(field).holds(7)).toBe(true);
   });
 
   it('gathers the leaves a core in the air lifts into a ball about it, which falls into heaps when the field ends', async () => {
@@ -114,7 +119,7 @@ describe('prop piles', () => {
     const count = 48;
     const { field } = leaves(count, 0.5);
     await run(4);
-    for (let i = 0; i < count; i++) expect(pileOf(field).holds(i)).toBe(true);
+    for (let i = 0; i < count; i++) expect(viewOf(field).holds(i)).toBe(true);
     // A core 2 m over the leaves, pulling 4 g, gravity on as ever
     const core: [number, number, number] = [0.75, 2 * UNIT, 2.75];
     createForceFieldEntity(world, {
@@ -124,9 +129,9 @@ describe('prop piles', () => {
       damping: 2,
       seconds: 3,
     });
-    // Where each leaf is, world units: in the pile's pose, or its body's
+    // Where each leaf is, world units: in its module's pose, or its body's
     const at = (i: number) => {
-      if (pileOf(field).holds(i)) return pileOf(field).pose.subarray(i * 7, i * 7 + 3);
+      if (viewOf(field).holds(i)) return viewOf(field).pose.subarray(i * 7, i * 7 + 3);
       const p = t.bodies(field)[i]!.translation();
       return [p.x, p.y, p.z];
     };
@@ -136,15 +141,15 @@ describe('prop piles', () => {
     };
     await live(2);
     // Up at the core, gathered into its ball
-    expect(pileOf(field).clusters).toHaveLength(1);
-    expect(pileOf(field).clustered).toBeGreaterThan(0.9 * count);
+    expect(viewOf(field).clusters.list).toHaveLength(1);
+    expect(viewOf(field).clusters.size).toBeGreaterThan(0.9 * count);
     for (let i = 0; i < count; i++) expect(fromCore(i)).toBeLessThan(0.25 * UNIT);
     // The field gone, they fall and lie in heaps again
     await live(4);
-    expect(pileOf(field).clusters).toHaveLength(0);
+    expect(viewOf(field).clusters.list).toHaveLength(0);
     for (let i = 0; i < count; i++) {
-      expect(pileOf(field).holds(i)).toBe(true);
-      expect(pileOf(field).inCluster(i) || pileOf(field).flies(i)).toBe(false);
+      expect(viewOf(field).holds(i)).toBe(true);
+      expect(viewOf(field).inCluster(i) || viewOf(field).flies(i)).toBe(false);
       expect(at(i)[1]).toBeLessThan(0.1 * UNIT);
     }
   });
@@ -166,9 +171,13 @@ describe('prop piles', () => {
         })),
       });
       const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-      field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+      field.modules = {
+        heap: { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3 },
+        clusters: true,
+        crowd: true,
+      };
       await run(4);
-      for (let i = 0; i < 8; i++) expect(pileOf(field).holds(i)).toBe(true);
+      for (let i = 0; i < 8; i++) expect(viewOf(field).holds(i)).toBe(true);
       createForceFieldEntity(world, {
         at: [0, 0, 0],
         region: { kind: 'cylinder', base: [0, 0, 0], radius: UNIT, height: 2 * UNIT },
@@ -177,10 +186,10 @@ describe('prop piles', () => {
         seconds: 1,
       });
       await run(0.3);
-      // In the heap: held by the pile and not flying out of it
+      // In the heap: held by a module and not flying out of it
       const piled = Array.from(
         { length: 8 },
-        (_, i) => pileOf(field).holds(i) && !pileOf(field).flies(i),
+        (_, i) => viewOf(field).holds(i) && !viewOf(field).flies(i),
       );
       // Short of gravity the heap stays; past it, every leaf of it goes up
       expect(piled.every((held) => held === up < 9.81)).toBe(true);
@@ -213,15 +222,19 @@ describe('prop piles', () => {
         })),
       });
       const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-      field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+      field.modules = {
+        heap: { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3 },
+        clusters: true,
+        crowd: true,
+      };
       await run(4);
       // Where each leaf is, metres: on its heap or in the air as a body of its own
       const heights = () =>
         t
           .bodies(field)
           .map((body, i) =>
-            pileOf(field).holds(i)
-              ? pileOf(field).pose[i * 7 + 1] / UNIT
+            viewOf(field).holds(i)
+              ? viewOf(field).pose[i * 7 + 1] / UNIT
               : body!.translation().y / UNIT,
           );
       // Thrown up for 2 m against gravity alone, then weightless for 3 s from when it would stop
@@ -292,11 +305,11 @@ describe('prop piles', () => {
       damping: 2,
     });
     await live(4);
-    expect(pileOf(field).clusters).toHaveLength(1);
+    expect(viewOf(field).clusters.list).toHaveLength(1);
     world.removeEntity(attractor);
     await live(4);
-    expect(pileOf(field).clusters).toHaveLength(0);
-    for (let i = 0; i < count; i++) expect(pileOf(field).inCluster(i)).toBe(false);
+    expect(viewOf(field).clusters.list).toHaveLength(0);
+    for (let i = 0; i < count; i++) expect(viewOf(field).inCluster(i)).toBe(false);
   });
 
   // A cloud of leaves off to one side of an attractor that nothing damps, 2 m up
@@ -320,7 +333,11 @@ describe('prop piles', () => {
       })),
     });
     const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-    field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+    field.modules = {
+      heap: { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3 },
+      clusters: true,
+      crowd: true,
+    };
     const at: [number, number, number] = [0, 2 * UNIT, 0];
     createForceFieldEntity(world, {
       at,
@@ -338,11 +355,13 @@ describe('prop piles', () => {
       await t.run(3, 1 / rate);
       for (let s = 0; s < 4; s += 1 / rate) {
         await t.run(1 / rate, 1 / rate);
-        const clusters = pileOf(field).clusters.filter((cluster) => cluster.members.length > 0);
+        const clusters = viewOf(field).clusters.list.filter(
+          (cluster) => cluster.members.length > 0,
+        );
         expect(clusters).toHaveLength(1);
         expect(vec3.distance(clusters[0].position, at)).toBeLessThan(0.05 * UNIT);
       }
-      expect(pileOf(field).clusters[0].members).toHaveLength(count);
+      expect(viewOf(field).clusters.list[0].members).toHaveLength(count);
     },
   );
 
@@ -369,7 +388,11 @@ describe('prop piles', () => {
         })),
       });
       const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-      field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+      field.modules = {
+        heap: { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3 },
+        clusters: true,
+        crowd: true,
+      };
       createForceFieldEntity(world, {
         at,
         region: { kind: 'sphere', center: [0, 0, 0], radius: 12 * UNIT },
@@ -380,7 +403,8 @@ describe('prop piles', () => {
         await world.updateLogic(1 / rate);
         await world.updateRender(1 / rate);
       };
-      const balls = () => pileOf(field).clusters.filter((cluster) => cluster.members.length > 0);
+      const balls = () =>
+        viewOf(field).clusters.list.filter((cluster) => cluster.members.length > 0);
       for (let s = 0; s < 3; s += 1 / rate) await step();
       expect(balls()).toHaveLength(1);
       // A stronger one over the well draws the ball up out of it, and lets it go
@@ -426,7 +450,11 @@ describe('prop piles', () => {
       })),
     });
     const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-    field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+    field.modules = {
+      heap: { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3 },
+      clusters: true,
+      crowd: true,
+    };
     await run(3);
     for (const x of [-UNIT / 2, UNIT / 2]) {
       createForceFieldEntity(world, {
@@ -437,10 +465,10 @@ describe('prop piles', () => {
       });
     }
     await run(5);
-    const pile = pileOf(field);
-    expect(pile.clusters).toHaveLength(1);
-    expect(pile.clusters[0].members.length).toBeGreaterThan(count / 4);
-    expect(Math.abs(pile.clusters[0].position[0])).toBeLessThan(UNIT / 2);
+    const view = viewOf(field);
+    expect(view.clusters.list).toHaveLength(1);
+    expect(view.clusters.list[0].members.length).toBeGreaterThan(count / 4);
+    expect(Math.abs(view.clusters.list[0].position[0])).toBeLessThan(UNIT / 2);
   });
 
   it('brings every leaf several overlapping attractors lift into the ball at their well, loose boxes among them, and lets the boxes sleep there', async () => {
@@ -461,7 +489,11 @@ describe('prop piles', () => {
       })),
     });
     const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-    field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+    field.modules = {
+      heap: { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3 },
+      clusters: true,
+      crowd: true,
+    };
     const crate: RigidPropKind = {
       id: 'crate',
       halfExtents: [0.1, 0.1, 0.1],
@@ -493,9 +525,9 @@ describe('prop piles', () => {
       });
     }
     await run(8);
-    const pile = pileOf(field);
-    expect(pile.airborne).toBe(0);
-    expect(pile.clustered + t.field(field).live.size).toBe(count);
+    const view = viewOf(field);
+    expect(view.flight.size).toBe(0);
+    expect(view.clusters.size + t.field(field).live.size).toBe(count);
     for (const body of t.present(crates)) expect(body.isSleeping()).toBe(true);
   });
 
@@ -520,9 +552,9 @@ describe('prop piles', () => {
       seconds: 3,
     });
     await live(2);
-    const pile = pileOf(field);
+    const view = viewOf(field);
     const at = (i: number) => {
-      if (pile.holds(i)) return pile.pose.subarray(i * 7, i * 7 + 3);
+      if (view.holds(i)) return view.pose.subarray(i * 7, i * 7 + 3);
       const p = t.bodies(field)[i]!.translation();
       return [p.x, p.y, p.z];
     };
@@ -570,9 +602,9 @@ describe('prop piles', () => {
       law: { kind: 'radial', strength: -40, core: 0.25 },
       damping: 2,
     });
-    const pile = pileOf(field);
+    const view = viewOf(field);
     const clustered = () =>
-      Array.from({ length: count }, (_, i) => i).filter((i) => pile.inCluster(i)).length;
+      Array.from({ length: count }, (_, i) => i).filter((i) => view.inCluster(i)).length;
     await live(3);
     expect(clustered()).toBe(count);
     // A blade 2 cm thick through the core, across it along x at 120 world units a second (30 m/s)
@@ -628,7 +660,11 @@ describe('prop piles', () => {
       })),
     });
     const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-    field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+    field.modules = {
+      heap: { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3 },
+      clusters: true,
+      crowd: true,
+    };
     await run(3);
     const core: [number, number, number] = [0, 2 * UNIT, 0];
     createForceFieldEntity(world, {
@@ -637,17 +673,17 @@ describe('prop piles', () => {
       law: { kind: 'radial', strength: -40, core: 0.25 },
       damping: 2,
     });
-    const pile = pileOf(field);
+    const view = viewOf(field);
     // Of the members: the share within half the radius (an even ball's is an eighth), and how
     // many of the outer ones lie toward each of the six ways along the axes
     const layout = () => {
-      const [cluster] = pile.clusters;
+      const [cluster] = view.clusters.list;
       const c = cluster.position;
       const r = cluster.radius;
       let inner = 0;
       const ways = [0, 0, 0, 0, 0, 0];
       for (const i of cluster.members) {
-        const p = pile.pose.subarray(i * 7, i * 7 + 3);
+        const p = view.pose.subarray(i * 7, i * 7 + 3);
         const d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
         const out = Math.hypot(d[0], d[1], d[2]);
         if (out < r / 2) inner++;
@@ -664,10 +700,10 @@ describe('prop piles', () => {
       for (const n of ways) expect(Math.abs(n - mean)).toBeLessThan(mean / 3);
     };
     await live(4);
-    expect(pile.clusters).toHaveLength(1);
+    expect(view.clusters.list).toHaveLength(1);
     even();
     for (let k = 0; k < 3; k++) {
-      const c = pile.clusters[0].position;
+      const c = view.clusters.list[0].position;
       t.actions.dealt.push({
         kind: 'sweep',
         strike: k + 1,
@@ -704,17 +740,17 @@ describe('prop piles', () => {
     const up = Math.sqrt(2 * 9.81 * 2);
     kick(UNIT, [0, up, 0]);
     await run(up / 9.81);
-    const pile = pileOf(field);
-    expect(pile.airborne).toBe(16);
+    const view = viewOf(field);
+    expect(view.flight.size).toBe(16);
     const to: [number, number, number] = [6 * UNIT, 0, 0];
     kick(4 * UNIT, { to, rise: 1 });
     await run(0.2);
     // All on their way there, none left over where they were
-    expect(pile.airborne).toBe(16);
-    for (let i = 0; i < 16; i++) expect(pile.pose[i * 7]).toBeGreaterThan(UNIT / 2);
+    expect(view.flight.size).toBe(16);
+    for (let i = 0; i < 16; i++) expect(view.pose[i * 7]).toBeGreaterThan(UNIT / 2);
     await run(3);
     for (let i = 0; i < 16; i++) {
-      const [x, , z] = pile.pose.subarray(i * 7, i * 7 + 3);
+      const [x, , z] = view.pose.subarray(i * 7, i * 7 + 3);
       expect(Math.hypot(x - to[0], z - to[2])).toBeLessThan(UNIT);
     }
   });
@@ -734,10 +770,10 @@ describe('prop piles', () => {
       serial: ++t.actions.serial,
     });
     await run(up / 9.81);
-    const pile = pileOf(field);
-    expect(pile.airborne).toBe(16);
+    const view = viewOf(field);
+    expect(view.flight.size).toBe(16);
     // Where each leaf is along z, world units
-    const along = () => Array.from({ length: 16 }, (_, i) => pile.pose[i * 7 + 2]);
+    const along = () => Array.from({ length: 16 }, (_, i) => view.pose[i * 7 + 2]);
     const before = along();
     // A blade standing over the leaves' path, through them across z at 30 m/s in a frame
     const dt = 1 / 60;
@@ -773,11 +809,15 @@ describe('prop piles', () => {
       props: [{ kind: 0, position: [half, 0.2, half], rotation: [0, 0, 0, 1] }],
     });
     const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-    field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+    field.modules = {
+      heap: { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3 },
+      clusters: true,
+      crowd: true,
+    };
     await run(4);
-    const pile = pileOf(field);
-    expect(pile.holds(0) && !pile.flies(0)).toBe(true);
-    const low = pile.pose[1];
+    const view = viewOf(field);
+    expect(view.holds(0) && !view.flies(0)).toBe(true);
+    const low = view.pose[1];
     t.actions.dealt.push({
       kind: 'sweep',
       strike: 1,
@@ -792,7 +832,7 @@ describe('prop piles', () => {
     });
     await run(1 / 60);
     // Off its heap: flying, or a body of its own
-    expect(pile.holds(0) && !pile.flies(0)).toBe(false);
+    expect(view.holds(0) && !view.flies(0)).toBe(false);
   });
 
   it('holds what flies within a field, and lets go what a blow carried wherever it flies', async () => {
@@ -800,12 +840,12 @@ describe('prop piles', () => {
     world = t.world;
     const { field } = leaves(3, 0.5);
     await run(4);
-    const pile = pileOf(field);
+    const view = viewOf(field);
     const high = 10 * UNIT;
     const far = 10 * UNIT;
     // One in the field's reach, one far from it, and one as far that a blow has just thrown
     const loft = (index: number, x: number, speed: number) =>
-      pile.loft(index, [x, high, 0], [0, 0, 0, 1], [0, 0, speed], 0.024, 0, UNIT);
+      view.loft(index, [x, high, 0], [0, 0, speed]);
     loft(0, 0, 0);
     loft(1, far, 0);
     loft(2, -far, 20 * UNIT);
@@ -818,10 +858,10 @@ describe('prop piles', () => {
       seconds: 10,
     });
     await run(0.2);
-    expect(pile.pose[0]).toBeGreaterThan(0.1 * UNIT);
-    expect(Math.abs(pile.pose[7] - far)).toBeLessThan(0.1 * UNIT);
+    expect(view.pose[0]).toBeGreaterThan(0.1 * UNIT);
+    expect(Math.abs(view.pose[7] - far)).toBeLessThan(0.1 * UNIT);
     await run(0.6);
-    expect(pile.flies(2)).toBe(true);
+    expect(view.flies(2)).toBe(true);
     expect(t.field(field).struck[2]).toBe(0);
     expect(t.field(field).thrown.size).toBe(0);
   });
@@ -837,15 +877,15 @@ describe('prop piles', () => {
       await run(1 / 60);
       const { states, restated } = registered.output;
       for (let n = 1; n <= restated[0]; n++) seen[restated[n]] = states[restated[n]];
-      const pile = pileOf(field);
+      const view = viewOf(field);
       const bodies = t.bodies(field);
       for (let i = 0; i < 16; i++) {
         const body = bodies[i];
-        const state = pile.inCluster(i)
+        const state = view.inCluster(i)
           ? PropState.CLUSTERED
-          : pile.flies(i)
+          : view.flies(i)
             ? PropState.FLYING
-            : pile.holds(i)
+            : view.holds(i)
               ? PropState.PILED
               : !body
                 ? PropState.DORMANT
@@ -878,18 +918,19 @@ describe('prop piles', () => {
     const count = 600;
     const { field } = leaves(count, 0.5);
     await run(1 / 60);
-    const pile = pileOf(field);
-    const { plate, packed } = t.field(field);
+    const view = viewOf(field);
+    const { packed } = t.field(field);
+    const plate = 2 * LEAF.halfExtents[0] * UNIT;
     // About the origin, so that cells on both sides of it are met
     for (let i = 0; i < count; i++) {
       const at = [0, 1, 2].map((k) => (((i * 7919 * (k + 3)) % 997) / 997 - 0.5) * 6 * plate);
-      pile.loft(i, [at[0], at[1] + 20 * UNIT, at[2]], [0, 0, 0, 1], [0, 0, 0], 0.01, 0, UNIT);
+      view.loft(i, [at[0], at[1] + 20 * UNIT, at[2]], [0, 0, 0]);
     }
     await run(1 / 60);
     const shared = new Map<string, number[]>();
     for (let i = 0; i < count; i++) {
-      if (!pile.flies(i)) continue;
-      const key = [0, 1, 2].map((k) => Math.floor(pile.pose[i * 7 + k] / plate)).join();
+      if (!view.flies(i)) continue;
+      const key = [0, 1, 2].map((k) => Math.floor(view.pose[i * 7 + k] / plate)).join();
       shared.set(key, [...(shared.get(key) ?? []), i]);
     }
     let crowded = 0;

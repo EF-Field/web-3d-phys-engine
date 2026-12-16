@@ -10,7 +10,7 @@ import { InstanceRenderComponent } from '@ecs/components/rendering/InstanceRende
 import type { Entity } from '@ecs/core/ecs/Entity';
 import { createRigidProps, dropProps, retireProps } from '@ecs/entities/rigidProps';
 import { CollisionWorldSystem } from '@ecs/systems/physics/CollisionWorldSystem';
-import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
+import { PropWorldSystem } from '@ecs/systems/physics/props/main/PropWorldSystem';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import type { Vec3 } from '@ecs/types/types';
 import { GLTF_DEFAULT_MATERIAL, type GLTFMaterial } from '@renderer/assets/GltfModel';
@@ -259,10 +259,10 @@ function buildLeafPiles(world: World): Entity {
   );
   // A cell about a leaf of the middle size long
   const length = 2 * kind.halfExtents[0] * unit * ((LEAF_PILE_SIZE[0] + LEAF_PILE_SIZE[1]) / 2);
-  entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).pile = {
-    cellSize: length,
-    bulk: LEAF_PILE_BULK,
-    highlight: false,
+  entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).modules = {
+    heap: { cellSize: length, bulk: LEAF_PILE_BULK },
+    clusters: true,
+    crowd: true,
   };
   return entity;
 }

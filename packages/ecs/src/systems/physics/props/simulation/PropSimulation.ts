@@ -1,10 +1,10 @@
 import { PropWatch } from './anomalies';
-import { PropFacts } from './facts';
-import { PropModels } from './models';
+import { PropFacts } from '../facts/facts';
+import { PropModels } from '../models/models';
 import { PropBodies } from './PropBodies';
-import { PropPiles } from './PropPiles';
+import { PropStages } from './PropStages';
 import { PropWorld } from './PropWorld';
-import type { PropInput, PropOutput } from './protocol';
+import type { PropInput, PropOutput } from '../protocol';
 
 /**
  * The loose props' simulation, off the main thread: one call (`run`) takes in everything that
@@ -16,14 +16,14 @@ import type { PropInput, PropOutput } from './protocol';
 export class PropSimulation {
   private readonly facts: PropFacts;
   private readonly models: PropModels;
-  private readonly piles: PropPiles;
+  private readonly stages: PropStages;
   private readonly bodies: PropBodies;
   private readonly watch = new PropWatch();
 
   private constructor(readonly world: PropWorld) {
     this.facts = new PropFacts(world.rapier);
     this.models = new PropModels(this.facts, world.kernels);
-    this.piles = new PropPiles(world);
+    this.stages = new PropStages(world);
     this.bodies = new PropBodies(world);
   }
 
@@ -58,43 +58,29 @@ export class PropSimulation {
     this.models.take(input);
     // What acts over the call acts over the time it simulates, not the time asked for
     const span = world.span(input.dt);
-    // Before the piles: what a kick lifts out of them leaves with its velocity already
+    // Before the modules: what a kick lifts out of them leaves with its velocity already
     this.bodies.kick(this.facts);
     const before = performance.now();
-    this.piles.update(this.facts, this.models, span);
-    const piled = performance.now();
+    this.stages.update(this.facts, this.models, span);
+    const staged = performance.now();
     this.bodies.update(this.facts, this.models, span);
     const forced = performance.now();
     const lead = world.lead(input.dt);
     const stepped = world.step(input.dt, () => {
-      this.piles.holdOn(this.facts, lead);
+      this.stages.holdOn(this.facts, lead);
       this.bodies.holdOn(this.facts, lead);
     });
     const phases = {
-      piles: piled - before,
-      bodies: forced - piled,
+      modules: staged - before,
+      bodies: forced - staged,
       world: performance.now() - forced,
-      stages: { ...this.piles.spent },
+      stages: { ...this.stages.spent },
     };
     const stats: PropOutput['stats'] = [];
     for (const field of world.fields.values()) {
       world.writeBodies(field);
-      const { moving, sleeping } = this.piles.count(field);
+      stats.push({ id: field.id, stats: this.stages.stats(field) });
       field.publish();
-      const pile = field.pile;
-      stats.push({
-        id: field.id,
-        stats: {
-          piled: pile?.size ?? 0,
-          flying: pile?.airborne ?? 0,
-          clustered: pile?.clustered ?? 0,
-          clusters: pile?.clusters.length ?? 0,
-          moving,
-          sleeping,
-          queued: pile?.queued ?? 0,
-          ...this.piles.flightOf(field),
-        },
-      });
     }
     const anomalies = input.checks ? this.watch.check(input, world) : [];
     return { stepped, callMs: performance.now() - start, phases, stats, anomalies };

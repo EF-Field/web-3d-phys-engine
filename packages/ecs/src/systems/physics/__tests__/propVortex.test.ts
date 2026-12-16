@@ -4,8 +4,8 @@ import { vec3 } from 'gl-matrix';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { VortexComponent, type VortexLoop } from '../../../components/physics/VortexComponent';
 import type { Eddies } from '../propAir';
-import { SimpleAir } from '../props/air';
-import { PropFacts } from '../props/facts';
+import { SimpleAir } from '../props/models/air';
+import { PropFacts } from '../props/facts/facts';
 import { emptyInput, type VortexInput } from '../props/protocol';
 import { driftVortex, shedLoop } from '../vortex';
 

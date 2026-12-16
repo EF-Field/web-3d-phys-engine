@@ -1,5 +1,5 @@
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
-import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
+import { PropWorldSystem } from '@ecs/systems/physics/props/main/PropWorldSystem';
 import type { WebGPURenderSystem } from '@ecs/systems/rendering/WebGPURenderSystem';
 import { latestGPUTimings } from '@renderer/frame/gpuTimings';
 import type { TickTime } from '../../game/tickWindow';
@@ -85,7 +85,7 @@ function read(): PerformanceView {
           budgetMs: round(props.budgetMs > 0 ? props.budgetMs : 1000 / props.rate),
           droppedMs: round(props.dropped * 1000),
           idle: world?.isTimeStopped() ?? false,
-          piles: round(props.phases.piles),
+          piles: round(props.phases.modules),
           bodies: round(props.phases.bodies),
           world: round(props.phases.world),
         }

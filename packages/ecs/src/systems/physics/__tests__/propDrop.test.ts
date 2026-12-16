@@ -7,7 +7,7 @@ import { InstanceRenderComponent } from '../../../components/rendering/InstanceR
 import type { Entity } from '../../../core/ecs/Entity';
 import type { World } from '../../../core/ecs/World';
 import { createRigidProps, dropProps, retireProps } from '../../../entities/rigidProps';
-import type { PropWorldSystem } from '../props/PropWorldSystem';
+import type { PropWorldSystem } from '../props/main/PropWorldSystem';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
 
 const CAPACITY = 10;
