@@ -1,3 +1,4 @@
+import type { SkillDive } from '@ecs/components/combat/SkillMovesComponent';
 import { SkeletonComponent } from '@ecs/components/rendering/SkeletonComponent';
 import { ActiveCameraTag } from '@ecs/components/rendering/camera/ActiveCameraTag';
 import { CameraControlComponent } from '@ecs/components/rendering/camera/CameraControlComponent';
@@ -37,6 +38,7 @@ import {
 import type { HGRPLocomotionSlot } from '@hgrp/formats/clips';
 import type { HGRPMontageClip } from '@hgrp/formats/battle';
 import { type HGRPCombat, hgrpCombat, type HGRPSwingSpeed } from '@hgrp/readers/combat';
+import { rootRiseOf } from '@animation/locomotion/rootMotion';
 import { handSpeedAt } from '@animation/humanoid/hands';
 import { hgrpMotionSource } from '@hgrp/physique/physique';
 import { hgrpBody, hgrpMovementTuning } from '@hgrp/readers/movement';
@@ -309,6 +311,11 @@ async function controlOptions(
     : undefined;
   const locomotion = hgrpLocomotionSet(bodyType, (slot) => loaded.get(slot), named);
   const movement = hgrpMovementTuning(settings.movement, battle, { follower: false });
+  const { plunge } = combat ?? {};
+  const dive: SkillDive | undefined = plunge && {
+    ...plunge.dive,
+    descends: rootRiseOf(byName.get(plunge.parts[0].clip)!) < 0,
+  };
   return {
     name: `locomotion ${bodyType}`,
     set: {
@@ -331,7 +338,7 @@ async function controlOptions(
       modes: combat.modes,
       hooks: hooks ?? combat.hooks,
       moves: combat.moves,
-      dives: combat.plunge && new Map([[combat.plunge.skill, combat.plunge.dive]]),
+      dives: plunge && dive && new Map([[plunge.skill, dive]]),
       body: { ...hgrpMotionSource(character), jumpHeight: movement.jumpHeight },
     },
     clip: (name) => {

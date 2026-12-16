@@ -753,8 +753,9 @@ export interface HGRPBattle {
     dodge: string | null;
     // Every attack, active and passive skill the character holds
     held: string[];
-    // The plunging attack's start and end skills, and its own fall speed (null: the world's)
-    plunge: { start: string; end: string; speed: number | null } | null;
+    // The plunging attack's start and end skills, the seconds its start lasts before the fall,
+    // and its own fall speed (null: the world's)
+    plunge: { start: string; end: string; startDuration: number; speed: number | null } | null;
   };
   modes: HGRPMode[];
   // The entity blackboard's defaults

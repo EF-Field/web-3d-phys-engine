@@ -168,6 +168,16 @@ describe('hgrpCombat', () => {
     ).not.toContain('other_attack');
   });
 
+  it('leaves out a skill a copied mode maps to whose montages the character lacks', () => {
+    const copied = {
+      ...BATTLE,
+      modes: [{ id: 'm', commands: [{ command: 'attack', skill: 'other_attack' }] }],
+    } as unknown as HGRPBattle;
+    expect(hgrpClipCasts(copied, (clip) => clip.clip)).toEqual(
+      hgrpClipCasts(BATTLE, (clip) => clip.clip),
+    );
+  });
+
   it('refuses a montage a skill lacks', () => {
     const broken = {
       ...BATTLE,
@@ -682,7 +692,10 @@ const laid = (plan: ReturnType<typeof hgrpCombatPlan>, kind: string) =>
 describe('the plunge', () => {
   const battle = {
     ...ULT_BATTLE,
-    bundle: { ...ULT_BATTLE.bundle, plunge: { start: 'pl', end: 'pl_end', speed: 20 } },
+    bundle: {
+      ...ULT_BATTLE.bundle,
+      plunge: { start: 'pl', end: 'pl_end', startDuration: 0.6, speed: 20 },
+    },
     skills: {
       ...ULT_BATTLE.skills,
       pl: skill(1500, 1500, [animation(0, 30, 'Attack01'), animation(30, 1500, 'Skill01_end')]),
@@ -692,7 +705,7 @@ describe('the plunge', () => {
 
   it('plays the start skill’s parts in the air, the last looping, and ends in the end skill', () => {
     const { plunge, skills, parts } = hgrpCombat(battle, (clip) => clip.clip, {});
-    expect(plunge).toMatchObject({ skill: 'pl', end: 'pl_end', dive: { speed: 20 } });
+    expect(plunge).toMatchObject({ skill: 'pl', end: 'pl_end', dive: { start: 0.6, speed: 20 } });
     expect(plunge!.parts.map((part) => part.clip)).toEqual(['attack_01', 'normal_skill02']);
     expect(plunge!.parts[1].loop).toBe(true);
     // The end is a skill of the set; the start plays in the air, apart from them
@@ -707,9 +720,12 @@ describe('the plunge', () => {
     expect(casts.pl_end).toEqual({ skill: 'pl_end', cast: 'pl_end', offset: 0 });
     const plain = {
       ...battle,
-      bundle: { ...battle.bundle, plunge: { start: 'pl', end: 'pl_end', speed: null } },
+      bundle: {
+        ...battle.bundle,
+        plunge: { start: 'pl', end: 'pl_end', startDuration: 0.6, speed: null },
+      },
     } as unknown as HGRPBattle;
-    expect(hgrpCombatPlan(plain, {}).plunge?.dive).toEqual({});
+    expect(hgrpCombatPlan(plain, {}).plunge?.dive).toEqual({ start: 0.6 });
   });
   it('lands, a blast of the caster’s fall, at each of the end skill’s hits', () => {
     const landing = {
@@ -1205,7 +1221,7 @@ describe('cast effects', () => {
         bundle: {
           ...ULT_BATTLE.bundle,
           ultimate: id,
-          plunge: { start: 'pl', end: 'pl_end', speed: null },
+          plunge: { start: 'pl', end: 'pl_end', startDuration: 0.6, speed: null },
         },
         skills: {
           ...ULT_BATTLE.skills,
@@ -1245,7 +1261,10 @@ describe('cast effects', () => {
     const aim = { kind: 'context', key: 'aim' };
     const slamming = {
       ...battle,
-      bundle: { ...battle.bundle, plunge: { start: 'pl', end: 'pl_end', speed: null } },
+      bundle: {
+        ...battle.bundle,
+        plunge: { start: 'pl', end: 'pl_end', startDuration: 0.6, speed: null },
+      },
       skills: {
         ...battle.skills,
         pl: skill(30, 30, [animation(0, 30, 'Attack01')]),

@@ -96,7 +96,8 @@ export interface HGRPCombatPlan {
   skills: string[];
   // The attack asked in the air: the skill that drops the character (not one of `skills`: it
   // plays in the air), how it drops, and the skill it ends in on landing
-  plunge?: { skill: string; dive: SkillDive; end: string };
+  // Whether its clips bring the character down (SkillDive.descends) is the clips' to say
+  plunge?: { skill: string; dive: Omit<SkillDive, 'descends'>; end: string };
   slots: Omit<SkillSlotsProps, 'keys'>;
   modes: CombatModeDef[];
   // What the casts do on their states and markers: open and close modes, change the keys
@@ -254,13 +255,17 @@ const bundleSkillOf = (battle: HGRPBattle, key: SkillKey): string | undefined =>
 // its modes' attack lists and command mappings give. battle.json also carries skills that combo
 // caches and allow windows only name: another character's, left in timelines copied from that
 // character's, whose montages are that character's Animator's (`missingMontages`). The
-// character never casts them.
+// character never casts them, and a mode copied along with them maps commands to them too.
 function heldSkills(battle: HGRPBattle): Set<string> {
-  const ids = [...battle.bundle.held];
-  for (const mode of battle.modes) {
-    ids.push(...(mode.attacks ?? []), ...(mode.commands ?? []).map(({ skill }) => skill));
-  }
-  return new Set(ids);
+  const own = (id: string) =>
+    (battle.skills[id] ? actionsOf(battle.skills[id], 'animation') : []).every(
+      ({ montage }) => battle.montages[montage],
+    );
+  const mapped = battle.modes.flatMap((mode) => [
+    ...(mode.attacks ?? []),
+    ...(mode.commands ?? []).map(({ skill }) => skill),
+  ]);
+  return new Set([...battle.bundle.held, ...mapped.filter(own)]);
 }
 
 // A mode as the combat modes take it: the skill a fresh attack plays (its command mapping's,
@@ -1233,17 +1238,17 @@ function asksWithout(conditions: readonly HGRPCondition[], buff: string) {
 }
 
 // The plunge: the bundle's plunging attack start and end skills, both animated. Its clips carry
-// the character down where they move it, and it falls straight where they do not, at the
-// plunging attack's own speed where its settings override the fall
+// the character down where they bring it down, and it falls straight once its start is over
+// where they do not, at the plunging attack's own speed where its settings override the fall
 function plungeOf(battle: HGRPBattle, notes: string[]): HGRPCombatPlan['plunge'] {
   const { plunge } = battle.bundle;
   if (!plunge) return undefined;
-  const { start: skill, end, speed } = plunge;
+  const { start: skill, end, startDuration, speed } = plunge;
   if (!animated(battle, skill) || !animated(battle, end)) {
     notes.push(`plunge ${skill} → ${end} is not in the skill data or plays nothing`);
     return undefined;
   }
-  return { skill, end, dive: speed === null ? {} : { speed } };
+  return { skill, end, dive: { start: startDuration, ...(speed === null ? {} : { speed }) } };
 }
 
 // A ChangeSkillAction as a key change and the cast seconds it is made at, or why it cannot be

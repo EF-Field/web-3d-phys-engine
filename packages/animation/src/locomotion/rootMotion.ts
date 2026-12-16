@@ -1,7 +1,7 @@
 import { quat, vec3 } from 'gl-matrix';
 import type { AnimatedModel } from '../rig';
 import { sampleAnimationSampler } from '../clip/sampler';
-import type { ClipFrame } from '../clip/types';
+import type { AnimationClip, ClipFrame } from '../clip/types';
 import { unityToModelSpace } from '../humanoid/binding';
 import { sampleHumanoidMotion, type HumanoidClip } from '../humanoid/clip';
 import type { HumanoidRoot } from '../humanoid/humanoid';
@@ -82,6 +82,17 @@ function relative(out: HumanoidRoot, a: HumanoidRoot, b: HumanoidRoot): void {
   vec3.subtract(out.translation, b.translation, a.translation);
   vec3.transformQuat(out.translation, out.translation, out.rotation);
   quat.multiply(out.rotation, out.rotation, b.rotation);
+}
+
+/**
+ * How far a clip's root motion raises the character from its start to its end, in the clip's
+ * normalized units: negative where it brings the character down, 0 for a clip that moves nothing.
+ */
+export function rootRiseOf(clip: AnimationClip): number {
+  if (!clip.humanoid) return 0;
+  sampleHumanoidMotion(clip.humanoid, 0, from);
+  sampleHumanoidMotion(clip.humanoid, clip.duration, to);
+  return to.translation[1] - from.translation[1];
 }
 
 /**
