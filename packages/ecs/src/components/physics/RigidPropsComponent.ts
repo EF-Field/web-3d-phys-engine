@@ -2,7 +2,7 @@ import type { GLTFMaterial } from '@renderer/assets/GltfModel';
 import type { ProceduralMaterial } from '@renderer/material/procedural';
 import { Component } from '../../core/ecs/Component';
 import type { Vec3 } from '../../types/types';
-import type { PropModuleSettings } from '../../systems/physics/props/protocol';
+import type { PropModuleSettings, ShardSettings } from '../../systems/physics/props/protocol';
 import type { RegisteredField } from '../../systems/physics/props/main/registeredField';
 
 /**
@@ -62,6 +62,9 @@ export interface RigidPropsProps {
   unit: number;
   kinds: RigidPropKind[];
   props: RigidProp[];
+  // The pieces of one broken body, which need no rigid body each: the field's props, for `props`,
+  // boxes of one kind a metre to the half extent
+  shards?: ShardSettings;
 }
 
 /**
@@ -81,6 +84,7 @@ export class RigidPropsComponent extends Component {
   modules?: PropModuleSettings;
   // Tints each prop by where it is: in a heap, a cluster, flying, moving, asleep
   highlight = false;
+  shards: ShardSettings | undefined = undefined;
   stats: RigidPropsStats | undefined;
   // The field in the prop simulation, while it is registered there
   field: RegisteredField | undefined = undefined;
@@ -99,6 +103,17 @@ export class RigidPropsComponent extends Component {
     const { material, halfExtents } = this.kinds[prop.kind];
     const scale = prop.scale ?? 1;
     return material.materialType === 'procedural' ? 2 * halfExtents[0] * this.unit * scale : scale;
+  }
+
+  /** A prop's mass, kilograms: its kind's, by how much larger than it the prop is. */
+  mass(index: number): number {
+    const { kind, mass = this.kinds[kind].mass, scale = 1 } = this.props[index];
+    return mass * scale ** 3;
+  }
+
+  /** How many props the field has. */
+  get count(): number {
+    return this.shards?.table.count ?? this.props.length;
   }
 
   /** How many props there are of each kind. */
@@ -134,15 +149,19 @@ export class RigidPropsComponent extends Component {
     this.slots = new Int32Array(0);
     this.modules = undefined;
     this.highlight = false;
+    this.shards = undefined;
     this.stats = undefined;
     this.field = undefined;
   }
 
-  private assign({ unit, kinds, props }: RigidPropsProps): void {
+  private assign({ unit, kinds, props, shards }: RigidPropsProps): void {
+    this.shards = shards;
     this.unit = unit;
     this.kinds = kinds;
     this.props = props;
     const next = kinds.map(() => 0);
-    this.slots = Int32Array.from(props, (prop) => next[prop.kind]++);
+    this.slots = shards
+      ? Int32Array.from({ length: shards.table.count }, (_, i) => i)
+      : Int32Array.from(props, (prop) => next[prop.kind]++);
   }
 }

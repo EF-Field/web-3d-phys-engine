@@ -3,6 +3,7 @@ import { PropFacts } from '../facts/facts';
 import { PropModels } from '../models/models';
 import { PropBodies } from './PropBodies';
 import { PropStages } from './PropStages';
+import { PropShards } from './PropShards';
 import { PropWorld } from './PropWorld';
 import type { PropInput, PropOutput } from '../protocol';
 
@@ -18,6 +19,7 @@ export class PropSimulation {
   private readonly models: PropModels;
   private readonly stages: PropStages;
   private readonly bodies: PropBodies;
+  private readonly shards: PropShards;
   private readonly watch = new PropWatch();
 
   private constructor(readonly world: PropWorld) {
@@ -25,6 +27,7 @@ export class PropSimulation {
     this.models = new PropModels(this.facts, world.kernels);
     this.stages = new PropStages(world);
     this.bodies = new PropBodies(world);
+    this.shards = new PropShards(world);
   }
 
   static async create(): Promise<PropSimulation> {
@@ -65,6 +68,8 @@ export class PropSimulation {
     const staged = performance.now();
     this.bodies.update(this.facts, this.models, span);
     const forced = performance.now();
+    this.shards.update(this.facts, this.models, span);
+    const shattered = performance.now();
     const lead = world.lead(input.dt);
     const stepped = world.step(input.dt, () => {
       this.stages.holdOn(this.facts, lead);
@@ -73,7 +78,8 @@ export class PropSimulation {
     const phases = {
       modules: staged - before,
       bodies: forced - staged,
-      world: performance.now() - forced,
+      shards: shattered - forced,
+      world: performance.now() - shattered,
       stages: { ...this.stages.spent },
     };
     const stats: PropOutput['stats'] = [];

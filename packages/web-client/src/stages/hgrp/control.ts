@@ -36,7 +36,10 @@ import {
   LOCOMOTION_STAND,
 } from '@hgrp/readers/locomotion';
 import type { HGRPLocomotionSlot } from '@hgrp/formats/clips';
-import type { HGRPMontageClip } from '@hgrp/formats/battle';
+import type { HGRPBattle, HGRPMontageClip } from '@hgrp/formats/battle';
+import type { HGRPGameplaySettings } from '@hgrp/formats/gameplaySettings';
+import type { LocomotionSet } from '@animation/locomotion/graph';
+import type { MovementTuning } from '@ecs/components/movement/CharacterMovementComponent';
 import { type HGRPCombat, hgrpCombat, type HGRPSwingSpeed } from '@hgrp/readers/combat';
 import { rootRiseOf } from '@animation/locomotion/rootMotion';
 import { handSpeedAt } from '@animation/humanoid/hands';
@@ -45,7 +48,12 @@ import { hgrpBody, hgrpMovementTuning } from '@hgrp/readers/movement';
 import { attachHGRPModeModels } from '@hgrp/prefabs/modeModels';
 import { attachHGRPSkillVfx, hasHGRPSkillVfx, setHGRPSkillCamera } from '@hgrp/prefabs/skills';
 import { hgrpCharacterSkills, loadHGRPSkillEffects } from '@hgrp/prefabs/skills';
-import { ensureHGRPClip, hasHGRPAvatar, hgrpPoolClipName } from '@hgrp/prefabs/character';
+import {
+  ensureHGRPClip,
+  hasHGRPAvatar,
+  type HGRPCharacter,
+  hgrpPoolClipName,
+} from '@hgrp/prefabs/character';
 import { hgrpFollowSpeeds, hgrpSquadSetting } from '@hgrp/readers/squad';
 
 // Control mode: one character on the stage walks, runs and sprints under the player's keys,
@@ -193,7 +201,7 @@ export function hgrpNeedsBodyType(character: HGRPStageCharacter): boolean {
 }
 
 /** The body types whose locomotion set is in the character's clip pool. */
-export function hgrpBodyTypes(character: HGRPStageCharacter): string[] {
+export function hgrpBodyTypes(character: HGRPCharacter): string[] {
   const types = new Set<string>();
   for (const clip of character.source.clips) {
     const bodyType = BODY_TYPE_FOLDER.exec(clip.folder)?.[1];
@@ -211,7 +219,7 @@ export function canControlHGRPCharacter(character: HGRPStageCharacter): boolean 
 
 // The pool names of the clips filling `bodyType`'s locomotion slots
 function locomotionClips(
-  character: HGRPStageCharacter,
+  character: HGRPCharacter,
   bodyType: string,
 ): Map<HGRPLocomotionSlot, string> {
   const slots = new Map<HGRPLocomotionSlot, string>();
@@ -234,10 +242,62 @@ function activeCamera(world: World): Entity | undefined {
   return world.getEntitiesWithComponents([ActiveCameraTag, CameraControlComponent])[0];
 }
 
-function modelOf(character: HGRPStageCharacter): GLTFModel | undefined {
+function modelOf(character: HGRPCharacter): GLTFModel | undefined {
   return assetRegistry.getAssetDescriptor<'gltf'>(character.assetId)?.rawData as
     | GLTFModel
     | undefined;
+}
+
+/** A character's body type's locomotion, its clips loaded, as takeCharacterControl takes it. */
+export interface HGRPLocomotion {
+  model: GLTFModel;
+  battle: HGRPBattle | undefined;
+  settings: HGRPGameplaySettings;
+  set: LocomotionSet;
+  // The set's clips, by their name in the character's pool
+  byName: Map<string, AnimationClip>;
+  pivot: readonly [number, number, number];
+  body: { radius: number; height: number };
+  // As it moves on its own or under the keys, following no one
+  movement: MovementTuning;
+}
+
+/** Loads what moves `character` with `bodyType`'s locomotion. */
+export async function loadHGRPLocomotion(
+  character: HGRPCharacter,
+  bodyType: string,
+  progress?: LoadCount,
+): Promise<HGRPLocomotion> {
+  const [settings, battle] = await Promise.all([
+    hgrpContent().gameplaySettings(),
+    hgrpContent().battle(character.source.battlePath),
+  ]);
+  const model = modelOf(character);
+  if (!character.entity || !model?.humanoid?.rig) {
+    throw new Error(`[hgrp] ${character.label} has no Avatar to move its body with`);
+  }
+  const slots = locomotionClips(character, bodyType);
+  const named = (slot: HGRPLocomotionSlot) => slots.get(slot)!;
+  const wanted = LOCOMOTION_SLOTS.filter((slot) => slots.has(slot));
+  const loaded = new Map<HGRPLocomotionSlot, AnimationClip>();
+  progress?.add(wanted.length);
+  await Promise.all(
+    wanted.map(async (slot) => {
+      const index = await ensureHGRPClip(hgrpContent(), character, named(slot));
+      progress?.done();
+      loaded.set(slot, model.animations![index]);
+    }),
+  );
+  return {
+    model,
+    battle,
+    settings,
+    set: hgrpLocomotionSet(bodyType, (slot) => loaded.get(slot), named),
+    byName: new Map([...loaded].map(([slot, clip]) => [named(slot), clip])),
+    pivot: character.anchor,
+    body: hgrpBody(battle),
+    movement: hgrpMovementTuning(settings.movement, battle, { follower: false }),
+  };
 }
 
 /**
@@ -252,28 +312,16 @@ async function controlOptions(
   leader: Entity | undefined,
   progress: LoadCount,
 ): Promise<ControlledCharacterOptions> {
-  const [settings, battle] = await Promise.all([
-    hgrpContent().gameplaySettings(),
-    hgrpContent().battle(character.source.battlePath),
-  ]);
-  const model = modelOf(character);
-  const rig = model?.humanoid?.rig;
-  if (!character.entity || !model || !rig) {
-    throw new Error(`[hgrp] ${character.label} has no Avatar to move its body with`);
-  }
-  const slots = locomotionClips(character, bodyType);
-  const named = (slot: HGRPLocomotionSlot) => slots.get(slot)!;
-  const wanted = LOCOMOTION_SLOTS.filter((slot) => slots.has(slot));
-  const loaded = new Map<HGRPLocomotionSlot, AnimationClip>();
-  progress.add(wanted.length);
-  await Promise.all(
-    wanted.map(async (slot) => {
-      const index = await ensureHGRPClip(hgrpContent(), character, named(slot));
-      progress.done();
-      loaded.set(slot, model.animations![index]);
-    }),
-  );
-  const byName = new Map([...loaded].map(([slot, clip]) => [named(slot), clip]));
+  const {
+    model,
+    battle,
+    settings,
+    set: locomotion,
+    byName,
+    pivot,
+    body,
+    movement,
+  } = await loadHGRPLocomotion(character, bodyType, progress);
   const own = character.source.clips.filter((clip) => clip.own);
   const combat: HGRPCombat | undefined = battle
     ? hgrpCombat(battle, (clip) => poolClipName(character, clip))
@@ -309,8 +357,6 @@ async function controlOptions(
   const hooks = battle
     ? hgrpCombat(battle, (clip) => poolClipName(character, clip), undefined, swing).hooks
     : undefined;
-  const locomotion = hgrpLocomotionSet(bodyType, (slot) => loaded.get(slot), named);
-  const movement = hgrpMovementTuning(settings.movement, battle, { follower: false });
   const { plunge } = combat ?? {};
   const dive: SkillDive | undefined = plunge && {
     ...plunge.dive,
@@ -346,8 +392,8 @@ async function controlOptions(
       if (!clip) throw new Error(`[hgrp] ${character.label}: ${name} did not load`);
       return clip;
     },
-    pivot: character.anchor,
-    body: hgrpBody(battle),
+    pivot,
+    body,
     movement,
     squad: {
       follow: hgrpMovementTuning(settings.movement, battle, { follower: true }),
@@ -362,8 +408,8 @@ async function controlOptions(
  * clip set); for a character without battle data the one `asked`, else the one last chosen
  * for it, else `fallback`.
  */
-async function bodyTypeOf(
-  character: HGRPStageCharacter,
+export async function hgrpBodyTypeOf(
+  character: HGRPCharacter,
   asked?: string,
   fallback?: string,
 ): Promise<string> {
@@ -393,7 +439,7 @@ export async function enterHGRPControl(
   character: HGRPStageCharacter,
   asked?: string,
 ): Promise<void> {
-  const bodyType = await bodyTypeOf(character, asked);
+  const bodyType = await hgrpBodyTypeOf(character, asked);
   const entity = character.entity;
   if (!entity) throw new Error(`[hgrp] ${character.label} is not loaded`);
   const others = hgrpStage.characters
@@ -406,7 +452,7 @@ export async function enterHGRPControl(
   const prepared = await Promise.allSettled(
     team.map(async (member, index) => {
       const leads = member === character;
-      const memberBodyType = leads ? bodyType : await bodyTypeOf(member, undefined, bodyType);
+      const memberBodyType = leads ? bodyType : await hgrpBodyTypeOf(member, undefined, bodyType);
       const [options, skills] = await Promise.all([
         controlOptions(member, memberBodyType, leads ? undefined : entity, tracker.clips(index)),
         // Control mode casts any skill on a key: every effect is loaded and compiled first

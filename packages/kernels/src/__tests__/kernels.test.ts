@@ -3,6 +3,7 @@ import { createNoise4D } from 'simplex-noise';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { cutRows, KernelCall } from '../kernel';
 import {
+  boxPlane,
   FIELD_LAW,
   FIELD_SHAPE,
   fieldSource,
@@ -254,6 +255,108 @@ describe('the flight kernel', () => {
   });
 });
 
+describe('the contact kernel', () => {
+  const CONTACT = { restitution: 0.2, soft: 0.5, friction: 0.6 };
+  const COLUMNS = {
+    normal: 3,
+    distance: 1,
+    half: 3,
+    rotation: 4,
+    velocity: 3,
+    spin: 3,
+    out: 1,
+  } as const;
+
+  // Boxes about planes of every lie, each in, across or clear of its own
+  function setUp() {
+    const random = seeded(5);
+    const signed = () => 2 * random() - 1;
+    const unit = (length: number) => {
+      const of = Array.from({ length }, signed);
+      const size = Math.hypot(...of);
+      return of.map((value) => value / size);
+    };
+    const bodies = {
+      position: new Float64Array(3 * ROWS),
+      velocity: new Float32Array(3 * ROWS),
+      rotation: new Float32Array(4 * ROWS),
+      spin: new Float32Array(3 * ROWS),
+      half: new Float32Array(3 * ROWS),
+    };
+    const normals: number[][] = [];
+    const table = new Table(kernels, COLUMNS, ROWS);
+    table.count = ROWS;
+    for (let row = 0; row < ROWS; row++) {
+      const normal = row % 3 === 0 ? [0, 1, 0] : unit(3);
+      const distance = 0.12 * random() - 0.02;
+      normals.push(normal);
+      for (let k = 0; k < 3; k++) {
+        bodies.position[3 * row + k] = normal[k] * distance;
+        bodies.velocity[3 * row + k] = 3 * signed();
+        bodies.spin[3 * row + k] = 10 * signed();
+        bodies.half[3 * row + k] = 0.02 + 0.06 * random();
+        table.plane('normal', k)[row] = normal[k];
+        table.plane('velocity', k)[row] = bodies.velocity[3 * row + k];
+        table.plane('spin', k)[row] = bodies.spin[3 * row + k];
+        table.plane('half', k)[row] = bodies.half[3 * row + k];
+      }
+      table.plane('distance')[row] = distance;
+      unit(4).forEach((value, k) => {
+        bodies.rotation[4 * row + k] = value;
+        table.plane('rotation', k)[row] = value;
+      });
+    }
+    const call = new KernelCall(kernels, boxPlane).set({
+      ...CONTACT,
+      held: Physics.Contact.BOX_HELD,
+      passes: Physics.Contact.BOX_PASSES,
+      normal: table.addresses('normal'),
+      distance: table.address('distance'),
+      half: table.addresses('half'),
+      rotation: table.addresses('rotation'),
+      velocity: table.addresses('velocity'),
+      spin: table.addresses('spin'),
+      out: table.address('out'),
+    });
+    return { bodies, normals, table, call };
+  }
+
+  it('holds each box against its plane as the formula does', () => {
+    const { bodies, normals, table, call } = setUp();
+    call.run(0, table.rows);
+    let touched = 0;
+    for (let row = 0; row < ROWS; row++) {
+      const [nx, ny, nz] = normals[row];
+      const before = bodies.position.slice(3 * row, 3 * row + 3);
+      const touches = Physics.Contact.boxOnPlane(bodies, row, nx, ny, nz, 0, CONTACT);
+      const out = table.plane('out')[row];
+      expect(out > 0).toBe(touches);
+      if (touches) touched++;
+      for (let k = 0; k < 3; k++) {
+        expect(before[k] + normals[row][k] * out).toBeCloseTo(bodies.position[3 * row + k], 5);
+        expect(table.plane('velocity', k)[row]).toBeCloseTo(bodies.velocity[3 * row + k], 3);
+        expect(table.plane('spin', k)[row]).toBeCloseTo(bodies.spin[3 * row + k], 1);
+      }
+    }
+    expect(touched).toBeGreaterThan(ROWS / 4);
+    expect(touched).toBeLessThan(ROWS);
+  });
+
+  it('gives the same numbers a run of rows at a time, however many quads it takes at once', () => {
+    const whole = setUp();
+    whole.call.run(0, whole.table.rows);
+    const cut = setUp();
+    for (const [from, to] of cutRows(cut.table.rows, 7, kernels.quad)) cut.call.run(from, to);
+    for (const column of ['velocity', 'spin'] as const) {
+      for (let k = 0; k < 3; k++) {
+        expect([...cut.table.plane(column, k).subarray(0, ROWS)]).toEqual([
+          ...whole.table.plane(column, k).subarray(0, ROWS),
+        ]);
+      }
+    }
+  });
+});
+
 describe('the module', () => {
   it('reads each kernel by as many words of params as the kernel is declared with', () => {
     expect(() => new KernelCall(kernels, gridVelocity)).not.toThrow();
@@ -261,6 +364,7 @@ describe('the module', () => {
     expect(() => new KernelCall(kernels, simplexNoise4)).not.toThrow();
     expect(() => new KernelCall(kernels, simplexNoise4Vector)).not.toThrow();
     expect(() => new KernelCall(kernels, fluidFly)).not.toThrow();
+    expect(() => new KernelCall(kernels, boxPlane)).not.toThrow();
     expect(() => new KernelCall(kernels, { name: 'fluid_fly', layout: { dt: 'f32' } })).toThrow(
       /declared with 1 words/,
     );
@@ -370,7 +474,12 @@ describe('the field kernel', () => {
           radius: region.radius,
         });
       } else if (region.kind === 'capsule') {
-        call.set({ shape: FIELD_SHAPE.capsule, a: region.from, b: region.to, radius: region.radius });
+        call.set({
+          shape: FIELD_SHAPE.capsule,
+          a: region.from,
+          b: region.to,
+          radius: region.radius,
+        });
       } else if (region.kind === 'box') {
         call.set({ shape: FIELD_SHAPE.box, a: region.center, b: region.size.map((s) => s / 2) });
       }

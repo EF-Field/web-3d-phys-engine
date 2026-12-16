@@ -24,6 +24,11 @@ const KEPT = 256;
  * - `vortex`: a blade shed a vortex loop through `loop`'s corners in turn (world units), of
  *   `circulation` m²/s right-handed about that way round and a core `core` m thick: the impulse
  *   it gives the air at once; the vortex it turns on in is an entity of its own (VortexComponent).
+ * - `blow`: something of `mass` kg and `radius` (world units) at `velocity` m/s meets what breaks
+ *   where its middle goes from `from` to `to` (world units, one point where it is known already):
+ *   a projectile's hit;
+ * - `shatter`: every body that can break with any of it in the shape does, however much it holds
+ *   together under, its shards thrown apart by `energy` J/kg where that is given.
  * This is how a frame's work reaches the air and the props, not where an effect is defined: what
  * sets one off lays an entity (createWorldEffect), and its system deals what that comes to. A kick is a body force given at once: like gravity's, they reach every mass within,
  * whatever lies around it. What a cast holds on a place for a while is a force field entity
@@ -58,6 +63,15 @@ export type DealtAction = { serial: number } & (
       circulation: number;
       core: number;
     }
+  | {
+      kind: 'blow';
+      from: Physics.Vec3;
+      to: Physics.Vec3;
+      radius: number;
+      mass: number;
+      velocity: Physics.Vec3;
+    }
+  | { kind: 'shatter'; shape: Physics.Volume.Shape; energy?: number }
 );
 
 /**

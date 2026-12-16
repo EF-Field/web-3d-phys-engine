@@ -76,6 +76,34 @@ export interface PropModuleSettings {
   crowd?: boolean;
 }
 
+/** A field that is the shards of one broken body (PropShards). */
+export interface ShardSettings {
+  // Seconds they are there; they go one by one over the end of it
+  lifetime: number;
+  // The sweep strike that broke the body: it has given its momentum up already and passes
+  // through them
+  spentStrike?: number;
+  table: ShardTable;
+}
+
+/**
+ * Shards as they enter the world, a column each: there are thousands at once, too many for an
+ * object each (FieldProp).
+ */
+export interface ShardTable {
+  count: number;
+  // World units, xyz each; quaternions, xyzw each
+  positions: Float32Array;
+  rotations: Float32Array;
+  // Metres, xyz each
+  halfExtents: Float32Array;
+  // World units a second and radians a second, xyz each
+  velocities: Float32Array;
+  spins: Float32Array;
+  // Kilograms
+  masses: Float32Array;
+}
+
 export type FieldChange =
   | {
       kind: 'add';
@@ -84,6 +112,7 @@ export type FieldChange =
       kinds: FieldKind[];
       props: FieldProp[];
       modules?: PropModuleSettings;
+      shards?: ShardSettings;
       output: SharedArrayBuffer;
     }
   | { kind: 'remove'; id: number }
@@ -305,6 +334,7 @@ export interface FieldStats {
 export interface PropPhases {
   modules: number;
   bodies: number;
+  shards: number;
   world: number;
   // The modules' part by stage (PropStages.spent)
   stages: Record<string, number>;

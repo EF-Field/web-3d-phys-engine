@@ -273,6 +273,7 @@ export class InstanceStage {
       target[1] - position[1],
       target[2] - position[2],
     );
+    data[26] = batch.tinted ? 1 : 0;
     const { precipitation } = batch;
     data.set(
       precipitation

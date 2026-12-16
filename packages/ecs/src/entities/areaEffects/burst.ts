@@ -1,6 +1,7 @@
 import type { Physics } from '@physics';
 import { BlastComponent, type BlastProps } from '../../components/physics/BlastComponent';
 import { ImpulseComponent, type ImpulseProps } from '../../components/physics/ImpulseComponent';
+import { ShatterComponent, type ShatterProps } from '../../components/physics/ShatterComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import type { Entity } from '../../core/ecs/Entity';
 import type { World } from '../../core/ecs/World';
@@ -22,6 +23,14 @@ export function createBlastEntity(world: World, props: BlastProps & Placed): Ent
 export function createImpulseEntity(world: World, props: ImpulseProps & Placed): Entity {
   const entity = placedEntity(world, 'impulse', props.at);
   entity.addComponent(world.createComponent(ImpulseComponent, props));
+  world.addEntity(entity);
+  return entity;
+}
+
+/** What breaks all that can in a region (ShatterComponent) about `at`, an entity BurstSystem gives. */
+export function createShatterEntity(world: World, props: ShatterProps & Placed): Entity {
+  const entity = placedEntity(world, 'shatter', props.at);
+  entity.addComponent(world.createComponent(ShatterComponent, props));
   world.addEntity(entity);
   return entity;
 }

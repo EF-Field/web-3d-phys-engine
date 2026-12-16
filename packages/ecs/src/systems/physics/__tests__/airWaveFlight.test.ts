@@ -107,7 +107,14 @@ describe('the air blades', () => {
       })),
     }) as RigidPropsComponent;
     const output = fieldOutput(new SharedArrayBuffer(outputBytes(count)), count);
-    const registered = registeredField(1, output, count, 1, undefined, () => {});
+    const registered = registeredField(
+      1,
+      output,
+      new Float32Array(count * POSE_FLOATS),
+      1,
+      undefined,
+      () => {},
+    );
     props.props.forEach((prop, i) => {
       registered.to.set([...prop.position, ...prop.rotation, 1], i * POSE_FLOATS);
       registered.places.moved(i);

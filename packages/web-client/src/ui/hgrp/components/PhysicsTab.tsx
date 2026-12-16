@@ -17,6 +17,7 @@ import {
   FIELD_VIEW_PARAMS,
   type FieldViewSettings,
 } from '../../../stages/hgrp/attractors';
+import { ENEMY_PARAMS, type EnemySettings } from '../../../stages/hgrp/enemies';
 import { LAUNCHER_PARAMS, type LauncherSettings } from '../../../stages/hgrp/launchers';
 import { LEAF_FALL_PARAMS, type LeafFallSettings } from '../../../stages/hgrp/leafFall';
 import { LEAF_PALETTES } from '../../../stages/hgrp/proceduralLooks';
@@ -25,6 +26,12 @@ import { STRIKE_VIEW_PARAMS, type StrikeViewSettings } from '../../../stages/hgr
 import {
   addAttractor,
   addCloud,
+  addEnemy,
+  enemies,
+  enemyModels,
+  onEnemiesChange,
+  readEnemies,
+  removeEnemies,
   addLauncher,
   launchers as launchersLaid,
   removeLaunchers,
@@ -56,10 +63,12 @@ import {
   LazyAccordion,
   PaletteStrip,
   type SectionDefinition,
+  SelectField,
   SliderField,
   SwitchField,
 } from './ControlFields';
 import { ParamFields } from './ParamFields';
+import { useText } from './hooks';
 import { useMessages } from './messages';
 
 // The leaf shape's parameters shown as its look: the palette is the leaf fall's choice
@@ -145,6 +154,12 @@ export function PhysicsTab() {
           </div>
         </div>
       ),
+    },
+    {
+      id: 'enemies',
+      defaultOpen: true,
+      title: t.enemies,
+      render: () => <EnemyFields />,
     },
     {
       id: 'strikes',
@@ -464,6 +479,65 @@ export function PhysicsTab() {
   return (
     <div className="hgrp-section-stack">
       <LazyAccordion sections={sections} />
+    </div>
+  );
+}
+
+// What the next enemy is put with: one about keeps its own. Enemies load, break and come back by
+// themselves, so the fields follow the stage
+function EnemyFields() {
+  const t = useMessages().physics;
+  const tx = useText();
+  const [settings, setSettings] = useState<EnemySettings>(() => paramDefaults(ENEMY_PARAMS));
+  const [chosen, setChosen] = useState<string>();
+  const [held, setHeld] = useState(enemies);
+  useEffect(() => {
+    void readEnemies();
+    return onEnemiesChange(() => setHeld(enemies()));
+  }, []);
+  const { models, first } = enemyModels();
+  const model = chosen ?? first;
+  return (
+    <div className="hgrp-field-list">
+      {model !== undefined && (
+        <SelectField
+          label={t.enemyModel}
+          value={model}
+          options={models.map(({ id, name, height }) => ({
+            value: id,
+            label: height === undefined ? tx(name) : `${tx(name)} · ${height.toFixed(1)} m`,
+          }))}
+          onValueChange={setChosen}
+        />
+      )}
+      <ParamFields
+        schema={ENEMY_PARAMS}
+        values={settings}
+        labels={t}
+        onChange={(name, value) => setSettings((now) => ({ ...now, [name]: value }))}
+      />
+      <div className="hgrp-field-row">
+        <span className="hgrp-field-label">{t.enemiesOut(held)}</span>
+      </div>
+      <div className="hgrp-field-row">
+        <Button
+          size="1"
+          variant="soft"
+          disabled={model === undefined}
+          onClick={() => model !== undefined && addEnemy(model, settings)}
+        >
+          {t.addEnemy}
+        </Button>
+        <Button
+          size="1"
+          variant="soft"
+          color="red"
+          disabled={held.count === 0}
+          onClick={() => removeEnemies()}
+        >
+          {t.removeEnemies}
+        </Button>
+      </div>
     </div>
   );
 }

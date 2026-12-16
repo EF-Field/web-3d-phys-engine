@@ -2,6 +2,7 @@
 // result, the one place both sides take their types from.
 
 import type { AnimationClip } from '@animation/clip/types';
+import type { ShardCut, ShardMesh, ShardPattern, ShardTexture } from '../../geometry/shards/types';
 import type { GLTFDocumentEdits } from '../gltfEdits';
 import type { ParsedGLTFModel } from '../gltfParse';
 import type { DecodedImage } from '../image/decode';
@@ -32,6 +33,12 @@ export interface AssetJobs {
   clip: {
     input: { bytes: ArrayBuffer; modelPaths: ReadonlyMap<string, number> };
     output: { animations: AnimationClip[]; droppedChannels: number };
+  };
+  // A model at rest cut into boxes (geometry/shards), coloured from its base
+  // colour textures: files (KTX2 or an image), or their texels
+  shards: {
+    input: { meshes: ShardMesh[]; textures: (ArrayBuffer | ShardTexture)[]; cut: ShardCut };
+    output: ShardPattern;
   };
 }
 

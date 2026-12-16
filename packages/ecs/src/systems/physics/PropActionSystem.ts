@@ -254,6 +254,8 @@ export class PropActionSystem extends System {
         case 'vortex':
         case 'push':
         case 'drag':
+        case 'blow':
+        case 'shatter':
           break;
       }
     }

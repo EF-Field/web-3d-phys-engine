@@ -1,6 +1,7 @@
 import { Physics } from '@physics';
 import { BlastComponent } from '../../components/physics/BlastComponent';
 import { ImpulseComponent } from '../../components/physics/ImpulseComponent';
+import { ShatterComponent } from '../../components/physics/ShatterComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { dealAction, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
@@ -13,7 +14,8 @@ import { impactBlast } from '../combat/castPushes';
  * Sets off what acts on the world at one moment, whatever laid it, and removes it: each blast
  * (BlastComponent) pushes the air out at once and sets a wave running through the ground and one
  * through the air (wave entities), and each impulse (ImpulseComponent) is dealt to the props in
- * its region, through the scene's WorldActionsComponent. Runs after everything that lays them and
+ * its region, as what shatters (ShatterComponent) is to the bodies there, through the scene's
+ * WorldActionsComponent. Runs after everything that lays them and
  * ahead of what gathers the actions, so one acts in the frame it was laid.
  */
 export class BurstSystem extends System {
@@ -39,6 +41,19 @@ export class BurstSystem extends System {
       Transform3DComponent,
     ])) {
       if (out) this.impulse(out, entity);
+      this.world.removeEntity(entity);
+    }
+    for (const entity of this.world.getEntitiesWithComponents([
+      ShatterComponent,
+      Transform3DComponent,
+    ])) {
+      const { region, energy } = entity.getComponent<ShatterComponent>(
+        ShatterComponent.componentName,
+      );
+      if (out) {
+        const shape = Physics.Volume.translate(region, placeOf(entity));
+        dealAction(out, { kind: 'shatter', shape, energy });
+      }
       this.world.removeEntity(entity);
     }
   }

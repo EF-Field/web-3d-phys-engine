@@ -39,6 +39,7 @@ import {
 } from '../components/movement/CharacterMovementComponent';
 import { LocomotionAnimComponent } from '../components/movement/LocomotionAnimComponent';
 import { MoveIntentComponent } from '../components/movement/MoveIntentComponent';
+import { WanderComponent, type WanderProps } from '../components/movement/WanderComponent';
 import { PlayerControlComponent } from '../components/movement/PlayerControlComponent';
 import {
   type FollowSpeeds,
@@ -118,6 +119,8 @@ export interface ControlledCharacterOptions {
   // (SquadFollowSystem drives it); without, the player's keys drive it (PlayerControlSystem).
   // switchSquadLeader hands the lead between members.
   squad?: { follow: MovementTuning; speeds: FollowSpeeds; leader?: Entity };
+  // On its own instead of under the keys or in a squad: it wanders (WanderSystem)
+  wander?: WanderProps;
 }
 
 /** What the entity played before it was put under control. */
@@ -131,6 +134,7 @@ const CONTROL_COMPONENTS = [
   MoveIntentComponent,
   ColliderComponent,
   PlayerControlComponent,
+  WanderComponent,
   CharacterMovementComponent,
   LocomotionAnimComponent,
   RootMotionComponent,
@@ -148,7 +152,8 @@ const CONTROL_COMPONENTS = [
 /**
  * Puts a skinned entity under the player's keys, moving with a locomotion set: its graph
  * replaces what the entity plays, and the movement components join it (PlayerControlSystem →
- * LocomotionAnimSystem → CharacterMovementSystem drive it from then on). With a squad leader
+ * LocomotionAnimSystem → CharacterMovementSystem drive it from then on); with `wander` it goes about
+ * on its own (WanderSystem). With a squad leader
  * it is a follower instead, moved by SquadFollowSystem after that leader. Returns what the
  * entity played, for releaseCharacterControl.
  */
@@ -194,12 +199,14 @@ export function takeCharacterControl(
 
   entity.addComponent(world.createComponent(MoveIntentComponent, {}));
   entity.addComponent(
-    squad?.leader
-      ? world.createComponent(SquadFollowerComponent, {
-          leader: squad.leader.id,
-          speeds: squad.speeds,
-        })
-      : world.createComponent(PlayerControlComponent, {}),
+    options.wander
+      ? world.createComponent(WanderComponent, options.wander)
+      : squad?.leader
+        ? world.createComponent(SquadFollowerComponent, {
+            leader: squad.leader.id,
+            speeds: squad.speeds,
+          })
+        : world.createComponent(PlayerControlComponent, {}),
   );
   entity.addComponent(
     world.createComponent(CharacterMovementComponent, {
@@ -217,6 +224,8 @@ export function takeCharacterControl(
           kind: 'capsule',
           radius: options.body.radius * scale,
           height: options.body.height * scale,
+          // A squad's members pass through one another; one on its own stands in the way
+          blocks: options.wander !== undefined,
         },
       }),
     );

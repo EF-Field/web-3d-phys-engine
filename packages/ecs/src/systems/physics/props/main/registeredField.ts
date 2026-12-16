@@ -39,19 +39,20 @@ export interface RegisteredField {
 }
 
 /**
- * A field of `count` props registered as `id`, its output in `output`, in a world of `unit` units a
- * metre, nothing drawn yet. Its props are looked for in `index`.
+ * A field registered as `id`, its output in `output`, in a world of `unit` units a metre, its
+ * props drawn at `poses` (POSE_FLOATS each) until the simulation first writes them. They are
+ * looked for in `index`.
  */
 export function registeredField(
   id: number,
   output: FieldOutput,
-  count: number,
+  poses: Float32Array,
   unit: number,
   bulk: number | undefined,
   release: () => void,
   index = new SpatialIndex(),
 ): RegisteredField {
-  const to = new Float32Array(count * POSE_FLOATS);
+  const to = poses;
   const places = new PropPlaces(to, unit, index, `props:${id}`);
   return {
     id,
@@ -59,12 +60,12 @@ export function registeredField(
     bulk,
     tinted: undefined,
     moved: [],
-    shown: new Float32Array(count * POSE_FLOATS),
-    from: new Float32Array(count * POSE_FLOATS),
+    shown: poses.slice(),
+    from: poses.slice(),
     to,
     places,
     blending: [],
-    inBlend: new Uint8Array(count),
+    inBlend: new Uint8Array(poses.length / POSE_FLOATS),
     placing: [],
     placed: [],
     release: () => {

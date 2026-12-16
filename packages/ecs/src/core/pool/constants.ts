@@ -95,6 +95,10 @@ import { SocketComponent } from '../../components/rendering/SocketComponent';
 import { PoseSourceComponent } from '../../components/rendering/PoseSourceComponent';
 import { ClothComponent } from '../../components/rendering/ClothComponent';
 import { ModeModelsComponent } from '../../components/rendering/ModeModelsComponent';
+import { BreakableComponent } from '../../components/physics/BreakableComponent';
+import { ShardsComponent } from '../../components/physics/ShardsComponent';
+import { ShatterComponent } from '../../components/physics/ShatterComponent';
+import { WanderComponent } from '../../components/movement/WanderComponent';
 import { ModelBoundsComponent } from '../../components/rendering/ModelBoundsComponent';
 import { SkillVisibilityComponent } from '../../components/rendering/SkillVisibilityComponent';
 import { UltimateShowComponent } from '../../components/rendering/UltimateShowComponent';
@@ -137,6 +141,9 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   AIComponent,
   ColliderComponent,
   RigidPropsComponent,
+  BreakableComponent,
+  ShardsComponent,
+  ShatterComponent,
   SpatialGridComponent,
   PropEmitterComponent,
   WakeEmitterComponent,
@@ -204,6 +211,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   AfterImageGhostComponent,
   MoveIntentComponent,
   PlayerControlComponent,
+  WanderComponent,
   CharacterMovementComponent,
   LocomotionAnimComponent,
   AttackComboComponent,

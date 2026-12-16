@@ -43,6 +43,7 @@ export interface PerformanceView {
         idle: boolean;
         piles: number;
         bodies: number;
+        shards: number;
         world: number;
       }
     | undefined;
@@ -87,6 +88,7 @@ function read(): PerformanceView {
           idle: world?.isTimeStopped() ?? false,
           piles: round(props.phases.modules),
           bodies: round(props.phases.bodies),
+          shards: round(props.phases.shards),
           world: round(props.phases.world),
         }
       : undefined,
@@ -112,7 +114,7 @@ export function performanceReport(view: PerformanceView): string {
       'physics (worker)',
       physics.idle
         ? 'idle'
-        : `${ms(physics.callMs)} (piles ${physics.piles}, bodies ${physics.bodies}, rapier ${physics.world}, dropped ${physics.droppedMs})`,
+        : `${ms(physics.callMs)} (piles ${physics.piles}, bodies ${physics.bodies}, shards ${physics.shards}, rapier ${physics.world}, dropped ${physics.droppedMs})`,
     ]);
   }
   lines.push([

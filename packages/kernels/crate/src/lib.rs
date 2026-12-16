@@ -12,9 +12,11 @@
 //! (`src/__tests__`); the constants they need come in through the params.
 
 mod column;
+mod contact;
 mod field;
 mod fluid;
 mod grid;
+mod lanes;
 mod memory;
 mod noise;
 mod spin;

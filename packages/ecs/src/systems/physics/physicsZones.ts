@@ -55,3 +55,19 @@ export function levelAt(zones: readonly PlacedZone[], point: ArrayLike<number>):
   }
   return 'simple';
 }
+
+/**
+ * The level of the zone `point` (world units) is in, over or under: what stands there reaches out of
+ * a zone as high as the air worth simulating, or hovers over it, and is no less there.
+ */
+export function levelOver(zones: readonly PlacedZone[], point: ArrayLike<number>): PhysicsLevel {
+  for (const { level, region } of zones) {
+    if (region !== 'everywhere') {
+      const [low, high] = Physics.Volume.bounds(region);
+      const middle = (low[1] + high[1]) / 2;
+      if (!Physics.Volume.contains(region, [point[0], middle, point[2]])) continue;
+    }
+    return level;
+  }
+  return 'simple';
+}

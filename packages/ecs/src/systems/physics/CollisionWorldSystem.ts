@@ -10,6 +10,7 @@ import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import type { Vec3 } from '../../types/types';
+import { moveAround, type UprightBody } from './bodyBlock';
 import type { CollisionBody } from './collisionBody';
 import { collisionMesh } from './collisionMesh';
 import type { Pose, PusherState, StaticChange, StaticShape } from './props/protocol';
@@ -37,6 +38,8 @@ const SKIN = 0.01;
 const STEP_HEIGHT = 0.25;
 const STEP_MIN_WIDTH = 0.1;
 const SNAP_DISTANCE = 0.25;
+// and how far a move lets it out of a body that blocks it, when it has come to be in it
+const LET_OUT = 0.01;
 // Steepest slope walked up, and the slope a character slides down from
 const MAX_CLIMB = (50 * Math.PI) / 180;
 const MIN_SLIDE = (55 * Math.PI) / 180;
@@ -178,7 +181,7 @@ export class CollisionWorldSystem extends System {
 
   /**
    * Moves the body of `entity` (a capsule collider) from standing on `feet` by `desired`, world
-   * units: it slides along what it meets, climbs steps, and keeps to the ground over small drops.
+   * units: it goes round the bodies that block it (Collider3DShape, moveAround), slides along what it meets, climbs steps, and keeps to the ground over small drops.
    * A walk on the ground asks no vertical move (rapier climbs no step under a downward one);
    * staying on the ground down a slope or a step is the snap's. `feet` is the point the body
    * stands on: the capsule floats its skin above it, which the controller keeps off surfaces.
@@ -201,6 +204,16 @@ export class CollisionWorldSystem extends System {
     const body = component?.body;
     if (!body?.controller || body.shape.kind !== 'capsule' || !component!.enabled) return undefined;
     const half = body.shape.height / 2 + body.controller.offset();
+    const others = this.blocking(body);
+    if (others.length > 0) {
+      const { radius, height } = body.shape;
+      desired = moveAround(
+        { center: [feet[0], feet[1] + half, feet[2]], radius, height },
+        desired,
+        others,
+        LET_OUT * height,
+      );
+    }
     body.collider.setTranslation({ x: feet[0], y: feet[1] + half, z: feet[2] });
     const at: Vec3 = [feet[0], feet[1], feet[2]];
     let grounded = false;
@@ -325,6 +338,19 @@ export class CollisionWorldSystem extends System {
     }
     this.physics?.free();
     this.physics = undefined;
+  }
+
+  // The bodies `body` and they stop at each other
+  private blocking(body: CollisionBody): UprightBody[] {
+    const found: UprightBody[] = [];
+    if (body.shape.kind !== 'capsule') return found;
+    for (const other of this.bodies()) {
+      if (other === body || other.shape.kind !== 'capsule' || !other.center) continue;
+      if (!(body.shape.blocks || other.shape.blocks) || !other.collider.isEnabled()) continue;
+      const { radius, height } = other.shape;
+      found.push({ center: other.center, radius, height });
+    }
+    return found;
   }
 
   private bodies(): CollisionBody[] {

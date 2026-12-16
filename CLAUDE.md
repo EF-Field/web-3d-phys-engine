@@ -160,7 +160,8 @@ Ten source packages plus an asset submodule:
   accumulator) and locomotion (`locomotion/`: the measurements — root motion, gait speed,
   takeoff, a whole set's `measureLocomotion` — and the locomotion state machine built from
   a clip set by role, `graph.ts`). ecs's `entities/controlledCharacter.ts` puts an entity
-  under the player's keys with such a set (`takeCharacterControl` / `releaseCharacterControl`). `AnimatedModel` (`rig.ts`) is the model as animation sees it; the renderer's
+  under the player's keys with such a set (`takeCharacterControl` / `releaseCharacterControl`); `entities/roamer.ts` sets
+  a body of any skeleton going about on its own with three loops (`roam`; the set's enemies). `AnimatedModel` (`rig.ts`) is the model as animation sees it; the renderer's
   `GLTFModel` extends it. The glTF importer of clips (`convertGLTFAnimations`,
   `attachGLTFClips`) stays in the renderer's `assets/`.
 - `packages/physics` — the physics formulas every other package shares, pure functions in SI
@@ -171,8 +172,8 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   shape for its C_d·A and forces — `plate`, `box`, `sphere`, `upright` — the momentum a body
   sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`), wind motors
   (`wind/`: the air a ball or a box of wind blows at a point), the shapes things act on
-  (`volume/`: sphere, cylinder, capsule, box — containment, bounds, volume) throws (`motion/launch.ts`: the velocity that lands a body
-  at a point, aimed through drag) and the grids
+  (`volume/`: sphere, cylinder, capsule, box — containment, bounds, volume), throws (`motion/launch.ts`: the velocity that lands a body
+  at a point, aimed through drag), blows that break a body (`impact/`: the impulse a striker passes on, how the pieces burst), a tumbling box against a plane (`contact/`) and the grids
   (`grid/staggered.ts`: staggered-grid sampling; `grid/uniform.ts`: the volume of a shape in each
   cell). A formula a second package needs lives here, never as a copy; world
   units are converted at the caller. Callers import only the namespace, `import { Physics } from
@@ -184,7 +185,7 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   (`kernel.ts`: a kernel is an exported name and a params layout, `KernelCall` its params
   block; `library.ts` declares the ones the module holds — staggered-grid and cell-field
   sampling, 4D simplex noise matching `simplex-noise`, flight through air, a dying spin's turn,
-  a force field's source over the points it reaches). The module is Rust
+  a force field's source over the points it reaches, boxes meeting a plane each). The module is Rust
   (`crate/`, `wide` over simd128, no wasm-bindgen) and is checked in prebuilt
   (`wasm/kernels.wasm`; `pnpm --filter @web-3d-phys-engine/kernels build:wasm` rebuilds it,
   the only step that needs cargo) and `loadKernels` (`load.ts`) instantiates it through Vite's
@@ -371,6 +372,15 @@ any new renderer→ecs import as a layering violation, not a convenience.
   answers: `main/` the main thread's side, `simulation/` the world in the worker and its step,
   `facts/` what acts on the props this call, `models/` how each physics level answers it; at the
   root only what both threads read (`protocol.ts`, `view.ts`, the backends).
+- **Anything with a mesh can break**: `makeBreakable` (`entities/breakable.ts`) gives an entity —
+  a glTF model, an engine shape or a mesh of its own — its `BreakableComponent`: the mesh cut into boxes of a given size off the main thread,
+  once a mesh and size, with the mass, the threshold (N·s), the energy it bursts with (J/kg), the shards' density and lifetime;
+  hgrp's `makeHGRPBreakable` only names the parts and colours of a set's body for it.
+  `ShatterSystem` breaks it and knows no striker: what lands is a `DealtAction`
+  (`WorldActionsComponent`: a `sweep`, `kick` or `blast`, or a `blow` — a mass at a velocity, a
+  projectile's hit — each against the threshold; `shatter`, laid as a `WorldEffect`, whatever
+  the threshold). Who reacts to a break reads `ShardsComponent` (which body, what impulse, where).
+  The shards are `PropShards` (`props/simulation/`), rows on the kernels with no rapier bodies.
 - **A physical effect is an entity, laid through one entry**: `createWorldEffect`
   (`entities/areaEffects/worldEffect.ts`; `WorldEffect`: blast, impulse, field, heat, wave, wind, air
   blade, in SI) is what a cast, a projectile's hit or a stage calls; each effect's own system runs

@@ -19,9 +19,11 @@ import {
   type StaticChange,
   type StaticShape,
 } from '../protocol';
+import { ParticleRandom } from '../../../rendering/particles/random';
 import { flightDrag, liftSpeed } from '../../propAir';
 import { BROADSIDE } from '../models/models';
 import { FieldModules } from '../modules/FieldModules';
+import { ShardBatch } from './PropShards';
 
 type Rapier = typeof RAPIER;
 
@@ -113,8 +115,10 @@ export class PropField {
     output: SharedArrayBuffer,
     modules: PropModuleSettings | undefined,
     world: ConstructorParameters<typeof FieldModules>[4],
+    // The field's props when they are shards, none of which ever has a body
+    readonly shards?: ShardBatch,
   ) {
-    const count = props.length;
+    const count = shards?.total ?? props.length;
     this.bodies = new Array<RAPIER.RigidBody | undefined>(count).fill(undefined);
     this.held = new Float32Array(count * 3);
     this.forced = new Float32Array(count * 3);
@@ -125,12 +129,13 @@ export class PropField {
     this.states = this.output.states;
     this.listed = new Uint8Array(count);
     this.made = props.map((prop) => kinds[prop.kind]);
-    for (let index = 0; index < count; index++) this.lifts(index);
+    for (let index = 0; index < props.length; index++) this.lifts(index);
     this.masses = new Float64Array(count);
     this.faces = new Float64Array(count);
     this.drawn = new Float64Array(count);
     this.drags = new Float64Array(count * 2);
-    for (let index = 0; index < count; index++) this.weigh(index);
+    if (shards) this.weighShards(shards);
+    else for (let index = 0; index < count; index++) this.weigh(index);
     let length = 0;
     let reach = 0;
     let thinnest = Infinity;
@@ -171,6 +176,30 @@ export class PropField {
     this.drags[index * 2 + 1] = flightDrag(kind, prop.scale, this.unit, 1, true);
     this.masses[index] = mass * prop.scale ** 3;
     this.faces[index] = 4 * halfExtents[0] * halfExtents[2] * (this.unit * prop.scale) ** 2;
+  }
+
+  /** The scale a prop is drawn at. */
+  drawnAt(index: number): number {
+    return this.drawn[index];
+  }
+
+  /** A shard is drawn at `scale` times its size from here on, and weighs what that has. */
+  shrink(index: number, scale: number): void {
+    const by = scale / this.drawn[index];
+    this.drawn[index] = scale;
+    this.masses[index] *= by ** 3;
+    for (const at of [2 * index, 2 * index + 1]) this.drags[at] /= by;
+  }
+
+  private weighShards({ total, half, masses }: ShardBatch): void {
+    const shape = { air: 'body' as const, mass: 0, halfExtents: [0, 0, 0] as Vec3 };
+    for (let index = 0; index < total; index++) {
+      shape.mass = masses[index];
+      for (let k = 0; k < 3; k++) shape.halfExtents[k] = half[3 * index + k] / this.unit;
+      this.drawn[index] = 1;
+      this.masses[index] = shape.mass;
+      this.drags.fill(flightDrag(shape, 1, this.unit, 1), 2 * index, 2 * index + 2);
+    }
   }
 
   /** Takes a prop at its scale into `leastLift`. */
@@ -264,6 +293,7 @@ export class PropWorld {
   private readonly owners = new Map<number, PropOwner>();
   private readonly pose = new Float32Array(7);
   private readonly reached: RAPIER.RigidBody[] = [];
+  private readonly random = new ParticleRandom(0x7e1d);
 
   private constructor(
     readonly rapier: Rapier,
@@ -353,6 +383,7 @@ export class PropWorld {
           change.output,
           change.modules,
           this,
+          change.shards && new ShardBatch(change.shards, change.unit, this.random),
         );
         this.createBodies(field);
         this.fields.set(field.id, field);

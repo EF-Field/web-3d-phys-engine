@@ -135,7 +135,13 @@ function PhysicsRow() {
   return (
     <TickRow
       label={t.physics}
-      hint={t.physicsHint(physics.piles, physics.bodies, physics.world, physics.droppedMs)}
+      hint={t.physicsHint(
+        physics.piles,
+        physics.bodies,
+        physics.shards,
+        physics.world,
+        physics.droppedMs,
+      )}
       ms={physics.callMs}
       budget={physics.budgetMs}
       idle={physics.idle ? t.physicsIdle : undefined}

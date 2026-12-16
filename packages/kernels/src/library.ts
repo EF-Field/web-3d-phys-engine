@@ -121,3 +121,24 @@ export const fieldSource = defineKernel('field_source', {
   gained: ['address', 3],
   rate: 'address',
 });
+
+/**
+ * Physics.Contact.boxOnPlane for each row: a box of half extents `half` and `rotation` (x, y, z,
+ * w), its middle `distance` over the plane of unit `normal`. Its `velocity` and `spin` are
+ * changed in place, and `out` is how far along the normal it is to be put back out: 0 where the
+ * two do not touch. `held` and `passes` are Physics.Contact's BOX_HELD and BOX_PASSES.
+ */
+export const boxPlane = defineKernel('contact_box_plane', {
+  restitution: 'f32',
+  soft: 'f32',
+  friction: 'f32',
+  held: 'f32',
+  passes: 'i32',
+  normal: ['address', 3],
+  distance: 'address',
+  half: ['address', 3],
+  rotation: ['address', 4],
+  velocity: ['address', 3],
+  spin: ['address', 3],
+  out: 'address',
+});

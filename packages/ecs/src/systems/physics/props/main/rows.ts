@@ -1,5 +1,3 @@
-import { POSE_FLOATS } from '../protocol';
-
 /**
  * A pose (position, then quaternion, at `at` in `pose`) as the rows of an instance record at
  * `offset` in `out`: the rows of its rotation matrix, scaled, each followed by a coordinate of its
@@ -40,6 +38,35 @@ export function writeRows(
 }
 
 /**
+ * Rows written at `offset` (writeRows) made those of a box stretched along its own axes by the
+ * three numbers at `at` in `by`: what a flat face's normal is turned by stays its direction.
+ */
+export function stretchRows(
+  out: Float32Array,
+  offset: number,
+  by: ArrayLike<number>,
+  at = 0,
+): void {
+  for (let row = offset; row < offset + 12; row += 4) {
+    out[row] *= by[at];
+    out[row + 1] *= by[at + 1];
+    out[row + 2] *= by[at + 2];
+  }
+}
+
+/** The pose at `at` in `from`, written there in `out`. */
+export function copyPose(out: Float32Array, from: Float32Array, at: number): void {
+  out[at] = from[at];
+  out[at + 1] = from[at + 1];
+  out[at + 2] = from[at + 2];
+  out[at + 3] = from[at + 3];
+  out[at + 4] = from[at + 4];
+  out[at + 5] = from[at + 5];
+  out[at + 6] = from[at + 6];
+  out[at + 7] = from[at + 7];
+}
+
+/**
  * The pose `t` of the way (0..1) from the pose at `at` in `from` to that in `to`, written at `at`
  * in `out`: the translation and scale lerped, the rotation nlerped the short way. A pose that
  * draws nothing at either end is not blended: `to`'s is taken as it is.
@@ -54,7 +81,7 @@ export function blendPose(
   const fromScale = from[at + 7];
   const toScale = to[at + 7];
   if (t >= 1 || fromScale === 0 || toScale === 0) {
-    for (let k = 0; k < POSE_FLOATS; k++) out[at + k] = to[at + k];
+    copyPose(out, to, at);
     return;
   }
   const ax = from[at + 3];

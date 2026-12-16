@@ -77,6 +77,7 @@ export const SystemPriorities = {
   STATE_EFFECT: base(SystemGroup.RENDER_GAMEPLAY) + 10, // Process state effects
 
   PLAYER_CONTROL: base(SystemGroup.CONTROL) + 0, // Turn the player's input into a move intent, relative to the camera
+  WANDER: base(SystemGroup.CONTROL) + 5, // Turn what wanders on its own into its move intent
   SQUAD_FOLLOW: base(SystemGroup.CONTROL) + 10, // Turn the squad leader's movement into its followers' move intents
   COMBAT_MODE: base(SystemGroup.CONTROL) + 20, // Keep the combat modes and skill keys; tell the graphs what the keys cast
   LOCOMOTION_ANIM: base(SystemGroup.CONTROL) + 30, // Feed the characters' movement to the animation graphs' parameters
@@ -105,6 +106,7 @@ export const SystemPriorities = {
   MOTION_EFFECTS: base(SystemGroup.SKILLS) + 54, // Deal what the bodies and blades do to the world (sweeps, the walk's wake) from the frame's final poses
   AIR_WAVES: base(SystemGroup.SKILLS) + 55, // Move the air waves the sweeps threw: slow and widen them, turn them off the ground, hand the air what they lose
   BURSTS: base(SystemGroup.SKILLS) + 56, // Set off the blasts and impulses laid this frame, whatever laid them, and remove them
+  SHATTER: base(SystemGroup.SKILLS) + 56, // Break the bodies a blow of this frame was too hard for into loose props, before the props' changes go to the simulation; right after the bursts, whose slot it shares
   PROP_ACTIONS: base(SystemGroup.SKILLS) + 57, // Gather what acts on the loose props from the frame's final poses: the wakes' air and what the casts do
   PROP_WORLD: base(SystemGroup.SKILLS) + 58, // Send the frame's prop changes and actions to the prop simulation; draw its latest result
   STRIKE_VIEW: base(SystemGroup.SKILLS) + 59, // Leave the volumes the strikes act on the props with drawn in the world, fading, when asked to

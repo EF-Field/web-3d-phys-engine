@@ -38,6 +38,12 @@ export const HGRP_CHARACTER_PHYSIQUE: Readonly<Record<string, Partial<HGRPPhysiq
   dapan: { height: 2 },
 };
 
+/**
+ * kg/m³ of an enemy's outline: flesh and stone alike are near water once the hollows of armour,
+ * cloth and fur are counted in, and an enemy's size is what tells it from another.
+ */
+export const HGRP_ENEMY_DENSITY = 1000;
+
 /** Heat a hit lays where it lands: K of what fills its volumes, W/m²K onto what lies there, seconds. */
 export interface HGRPHitHeat {
   temperature: number;

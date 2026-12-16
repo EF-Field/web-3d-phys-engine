@@ -177,4 +177,65 @@ describe('CollisionWorldSystem', () => {
     expect(pusher.center[0]).toBeCloseTo(-19.9, 5);
     expect(pusher.halfHeight + pusher.radius).toBeCloseTo(0.85, 5);
   });
+
+  describe('a body that blocks', () => {
+    const REACH = 0.35 + 0.5;
+    let other: Entity;
+    const apart = (feet: Vec3, at: Vec3) => Math.hypot(feet[0] - at[0], feet[2] - at[2]);
+
+    beforeEach(async () => {
+      other = add({ kind: 'capsule', radius: 0.5, height: 2, blocks: true });
+      await world.updateRender(1 / 60);
+      collision.moveCharacter(other, [-3, 0, 0], [0, 0, 0], true);
+    });
+
+    it('stops one that walks straight into it', () => {
+      const { feet, grounded } = walk([0, 0, 0], -0.1, 60);
+      expect(feet[0]).toBeCloseTo(-3 + REACH, 2);
+      expect(grounded).toBe(true);
+    });
+
+    it('is not stepped over however long the step', () => {
+      const move = collision.moveCharacter(body, [0, 0, 0], [-8, 0, 0], true)!;
+      expect(move.feet[0]).toBeCloseTo(-3 + REACH, 2);
+    });
+
+    it('is slid round by one that meets it off its middle', () => {
+      let feet: Vec3 = [0, 0, 0.4];
+      for (let i = 0; i < 120; i++) {
+        feet = collision.moveCharacter(body, feet, [-0.1, 0, 0], true)!.feet;
+        expect(apart(feet, [-3, 0, 0])).toBeGreaterThan(REACH - 0.02);
+      }
+      expect(feet[0]).toBeLessThan(-4);
+    });
+
+    it('is stopped by one that does not block', () => {
+      collision.moveCharacter(body, [0, 0, 0], [0, 0, 0], true);
+      let at: Vec3 = [-3, 0, 0];
+      for (let i = 0; i < 60; i++) {
+        at = collision.moveCharacter(other, at, [0.1, 0, 0], true)!.feet;
+      }
+      expect(at[0]).toBeCloseTo(-REACH, 2);
+    });
+
+    it('lets out one that has come to be in it', () => {
+      let feet: Vec3 = [-2.8, 0, 0];
+      for (let i = 0; i < 120; i++) {
+        feet = collision.moveCharacter(body, feet, [0, 0, 0], true)!.feet;
+      }
+      expect(apart(feet, [-3, 0, 0])).toBeGreaterThan(REACH - 0.02);
+    });
+
+    it('is no way off for one above it', () => {
+      const move = collision.moveCharacter(body, [0, 2.5, 0], [-6, 0, 0], false)!;
+      expect(move.feet[0]).toBeCloseTo(-6, 2);
+    });
+  });
+
+  it('lets bodies that do not block through one another', async () => {
+    const other = add({ kind: 'capsule', radius: 0.5, height: 2 });
+    await world.updateRender(1 / 60);
+    collision.moveCharacter(other, [-3, 0, 0], [0, 0, 0], true);
+    expect(walk([0, 0, 0], -0.1, 60).feet[0]).toBeCloseTo(-6, 1);
+  });
 });

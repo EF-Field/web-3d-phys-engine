@@ -6,7 +6,7 @@ import type { KickAway, KickLob } from '../../components/physics/WorldActionsCom
 import type { Entity } from '../../core/ecs/Entity';
 import type { World } from '../../core/ecs/World';
 import { airBladeOf, createAirWaveEntity } from './airWave';
-import { createBlastEntity, createImpulseEntity } from './burst';
+import { createBlastEntity, createImpulseEntity, createShatterEntity } from './burst';
 import { createForceFieldEntity } from './forceField';
 import { createHeatFieldEntity } from './heatField';
 import { createWaveEntity } from './wave';
@@ -25,6 +25,8 @@ import { createWindMotorEntity } from './windMotor';
  * - `heat`: matter at `temperature` K fills `region` for `seconds` (HeatFieldComponent);
  * - `wind`: the air about where it is laid blows as its motor has it, for `seconds`
  *   (WindMotorComponent);
+ * - `shatter`: every body that can break with any of it in `region` does, its shards bursting at
+ *   `energy` J/kg or the body's own (ShatterComponent);
  * - `wave`: a wave through the ground or the air alone (WaveComponent);
  * - `airBlade`: an air blade about `arc` (points x, y, z) flying forward, as strong as its `tier`
  *   (AirWaveComponent).
@@ -54,6 +56,7 @@ export type WorldEffect =
       seconds: number;
     }
   | { kind: 'wind'; motor: Physics.Wind.Motor; seconds: number }
+  | { kind: 'shatter'; region: Physics.Volume.Shape; energy?: number }
   | { kind: 'wave'; medium: WaveMedium; energy: number; width?: number }
   | { kind: 'airBlade'; arc: number[]; tier: MoveTier };
 
@@ -115,6 +118,8 @@ export function createWorldEffect(
       const forward: [number, number] = [x / flat, z / flat];
       return createWindMotorEntity(world, { ...effect, at, forward });
     }
+    case 'shatter':
+      return createShatterEntity(world, { ...effect, at, region: regionOf(effect.region) });
     case 'wave':
       return createWaveEntity(world, { ...effect, center: at });
     case 'airBlade': {

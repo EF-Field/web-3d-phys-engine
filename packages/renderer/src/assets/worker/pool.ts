@@ -24,7 +24,7 @@ export class AssetWorkers {
     input: AssetJobs[K]['input'],
   ): Promise<AssetJobs[K]['output']> {
     return this.pool.use('assets', async (api, worker) => {
-      if (kind === 'ktx2') await this.ensureBasis(api, worker);
+      if (kind === 'ktx2' || kind === 'shards') await this.ensureBasis(api, worker);
       return (await api.run(
         kind,
         transfer(input, transferablesOf(input)),

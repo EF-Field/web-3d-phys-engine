@@ -38,7 +38,7 @@ import {
   PropState,
   STEP,
 } from '../protocol';
-import { blendPose, writeRows } from './rows';
+import { blendPose, copyPose, stretchRows, writeRows } from './rows';
 import { inView, VIEW_BESIDE, viewPlanes } from '../view';
 
 // A field's highlight (RigidPropsComponent.highlight): a prop's tint by its state
@@ -107,8 +107,8 @@ export class PropWorldSystem extends System {
   // its props are blended
   private since = 0;
   private span = 0;
-  // Of it, by part: the fields' modules, the forces on the bodies, the world's steps
-  phases: PropPhases = { modules: 0, bodies: 0, world: 0, stages: {} };
+  // Of it, by part: the fields' modules, the forces on the bodies, the shards, the world's steps
+  phases: PropPhases = { modules: 0, bodies: 0, shards: 0, world: 0, stages: {} };
   // What the simulation's self-checks found, reported on the console
   readonly anomalies = new PropAnomalyLog();
 
@@ -243,14 +243,14 @@ export class PropWorldSystem extends System {
   // A field as registered with the simulation, registered now when it is new
   private register(component: RigidPropsComponent): RegisteredField {
     if (component.field) return component.field;
-    const count = component.props.length;
+    const { count } = component;
     const output = new SharedArrayBuffer(outputBytes(count));
     const unit = component.unit;
     const id = this.nextField++;
     const field = registeredField(
       id,
       fieldOutput(output, count),
-      count,
+      startPoses(component),
       unit,
       component.modules?.heap.bulk,
       () => {
@@ -277,6 +277,7 @@ export class PropWorldSystem extends System {
         scale: prop.scale ?? 1,
         dormant: prop.dormant ?? false,
       })),
+      shards: component.shards,
       modules: component.modules,
       output,
     });
@@ -402,7 +403,7 @@ export class PropWorldSystem extends System {
       } else {
         for (const i of blending) {
           const at = i * POSE_FLOATS;
-          for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = shown[at + k];
+          copyPose(from, shown, at);
         }
       }
       const beside = VIEW_BESIDE * component.unit;
@@ -410,11 +411,11 @@ export class PropWorldSystem extends System {
       for (let n = 1; n <= written[0]; n++) {
         const i = written[n];
         const at = i * POSE_FLOATS;
-        if (!whole) for (let k = 0; k < POSE_FLOATS; k++) to[at + k] = poses[at + k];
+        if (!whole) copyPose(to, poses, at);
         field.places.moved(i);
         // One nobody can see before the next result is drawn where it is, once, not blended there
         if (view && !inView(view, to[at], to[at + 1], to[at + 2], beside)) {
-          for (let k = 0; k < POSE_FLOATS; k++) shown[at + k] = to[at + k];
+          copyPose(shown, to, at);
           field.moved.push(i);
           if (inBlend[i]) {
             inBlend[i] = 0;
@@ -423,7 +424,7 @@ export class PropWorldSystem extends System {
           continue;
         }
         if (inBlend[i]) continue;
-        if (!whole) for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = shown[at + k];
+        if (!whole) copyPose(from, shown, at);
         inBlend[i] = 1;
         blending.push(i);
       }
@@ -434,7 +435,7 @@ export class PropWorldSystem extends System {
       }
       for (const i of field.placed) {
         const at = i * POSE_FLOATS;
-        for (let k = 0; k < POSE_FLOATS; k++) from[at + k] = to[at + k];
+        copyPose(from, to, at);
       }
       field.placed = [];
     }
@@ -460,23 +461,25 @@ export class PropWorldSystem extends System {
         InstanceRenderComponent.componentName,
       ).batches;
       const { modules, highlight } = component;
+      const halves = component.shards?.table.halfExtents;
       const every = fresh && field.tinted !== highlight;
       if (fresh) field.tinted = highlight;
       const show = (i: number) => {
         const prop = component.props[i];
-        if (prop.dormant) return;
-        const records = batches[prop.kind].records;
+        if (prop?.dormant) return;
+        const records = batches[prop?.kind ?? 0].records;
         if (records.kind !== 'upload') return;
         const at = component.slots[i] * MESH_INSTANCE_FLOATS;
         const data = records.data;
         const pose = i * POSE_FLOATS;
         writeRows(data, at + MESH_INSTANCE.row0, shown, pose, shown[pose + 7]);
+        if (halves) stretchRows(data, at + MESH_INSTANCE.row0, halves, 3 * i);
         if (modules && (every || highlight))
           data.set(highlight ? TINTS[states[i]] : UNTINTED, at + MESH_INSTANCE.params + 2);
       };
       for (const i of blending) blendPose(shown, from, to, i * POSE_FLOATS, t);
       if (every) {
-        for (let i = 0; i < component.props.length; i++) show(i);
+        for (let i = 0; i < component.count; i++) show(i);
       } else {
         for (const i of blending) show(i);
         for (const i of field.moved) show(i);
@@ -489,4 +492,27 @@ export class PropWorldSystem extends System {
       }
     }
   }
+}
+
+// The poses the field's props enter the world at; a dormant one draws nothing
+function startPoses(component: RigidPropsComponent): Float32Array {
+  const poses = new Float32Array(component.count * POSE_FLOATS);
+  if (component.shards) {
+    const { count, positions, rotations } = component.shards.table;
+    for (let i = 0; i < count; i++) {
+      const at = i * POSE_FLOATS;
+      for (let k = 0; k < 3; k++) poses[at + k] = positions[3 * i + k];
+      for (let k = 0; k < 4; k++) poses[at + 3 + k] = rotations[4 * i + k];
+      poses[at + 7] = 1;
+    }
+    return poses;
+  }
+  component.props.forEach((prop, i) => {
+    if (prop.dormant) return;
+    const at = i * POSE_FLOATS;
+    poses.set(prop.position, at);
+    poses.set(prop.rotation, at + 3);
+    poses[at + 7] = component.drawScale(i);
+  });
+  return poses;
 }

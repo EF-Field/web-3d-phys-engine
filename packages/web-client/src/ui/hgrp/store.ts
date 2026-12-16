@@ -83,6 +83,17 @@ import {
 import type { WeatherComponent } from '@ecs/components/environment/WeatherComponent';
 import { HGRP_SCENERY, type HGRPSceneryId, selectHGRPScenery } from '../../stages/hgrp/scenery';
 import {
+  addHGRPEnemy,
+  type EnemySettings,
+  hgrpDefaultEnemy,
+  hgrpEnemies,
+  hgrpEnemyModels,
+  type HGRPEnemyModel,
+  onHGRPEnemiesChange,
+  readHGRPEnemies,
+  removeHGRPEnemies,
+} from '../../stages/hgrp/enemies';
+import {
   addHGRPCubes,
   addHGRPLeafPile,
   type CubeSettings,
@@ -1168,6 +1179,28 @@ export function setStageAirWaves<K extends keyof AirWaveSettings>(
   value: AirWaveSettings[K],
 ): void {
   if (connectedWorld) setHGRPAirWaves(connectedWorld, name, value);
+}
+
+/** The enemies about, those of them loading or away, and how many were broken. */
+export const enemies = hgrpEnemies;
+export const onEnemiesChange = onHGRPEnemiesChange;
+export const readEnemies = readHGRPEnemies;
+
+/** The models an enemy can take, and the one it takes unless another is chosen. */
+export function enemyModels(): { models: HGRPEnemyModel[]; first: string | undefined } {
+  return {
+    models: hgrpEnemyModels(),
+    first: hgrpDefaultEnemy(),
+  };
+}
+
+/** Puts an enemy ahead of the view, the simulated physics on. */
+export function addEnemy(model: string, settings: EnemySettings): void {
+  if (connectedWorld) void addHGRPEnemy(connectedWorld, model, settings);
+}
+
+export function removeEnemies(): void {
+  if (connectedWorld) removeHGRPEnemies(connectedWorld);
 }
 
 /** The cubes' settings (CUBE_PARAMS) and how many are out. */

@@ -3,6 +3,7 @@
 // state names, shader parameters, body types) are the data's own and are not translated here.
 
 import type { Locale } from '../../i18n/text';
+import type { EnemyCounts } from '../../../stages/hgrp/enemies';
 import type { LeafFallStats } from '../../../stages/hgrp/leafFall';
 import { useLocale } from './hooks';
 
@@ -156,8 +157,8 @@ const en = {
     logic: 'Logic',
     logicHint: 'A logic tick on the main thread',
     physics: 'Physics',
-    physicsHint: (piles: number, bodies: number, world: number, dropped: number) =>
-      `Prop worker call: piles ${piles} · bodies ${bodies} · rapier ${world} ms` +
+    physicsHint: (piles: number, bodies: number, shards: number, world: number, dropped: number) =>
+      `Prop worker call: piles ${piles} · bodies ${bodies} · shards ${shards} · rapier ${world} ms` +
       (dropped > 0 ? `; behind, ${dropped} ms of simulated time dropped` : ''),
     physicsIdle: 'idle',
     pixelRatio: 'Pixel density',
@@ -525,6 +526,21 @@ const en = {
     cloudWeight: 'Net weight (g/m³)',
     addCloud: 'Put a cloud here',
     removeClouds: 'Remove all',
+    enemies: 'Enemies and things to break',
+    enemyModel: 'Model',
+    shardSize: 'Shard size (cm)',
+    mostShards: 'Most shards at once',
+    threshold: 'Breaks at (N·s)',
+    scatter: 'Scatter (share of energy)',
+    energy: 'Explosion energy (J/kg)',
+    shardDensity: 'Shard density (kg/m³)',
+    shardLife: 'Shards stay (s)',
+    roam: 'Roams within (m)',
+    respawn: 'Comes back',
+    enemiesOut: ({ count, away, broken, shards }: EnemyCounts) =>
+      `${count} about (${away} loading or away), ${broken} broken; the last breaks into ${shards} shards`,
+    addEnemy: 'Put one ahead',
+    removeEnemies: 'Remove all',
     cubes: 'Cubes',
     density: 'Density (kg/m³)',
     color: 'Colour',
@@ -797,8 +813,8 @@ const zh: Messages = {
     logic: '逻辑',
     logicHint: '主线程上的一次逻辑 tick',
     physics: '物理',
-    physicsHint: (piles: number, bodies: number, world: number, dropped: number) =>
-      `道具 worker 一次调用：堆 ${piles} · 刚体 ${bodies} · rapier ${world} ms` +
+    physicsHint: (piles: number, bodies: number, shards: number, world: number, dropped: number) =>
+      `道具 worker 一次调用：堆 ${piles} · 刚体 ${bodies} · 碎块 ${shards} · rapier ${world} ms` +
       (dropped > 0 ? `；追不上，丢弃了 ${dropped} ms 模拟时间` : ''),
     physicsIdle: '空闲',
     pixelRatio: '像素密度',
@@ -1155,6 +1171,21 @@ const zh: Messages = {
     cloudWeight: '净重（克/立方米）',
     addCloud: '在当前位置放一朵云',
     removeClouds: '全部移除',
+    enemies: '敌人和物体（可击碎）',
+    enemyModel: '模型',
+    shardSize: '碎块大小（厘米）',
+    mostShards: '碎块总数上限',
+    threshold: '击碎阈值（N·s）',
+    scatter: '飞散强度（能量占比）',
+    energy: '爆炸能量（焦/公斤）',
+    shardDensity: '碎块密度（公斤/立方米）',
+    shardLife: '碎块停留（秒）',
+    roam: '活动范围（米）',
+    respawn: '击碎后重生',
+    enemiesOut: ({ count, away, broken, shards }: EnemyCounts) =>
+      `场上 ${count} 个（${away} 个加载中或待重生），已击碎 ${broken} 次；最近一个碎成 ${shards} 块`,
+    addEnemy: '在前方放一个',
+    removeEnemies: '全部移除',
     cubes: '方块',
     density: '密度 (kg/m³)',
     color: '颜色',

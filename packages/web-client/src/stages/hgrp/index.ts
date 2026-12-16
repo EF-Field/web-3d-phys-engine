@@ -1,5 +1,6 @@
 import { World } from '@ecs/core/ecs/World';
 import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
+import { createReactionShaderLibrary } from '@reaction/render/library';
 import { createHGRPMaterialFamily } from '@hgrp/render/family';
 import { sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
 
@@ -29,7 +30,10 @@ export const HGRP_CAMERA: CameraConfig = {
 
 // What the renderer is created with to draw the HGRP materials
 export function hgrpRendererExtensions(): RendererExtensions {
-  return { materialFamilies: [createHGRPMaterialFamily(hgrpRenderSettings)] };
+  return {
+    materialFamilies: [createHGRPMaterialFamily(hgrpRenderSettings)],
+    shaderLibraries: [createReactionShaderLibrary()],
+  };
 }
 
 // `mountUI` mounts the workbench: the entry's to supply, so the published page loads it as a

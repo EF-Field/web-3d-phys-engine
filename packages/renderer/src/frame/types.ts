@@ -302,7 +302,8 @@ export interface ParticleBatch {
 // batch atlas's cell, row-major from the top left; negative for none (a procedural material's:
 // the instance's seed, an integer). params.y is the frame of
 // the batch's vertex animation, a fractional row of its texture (an icon's: how far a
-// camera-facing quad moves toward the camera, IconMaterial). params.zw is the colour of the
+// camera-facing quad moves toward the camera, IconMaterial), or a tinted batch's instance's
+// colour (sRGB 0xRRGGBB, exact in a float32). params.zw is the colour of the
 // red channel of the batch's emission (encodeInstanceEmission).
 export const MESH_INSTANCE = {
   row0: 0, // vec4
@@ -422,6 +423,9 @@ export interface InstanceBatch {
   // How fast, in V units per second, the surface carries what lies on it: a flow material's
   // arrows travel at it (at the material's own speed when absent)
   carrySpeed?: number;
+  // Whether the surface is multiplied by each instance's own colour (MESH_INSTANCE params.y): a
+  // glTF material's batch without a vertex animation only
+  tinted?: boolean;
   // Emission from the material's emissive map: a glTF material's batch only
   emission?: InstanceEmission;
   // World-space box around every instance: a batch with one is skipped while it lies outside

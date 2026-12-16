@@ -121,13 +121,19 @@ export class PropStages {
       for (const i of changed) field.restate(i, stateOf(field, i));
       changed.length = 0;
     }
+    const { shards } = field;
+    if (shards) return { moving: shards.awake, sleeping: shards.total - shards.awake };
     return { moving: field.live.size - sleeping, sleeping };
   }
 }
 
-function stateOf({ modules, bodies }: PropField, index: number): number {
+function stateOf({ modules, shards, bodies }: PropField, index: number): number {
   const holder = modules?.rows.holderOf(index);
   if (holder) return holder.state;
+  if (shards) {
+    if (!shards.isThere(index)) return PropState.DORMANT;
+    return shards.isAwake(index) ? PropState.MOVING : PropState.ASLEEP;
+  }
   const body = bodies[index];
   if (!body) return PropState.DORMANT;
   return body.isSleeping() ? PropState.ASLEEP : PropState.MOVING;
