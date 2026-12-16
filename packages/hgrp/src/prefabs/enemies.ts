@@ -1,7 +1,8 @@
+import { clipMotionWay } from '@animation/clip/motion';
 import { type AnimProgram, compileAnimGraph } from '@animation/graph/program';
 import { attachHumanoidRig } from '@animation/humanoid/binding';
 import type { MovementTuning } from '@ecs/components/movement/CharacterMovementComponent';
-import type { WanderProps } from '@ecs/components/movement/WanderComponent';
+import type { WanderAct, WanderProps } from '@ecs/components/movement/WanderComponent';
 import { WeatherExposureComponent } from '@ecs/components/environment/WeatherExposureComponent';
 import { Mesh3DComponent } from '@ecs/components/physics/mesh/Mesh3DComponent';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
@@ -40,7 +41,7 @@ export interface HGRPEnemyLibrary {
   source(id: string): HGRPEnemySource;
 }
 
-type EnemyClip = 'stand' | 'walk' | 'run';
+type EnemyGait = 'stand' | 'walk' | 'run';
 
 export interface HGRPEnemySource {
   id: string;
@@ -49,18 +50,23 @@ export interface HGRPEnemySource {
   model: ByteSource;
   preset: ByteSource;
   avatar?: { file: ByteSource; binding: ByteSource };
-  clips: { name: EnemyClip; source: ByteSource }[];
+  // Its loops by what they are, its moves by their own names
+  clips: { name: string; source: ByteSource }[];
   textures: Readonly<Record<string, ByteSource>>;
 }
 
-// The graphs by the clips an enemy walks and runs with, shared by every enemy with the same
+// A move's name in the enemy's clips and its graph: its file's
+const moveName = (path: string) => path.slice(path.lastIndexOf('/') + 1, path.lastIndexOf('.'));
+
+// The graphs by the clips an enemy goes about with, shared by every enemy with the same
 const graphs = new Map<string, AnimProgram>();
 
-function graphOf(walk: EnemyClip, run: EnemyClip): AnimProgram {
-  const key = `${walk}/${run}`;
+function graphOf(walk: EnemyGait, run: EnemyGait, { acts, flinches }: HGRPEnemyRow): AnimProgram {
+  const moves = { acts: acts.map(moveName), flinches: flinches.flat().map(moveName) };
+  const key = JSON.stringify([walk, run, moves]);
   let graph = graphs.get(key);
   if (!graph) {
-    graph = compileAnimGraph(roamGraph({ stand: 'stand', walk, run }));
+    graph = compileAnimGraph(roamGraph({ stand: 'stand', walk, run, ...moves }));
     graphs.set(key, graph);
   }
   return graph;
@@ -111,6 +117,10 @@ export async function openHGRPEnemyLibrary(
             const gait = row[name];
             return gait ? [{ name, source: fileOf(gait.clip) }] : [];
           }),
+          ...[...new Set([...row.acts, ...row.flinches.flat()])].map((path) => ({
+            name: moveName(path),
+            source: fileOf(path),
+          })),
         ],
         textures,
       };
@@ -189,13 +199,13 @@ export function hgrpEnemyBreakable(
 
 /**
  * Sets an enemy going about on its own from where it stands, at its own speeds, one with a single
- * gait always in that; how it gathers speed and turns is the characters' (`settings`). One that has
- * no gait stays where it stands. Its model's origin is the ground under it.
+ * gait always in that, and doing its moves between walks; how it gathers speed and turns is the
+ * characters' (`settings`). One that has no gait stays where it stands. Its model's origin is the ground under it.
  */
 export function roamHGRPEnemy(
   world: World,
   entity: Entity,
-  { row }: HGRPEnemySource,
+  { row, assetId }: HGRPEnemySource,
   settings: HGRPMovementSettings,
   wander: WanderProps,
 ): void {
@@ -210,10 +220,19 @@ export function roamHGRPEnemy(
     gaitSpeeds: { walk, run, sprint: run },
     jumpHeight: 0,
   };
+  const model = assetRegistry.getAssetDescriptor<'gltf'>(assetId)?.rawData as GLTFModel | undefined;
+  const moveOf = (path: string): WanderAct => {
+    const trigger = moveName(path);
+    const clip = model?.animations?.find(({ name }) => name === trigger);
+    if (!clip) throw new Error(`[hgrp] ${assetId} has no clip ${trigger}`);
+    const [x, , z] = clipMotionWay(clip);
+    return { trigger, seconds: clip.duration, travel: [x, z] };
+  };
   roam(world, entity, {
-    program: moves ? graphOf(slow, fast) : graphOf('stand', 'stand'),
+    program: moves ? graphOf(slow, fast, row) : graphOf('stand', 'stand', row),
     body: row.capsule,
     movement,
-    wander: moves ? wander : undefined,
+    wander: moves ? { ...wander, acts: row.acts.map(moveOf) } : undefined,
+    flinches: row.flinches.length > 0 ? row.flinches.map((level) => level.map(moveOf)) : undefined,
   });
 }

@@ -98,6 +98,7 @@ import { ModeModelsComponent } from '../../components/rendering/ModeModelsCompon
 import { BreakableComponent } from '../../components/physics/BreakableComponent';
 import { ShardsComponent } from '../../components/physics/ShardsComponent';
 import { ShatterComponent } from '../../components/physics/ShatterComponent';
+import { FlinchComponent } from '../../components/movement/FlinchComponent';
 import { WanderComponent } from '../../components/movement/WanderComponent';
 import { ModelBoundsComponent } from '../../components/rendering/ModelBoundsComponent';
 import { SkillVisibilityComponent } from '../../components/rendering/SkillVisibilityComponent';
@@ -212,6 +213,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   MoveIntentComponent,
   PlayerControlComponent,
   WanderComponent,
+  FlinchComponent,
   CharacterMovementComponent,
   LocomotionAnimComponent,
   AttackComboComponent,

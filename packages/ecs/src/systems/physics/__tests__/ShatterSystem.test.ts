@@ -167,6 +167,14 @@ describe('ShatterSystem', () => {
     frame();
     expect(world.getEntityById(entity.id)).toBe(entity);
     expect(fields()).toHaveLength(0);
+    // What it took shows for that frame
+    const { withstood } = entity.getComponent<BreakableComponent>(BreakableComponent.componentName);
+    expect(withstood).toBeGreaterThan(90);
+    expect(withstood).toBeLessThan(180);
+    frame();
+    expect(
+      entity.getComponent<BreakableComponent>(BreakableComponent.componentName).withstood,
+    ).toBe(0);
   });
 
   it('breaks from the pose it is struck in', () => {

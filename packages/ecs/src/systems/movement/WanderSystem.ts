@@ -1,7 +1,8 @@
 import { CharacterMovementComponent } from '../../components/movement/CharacterMovementComponent';
 import { MoveIntentComponent } from '../../components/movement/MoveIntentComponent';
-import { WanderComponent } from '../../components/movement/WanderComponent';
+import { WanderComponent, type WanderAct } from '../../components/movement/WanderComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
+import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
 
@@ -13,10 +14,15 @@ const PATIENCE = 1.8;
 
 // Seconds a way must take at a run to be run
 const RUN_AT_LEAST = 1;
+// How often it does one of its acts before it walks on
+const ACTS = 0.7;
+// How far from home an act may take it, in the radii it wanders: a charge goes further than a walk
+const STRAY = 3;
 
 /**
  * Walks the characters that wander (WanderComponent): each stands a while, walks or runs to a place
- * at random about its home, and stands again once there or when it cannot get there.
+ * at random about its home, and stands again once there or when it cannot get there. Before it walks
+ * on it may do one of its acts.
  */
 export class WanderSystem extends System {
   constructor() {
@@ -32,9 +38,11 @@ export class WanderSystem extends System {
     ])) {
       const wander = entity.getComponent<WanderComponent>(WanderComponent.componentName);
       const intent = entity.getComponent<MoveIntentComponent>(MoveIntentComponent.componentName);
-      const { ground, tuning } = entity.getComponent<CharacterMovementComponent>(
+      const { ground, yaw, tuning } = entity.getComponent<CharacterMovementComponent>(
         CharacterMovementComponent.componentName,
       );
+      const scale = entity.getComponent<Transform3DComponent>(Transform3DComponent.componentName)
+        .scale[0];
       intent.gait = wander.gait;
       intent.steer = false;
       intent.direction[0] = 0;
@@ -51,10 +59,20 @@ export class WanderSystem extends System {
           intent.direction[1] = z / distance;
           continue;
         }
-        wander.goal = undefined;
-        const [least, most] = wander.rest;
-        wander.left = least + Math.random() * (most - least);
+        wander.stand(wander.pause());
+        wander.acted = false;
       } else if (wander.left <= 0) {
+        const graph = entity.tryGetComponent(AnimGraphComponent)?.graph;
+        const act =
+          graph && !wander.acted && Math.random() < ACTS
+            ? actFrom(wander, ground, yaw, scale)
+            : undefined;
+        if (graph && act) {
+          graph.trigger(act.trigger);
+          wander.stand(act.seconds + wander.pause());
+          wander.acted = true;
+          continue;
+        }
         const angle = 2 * Math.PI * Math.random();
         const out = wander.radius * Math.sqrt(Math.random());
         const goal: [number, number] = [
@@ -63,8 +81,6 @@ export class WanderSystem extends System {
         ];
         wander.goal = goal;
         intent.steer = true;
-        const scale = entity.getComponent<Transform3DComponent>(Transform3DComponent.componentName)
-          .scale[0];
         const distance = Math.hypot(goal[0] - ground[0], goal[1] - ground[2]);
         const far = distance > RUN_AT_LEAST * tuning.gaitSpeeds.run * scale;
         wander.gait = far && Math.random() < wander.runs ? 'run' : 'walk';
@@ -73,4 +89,20 @@ export class WanderSystem extends System {
       }
     }
   }
+}
+
+// One of its acts that leaves it near enough to its home
+function actFrom(
+  { acts, home, radius }: WanderComponent,
+  ground: ArrayLike<number>,
+  yaw: number,
+  scale: number,
+): WanderAct | undefined {
+  const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
+  const near = acts.filter(({ travel: [x, z] }) => {
+    const toX = ground[0] + scale * (x * cos + z * sin) - home[0];
+    const toZ = ground[2] + scale * (z * cos - x * sin) - home[1];
+    return Math.hypot(toX, toZ) <= STRAY * radius;
+  });
+  return near[Math.floor(Math.random() * near.length)];
 }

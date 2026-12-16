@@ -1,9 +1,10 @@
 import { quat, vec3 } from 'gl-matrix';
 import type { AnimatedModel } from '../rig';
 import { sampleAnimationSampler } from '../clip/sampler';
+import { sampleClipMotion } from '../clip/motion';
 import type { AnimationClip, ClipFrame } from '../clip/types';
 import { unityToModelSpace } from '../humanoid/binding';
-import { sampleHumanoidMotion, type HumanoidClip } from '../humanoid/clip';
+import { sampleHumanoidMotion } from '../humanoid/clip';
 import type { HumanoidRoot } from '../humanoid/humanoid';
 import type { AnimContribution } from '../graph/program';
 
@@ -18,13 +19,14 @@ const moved = vec3.create();
 
 /**
  * How far the frame's clips moved the character over the last advance (AnimContribution's
- * `previous` → `time`), the way Mecanim blends root motion: each humanoid clip's motion delta
- * by its weight, translations averaged and rotations slerped in, over the humanoid weight —
- * the domain the body is blended in, so a generic clip moves nothing and dilutes nothing.
+ * `previous` → `time`), the way Mecanim blends root motion: the motion delta of each clip that has
+ * one — a humanoid clip always, a generic one that says where it takes the body
+ * (AnimationClip.motion) — by its weight, translations averaged and rotations slerped in, over
+ * those clips' weight: a generic clip without motion moves nothing and dilutes nothing.
  *
  * The delta is a transform of the character's own frame where it stood before the advance, in
- * the model's space and units (the clips' normalized units × the Avatar's human scale). Zero
- * for a model without an Avatar or a frame without humanoid clips.
+ * the model's space and units (a humanoid clip's normalized units × the Avatar's human scale).
+ * Zero for a frame without such clips; a humanoid clip is one only on a model with an Avatar.
  */
 export function rootMotionOf(
   model: AnimatedModel,
@@ -35,40 +37,54 @@ export function rootMotionOf(
   quat.identity(out.rotation);
   const rig = model.humanoid?.rig;
   let total = 0;
-  if (rig) {
-    for (const contribution of contributions) {
-      const clip = contribution.clip.humanoid;
-      if (!clip) continue;
-      total += contribution.weight;
-      motionDelta(clip, contribution.previous, contribution.time, contribution.clip.duration);
-      vec3.scaleAndAdd(sum, sum, step.translation, contribution.weight);
-      quat.slerp(out.rotation, out.rotation, step.rotation, contribution.weight / total);
+  for (const { clip, previous, time, weight } of contributions) {
+    const { humanoid, motion } = clip;
+    if (humanoid) {
+      if (!rig) continue;
+      const sample =
+        humanoid.motion &&
+        ((at: number, to: HumanoidRoot) => sampleHumanoidMotion(humanoid, at, to));
+      motionDelta(sample, previous, time, clip.duration);
+      vec3.scale(step.translation, step.translation, rig.scale);
+      unityToModelSpace(step);
+    } else if (motion) {
+      motionDelta((at, to) => sampleClipMotion(motion, at, to), previous, time, clip.duration);
+    } else {
+      continue;
     }
+    total += weight;
+    vec3.scaleAndAdd(sum, sum, step.translation, weight);
+    if (total > 0) quat.slerp(out.rotation, out.rotation, step.rotation, weight / total);
   }
-  if (total > 0) vec3.scale(out.translation, sum, rig!.scale / total);
+  if (total > 0) vec3.scale(out.translation, sum, 1 / total);
   else vec3.set(out.translation, 0, 0, 0);
-  return unityToModelSpace(out);
+  return out;
 }
 
 // `step` = motion(previous)⁻¹ · motion(time); across the clip's end once when time < previous
 // (only a looping clip goes back)
-function motionDelta(clip: HumanoidClip, previous: number, time: number, end: number): void {
-  if (!clip.motion || previous === time) {
+function motionDelta(
+  sample: ((time: number, out: HumanoidRoot) => void) | undefined,
+  previous: number,
+  time: number,
+  end: number,
+): void {
+  if (!sample || previous === time) {
     vec3.set(step.translation, 0, 0, 0);
     quat.identity(step.rotation);
     return;
   }
   if (time >= previous) {
-    sampleHumanoidMotion(clip, previous, from);
-    sampleHumanoidMotion(clip, time, to);
+    sample(previous, from);
+    sample(time, to);
     relative(step, from, to);
     return;
   }
-  sampleHumanoidMotion(clip, previous, from);
-  sampleHumanoidMotion(clip, end, to);
+  sample(previous, from);
+  sample(end, to);
   relative(wrap, from, to);
-  sampleHumanoidMotion(clip, 0, from);
-  sampleHumanoidMotion(clip, time, to);
+  sample(0, from);
+  sample(time, to);
   relative(step, from, to);
   // step = wrap · step
   vec3.transformQuat(step.translation, step.translation, wrap.rotation);

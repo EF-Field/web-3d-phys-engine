@@ -76,6 +76,8 @@ export class BreakableComponent extends Component {
   lifetime = 0;
   // The serial of the last of the scene's actions (WorldActionsComponent) it was tried against
   taken: number | undefined = undefined;
+  // N·s: the hardest blow of the last frame it was tried in, held together under; 0 without one
+  withstood = 0;
 
   constructor(props: BreakableProps) {
     super(BreakableComponent.componentName);
@@ -90,6 +92,7 @@ export class BreakableComponent extends Component {
   reset(): void {
     super.reset();
     this.taken = undefined;
+    this.withstood = 0;
   }
 
   private assign(props: BreakableProps): void {

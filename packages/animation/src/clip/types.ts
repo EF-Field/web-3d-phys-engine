@@ -2,6 +2,7 @@ import type { FacialClip } from '../facial/facial';
 import type { AdditiveReference } from './additive';
 import type { ClipEvent } from './events';
 import type { HumanoidClip } from '../humanoid/clip';
+import type { ClipMotion } from './motion';
 import type { ClipObjects } from './objects';
 import type { ClipParameter } from './parameters';
 
@@ -32,6 +33,8 @@ export interface AnimationClip {
   // A Unity humanoid clip's body: muscle/root/goal curves as channel-less samplers (from the
   // animation's extras.HGRP_humanoid), solved against the model's Avatar when played.
   humanoid?: HumanoidClip;
+  // Where a clip that is not humanoid takes the body that plays it (extras.HGRP_motion)
+  motion?: ClipMotion;
   // Where the clip carries the character's own frame, by time: a transform in the model's space
   // (translation 3 floats, rotation 4 per key) of the frame the character stands in. The
   // channels pose the skeleton in that carried frame, so whoever places the entity moves it

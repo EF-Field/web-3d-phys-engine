@@ -1,3 +1,4 @@
+import type { AnimGraphInstance } from '@animation/graph/program';
 import { beforeEach, expect, it } from 'vitest';
 import {
   CharacterMovementComponent,
@@ -6,6 +7,7 @@ import {
 import { MoveIntentComponent } from '../../../components/movement/MoveIntentComponent';
 import { WanderComponent } from '../../../components/movement/WanderComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
+import { AnimGraphComponent } from '../../../components/rendering/AnimGraphComponent';
 import { World } from '../../../core/ecs/World';
 import { WanderSystem } from '../WanderSystem';
 
@@ -92,4 +94,32 @@ it('runs the share of its ways asked for, the long ones only', () => {
     walk(1);
     if (wander.goal) expect(intent.gait).toBe('walk');
   }
+});
+
+it('does its acts between walks, one at a time, none that takes it far from home', () => {
+  const entity = world.getEntitiesWithComponents([WanderComponent])[0];
+  const wander = entity.getComponent<WanderComponent>(WanderComponent.componentName);
+  wander.acts = [
+    { trigger: 'roar', seconds: 3, travel: [0, 1] },
+    // 160 world units at this scale, three radii are 30
+    { trigger: 'charge', seconds: 3, travel: [0, 40] },
+  ];
+  const done: string[] = [];
+  const anim = new AnimGraphComponent();
+  anim.graph = { trigger: (name: string) => done.push(name) } as unknown as AnimGraphInstance;
+  entity.addComponent(anim);
+  let starts = 0;
+  for (let i = 0; i < 600; i++) {
+    const before = done.length;
+    walk(1 / 30);
+    if (done.length > before) {
+      expect(wander.goal).toBeUndefined();
+      const { starts: during } = walk(2.9);
+      expect(during).toBe(0);
+    }
+    starts += walk(0.5).starts;
+  }
+  expect(new Set(done)).toEqual(new Set(['roar']));
+  expect(done.length).toBeGreaterThan(5);
+  expect(starts).toBeGreaterThan(done.length / 2);
 });

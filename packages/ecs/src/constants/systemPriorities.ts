@@ -77,6 +77,7 @@ export const SystemPriorities = {
   STATE_EFFECT: base(SystemGroup.RENDER_GAMEPLAY) + 10, // Process state effects
 
   PLAYER_CONTROL: base(SystemGroup.CONTROL) + 0, // Turn the player's input into a move intent, relative to the camera
+  FLINCH: base(SystemGroup.CONTROL) + 3, // Begin the flinches under the last frame's blows, which stop what wanders
   WANDER: base(SystemGroup.CONTROL) + 5, // Turn what wanders on its own into its move intent
   SQUAD_FOLLOW: base(SystemGroup.CONTROL) + 10, // Turn the squad leader's movement into its followers' move intents
   COMBAT_MODE: base(SystemGroup.CONTROL) + 20, // Keep the combat modes and skill keys; tell the graphs what the keys cast

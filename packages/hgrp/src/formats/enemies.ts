@@ -1,6 +1,6 @@
 // The enemies (`_enemies/index.json`, hgrp-cook convert convertEnemyLibrary): each a model with the
 // clips it goes about with
-export const HGRP_ENEMY_LIBRARY_SCHEMA_VERSION = 2;
+export const HGRP_ENEMY_LIBRARY_SCHEMA_VERSION = 3;
 
 /** A loop in place, and the speed whoever moves the enemy moves it at with it: m/s as drawn. */
 export interface HGRPEnemyGait {
@@ -21,6 +21,10 @@ export interface HGRPEnemyRow {
   // Without either it never leaves its place
   walk?: HGRPEnemyGait;
   run?: HGRPEnemyGait;
+  // Moves it does once, between walks; a clip's own motion takes the body along
+  acts: string[];
+  // The same under a blow, by level, the lightest first, each with one to choose from or more
+  flinches: string[][];
   // What the model is drawn at
   scale: number;
   // Metres as drawn, with what it holds

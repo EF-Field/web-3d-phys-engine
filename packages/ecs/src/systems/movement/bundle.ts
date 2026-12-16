@@ -1,5 +1,6 @@
 import { systemBundle, type SystemBundle } from '../../core/ecs/SystemBundle';
 import { CharacterMovementSystem } from './CharacterMovementSystem';
+import { FlinchSystem } from './FlinchSystem';
 import { LocomotionAnimSystem } from './LocomotionAnimSystem';
 import { PlayerControlSystem } from './PlayerControlSystem';
 import { RootFrameSystem } from './RootFrameSystem';
@@ -10,6 +11,7 @@ import { WanderSystem } from './WanderSystem';
 export function movementSystems(): SystemBundle {
   return systemBundle('movement', [
     new PlayerControlSystem(),
+    new FlinchSystem(),
     new WanderSystem(),
     new SquadFollowSystem(),
     new LocomotionAnimSystem(),

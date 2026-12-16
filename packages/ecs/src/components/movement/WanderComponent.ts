@@ -1,4 +1,10 @@
 import { Component } from '../../core/ecs/Component';
+import type { OnceMove } from './FlinchComponent';
+
+/** A move it does between walks, and where that takes it: its own frame and model units, +z ahead. */
+export interface WanderAct extends OnceMove {
+  travel: readonly [x: number, z: number];
+}
 
 export interface WanderProps {
   // World x / z it keeps about, and how far from there it goes, world units
@@ -8,6 +14,8 @@ export interface WanderProps {
   rest: readonly [number, number];
   // 0 to 1: the share of its ways it runs, of those long enough to; none by default
   runs?: number;
+  // What it does between walks, one at random; nothing by default
+  acts?: readonly WanderAct[];
 }
 
 /** A character that goes about on its own (WanderSystem writes its MoveIntentComponent). */
@@ -18,6 +26,9 @@ export class WanderComponent extends Component {
   radius = 0;
   rest: readonly [number, number] = [1, 3];
   runs = 0;
+  acts: readonly WanderAct[] = [];
+  // Whether it did one since its last walk
+  acted = false;
   // World x / z it goes to; undefined while it stands
   goal: [number, number] | undefined = undefined;
   // and how
@@ -39,14 +50,29 @@ export class WanderComponent extends Component {
     super.reset();
     this.goal = undefined;
     this.gait = 'walk';
+    this.acts = [];
+    this.acted = false;
     this.left = 0;
   }
 
-  private assign({ home, radius, rest, runs = 0 }: WanderProps): void {
+  /** Stops it where it is for `seconds`. */
+  stand(seconds: number): void {
+    this.goal = undefined;
+    this.left = seconds;
+  }
+
+  /** Seconds it stands this time. */
+  pause(): number {
+    const [least, most] = this.rest;
+    return least + Math.random() * (most - least);
+  }
+
+  private assign({ home, radius, rest, runs = 0, acts = [] }: WanderProps): void {
     this.home = [home[0], home[1]];
     this.radius = radius;
     this.rest = [rest[0], rest[1]];
     this.runs = runs;
-    this.left = rest[0] + Math.random() * (rest[1] - rest[0]);
+    this.acts = acts;
+    this.left = this.pause();
   }
 }

@@ -81,6 +81,7 @@ export class ShatterSystem extends System {
       const body = breakableOf(entity)!;
       body.taken ??= out.serial;
       since = Math.min(since, body.taken);
+      body.withstood = 0;
     }
     const actions = dealtSince(out, since);
     if (actions.length > 0) {
@@ -142,10 +143,13 @@ export class ShatterSystem extends System {
       const skeleton = entity.tryGetComponent(SkeletonComponent);
       if (skeleton && !skeleton.worldMatrices) continue;
       const posed = poseShards(body.pattern, world, skeleton?.worldMatrices);
-      const landed =
-        hardestBlow(actions, body, posed, unit, anySimulated(zones, posed)) ??
-        shattered(actions, posed);
-      if (!landed) continue;
+      const blow = hardestBlow(actions, body, posed, unit, anySimulated(zones, posed));
+      const breaks = blow !== undefined && blow.impulse >= body.threshold;
+      const landed = breaks ? blow : shattered(actions, posed);
+      if (!landed) {
+        body.withstood = blow?.impulse ?? 0;
+        continue;
+      }
       this.makeRoom(posed.count);
       createShards(this.world, entity, body, posed, landed, unit);
       this.world.removeEntity(entity);
@@ -179,7 +183,7 @@ function anySimulated(zones: readonly PlacedZone[], { centers, count }: PosedSha
   return false;
 }
 
-// The hardest blow of `actions` on the body, when it breaks it
+// The hardest blow of `actions` on the body
 function hardestBlow(
   actions: readonly DealtAction[],
   body: BreakableComponent,
@@ -193,7 +197,7 @@ function hardestBlow(
     const blow = blowOf(action, body, posed, unit);
     if (blow && blow.impulse > (hardest?.impulse ?? 0)) hardest = blow;
   }
-  return hardest && hardest.impulse >= body.threshold ? hardest : undefined;
+  return hardest;
 }
 
 function shattered(actions: readonly DealtAction[], posed: PosedShards): LandedBlow | undefined {
