@@ -55,7 +55,7 @@ describe('the air pushed', () => {
       center: [0.6, 0.25, 0.6] as [number, number, number],
       size: [0.2, 0.1, 0.2] as [number, number, number],
     };
-    const gained = gatherPushes(air, [{ shape: box, impulse: [1e-3, 0, 0] }]);
+    const { gained } = gatherPushes(air, [{ shape: box, impulse: [1e-3, 0, 0] }]);
     const thick = 6 + 12 * (2 + 8 * 6);
     expect(gained[thin]).toBeGreaterThan(0);
     expect(gained[thin]).toBeCloseTo(gained[thick], 12);
@@ -101,6 +101,31 @@ describe('the air pushed', () => {
     expect(airVelocityAt(air, [0.75, 0.4, 0.6])[0]).toBeGreaterThan(0.1);
     expect(airVelocityAt(air, [0.6, 0.4, 0.9])[0]).toBeLessThan(0);
     for (const value of air.temperature) expect(value).toBeGreaterThan(280);
+  });
+
+  it('is dragged toward a body’s velocity and never past it, however often on a stale wind', () => {
+    const air = room();
+    air.u.fill(40);
+    const shape = {
+      kind: 'box' as const,
+      center: [0.6, 0.4, 0.6] as [number, number, number],
+      size: [0.4, 0.8, 0.4] as [number, number, number],
+    };
+    let last = 40;
+    for (let i = 0; i < 4; i++) {
+      // Each sized for the wind of 40 m/s that is no longer there
+      pushAir(air, [{ shape, toward: [3, 0, 0], taken: 0.6 }]);
+      const now = airVelocityAt(air, [0.6, 0.4, 0.6])[0];
+      expect(now).toBeCloseTo(3 + 0.4 * (last - 3), 6);
+      last = now;
+    }
+    // Two in one go as one after the other
+    const once = room();
+    once.u.fill(40);
+    const drag = { shape, toward: [3, 0, 0] as [number, number, number], taken: 0.6 };
+    pushAir(once, [drag, drag, drag, drag]);
+    expect(airVelocityAt(once, [0.6, 0.4, 0.6])[0]).toBeCloseTo(last, 6);
+    expect(airVelocityAt(air, [0.1, 0.4, 0.1])[0]).toBeCloseTo(40, 6);
   });
 
   it('reads the wind beyond the grid', () => {

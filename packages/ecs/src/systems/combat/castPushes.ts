@@ -9,6 +9,13 @@ export interface Push {
   impulse: Physics.Vec3;
 }
 
+/** The air within a shape losing the share `taken` of its velocity relative to `toward`, m/s. */
+export interface Drag {
+  shape: Physics.Volume.Shape;
+  toward: Physics.Vec3;
+  taken: number;
+}
+
 /** Momentum given outward from a cylinder's axis to its air, along the ground. */
 export interface Blast {
   shape: Physics.Volume.Cylinder;
@@ -157,51 +164,46 @@ export function impactBlast(center: ArrayLike<number>, energy: number): Blast | 
 const PLACED = 50;
 
 /**
- * What a body gives the air it moves through in a step: `volume` m³ standing `height` tall went
- * from `before` to `at` (its feet) through air moving at `air` m/s. The air takes the body's drag
- * (an upright one's) over the step, Δv the body's velocity relative to the air: air already
- * going along with the body takes nothing more, so a walk never drives the air past the walker's
- * own speed. It is given to the upright capsule about the place the body went through. Undefined
- * for a body the air keeps pace with, or one put somewhere else.
+ * What a body does to the air it moves through in a step: `volume` m³ standing `height` tall went
+ * from `before` to `at` (its feet) through air moving at `air` m/s. The air about the place it
+ * went through, an upright capsule, takes the body's drag (an upright one's) over the step, its
+ * exact solution: a share of its velocity relative to the body's, less than all of it however
+ * fast the wind or long the step, so a body never drives the air past its own speed. `air` sets
+ * how strong the drag is, not which way it goes, so it may be some frames old. Undefined for a
+ * body the air keeps pace with, or one put somewhere else.
  */
-export function wakePush(
+export function wakeDrag(
   before: ArrayLike<number>,
   at: ArrayLike<number>,
   volume: number,
   height: number,
   dt: number,
   air: ArrayLike<number>,
-): Push | undefined {
+): Drag | undefined {
   if (!(dt > 0) || !(volume > 0) || !(height > 0)) return undefined;
   const moved: Physics.Vec3 = [at[0] - before[0], at[1] - before[1], at[2] - before[2]];
   const distance = Math.hypot(moved[0], moved[1], moved[2]);
   if (distance / dt > PLACED) return undefined;
-  const relative: Physics.Vec3 = [
-    moved[0] / dt - air[0],
-    moved[1] / dt - air[1],
-    moved[2] / dt - air[2],
-  ];
-  const speed = Math.hypot(relative[0], relative[1], relative[2]);
+  const toward: Physics.Vec3 = [moved[0] / dt, moved[1] / dt, moved[2] / dt];
+  const speed = Math.hypot(toward[0] - air[0], toward[1] - air[1], toward[2] - air[2]);
   if (!(speed > 0)) return undefined;
   // As wide as it is deep
   const width = Math.sqrt(volume / height);
-  const drag = Physics.Fluid.dragForce(
-    [0, 0, 0],
-    Physics.const.AIR_DENSITY,
-    Physics.Fluid.Upright.dragArea(width, height),
-    relative,
-  );
   const radius = width / 2 + distance / 2;
   const x = 0.5 * (at[0] + before[0]);
   const y = 0.5 * (at[1] + before[1]);
   const z = 0.5 * (at[2] + before[2]);
-  return {
-    shape: {
-      kind: 'capsule',
-      from: [x, y + Math.min(radius, height / 2), z],
-      to: [x, y + Math.max(height - radius, height / 2), z],
-      radius,
-    },
-    impulse: [drag[0] * dt, drag[1] * dt, drag[2] * dt],
+  const shape: Physics.Volume.Capsule = {
+    kind: 'capsule',
+    from: [x, y + Math.min(radius, height / 2), z],
+    to: [x, y + Math.max(height - radius, height / 2), z],
+    radius,
   };
+  const density = Physics.const.AIR_DENSITY;
+  const rate = Physics.Fluid.dragRate(
+    density,
+    Physics.Fluid.Upright.dragArea(width, height),
+    density * Physics.Volume.measure(shape),
+  );
+  return { shape, toward, taken: 1 - Physics.Fluid.dragKept(rate, speed, dt) };
 }

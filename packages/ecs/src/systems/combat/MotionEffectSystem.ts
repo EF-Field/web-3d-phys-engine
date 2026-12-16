@@ -25,7 +25,7 @@ import { createVortexEntity } from '../../entities/areaEffects/vortex';
 import { resolveGLTFModel } from '../animation/skeletonModel';
 import { airFlowVelocity } from '../physics/airFlow';
 import { shedLoop } from '../physics/vortex';
-import { type Push, sweepPush, sweepVortex, type Vortex, wakePush } from './castPushes';
+import { type Push, sweepPush, sweepVortex, type Vortex, wakeDrag } from './castPushes';
 
 // m/s: a blade whose middle moves slower than this is carried, not swung: it sweeps nothing (a
 // swing's middle runs at 10 m/s and more, a weapon carried at a walk at 1 to 2)
@@ -117,7 +117,8 @@ export class MotionEffectSystem extends System {
         middle[1] += 0.5 * source.height * unit;
         vec3.scale(air, airFlowVelocity(air, flow, middle), 1 / unit);
       }
-      this.dealPush(out, wakePush(before, at, source.volume, source.height, deltaTime, air));
+      const wake = wakeDrag(before, at, source.volume, source.height, deltaTime, air);
+      if (wake) dealAction(out, { kind: 'drag', ...wake, shape: inWorld(wake.shape, unit) });
       before.set(at);
     }
   }

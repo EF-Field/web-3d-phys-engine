@@ -8,8 +8,10 @@ const KEPT = 256;
 /**
  * What acts on the world at one moment, shapes in world units, the rest in SI; each read once
  * by whatever it moves, by its `serial`:
- * - `push`: the air within the shape takes `impulse` N·s (a blade sweeping through it, a body
- *   walking through it);
+ * - `push`: the air within the shape takes `impulse` N·s (a blade sweeping through it);
+ * - `drag`: the air within the shape loses the share `taken` of its velocity relative to
+ *   `toward`, m/s (a body going through it at that velocity): what that comes to is worked out
+ *   on the velocity the air has when it takes it;
  * - `blast`: the air within the cylinder takes `impulse` N·s outward from its axis, along the
  *   ground: the air there set moving at `speed` m/s;
  * - `kick`: every mass within the shape, the air and the props alike, gains `velocity` or that
@@ -29,6 +31,7 @@ const KEPT = 256;
  */
 export type DealtAction = { serial: number } & (
   | { kind: 'push'; shape: Physics.Volume.Shape; impulse: Physics.Vec3 }
+  | { kind: 'drag'; shape: Physics.Volume.Shape; toward: Physics.Vec3; taken: number }
   | { kind: 'blast'; shape: Physics.Volume.Cylinder; impulse: number; speed: number }
   | {
       kind: 'kick';

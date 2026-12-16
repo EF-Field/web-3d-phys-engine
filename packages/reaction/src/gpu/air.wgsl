@@ -362,8 +362,13 @@ fn settle(@builtin(global_invocation_id) id: vec3<u32>) {
 // ---- The flow -----------------------------------------------------------------------------
 
 // The frame's pushes onto the faces the cell holds (air/momentum.ts): a face between two cells
-// moves by the mean of what the two gained; the boundary's faces are the walls' and the
-// atmosphere's
+// loses the mean of the shares of its velocity the two's pushes take and gains the mean of what
+// they give; the boundary's faces are the walls' and the atmosphere's
+fn pushed(i: u32, j: u32, velocity: f32, axis: u32) -> f32 {
+    return velocity + 0.5 * (field(F_PUSH_X + axis, i) + field(F_PUSH_X + axis, j))
+        - 0.5 * (field(F_PUSH_TAKEN, i) + field(F_PUSH_TAKEN, j)) * velocity;
+}
+
 @compute @workgroup_size(64)
 fn push(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
@@ -373,13 +378,13 @@ fn push(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = coords(i);
     let n = size();
     if (c.x + 1u < n.x) {
-        add_field(F_EAST, i, 0.5 * (field(F_PUSH_X, i) + field(F_PUSH_X, i + 1u)));
+        set_field(F_EAST, i, pushed(i, i + 1u, field(F_EAST, i), 0u));
     }
     if (c.y + 1u < n.y) {
-        add_field(F_TOP, i, 0.5 * (field(F_PUSH_Y, i) + field(F_PUSH_Y, i + n.x)));
+        set_field(F_TOP, i, pushed(i, i + n.x, field(F_TOP, i), 1u));
     }
     if (c.z + 1u < n.z) {
-        add_field(F_NORTH, i, 0.5 * (field(F_PUSH_Z, i) + field(F_PUSH_Z, i + n.x * n.y)));
+        set_field(F_NORTH, i, pushed(i, i + n.x * n.y, field(F_NORTH, i), 2u));
     }
 }
 
@@ -453,6 +458,7 @@ fn clear_push(@builtin(global_invocation_id) id: vec3<u32>) {
     set_field(F_PUSH_X, i, 0.0);
     set_field(F_PUSH_Y, i, 0.0);
     set_field(F_PUSH_Z, i, 0.0);
+    set_field(F_PUSH_TAKEN, i, 0.0);
 }
 
 // 1/s: the expansion a cell's pressure above the atmosphere's asks of it over the step

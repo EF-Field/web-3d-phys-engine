@@ -69,10 +69,12 @@ const FIELDS = [
   // the reference) the frame's uses give it, served in full
   'useShare',
   'useHeat',
-  // m/s the frame's pushes give the cell's air, as a mean over the cell, by axis
+  // m/s the frame's pushes give the cell's air by axis, and the share of its own velocity they
+  // take, as means over the cell
   'pushX',
   'pushY',
   'pushZ',
+  'pushTaken',
   // The magic forces on the cell (air/forces.ts): m/s² by axis, the rate it is brought toward a
   // velocity and that velocity times the rate by axis (each axis triple consecutive), the share
   // of itself it sends away per second

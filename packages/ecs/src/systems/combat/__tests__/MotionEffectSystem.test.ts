@@ -102,6 +102,19 @@ describe('MotionEffectSystem', () => {
       { kind: K }
     >[];
 
+  // One drag: that of a body of 0.065 m³ and 1.65 m walking at 3 m/s through still air over a
+  // step, ½·ρ·C_d·A·v²·dt of momentum less what the air loses of it as it picks up speed
+  const expectWalk = () => {
+    expect(of('push')).toHaveLength(0);
+    expect(of('drag')).toHaveLength(1);
+    const [{ shape, toward, taken }] = of('drag');
+    expect(toward[0]).toBeCloseTo(3, 5);
+    const given = taken * 3 * Physics.const.AIR_DENSITY * Physics.Volume.measure(shape);
+    const width = Math.sqrt(0.065 / 1.65);
+    const first = Physics.const.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5;
+    expect(given).toBeCloseTo(first * (1 - taken), 6);
+  };
+
   it('deals nothing while no move is on and nothing moves', async () => {
     await world.updateRender(dt);
     weapon.setPosition([0.25, 1, 0]);
@@ -169,8 +182,7 @@ describe('MotionEffectSystem', () => {
     await world.updateRender(dt);
     body.setPosition([0.05, 0, 0]);
     await world.updateRender(dt);
-    const width = Math.sqrt(0.065 / 1.65);
-    expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
+    expectWalk();
     out.dealt.length = 0;
     body.setPosition([20, 0, 0]);
     await world.updateRender(dt);
@@ -196,7 +208,8 @@ describe('MotionEffectSystem', () => {
     world.addEntity(scene);
     body.setPosition([20.05, 0, 0]);
     await world.updateRender(dt);
-    expect(total()).toBeCloseTo(0, 9);
+    expect(total()).toBe(0);
+    for (const { taken } of of('drag')) expect(taken).toBeCloseTo(0, 5);
   });
 
   it('scales a sweep by the character’s strike gain and its tier’s gain, never the walk', async () => {
@@ -210,8 +223,7 @@ describe('MotionEffectSystem', () => {
     casts.active.length = 0;
     body.setPosition([0.05, 0, 0]);
     await world.updateRender(dt);
-    const width = Math.sqrt(0.065 / 1.65);
-    expect(total()).toBeCloseTo(Physics.const.AIR_DENSITY * width * 1.65 * 0.05 * 3 * 0.5, 6);
+    expectWalk();
   });
 
   it('sets off an impact around the caster once, as heavy as its fall and the impact gain', async () => {
@@ -405,6 +417,7 @@ describe('MotionEffectSystem', () => {
     body.setPosition([0, 1.8, 0]);
     await world.updateRender(dt);
     expect(source.fallFrom).toBe(2);
+    expect(of('drag')).toHaveLength(1);
     // Released and taken again for a character standing elsewhere
     source.recreate({
       mass: 60,
@@ -417,7 +430,8 @@ describe('MotionEffectSystem', () => {
     out.dealt.length = 0;
     body.setPosition([20, 0, 0]);
     await world.updateRender(dt);
-    expect(out.dealt.filter((action) => action.kind === 'push')).toHaveLength(0);
+    expect(of('push')).toHaveLength(0);
+    expect(of('drag')).toHaveLength(0);
     expect(source.fallFrom).toBe(0);
   });
 });

@@ -331,7 +331,8 @@ export class AirField<K = unknown> {
     // The mirror shows the flow as the GPU's step balanced it, never a push as it was given:
     // the pushes on their way only bound the flow the steps are sized for
     if (this.pushes.length > 0) {
-      const gained = gatherPushes(air, this.pushes);
+      const { gained, taken } = gatherPushes(air, this.pushes);
+      write.set('pushTaken', Float32Array.from(taken));
       ['pushX', 'pushY', 'pushZ'].forEach((name, axis) => {
         write.set(name, Float32Array.from(gained.subarray(axis * cells, (axis + 1) * cells)));
       });
