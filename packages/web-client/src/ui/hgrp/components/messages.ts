@@ -166,8 +166,8 @@ const en = {
     logic: 'Logic',
     logicHint: 'A logic tick on the main thread',
     physics: 'Physics',
-    physicsHint: (piles: number, bodies: number, shards: number, world: number, dropped: number) =>
-      `Prop worker call: piles ${piles} · bodies ${bodies} · shards ${shards} · rapier ${world} ms` +
+    physicsHint: (piles: number, bodies: number, world: number, dropped: number) =>
+      `Prop worker call: piles and shards ${piles} · bodies ${bodies} · rapier ${world} ms` +
       (dropped > 0 ? `; behind, ${dropped} ms of simulated time dropped` : ''),
     physicsIdle: 'idle',
     pixelRatio: 'Pixel density',
@@ -829,8 +829,8 @@ const zh: Messages = {
     logic: '逻辑',
     logicHint: '主线程上的一次逻辑 tick',
     physics: '物理',
-    physicsHint: (piles: number, bodies: number, shards: number, world: number, dropped: number) =>
-      `道具 worker 一次调用：堆 ${piles} · 刚体 ${bodies} · 碎块 ${shards} · rapier ${world} ms` +
+    physicsHint: (piles: number, bodies: number, world: number, dropped: number) =>
+      `道具 worker 一次调用：堆与碎块 ${piles} · 刚体 ${bodies} · rapier ${world} ms` +
       (dropped > 0 ? `；追不上，丢弃了 ${dropped} ms 模拟时间` : ''),
     physicsIdle: '空闲',
     pixelRatio: '像素密度',

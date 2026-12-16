@@ -1,3 +1,4 @@
+import { loadKernels } from '@kernels/load';
 import RAPIER from '@dimforge/rapier3d-simd-compat';
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
@@ -69,22 +70,22 @@ describe('the vortices a blade sheds, as the props feel them', () => {
     await RAPIER.init();
   });
 
-  it('turn the air about the loop’s edges, in world units, and drive it through its middle', () => {
+  it('turn the air about the loop’s edges, in world units, and drive it through its middle', async () => {
     const facts = new PropFacts(RAPIER);
     facts.take({ ...emptyInput(), dt: 1 / 60, vortices: [loop(1)] });
-    const air = new SimpleAir(facts);
-    const middle = air.velocity(vec3.create(), [UNIT / 2, 0, UNIT / 2], 0, still, vec3.create());
+    const air = new SimpleAir(facts, await loadKernels());
+    const middle = air.velocity(vec3.create(), [UNIT / 2, 0, UNIT / 2], 0, still);
     // Right-handed about +y: the air runs up through it
     expect(middle[1]).toBeGreaterThan(0);
     // Near one edge it turns about it as a long line does, Γ/(2πd), in world units a second
     const d = 0.2;
-    const near = air.velocity(vec3.create(), [UNIT / 2, d * UNIT, 0], 0, still, vec3.create());
+    const near = air.velocity(vec3.create(), [UNIT / 2, d * UNIT, 0], 0, still);
     const line = (1 / (2 * Math.PI * d)) * UNIT;
     expect(Math.hypot(...near)).toBeGreaterThan(0.5 * line);
     expect(Math.hypot(...near)).toBeLessThan(1.5 * line);
     expect(air.mayReach(0.5 * line)).toBe(true);
     // Far beyond its reach it moves nothing
-    const far = air.velocity(vec3.create(), [50 * UNIT, 0, 0], 0, still, vec3.create());
+    const far = air.velocity(vec3.create(), [50 * UNIT, 0, 0], 0, still);
     expect(Array.from(far)).toEqual([0, 0, 0]);
   });
 

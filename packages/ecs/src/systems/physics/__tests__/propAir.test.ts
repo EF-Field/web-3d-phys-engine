@@ -23,7 +23,7 @@ import type { World } from '../../../core/ecs/World';
 import type { Vec3 } from '../../../types/types';
 import { createRigidProps, scatterProps } from '../../../entities/rigidProps';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
-import { aeroForce, airAt, flightDrag, liftSpeed, peel } from '../propAir';
+import { aeroForce, airAt, type BlastWave, flightDrag, liftSpeed, peel } from '../propAir';
 
 // A caster of 10 kg, 1 m tall, landing from IMPACT_DROP m: the energy that sets the air within
 // 1 m going at 14 m/s, all of it the air's
@@ -443,22 +443,25 @@ describe('prop air', () => {
 });
 
 describe('airAt', () => {
-  const still = () => vec3.create();
+  const blown = (point: [number, number, number], wave: BlastWave) => {
+    const out = vec3.create();
+    airAt(out, point, [], [wave]);
+    return out;
+  };
   it('blows out along the ground behind a blast wave’s front, fading to still air a width behind it', () => {
     const wave = { center: vec3.fromValues(0, 0, 0), front: 3, width: 1, peak: 10, depth: 0.5 };
-    const at = (x: number) => airAt(vec3.create(), [x, 0, 0], [], [wave], 0, still, vec3.create());
+    const at = (x: number) => blown([x, 0, 0], wave);
     expect(at(2.999)[0]).toBeCloseTo(10, 1);
     expect(at(2.5)[0]).toBeCloseTo(5, 4);
     expect(vec3.length(at(1.9))).toBe(0);
     expect(vec3.length(at(3.1))).toBe(0);
     // Over the ring its air keeps along the ground, slower higher up and still half a width up;
     // straight over the blast none goes up
-    const over = (y: number) =>
-      airAt(vec3.create(), [2.5, y, 0], [], [wave], 0, still, vec3.create());
+    const over = (y: number) => blown([2.5, y, 0], wave);
     expect(over(0.25)[0]).toBeCloseTo(2.5, 4);
     expect(over(0.25)[1]).toBe(0);
     expect(vec3.length(over(0.5))).toBe(0);
-    const above = airAt(vec3.create(), [0, 2.5, 0], [], [wave], 0, still, vec3.create());
+    const above = blown([0, 2.5, 0], wave);
     expect(vec3.length(above)).toBe(0);
   });
 });

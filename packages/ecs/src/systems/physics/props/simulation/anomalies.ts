@@ -102,7 +102,7 @@ export class PropWatch {
           position: new Float32Array(count * 3),
           still: new Uint16Array(count),
           aloft: new Uint8Array(count),
-          piled: field.modules?.heap.size ?? 0,
+          piled: field.modules?.heap?.size ?? 0,
         };
         this.tracks.set(field.id, track);
       }
@@ -211,10 +211,10 @@ export class PropWatch {
       if (gone >= DROP_MIN) {
         found.push({ kind: 'retiredBurst', call, field: id, count: gone, detail: context });
       }
-      const { modules } = field;
-      if (modules) {
+      const { heap, flight, embodied } = field.modules ?? {};
+      if (heap) {
         const before = track.piled;
-        const now = modules.heap.size;
+        const now = heap.size;
         if (before - now >= DROP_MIN && before - now >= DROP_SHARE * before) {
           found.push({
             kind: 'pileDrop',
@@ -228,8 +228,8 @@ export class PropWatch {
               left,
               into,
               from: left > 0 ? { low, high } : undefined,
-              airborne: modules.flight.size,
-              queued: modules.embodied.size,
+              airborne: flight?.size,
+              queued: embodied?.size,
               live: field.live.size,
               retired: gone,
               flow: this.history.slice(-6),

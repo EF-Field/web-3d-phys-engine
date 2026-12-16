@@ -3,6 +3,7 @@ import type { Scope } from '../../../../core/spatial/Scope';
 import type { Vec3 } from '../../../../types/types';
 import type { ParticleRandom } from '../../../rendering/particles/random';
 import type { AirSource } from '../../propAir';
+import type { BoxContacts } from '../models/boxContacts';
 import type { FieldRows } from '../models/fieldRows';
 import type { PropFacts, PropSweep } from '../facts/facts';
 import type { PropFlight } from '../models/flight';
@@ -21,6 +22,7 @@ export interface PropStep {
   readonly random: ParticleRandom;
   readonly flight: PropFlight;
   readonly sampler: FieldRows;
+  readonly contacts: BoxContacts;
   /** Writes a prop's pose as the rows hold it. */
   posed(index: number): void;
 }
@@ -62,8 +64,12 @@ export interface PropModule {
 export interface PropHolder {
   // What a prop in it is to the main thread (PropState)
   readonly state: number;
+  // How many are in it
+  readonly size: number;
   /** A prop in it is put elsewhere. */
   release(index: number): void;
+  /** A prop in it has another size from here on (PropRows.halves). */
+  resized?(index: number): void;
 }
 
 /** The velocity (world units a second, into `out` at `offset`) a prop at `position` leaves with. */
@@ -80,8 +86,11 @@ export interface Leave {
 
 /** Where a prop in free motion goes. */
 export interface FreeRole {
-  /** Sets a prop flying from its pose at its velocity (PropRows), off ground at `ground`. */
-  take(index: number, ground: number, ballistic?: boolean): void;
+  /**
+   * Sets a prop flying from its pose at its velocity (PropRows), off ground at `ground`, turning
+   * at `spin` (radians a second, three numbers) or, without one, as its leaving has it turn.
+   */
+  take(index: number, ground: number, ballistic?: boolean, spin?: ArrayLike<number>): void;
   /** A blow has struck a prop: no other strikes it for a moment. */
   hit(index: number): void;
   /** Visits the props flying in the cells `scope` reaches into, each with its velocity now. */
@@ -133,12 +142,13 @@ export interface GatherRole {
 export interface PropRoles {
   free: FreeRole;
   rest: RestRole;
-  bodies: BodyRole;
+  // None where the props are never bodies of the world's
+  bodies?: BodyRole;
   clusters?: GatherRole;
 }
 
 /** Sends a prop off, at its velocity (PropRows), from over ground at `ground`. */
 export function sendOff(roles: PropRoles, index: number, ground: number, leave: Leave): void {
-  if (leave.body) roles.bodies.queue(index);
+  if (leave.body && roles.bodies) roles.bodies.queue(index);
   else roles.free.take(index, ground, leave.ballistic);
 }

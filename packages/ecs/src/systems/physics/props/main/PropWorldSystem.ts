@@ -107,8 +107,8 @@ export class PropWorldSystem extends System {
   // its props are blended
   private since = 0;
   private span = 0;
-  // Of it, by part: the fields' modules, the forces on the bodies, the shards, the world's steps
-  phases: PropPhases = { modules: 0, bodies: 0, shards: 0, world: 0, stages: {} };
+  // Of it, by part: the fields' modules, the forces on the bodies, the world's steps
+  phases: PropPhases = { modules: 0, bodies: 0, world: 0, stages: {} };
   // What the simulation's self-checks found, reported on the console
   readonly anomalies = new PropAnomalyLog();
 
@@ -232,7 +232,7 @@ export class PropWorldSystem extends System {
     for (const entity of this.world.getEntitiesWithComponents([RigidPropsComponent])) {
       const component = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
       const field = this.register(component);
-      const bulk = component.modules?.heap.bulk;
+      const bulk = component.modules?.heap?.bulk;
       if (bulk !== undefined && bulk !== field.bulk) {
         field.bulk = bulk;
         this.pending.fields.push({ kind: 'bulk', id: field.id, bulk });
@@ -252,7 +252,7 @@ export class PropWorldSystem extends System {
       fieldOutput(output, count),
       startPoses(component),
       unit,
-      component.modules?.heap.bulk,
+      component.modules?.heap?.bulk,
       () => {
         this.pending.fields.push({ kind: 'remove', id });
       },
@@ -277,7 +277,8 @@ export class PropWorldSystem extends System {
         scale: prop.scale ?? 1,
         dormant: prop.dormant ?? false,
       })),
-      shards: component.shards,
+      table: component.table,
+      spentStrike: component.spentStrike,
       modules: component.modules,
       output,
     });
@@ -461,7 +462,7 @@ export class PropWorldSystem extends System {
         InstanceRenderComponent.componentName,
       ).batches;
       const { modules, highlight } = component;
-      const halves = component.shards?.table.halfExtents;
+      const halves = component.table?.halfExtents;
       const every = fresh && field.tinted !== highlight;
       if (fresh) field.tinted = highlight;
       const show = (i: number) => {
@@ -497,8 +498,8 @@ export class PropWorldSystem extends System {
 // The poses the field's props enter the world at; a dormant one draws nothing
 function startPoses(component: RigidPropsComponent): Float32Array {
   const poses = new Float32Array(component.count * POSE_FLOATS);
-  if (component.shards) {
-    const { count, positions, rotations } = component.shards.table;
+  if (component.table) {
+    const { count, positions, rotations } = component.table;
     for (let i = 0; i < count; i++) {
       const at = i * POSE_FLOATS;
       for (let k = 0; k < 3; k++) poses[at + k] = positions[3 * i + k];

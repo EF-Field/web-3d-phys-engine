@@ -3,7 +3,10 @@ import { ColliderComponent } from '../../../components/physics/ColliderComponent
 import { PhysicsZoneComponent } from '../../../components/physics/PhysicsZoneComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
 import { dealAction } from '../../../components/physics/WorldActionsComponent';
+import { createWorldEffect } from '../../../entities/areaEffects/worldEffect';
 import { createShardField } from '../../../entities/shards';
+import { PropState } from '../props/protocol';
+import type { Tumbling } from '../props/modules/Tumbling';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
 
 const STRIKE = 7;
@@ -47,18 +50,23 @@ describe('shards as loose props', () => {
     return createShardField(t.world, {
       label: 'shards',
       unit: 1,
-      shards: { lifetime, spentStrike: STRIKE, table },
+      lifetime,
+      spentStrike: STRIKE,
+      table,
       tints: all.map(() => 0xffffff),
     }).getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
   };
 
   // Where a shard is and how fast it goes, as the simulation has it
   const shard = (field: RigidPropsComponent, index = 0) => {
-    const { shards: batch } = t.field(field);
-    const slot = batch!.index.subarray(0, batch!.total).indexOf(index);
-    const of = (values: ArrayLike<number>) => [0, 1, 2].map((k) => values[3 * slot + k]);
-    return { position: of(batch!.position), velocity: of(batch!.velocity), slot };
+    const { rows } = t.field(field).modules!;
+    const of = (values: ArrayLike<number>, at: number) => [0, 1, 2].map((k) => values[at + k]);
+    return { position: of(rows.pose, 7 * index), velocity: of(rows.velocity, 3 * index) };
   };
+
+  // How many there are, tumbling or lying still, and how many tumble
+  const awake = (field: RigidPropsComponent) => t.field(field).modules!.free.size;
+  const total = (field: RigidPropsComponent) => awake(field) + t.field(field).modules!.rest.size;
 
   const simulated = () => {
     const zone = t.world.createEntity('object');
@@ -71,12 +79,12 @@ describe('shards as loose props', () => {
   it('enter the world at their own size, mass and velocity, without bodies', async () => {
     const field = shards([{ half: [0.1, 0.05, 0.02], velocity: [3, 0, 0], spin: [0, 2, 0] }]);
     await t.run(1 / 60);
-    const { shards: batch, masses, live } = t.field(field);
+    const { modules, halves, masses, live } = t.field(field);
     expect(live.size).toBe(0);
-    expect([...batch!.half].map((value) => +value.toFixed(5))).toEqual([0.1, 0.05, 0.02]);
+    expect([...halves].map((value) => +value.toFixed(5))).toEqual([0.1, 0.05, 0.02]);
     expect(masses[0]).toBeCloseTo(8000 * 0.1 * 0.05 * 0.02, 4);
     expect(shard(field).velocity[0]).toBeCloseTo(3, 1);
-    expect(batch!.spin[1]).toBeCloseTo(2, 1);
+    expect((modules!.free as Tumbling).spin[1]).toBeCloseTo(2, 1);
   });
 
   it('go through each other, land on the floor and lie still', async () => {
@@ -87,7 +95,7 @@ describe('shards as loose props', () => {
       expect(position[1]).toBeCloseTo(0.05, 2);
       expect(Math.abs(position[0])).toBeLessThan(0.6);
     }
-    expect(t.field(field).shards!.awake).toBe(0);
+    expect(awake(field)).toBe(0);
   });
 
   it('a whole body of them, thrown apart, comes to rest on the floor and none under it', async () => {
@@ -100,8 +108,7 @@ describe('shards as loose props', () => {
       })),
     );
     await t.run(6);
-    const { shards: batch } = t.field(field);
-    expect(batch!.awake).toBeLessThan(8);
+    expect(awake(field)).toBeLessThan(8);
     for (let i = 0; i < 400; i++) {
       expect(shard(field, i).position[1]).toBeGreaterThan(0.01);
       expect(shard(field, i).position[1]).toBeLessThan(0.07);
@@ -126,19 +133,40 @@ describe('shards as loose props', () => {
     for (const index of [0, 1, 2]) expect(shard(field, index).position[0]).toBeLessThan(1.9);
   });
 
+  it('are stopped by what comes into their way as they set off, or after', async () => {
+    const shelf = (y: number) => {
+      const entity = t.world.createEntity('object');
+      entity.addComponent(
+        t.world.createComponent(ColliderComponent, {
+          shape3D: { kind: 'box', center: [0, y, 0], halfExtents: [1, 0.1, 1] },
+        }),
+      );
+      t.world.addEntity(entity);
+    };
+    shelf(9);
+    const early = shards([{ position: [0, 12, 0] }]);
+    await t.run(3);
+    expect(shard(early).position[1]).toBeCloseTo(9.15, 1);
+    const late = shards([{ position: [0, 8, 0] }]);
+    await t.run(0.3);
+    shelf(5);
+    await t.run(3);
+    expect(shard(late).position[1]).toBeCloseTo(5.15, 1);
+  });
+
   it('shrink away over the end of their life, all gone by it', async () => {
     const field = shards(
       Array.from({ length: 50 }, () => ({})),
       2,
     );
     await t.run(1);
-    expect(t.field(field).shards!.total).toBe(50);
+    expect(total(field)).toBe(50);
     await t.run(0.6);
-    const left = t.field(field).shards!.total;
+    const left = total(field);
     expect(left).toBeGreaterThan(0);
     expect(left).toBeLessThan(50);
     await t.run(0.6);
-    expect(t.field(field).shards!.total).toBe(0);
+    expect(total(field)).toBe(0);
     for (let i = 0; i < 50; i++) expect(t.field(field).poses[8 * i + 7]).toBe(0);
   });
 
@@ -171,7 +199,7 @@ describe('shards as loose props', () => {
     const field = shards([{}]);
     simulated();
     await t.run(2);
-    expect(t.field(field).shards!.awake).toBe(0);
+    expect(awake(field)).toBe(0);
     const [x, , z] = shard(field).position;
     t.actions.sweeping = [STRIKE + 2];
     dealAction(t.actions, {
@@ -189,6 +217,32 @@ describe('shards as loose props', () => {
     expect(shard(field).velocity[0]).toBeGreaterThan(0.5);
     // At 20 m/s friction takes three and a half seconds to stop what slides, and it ends up rolling
     await t.run(6);
-    expect(t.field(field).shards!.awake).toBe(0);
+    expect(awake(field)).toBe(0);
+  });
+
+  it('lying still, are lifted by a force field and tell the main thread where they are', async () => {
+    const field = shards([{}], 5);
+    const state = () => t.field(field).states[0];
+    await t.run(1 / 60);
+    expect(state()).toBe(PropState.MOVING);
+    await t.run(2);
+    expect(state()).toBe(PropState.ASLEEP);
+    const { position } = shard(field);
+    createWorldEffect(
+      t.world,
+      {
+        kind: 'field',
+        region: { kind: 'sphere', center: [0, 0, 0], radius: 4 },
+        law: { kind: 'uniform', acceleration: [0, 30, 0] },
+        damping: 0,
+        seconds: 1,
+      },
+      { at: [0, 0, 0], unit: 1 },
+    );
+    await t.run(0.2);
+    expect(state()).toBe(PropState.MOVING);
+    expect(shard(field).position[1]).toBeGreaterThan(position[1] + 0.1);
+    await t.run(3);
+    expect(state()).toBe(PropState.DORMANT);
   });
 });

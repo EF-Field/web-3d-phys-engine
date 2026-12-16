@@ -133,7 +133,7 @@ export function hgrpLeafFall(world: World): LeafFallSettings | undefined {
     capacity: field.props.length,
     radius: emitter.radius / hgrpStage.globalScale,
     pile: field.modules !== undefined,
-    bulk: field.modules?.heap.bulk ?? LEAF_FALL_PARAMS.bulk.default,
+    bulk: field.modules?.heap?.bulk ?? LEAF_FALL_PARAMS.bulk.default,
     showPile: field.highlight,
     size: [emitter.size[0], emitter.size[1]],
     palette,
@@ -161,7 +161,7 @@ export function setHGRPLeafFall<K extends keyof LeafFallSettings>(
       break;
     case 'bulk': {
       const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-      if (field.modules) field.modules.heap.bulk = value as number;
+      if (field.modules?.heap) field.modules.heap.bulk = value as number;
       break;
     }
     case 'showPile': {

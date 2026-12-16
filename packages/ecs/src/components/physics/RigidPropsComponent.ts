@@ -2,7 +2,7 @@ import type { GLTFMaterial } from '@renderer/assets/GltfModel';
 import type { ProceduralMaterial } from '@renderer/material/procedural';
 import { Component } from '../../core/ecs/Component';
 import type { Vec3 } from '../../types/types';
-import type { PropModuleSettings, ShardSettings } from '../../systems/physics/props/protocol';
+import type { PropModuleSettings, PropTable } from '../../systems/physics/props/protocol';
 import type { RegisteredField } from '../../systems/physics/props/main/registeredField';
 
 /**
@@ -62,9 +62,12 @@ export interface RigidPropsProps {
   unit: number;
   kinds: RigidPropKind[];
   props: RigidProp[];
-  // The pieces of one broken body, which need no rigid body each: the field's props, for `props`,
-  // boxes of one kind a metre to the half extent
-  shards?: ShardSettings;
+  // The field's props, for `props`, when they are too many for an object each: boxes of kind 0, a
+  // metre to the half extent
+  table?: PropTable;
+  // A sweep strike that passes through them, its momentum given up already
+  spentStrike?: number;
+  modules?: PropModuleSettings;
 }
 
 /**
@@ -80,11 +83,12 @@ export class RigidPropsComponent extends Component {
   props: RigidProp[] = [];
   // Each prop's place in its kind's batch
   slots = new Int32Array(0);
-  // What the field's props do together out of the world, every one of them: heaps, clusters
+  // How the field's props are out of the world, every one of them: in heaps, in clusters
   modules?: PropModuleSettings;
   // Tints each prop by where it is: in a heap, a cluster, flying, moving, asleep
   highlight = false;
-  shards: ShardSettings | undefined = undefined;
+  table: PropTable | undefined = undefined;
+  spentStrike: number | undefined = undefined;
   stats: RigidPropsStats | undefined;
   // The field in the prop simulation, while it is registered there
   field: RegisteredField | undefined = undefined;
@@ -113,7 +117,7 @@ export class RigidPropsComponent extends Component {
 
   /** How many props the field has. */
   get count(): number {
-    return this.shards?.table.count ?? this.props.length;
+    return this.table?.count ?? this.props.length;
   }
 
   /** How many props there are of each kind. */
@@ -149,19 +153,22 @@ export class RigidPropsComponent extends Component {
     this.slots = new Int32Array(0);
     this.modules = undefined;
     this.highlight = false;
-    this.shards = undefined;
+    this.table = undefined;
+    this.spentStrike = undefined;
     this.stats = undefined;
     this.field = undefined;
   }
 
-  private assign({ unit, kinds, props, shards }: RigidPropsProps): void {
-    this.shards = shards;
+  private assign({ unit, kinds, props, table, spentStrike, modules }: RigidPropsProps): void {
+    this.table = table;
+    this.spentStrike = spentStrike;
+    this.modules = modules;
     this.unit = unit;
     this.kinds = kinds;
     this.props = props;
     const next = kinds.map(() => 0);
-    this.slots = shards
-      ? Int32Array.from({ length: shards.table.count }, (_, i) => i)
+    this.slots = table
+      ? Int32Array.from({ length: table.count }, (_, i) => i)
       : Int32Array.from(props, (prop) => next[prop.kind]++);
   }
 }

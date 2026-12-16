@@ -12,7 +12,7 @@ import type { Component } from '../core/ecs/Component';
 import type { Entity } from '../core/ecs/Entity';
 import type { World } from '../core/ecs/World';
 import { type LandedBlow, type PosedShards, shardRotation } from '../systems/physics/shatter';
-import type { ShardSettings, ShardTable } from '../systems/physics/props/protocol';
+import type { PropTable } from '../systems/physics/props/protocol';
 import { stretchRows, writeRows } from '../systems/physics/props/main/rows';
 
 const MATERIAL: GLTFMaterial = {
@@ -50,7 +50,7 @@ export function createShards(
     volume += volumes[i] * (posed.scales[i] / unit) ** 3;
   }
   const count = there.length;
-  const table: ShardTable = {
+  const table: PropTable = {
     count,
     positions: new Float32Array(3 * count),
     rotations: new Float32Array(4 * count),
@@ -113,7 +113,9 @@ export function createShards(
     {
       label: `${broken.getLabel() || broken.id} shards`,
       unit,
-      shards: { lifetime, spentStrike: blow.strike, table },
+      lifetime,
+      spentStrike: blow.strike,
+      table,
       tints,
     },
     [
@@ -132,7 +134,11 @@ export interface ShardFieldProps {
   label: string;
   // World units per metre
   unit: number;
-  shards: ShardSettings;
+  // Seconds they are there
+  lifetime: number;
+  // The strike that broke the body they are of: it passes through them
+  spentStrike?: number;
+  table: PropTable;
   // sRGB, 0xRRGGBB each
   tints: ArrayLike<number>;
 }
@@ -140,10 +146,9 @@ export interface ShardFieldProps {
 /** Shards as a field of loose props (RigidPropsComponent), drawn as one instance batch. */
 export function createShardField(
   world: World,
-  { label, unit, shards, tints }: ShardFieldProps,
+  { label, unit, lifetime, spentStrike, table, tints }: ShardFieldProps,
   extra: Component[] = [],
 ): Entity {
-  const { table } = shards;
   const records = new Float32Array(MESH_INSTANCE_FLOATS * table.count);
   for (let shard = 0; shard < table.count; shard++) writeShard(records, table, shard, tints[shard]);
   const entity = world.createEntity('object');
@@ -153,7 +158,9 @@ export function createShardField(
       unit,
       kinds: [{ id: 'shard', halfExtents: [1, 1, 1], mass: 1, air: 'body', material: MATERIAL }],
       props: [],
-      shards,
+      table,
+      spentStrike,
+      modules: { motion: 'box', lifetime },
     }),
   );
   entity.addComponent(
@@ -183,7 +190,7 @@ const POSE = new Float32Array(7);
 // What draws a shard where the body had it; PropWorldSystem writes its poses from then on
 function writeShard(
   records: Float32Array,
-  { positions, rotations, halfExtents }: ShardTable,
+  { positions, rotations, halfExtents }: PropTable,
   shard: number,
   color: number,
 ): void {

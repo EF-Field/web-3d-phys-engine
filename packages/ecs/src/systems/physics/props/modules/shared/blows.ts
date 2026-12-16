@@ -2,7 +2,27 @@ import { Physics } from '@physics';
 import type { vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../../../../types/types';
 import type { PropSweep } from '../../facts/facts';
+import type { PropField } from '../../simulation/PropWorld';
 import type { FreeRole, Given, PropStep } from '../PropModule';
+
+/**
+ * Seconds: how long after a blow has struck a prop no other strikes it. A blade goes on through
+ * what it has just struck for some frames, and what it struck goes on with it.
+ */
+export const STRUCK_IMMUNE = 0.1;
+
+/**
+ * Whether a blade's strike meets a prop for the first time, which is taken to have been struck by
+ * it from here on; never for the strike the field's props come from.
+ */
+export function firstStruck({ strike, hits }: PropSweep, field: PropField, index: number): boolean {
+  if (strike === field.spentStrike) return false;
+  // Bodies' handles are not negative: the two never take each other's place in `hits`
+  const key = -(field.id * 2 ** 20 + index + 1);
+  if (hits.has(key)) return false;
+  hits.add(key);
+  return true;
+}
 
 /** What a blade gives a prop it passes through, as it moves (PropModel.strike). */
 export function struckMoving({ models, field }: PropStep, sweep: PropSweep): Given {

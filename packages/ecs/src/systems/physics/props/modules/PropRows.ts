@@ -12,10 +12,10 @@ export interface PropRowsSettings {
   bulk: number;
   // World units a metre
   unit: number;
-  // Per prop: its thickness, world units, at its scale
-  thickness: (index: number) => number;
-  // Per prop: its mass, kept by whoever sizes the props
+  // Per prop, kept by whoever sizes the props: its mass, and its half extents, world units, at its
+  // scale (three numbers)
   masses: Float64Array;
+  halves: Float64Array;
 }
 
 /**
@@ -33,6 +33,7 @@ export class PropRows {
   readonly pose: Float32Array;
   readonly velocity: Float32Array;
   readonly masses: Float64Array;
+  readonly halves: Float64Array;
   // Per prop: how much it adds to the height of others it lies with, as it last came to the modules
   readonly layer: Float32Array;
   // Props given to another module, or to none, since whoever reads the list last emptied it; one
@@ -40,7 +41,6 @@ export class PropRows {
   readonly restated: number[] = [];
   // The modules' clock, seconds
   time = 0;
-  private readonly thickness: (index: number) => number;
   // The modules props are in, by the number each is known by here; 0 is none
   private readonly holders: (PropHolder | undefined)[] = [undefined];
   private readonly holder: Uint8Array;
@@ -48,14 +48,14 @@ export class PropRows {
 
   constructor(
     readonly count: number,
-    { cellSize, bulk, unit, thickness, masses }: PropRowsSettings,
+    { cellSize, bulk, unit, masses, halves }: PropRowsSettings,
   ) {
     this.cellSize = cellSize;
     this.bulk = bulk;
     this.unit = unit;
     this.gravity = Physics.const.GRAVITY * unit;
-    this.thickness = thickness;
     this.masses = masses;
+    this.halves = halves;
     this.pose = new Float32Array(count * 7);
     this.velocity = new Float32Array(count * 3);
     this.layer = new Float32Array(count);
@@ -102,7 +102,7 @@ export class PropRows {
 
   /** The height a prop adds to others it lies with, at its scale now. */
   layerOf(index: number): number {
-    return this.thickness(index) * this.bulk;
+    return 2 * this.halves[index * 3 + 1] * this.bulk;
   }
 
   /** The room a prop of `layer` takes up among others, world units³. */

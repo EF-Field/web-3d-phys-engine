@@ -130,7 +130,7 @@ describe('ShatterSystem', () => {
   }
   const fields = () => world.getEntitiesWithComponents([ShardsComponent]);
   const table = () =>
-    fields()[0].getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).shards!.table;
+    fields()[0].getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).table!;
 
   it('breaks a body a blow past its threshold reaches into its shards, where it stood', () => {
     const entity = body();

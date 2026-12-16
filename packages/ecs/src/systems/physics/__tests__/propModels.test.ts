@@ -50,7 +50,7 @@ describe('the levels of physics, one prop at a time', () => {
 
   it('simple: a blade carries what it hits on at its share of its speed and lifts it', () => {
     const out = new Float32Array(3);
-    const model = new SimplePropModel(facts);
+    const model = new SimplePropModel(facts, kernels);
     model.config = {
       ...SIMPLE_PHYSICS,
       sweep: { ...SIMPLE_PHYSICS.sweep, attack: { transfer: 0.5, lift: 1 } },
@@ -106,8 +106,8 @@ describe('the levels of physics, one prop at a time', () => {
 
   it('frees a heap by a pull upward past its weight at either level, and sideways only simulated', () => {
     const g = 9.81;
-    expect(new SimplePropModel(facts).frees([0, 10, 0], g)).toBe(true);
-    expect(new SimplePropModel(facts).frees([8, 0, 0], g)).toBe(false);
+    expect(new SimplePropModel(facts, kernels).frees([0, 10, 0], g)).toBe(true);
+    expect(new SimplePropModel(facts, kernels).frees([8, 0, 0], g)).toBe(false);
     expect(new SimulatedPropModel(facts, kernels).frees([8, 0, 0], g)).toBe(true);
     expect(new SimulatedPropModel(facts, kernels).frees([4, 0, 0], g)).toBe(false);
   });
@@ -168,7 +168,7 @@ describe('a blade through a heap, at each level', () => {
       const field = await heap(t);
       const { modules } = t.field(field);
       const { pose } = modules!.rows;
-      expect(modules!.heap.size).toBe(16);
+      expect(modules!.heap!.size).toBe(16);
       // A blade standing through the row at x = 0.75, across it along z at 30 m/s in a frame
       // Where each leaf is along z, world units: in its heap, flying or a body of its own
       const along = () =>

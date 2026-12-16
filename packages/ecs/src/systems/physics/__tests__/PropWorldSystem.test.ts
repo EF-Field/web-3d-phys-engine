@@ -49,7 +49,7 @@ class HeldBackend implements PropBackend {
     this.answer?.({
       stepped,
       callMs: 0,
-      phases: { modules: 0, bodies: 0, shards: 0, world: 0, stages: {} },
+      phases: { modules: 0, bodies: 0, world: 0, stages: {} },
       stats: moved.map((id) => ({ id, stats: STILL })),
       anomalies: [],
     });

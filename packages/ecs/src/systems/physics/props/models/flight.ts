@@ -58,7 +58,6 @@ export class PropFlight {
   private simulated = new Int32Array(0);
 
   private readonly position: Vec3 = [0, 0, 0];
-  private readonly swirl = vec3.create();
   // The batch as the flight kernel reads it: each slot a row, its position from the batch's
   // first prop's, which keeps in an f32 the precision the step of a slow prop needs wherever
   // in the world the batch flies
@@ -102,11 +101,19 @@ export class PropFlight {
     batch: FlightBatch,
     dt: number,
   ): void {
+    this.sense(facts, models, field, batch);
+    this.advance(field, batch, dt);
+  }
+
+  /**
+   * Reads the air each prop of `batch`, of `field`, is in, for the steps `advance` takes: the
+   * air of a call is one state of it, so a call cut into steps needs it once.
+   */
+  sense(facts: PropFacts, models: PropModels, field: PropField, batch: FlightBatch): void {
     const { count } = batch;
     this.reserve(batch.index.length);
     const { air, density, rate, simple, simulated, position } = this;
-    const unit = field.unit;
-    const eddies = facts.eddies(unit);
+    const eddies = facts.eddies(field.unit);
 
     let simpleCount = 0;
     let simulatedCount = 0;
@@ -121,28 +128,12 @@ export class PropFlight {
 
     if (simpleCount > 0) {
       const { air: still } = models.simple;
-      still.velocities(
-        air,
-        batch.position,
-        simple,
-        simpleCount,
-        WAKE_TURBULENCE,
-        eddies,
-        this.swirl,
-      );
+      still.velocities(air, batch.position, simple, simpleCount, WAKE_TURBULENCE, eddies);
       still.densities(density, batch.position, simple, simpleCount);
     }
     if (simulatedCount > 0) {
       const { air: moving } = models.simulated!;
-      moving.velocities(
-        air,
-        batch.position,
-        simulated,
-        simulatedCount,
-        WAKE_TURBULENCE,
-        eddies,
-        this.swirl,
-      );
+      moving.velocities(air, batch.position, simulated, simulatedCount, WAKE_TURBULENCE, eddies);
       moving.densities(density, batch.position, simulated, simulatedCount);
     }
 
@@ -151,7 +142,12 @@ export class PropFlight {
       const index = batch.index[slot];
       rate[slot] = density[slot] * drags[index * 2 + (struck[index] !== 0 ? 1 : 0)];
     }
+  }
 
+  /** Moves the props of `batch` on by `dt` seconds in the air last read for it (`sense`). */
+  advance({ unit }: PropField, batch: FlightBatch, dt: number): void {
+    const { air, rate } = this;
+    const { count } = batch;
     if (count === 0) return;
     if (this.rows.capacity < count) {
       this.rows.release();

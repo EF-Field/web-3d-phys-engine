@@ -362,8 +362,9 @@ any new renderer→ecs import as a layering violation, not a convenience.
   systems search the screen-plane populations of `systems/screenPopulations.ts`.
 - **A field of loose props is composed of modules** (`systems/physics/props/modules/`): columns
   every module reads (`PropRows`: pose, velocity, and which module holds each prop, changed only
-  through `give`) and one `PropModule` for each way props are or thing they do together (`Heap`,
-  `Flight`, `Clusters`, `Embodied`, `Crowd`), each answering the stages of a call for the props it
+  through `give`) and one `PropModule` for each way props are or thing they do together (in free
+  motion `Flight`, plates, or `Tumbling`, solid boxes; at rest `Heap` or `Lying`; `Clusters`,
+  `Embodied`, `Crowd`, `Fading`), each answering the stages of a call for the props it
   holds. Modules hand props on by role (`PropRoles`), never naming one another; a cluster is in
   turn an `Arrangement`, a `Cohesion` and a `Burst`. `RigidPropsComponent.modules` says which a
   field has, `FieldModules` builds them, `PropStages` runs the stages. A new kind of behaviour is
@@ -380,7 +381,9 @@ any new renderer→ecs import as a layering violation, not a convenience.
   (`WorldActionsComponent`: a `sweep`, `kick` or `blast`, or a `blow` — a mass at a velocity, a
   projectile's hit — each against the threshold; `shatter`, laid as a `WorldEffect`, whatever
   the threshold). Who reacts to a break reads `ShardsComponent` (which body, what impulse, where).
-  The shards are `PropShards` (`props/simulation/`), rows on the kernels with no rapier bodies.
+  The shards are a field of loose props handed over as a `PropTable`, of the modules `Tumbling`,
+  `Lying` and `Fading` (`modules: { motion: 'box', lifetime }`): rows on the kernels with no rapier
+  bodies.
 - **A physical effect is an entity, laid through one entry**: `createWorldEffect`
   (`entities/areaEffects/worldEffect.ts`; `WorldEffect`: blast, impulse, field, heat, wave, wind, air
   blade, in SI) is what a cast, a projectile's hit or a stage calls; each effect's own system runs

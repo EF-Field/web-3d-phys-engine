@@ -36,7 +36,6 @@ export class PropBodies {
   private readonly point = vec3.create();
   private readonly target = vec3.create();
   private readonly air = vec3.create();
-  private readonly swirl = vec3.create();
   private readonly velocity = vec3.create();
   private readonly force = vec3.create();
   private readonly offset = vec3.create();
@@ -198,7 +197,7 @@ export class PropBodies {
     const t = body.translation();
     vec3.set(this.point, t.x, t.y, t.z);
     const air = models.at(this.point).air;
-    air.velocity(this.air, this.point, WAKE_TURBULENCE, eddies, this.swirl);
+    air.velocity(this.air, this.point, WAKE_TURBULENCE, eddies);
     if (body.isSleeping() && vec3.length(this.air) < STILL_AIR) return;
     const v = body.linvel();
     vec3.set(this.velocity, v.x, v.y, v.z);

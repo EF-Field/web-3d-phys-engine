@@ -1,4 +1,5 @@
 import { ParticleRandom } from '../../../rendering/particles/random';
+import { BoxContacts } from '../models/boxContacts';
 import { FieldRows } from '../models/fieldRows';
 import { PropFlight } from '../models/flight';
 import { RESTING } from '../modules/Flight';
@@ -19,6 +20,7 @@ export class PropStages {
   private readonly random = new ParticleRandom(0x9e1e);
   private readonly flight: PropFlight;
   private readonly sampler: FieldRows;
+  private readonly contacts: BoxContacts;
 
   /** Milliseconds the last update spent in each of its stages, over every field. */
   readonly spent: Record<string, number> = {};
@@ -26,25 +28,27 @@ export class PropStages {
   constructor(private readonly world: PropWorld) {
     this.flight = new PropFlight(world.kernels);
     this.sampler = new FieldRows(world.kernels);
+    this.contacts = new BoxContacts(world.kernels);
   }
 
   /** Moves every field's modules on by `dt` seconds under what acts on their props. */
   update(facts: PropFacts, models: PropModels, dt: number): void {
-    const { world, random, flight, sampler } = this;
+    const { world, random, flight, sampler, contacts } = this;
     world.index.step();
     for (const stage in this.spent) this.spent[stage] = 0;
     for (const field of world.fields.values()) {
       const { modules } = field;
       if (!modules) continue;
-      const { rows, all } = modules;
+      const { rows, all, free } = modules;
       const posed = (index: number) => field.write(index, rows.pose, index * 7);
-      const step = { world, field, facts, models, dt, random, flight, sampler, posed };
+      const tools = { random, flight, sampler, contacts };
+      const step = { world, field, facts, models, dt, ...tools, posed };
       this.stage('rest', all, step);
       // What flies is kicked before what rests, or what a kick lifts would be kicked twice
-      const lying = all.filter((module) => module !== modules.flight);
+      const lying = all.filter((module) => module !== free);
       this.timed('kick', () => {
         for (const kick of facts.kicks) {
-          modules.flight.kick(step, kick);
+          free.kick?.(step, kick);
           for (const module of lying) module.kick?.(step, kick);
         }
       });
@@ -96,18 +100,18 @@ export class PropStages {
   stats(field: PropField): FieldStats {
     const { modules } = field;
     return {
-      piled: modules?.heap.size ?? 0,
-      flying: modules?.flight.size ?? 0,
+      piled: modules?.sizeOf(PropState.PILED) ?? 0,
+      flying: modules?.sizeOf(PropState.FLYING) ?? 0,
       clustered: modules?.clusters?.size ?? 0,
       clusters: modules?.clusters?.list.length ?? 0,
-      queued: modules?.embodied.size ?? 0,
+      queued: modules?.embodied?.size ?? 0,
       ...this.restate(field),
       ...flightOf(field),
     };
   }
 
-  // Writes the states the call changed (PropField.restate): how many of the field's bodies move
-  // and sleep. Only a body falls asleep or wakes, and every other prop says so when it becomes
+  // Writes the states the call changed (PropField.restate): how many of the field's props move and
+  // sleep. Of those with bodies only a body falls asleep or wakes, and every other prop says so when it becomes
   // something else (PropRows.restated, PropField.rebodied), so only those are looked at
   private restate(field: PropField): { moving: number; sleeping: number } {
     let sleeping = 0;
@@ -121,19 +125,17 @@ export class PropStages {
       for (const i of changed) field.restate(i, stateOf(field, i));
       changed.length = 0;
     }
-    const { shards } = field;
-    if (shards) return { moving: shards.awake, sleeping: shards.total - shards.awake };
-    return { moving: field.live.size - sleeping, sleeping };
+    const { modules } = field;
+    return {
+      moving: field.live.size - sleeping + (modules?.sizeOf(PropState.MOVING) ?? 0),
+      sleeping: sleeping + (modules?.sizeOf(PropState.ASLEEP) ?? 0),
+    };
   }
 }
 
-function stateOf({ modules, shards, bodies }: PropField, index: number): number {
+function stateOf({ modules, bodies }: PropField, index: number): number {
   const holder = modules?.rows.holderOf(index);
   if (holder) return holder.state;
-  if (shards) {
-    if (!shards.isThere(index)) return PropState.DORMANT;
-    return shards.isAwake(index) ? PropState.MOVING : PropState.ASLEEP;
-  }
   const body = bodies[index];
   if (!body) return PropState.DORMANT;
   return body.isSleeping() ? PropState.ASLEEP : PropState.MOVING;
@@ -143,7 +145,7 @@ function stateOf({ modules, shards, bodies }: PropField, index: number): number 
 function flightOf({ modules, struck, packed, unit }: PropField) {
   const flight = { carried: 0, packed: 0, slow: 0, speed: 0 };
   let n = 0;
-  modules?.flight.drifting((index, velocity, v) => {
+  modules?.flight?.drifting((index, velocity, v) => {
     const x = velocity[v];
     const y = velocity[v + 1];
     const z = velocity[v + 2];

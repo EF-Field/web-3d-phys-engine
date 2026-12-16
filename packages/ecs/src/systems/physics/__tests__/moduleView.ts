@@ -12,14 +12,22 @@ export function moduleField(count: number, cellSize: number, layer: number) {
   const modules = new FieldModules(
     count,
     { heap: { cellSize, bulk: 1 }, clusters: true },
-    { unit: 1, thickness: () => layer, masses: new Float64Array(count).fill(0.001) },
+    {
+      unit: 1,
+      masses: new Float64Array(count).fill(0.001),
+      halves: new Float64Array(3 * count).fill(layer / 2),
+    },
     1,
     { freeBall, index: new SpatialIndex() },
     'test',
   );
-  const { rows, heap } = modules;
+  const { rows } = modules;
+  const heap = modules.heap!;
   return {
     ...modules,
+    heap,
+    flight: modules.flight!,
+    embodied: modules.embodied!,
     clusters: modules.clusters!,
     /** Lays a prop in the heaps, coming to rest at `position`. */
     lay(index: number, position: [number, number, number]) {
@@ -30,7 +38,8 @@ export function moduleField(count: number, cellSize: number, layer: number) {
 }
 
 /** What a test asks of a field's props by number. */
-export function moduleView({ rows, flight, ...modules }: FieldModules) {
+export function moduleView({ rows, ...modules }: FieldModules) {
+  const flight = modules.flight!;
   const is = (index: number, state: number) => rows.holderOf(index)?.state === state;
   return {
     pose: rows.pose,

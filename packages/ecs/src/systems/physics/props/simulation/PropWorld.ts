@@ -11,7 +11,7 @@ import {
   type FieldOutput,
   fieldOutput,
   type Pose,
-  type PropModuleSettings,
+  type PropTable,
   type PusherState,
   MAX_STEPS,
   POSE_FLOATS,
@@ -19,11 +19,11 @@ import {
   type StaticChange,
   type StaticShape,
 } from '../protocol';
-import { ParticleRandom } from '../../../rendering/particles/random';
 import { flightDrag, liftSpeed } from '../../propAir';
 import { BROADSIDE } from '../models/models';
+import { Clearance } from './Clearance';
 import { FieldModules } from '../modules/FieldModules';
-import { ShardBatch } from './PropShards';
+import type { Walker } from '../modules/shared/solid';
 
 type Rapier = typeof RAPIER;
 
@@ -58,8 +58,16 @@ const BALL_DAMPING = 1.5;
 // the surface it would step through before the step that passes it
 const CCD_PREDICTION = 0.05;
 
+type AddedField = Omit<Extract<FieldChange, { kind: 'add' }>, 'kind'>;
+
 /** A field of props in the simulation: their bodies, heaps and output. */
 export class PropField {
+  readonly id: number;
+  readonly unit: number;
+  readonly kinds: FieldKind[];
+  readonly props: FieldProp[];
+  // The sweep strike that passes through its props (FieldChange)
+  readonly spentStrike: number | undefined;
   // Per prop: its body, while it is in the world on its own. A prop asleep (dormant), in a heap,
   // flying out of one or in a cluster has none: PropWorld makes and frees them (`enter`, `leave`)
   readonly bodies: (RAPIER.RigidBody | undefined)[];
@@ -80,6 +88,8 @@ export class PropField {
   readonly thrown = new Set<number>();
   // Per prop: its mass, its kind's at its scale (weigh)
   readonly masses: Float64Array;
+  // Per prop: its half extents, world units, at its scale (weigh), three numbers
+  readonly halves: Float64Array;
   // Per prop: its face across, world units², at its scale (weigh)
   readonly faces: Float64Array;
   // Per prop: the scale it is drawn at, and its drag rates flying without a body (flightDrag) in
@@ -108,17 +118,15 @@ export class PropField {
   private readonly listed: Uint8Array;
 
   constructor(
-    readonly id: number,
-    readonly unit: number,
-    readonly kinds: FieldKind[],
-    readonly props: FieldProp[],
-    output: SharedArrayBuffer,
-    modules: PropModuleSettings | undefined,
+    { id, unit, kinds, props, table, spentStrike, modules, output }: AddedField,
     world: ConstructorParameters<typeof FieldModules>[4],
-    // The field's props when they are shards, none of which ever has a body
-    readonly shards?: ShardBatch,
   ) {
-    const count = shards?.total ?? props.length;
+    this.id = id;
+    this.unit = unit;
+    this.kinds = kinds;
+    this.props = props;
+    this.spentStrike = spentStrike;
+    const count = table?.count ?? props.length;
     this.bodies = new Array<RAPIER.RigidBody | undefined>(count).fill(undefined);
     this.held = new Float32Array(count * 3);
     this.forced = new Float32Array(count * 3);
@@ -131,26 +139,32 @@ export class PropField {
     this.made = props.map((prop) => kinds[prop.kind]);
     for (let index = 0; index < props.length; index++) this.lifts(index);
     this.masses = new Float64Array(count);
+    this.halves = new Float64Array(count * 3);
     this.faces = new Float64Array(count);
     this.drawn = new Float64Array(count);
     this.drags = new Float64Array(count * 2);
-    if (shards) this.weighShards(shards);
+    if (table) this.weighTable(table);
     else for (let index = 0; index < count; index++) this.weigh(index);
     let length = 0;
     let reach = 0;
     let thinnest = Infinity;
-    for (const { halfExtents } of kinds) {
-      length = Math.max(length, 2 * Math.max(...halfExtents));
-      reach = Math.max(reach, halfExtents[0], halfExtents[2]);
-      thinnest = Math.min(thinnest, ...halfExtents);
+    const take = (x: number, y: number, z: number) => {
+      length = Math.max(length, 2 * x, 2 * y, 2 * z);
+      reach = Math.max(reach, x, z);
+      thinnest = Math.min(thinnest, x, y, z);
+    };
+    if (table) {
+      const { halfExtents: h } = table;
+      for (let at = 0; at < 3 * count; at += 3) take(h[at], h[at + 1], h[at + 2]);
+    } else {
+      for (const { halfExtents } of kinds) take(halfExtents[0], halfExtents[1], halfExtents[2]);
     }
     this.reach = reach * unit;
     this.thinnest = thinnest * unit;
     if (modules) {
-      const thickness = (index: number) =>
-        2 * kinds[props[index].kind].halfExtents[1] * unit * props[index].scale;
-      const of = { unit, thickness, masses: this.masses };
+      const of = { unit, masses: this.masses, halves: this.halves };
       this.modules = new FieldModules(count, modules, of, length * unit, world, `${id}`);
+      if (table) this.modules.release(table);
     }
   }
 
@@ -175,6 +189,9 @@ export class PropField {
     this.drags[index * 2] = flightDrag(kind, prop.scale, this.unit, 1);
     this.drags[index * 2 + 1] = flightDrag(kind, prop.scale, this.unit, 1, true);
     this.masses[index] = mass * prop.scale ** 3;
+    for (let k = 0; k < 3; k++) {
+      this.halves[index * 3 + k] = halfExtents[k] * this.unit * prop.scale;
+    }
     this.faces[index] = 4 * halfExtents[0] * halfExtents[2] * (this.unit * prop.scale) ** 2;
   }
 
@@ -183,19 +200,26 @@ export class PropField {
     return this.drawn[index];
   }
 
-  /** A shard is drawn at `scale` times its size from here on, and weighs what that has. */
+  /**
+   * A prop drawn at its own size (FieldKind.drawUnit 1) is `scale` times that from here on, and
+   * weighs what that has.
+   */
   shrink(index: number, scale: number): void {
     const by = scale / this.drawn[index];
     this.drawn[index] = scale;
     this.masses[index] *= by ** 3;
     for (const at of [2 * index, 2 * index + 1]) this.drags[at] /= by;
+    for (let k = 0; k < 3; k++) this.halves[3 * index + k] *= by;
   }
 
-  private weighShards({ total, half, masses }: ShardBatch): void {
-    const shape = { air: 'body' as const, mass: 0, halfExtents: [0, 0, 0] as Vec3 };
-    for (let index = 0; index < total; index++) {
+  private weighTable({ count, halfExtents, masses }: PropTable): void {
+    const shape = { ...this.kinds[0], halfExtents: [0, 0, 0] as Vec3 };
+    for (let index = 0; index < count; index++) {
       shape.mass = masses[index];
-      for (let k = 0; k < 3; k++) shape.halfExtents[k] = half[3 * index + k] / this.unit;
+      for (let k = 0; k < 3; k++) {
+        shape.halfExtents[k] = halfExtents[3 * index + k];
+        this.halves[3 * index + k] = shape.halfExtents[k] * this.unit;
+      }
       this.drawn[index] = 1;
       this.masses[index] = shape.mass;
       this.drags.fill(flightDrag(shape, 1, this.unit, 1), 2 * index, 2 * index + 2);
@@ -284,6 +308,11 @@ interface Pusher {
  */
 export class PropWorld {
   private readonly statics = new Map<number, RAPIER.Collider>();
+  // Whether statics have changed since the last step: rapier's queries see a change only after one
+  private staticsPending = false;
+  /** Counts the changes of the statics a query sees: what it told before one holds no more. */
+  staticsSeen = 0;
+  private readonly clearance = new Clearance((x, y, z) => this.distanceToStatics(x, y, z));
   private readonly pushers = new Map<number, Pusher>();
   readonly fields = new Map<number, PropField>();
   // Where everything in the simulation is looked for: whatever searches a population finds the
@@ -293,7 +322,6 @@ export class PropWorld {
   private readonly owners = new Map<number, PropOwner>();
   private readonly pose = new Float32Array(7);
   private readonly reached: RAPIER.RigidBody[] = [];
-  private readonly random = new ParticleRandom(0x7e1d);
 
   private constructor(
     readonly rapier: Rapier,
@@ -313,6 +341,7 @@ export class PropWorld {
   }
 
   applyStatics(changes: readonly StaticChange[]): void {
+    if (changes.length > 0) this.staticsPending = true;
     for (const change of changes) {
       const known = this.statics.get(change.id);
       switch (change.kind) {
@@ -375,16 +404,7 @@ export class PropWorld {
   applyField(change: FieldChange): void {
     switch (change.kind) {
       case 'add': {
-        const field = new PropField(
-          change.id,
-          change.unit,
-          change.kinds,
-          change.props,
-          change.output,
-          change.modules,
-          this,
-          change.shards && new ShardBatch(change.shards, change.unit, this.random),
-        );
+        const field = new PropField(change, this);
         this.createBodies(field);
         this.fields.set(field.id, field);
         break;
@@ -483,6 +503,15 @@ export class PropWorld {
       if (!pusher.body.isEnabled()) continue;
       visit(pusher.from ?? pusher.to, pusher.to, pusher.halfHeight, pusher.radius);
     }
+  }
+
+  /** Visits the characters as solid props meet them, moved by this call of `dt` seconds. */
+  walkers(dt: number, visit: (walker: Walker) => void): void {
+    this.capsules((from, to, halfHeight, radius) => {
+      const vx = (to[0] - from[0]) / dt;
+      const vz = (to[2] - from[2]) / dt;
+      visit({ center: to, most: halfHeight + radius, radius, vx, vz });
+    });
   }
 
   /**
@@ -592,6 +621,11 @@ export class PropWorld {
       }
       if (i > 1) between?.();
       physics.step();
+    }
+    if (this.staticsPending) {
+      this.staticsPending = false;
+      this.staticsSeen++;
+      this.clearance.renew();
     }
     for (const pusher of this.pushers.values()) pusher.from = pusher.to;
     return steps * physics.timestep;
@@ -733,6 +767,21 @@ export class PropWorld {
     };
   }
 
+  /**
+   * World units about `point` in which nothing static lies: never more than there are, and none
+   * while a change of the statics is still to be seen. Holds until `staticsSeen` changes.
+   */
+  clearOf(point: Vec3): number {
+    return this.staticsPending ? 0 : this.clearance.at(point);
+  }
+
+  private distanceToStatics(x: number, y: number, z: number): number {
+    const at = { x, y, z };
+    const near = this.physics.projectPoint(at, true, undefined, GROUND_QUERY);
+    if (!near) return Infinity;
+    return near.isInside ? 0 : Math.hypot(near.point.x - x, near.point.y - y, near.point.z - z);
+  }
+
   // The number of colliders in the world
   get colliderCount(): number {
     return this.physics.colliders.len();
@@ -748,7 +797,10 @@ export class PropWorld {
   }
 
   private createBodies(field: PropField): void {
-    this.physics.lengthUnit = field.unit;
+    if (this.physics.lengthUnit !== field.unit) {
+      this.physics.lengthUnit = field.unit;
+      this.clearance.renew(field.unit);
+    }
     field.props.forEach((prop, index) => {
       if (!prop.dormant) this.enter(field, index, prop.position, prop.rotation);
     });

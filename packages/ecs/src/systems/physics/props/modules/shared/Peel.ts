@@ -20,7 +20,6 @@ export class Peel {
   // The air where `windAt` last asked, world units a second
   readonly air = vec3.create();
   private readonly metres = vec3.create();
-  private readonly swirl = vec3.create();
   private eddies!: Eddies;
   private step!: PropStep;
 
@@ -39,7 +38,7 @@ export class Peel {
   /** The air at `position`, m/s. */
   windAt(position: Vec3 | vec3): vec3 {
     const { models, field } = this.step;
-    models.at(position).air.velocity(this.air, position, WAKE_TURBULENCE, this.eddies, this.swirl);
+    models.at(position).air.velocity(this.air, position, WAKE_TURBULENCE, this.eddies);
     return vec3.scale(this.metres, this.air, 1 / field.unit);
   }
 

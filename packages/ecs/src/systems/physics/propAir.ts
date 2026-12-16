@@ -33,15 +33,15 @@ export interface BlastWave {
 }
 
 /** A vector field of zero mean, about unit size, that varies smoothly over space and time. */
-export type Turbulence = (out: vec3, point: ReadonlyVec3) => vec3;
+type Turbulence = (out: vec3, point: ReadonlyVec3) => vec3;
 
 type Offset = readonly [number, number, number];
 
 /**
- * A turbulent field that is noise of a known make, so that it can be worked out a point at a
- * time (`at`) or for many points at once by whoever holds the noise's tables: component k is
- * the noise at the point times `frequency` plus `offsets[k]`, at `phase` in its fourth
- * dimension.
+ * A turbulent field that is noise of a known make, so that it can be worked out for many points
+ * at once by whoever holds the noise's tables: component k is the noise at the point times
+ * `frequency` plus `offsets[k]`, at `phase` in its fourth dimension. `at` is the reference, a
+ * point at a time.
  */
 export interface Eddies {
   at: Turbulence;
@@ -51,21 +51,18 @@ export interface Eddies {
 }
 
 /**
- * The air's velocity at `point`, world units a second: each source's velocity weighted by how
- * near its center the point is (smoothstep from the center out to its radius), plus a
- * turbulent part `turbulence` times as large as each source's speed — the wake of a moving body
- * swirls, which is what tips a leaf lying flat in a flow along the ground. Each blast wave
- * adds its outward flow along the ground where its ring is.
+ * The air's velocity at `point`, world units a second, into `out`: each source's velocity
+ * weighted by how near its center the point is (smoothstep from the center out to its radius),
+ * and each blast wave's outward flow along the ground where its ring is. Returns the speed this
+ * air swirls by, each part's own: the wake of a moving body is turbulent, which is what tips a
+ * leaf lying flat in a flow along the ground.
  */
 export function airAt(
   out: vec3,
   point: ReadonlyVec3,
   sources: readonly AirSource[],
   waves: readonly BlastWave[],
-  turbulence: number,
-  field: Turbulence,
-  swirl: vec3,
-): vec3 {
+): number {
   vec3.zero(out);
   let gust = 0;
   for (const source of sources) {
@@ -87,10 +84,7 @@ export function airAt(
     out[2] += (dz / d) * speed;
     gust += speed;
   }
-  if (gust > 0 && turbulence > 0) {
-    vec3.scaleAndAdd(out, out, field(swirl, point), gust * turbulence);
-  }
-  return out;
+  return gust;
 }
 
 /**

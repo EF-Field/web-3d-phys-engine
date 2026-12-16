@@ -63,34 +63,30 @@ export interface FieldProp {
 }
 
 /**
- * What a field's props do together, out of the world as bodies of their own: the modules the field
- * is composed of (FieldModules), each there or not.
+ * How a field's props are while they are no bodies of the world's, and what they do together: the
+ * modules the field is composed of (FieldModules), each there or not.
  */
 export interface PropModuleSettings {
+  // How those in free motion move. As `flight`, the default, they fly and turn as plates do, and
+  // near what they can run into they are bodies of their own. As `box` each is a solid box that
+  // tumbles and meets the static world, and none is ever a body: for thousands at once
+  motion?: 'flight' | 'box';
   // Those that come to rest lie in heaps, over columns `cellSize` world units across, each adding
-  // its thickness times `bulk` to its heap: how loose it is
-  heap: { cellSize: number; bulk: number };
+  // its thickness times `bulk` to its heap: how loose it is. Without it each lies where it stopped
+  heap?: { cellSize: number; bulk: number };
   // Those force fields bring together in the air gather into balls
   clusters?: boolean;
-  // Those in the air collide where they crowd
+  // Those in the air collide where they crowd; only as `flight`
   crowd?: boolean;
-}
-
-/** A field that is the shards of one broken body (PropShards). */
-export interface ShardSettings {
-  // Seconds they are there; they go one by one over the end of it
-  lifetime: number;
-  // The sweep strike that broke the body: it has given its momentum up already and passes
-  // through them
-  spentStrike?: number;
-  table: ShardTable;
+  // Seconds they are there, for ever without it; they go one by one over the end of it
+  lifetime?: number;
 }
 
 /**
- * Shards as they enter the world, a column each: there are thousands at once, too many for an
- * object each (FieldProp).
+ * Props of a size each, boxes all, as they enter the world in free motion, a column for each
+ * number: for thousands at once, too many for an object each (FieldProp).
  */
-export interface ShardTable {
+export interface PropTable {
   count: number;
   // World units, xyz each; quaternions, xyzw each
   positions: Float32Array;
@@ -111,8 +107,13 @@ export type FieldChange =
       unit: number;
       kinds: FieldKind[];
       props: FieldProp[];
+      // The field's props, for `props`: each of kind 0 but for its size and mass. They are in the
+      // modules from the start
+      table?: PropTable;
+      // A sweep strike that has given its momentum up already and passes through the props: the
+      // one that broke the body they are pieces of
+      spentStrike?: number;
       modules?: PropModuleSettings;
-      shards?: ShardSettings;
       output: SharedArrayBuffer;
     }
   | { kind: 'remove'; id: number }
@@ -334,7 +335,6 @@ export interface FieldStats {
 export interface PropPhases {
   modules: number;
   bodies: number;
-  shards: number;
   world: number;
   // The modules' part by stage (PropStages.spent)
   stages: Record<string, number>;

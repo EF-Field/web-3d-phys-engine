@@ -82,8 +82,8 @@ export class SimplePropModel implements PropModel {
   private readonly target = vec3.create();
   private readonly point = vec3.create();
 
-  constructor(facts: PropFacts) {
-    this.air = new SimpleAir(facts);
+  constructor(facts: PropFacts, kernels: KernelModule) {
+    this.air = new SimpleAir(facts, kernels);
   }
 
   strike(
@@ -226,7 +226,7 @@ export class PropModels {
     private readonly facts: PropFacts,
     private readonly kernels: KernelModule,
   ) {
-    this.simple = new SimplePropModel(facts);
+    this.simple = new SimplePropModel(facts, kernels);
   }
 
   /** Takes a call's zones and air in, after the facts took theirs. */

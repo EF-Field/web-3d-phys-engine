@@ -10,14 +10,11 @@ import type { FlightBatch, TumbleBatch } from '../models/flight';
 import { kickVelocity } from '../facts/kick';
 import { LEAF_RESTITUTION } from '../models/models';
 import { type KickInput, PropState } from '../protocol';
-import { struckMoving } from './shared/blows';
+import { STRUCK_IMMUNE, struckMoving } from './shared/blows';
 import { layFlat } from './shared/lie';
 import type { FreeRole, Given, PropHolder, PropModule, PropRoles, PropStep } from './PropModule';
 import type { PropRows } from './PropRows';
 
-// Seconds: how long after a blow has struck a prop no other strikes it. A blade goes on through
-// what it has just struck for some frames, and what it struck goes on with it
-const STRUCK_IMMUNE = 0.1;
 // Seconds: how fast a flying prop's tumble dies down
 const SPIN_DECAY = 0.8;
 // Radians a second of tumble a flying prop takes per world unit a second it leaves with,

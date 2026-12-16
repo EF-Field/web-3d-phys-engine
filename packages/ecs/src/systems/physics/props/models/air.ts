@@ -18,9 +18,9 @@ import { type FlowInput, flowViews } from '../protocol';
 export interface PropAir {
   /**
    * The air's velocity at `point`, with `turbulence` the gusts of the eddies (`eddies`, a field
-   * of `swirl`'s scratch) smaller than what the air itself resolves.
+   * of noise) smaller than what the air itself resolves.
    */
-  velocity(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Eddies, swirl: vec3): vec3;
+  velocity(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Eddies): vec3;
   /**
    * `velocity` at many points: for each of the first `count` of `slots`, the point at that slot
    * of `positions` (three numbers a slot), into the same slot of `out`. Worked out a part of the
@@ -33,7 +33,6 @@ export interface PropAir {
     count: number,
     turbulence: number,
     eddies: Eddies,
-    swirl: vec3,
   ): void;
   /**
    * Whether the air may move at `speed` (world units a second) or faster anywhere, or about
@@ -54,12 +53,15 @@ export interface PropAir {
 // One point as a batch of its own
 const ONE = new Int32Array(1);
 
-// A batch as the kernels of the flow read it
-const FLOW_ROWS = { point: 3, air: 3, swirl: 3 } as const;
+// A batch as the kernels read it: of the flow, each slot's point from the grid's corner and the
+// grid's velocity there (airFlowVelocity); of the eddies, the point and their swirl at it
+const FLOW_ROWS = { point: 3, air: 3 } as const;
+const EDDY_ROWS = { point: 3, swirl: 3 } as const;
 
 /**
  * What the airs share of working a batch out: the point and the velocity of the slot at hand,
- * and one point's batch. The air the frame's actions leave on top of any air, a part at a time:
+ * one point's batch, and the eddies: every part of the air adds how fast it gusts at a slot to
+ * `gust`, and the noise they all swirl with is worked out once, of all slots at a time. The air the frame's actions leave on top of any air, a part at a time:
  * the winds blowing, the vortices the blades shed, and the air blades, within which their air is all there is.
  */
 abstract class BatchedAir {
@@ -69,7 +71,79 @@ abstract class BatchedAir {
   private readonly onePosition = new Float64Array(3);
   private readonly oneVelocity = new Float32Array(3);
 
-  constructor(protected readonly facts: PropFacts) {}
+  // How fast the air gusts at each slot of the batch at hand, world units a second
+  protected gust = new Float64Array(0);
+  private readonly eddy: KernelCall<typeof simplexNoise4Vector.layout>;
+  private swirls: Table<typeof EDDY_ROWS>;
+  // The slot of each row of `swirls`
+  private gusty = new Int32Array(0);
+
+  constructor(
+    protected readonly facts: PropFacts,
+    protected readonly kernels: KernelModule,
+  ) {
+    this.eddy = new KernelCall(kernels, simplexNoise4Vector);
+    const noise = facts.eddyTables(kernels);
+    this.eddy.set({
+      perm: noise.perm.address,
+      grad: noise.grad.map((block) => block.address),
+    });
+    this.swirls = this.swirlsFor(1);
+  }
+
+  private swirlsFor(count: number): Table<typeof EDDY_ROWS> {
+    const rows = new Table(this.kernels, EDDY_ROWS, count);
+    this.eddy.set({ point: rows.addresses('point'), out: rows.addresses('swirl') });
+    return rows;
+  }
+
+  // Room for the gusts of a batch over `positions`
+  protected reserve(positions: Float64Array): void {
+    if (this.gust.length < positions.length / 3) {
+      this.gust = new Float64Array(positions.length / 3);
+      this.gusty = new Int32Array(positions.length / 3);
+    }
+  }
+
+  // Adds to each slot of `out` the eddies' swirl, as fast as the air gusts there
+  protected addSwirl(
+    out: Float32Array,
+    positions: Float64Array,
+    slots: Int32Array,
+    count: number,
+    eddies: Eddies,
+  ): void {
+    const { gust, gusty } = this;
+    let rows = 0;
+    for (let i = 0; i < count; i++) if (gust[slots[i]] > 0) gusty[rows++] = slots[i];
+    if (rows === 0) return;
+    if (this.swirls.capacity < rows) {
+      this.swirls.release();
+      this.swirls = this.swirlsFor(rows);
+    }
+    const { swirls } = this;
+    swirls.count = rows;
+    const px = swirls.plane('point', 0);
+    const py = swirls.plane('point', 1);
+    const pz = swirls.plane('point', 2);
+    for (let row = 0; row < rows; row++) {
+      const s = gusty[row] * 3;
+      px[row] = positions[s];
+      py[row] = positions[s + 1];
+      pz[row] = positions[s + 2];
+    }
+    const { frequency, phase, offsets } = eddies;
+    this.eddy.set({ frequency, offset: offsets.flat(), w: phase }).run(0, swirls.rows);
+    const sx = swirls.plane('swirl', 0);
+    const sy = swirls.plane('swirl', 1);
+    const sz = swirls.plane('swirl', 2);
+    for (let row = 0; row < rows; row++) {
+      const slot = gusty[row];
+      out[slot * 3] += sx[row] * gust[slot];
+      out[slot * 3 + 1] += sy[row] * gust[slot];
+      out[slot * 3 + 2] += sz[row] * gust[slot];
+    }
+  }
 
   abstract velocities(
     out: Float32Array,
@@ -78,15 +152,14 @@ abstract class BatchedAir {
     count: number,
     turbulence: number,
     eddies: Eddies,
-    swirl: vec3,
   ): void;
 
-  velocity(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Eddies, swirl: vec3) {
+  velocity(out: vec3, point: Vec3 | vec3, turbulence: number, eddies: Eddies): vec3 {
     const position = this.onePosition;
     position[0] = point[0];
     position[1] = point[1];
     position[2] = point[2];
-    this.velocities(this.oneVelocity, position, ONE, 1, turbulence, eddies, swirl);
+    this.velocities(this.oneVelocity, position, ONE, 1, turbulence, eddies);
     return vec3.copy(out, this.oneVelocity);
   }
 
@@ -113,19 +186,17 @@ abstract class BatchedAir {
     }
   }
 
-  // Adds the winds' air to each slot of `out`, swirling as a wake does
+  // Adds the winds' air to each slot of `out`, gusting as a wake does
   protected addWinds(
     out: Float32Array,
     positions: Float64Array,
     slots: Int32Array,
     count: number,
     turbulence: number,
-    eddies: Eddies,
-    swirl: vec3,
   ): void {
     const { winds } = this.facts;
     if (winds.length === 0) return;
-    const { at, air } = this;
+    const { at, air, gust } = this;
     for (let i = 0; i < count; i++) {
       const s = slots[i] * 3;
       at[0] = positions[s];
@@ -135,10 +206,7 @@ abstract class BatchedAir {
       let reached = false;
       for (const wind of winds) reached = Physics.Wind.addVelocity(air, wind, at) || reached;
       if (!reached) continue;
-      if (turbulence > 0) {
-        const gust = vec3.length(air) * turbulence;
-        vec3.scaleAndAdd(air, air, eddies.at(swirl, at), gust);
-      }
+      gust[slots[i]] += vec3.length(air) * turbulence;
       out[s] += air[0];
       out[s + 1] += air[1];
       out[s + 2] += air[2];
@@ -224,26 +292,28 @@ export class SimpleAir extends BatchedAir implements PropAir {
     count: number,
     turbulence: number,
     eddies: Eddies,
-    swirl: vec3,
   ): void {
-    const { facts, at, air } = this;
+    this.reserve(positions);
+    const { facts, at, air, gust } = this;
     const stirred = facts.wakes.length > 0 || facts.waves.length > 0;
     for (let i = 0; i < count; i++) {
       const s = slots[i] * 3;
       if (!stirred) {
         out[s] = out[s + 1] = out[s + 2] = 0;
+        gust[slots[i]] = 0;
         continue;
       }
       at[0] = positions[s];
       at[1] = positions[s + 1];
       at[2] = positions[s + 2];
-      airAt(air, at, facts.wakes, facts.waves, turbulence, eddies.at, swirl);
+      gust[slots[i]] = airAt(air, at, facts.wakes, facts.waves) * turbulence;
       out[s] = air[0];
       out[s + 1] = air[1];
       out[s + 2] = air[2];
     }
-    this.addWinds(out, positions, slots, count, turbulence, eddies, swirl);
+    this.addWinds(out, positions, slots, count, turbulence);
     this.addVortices(out, positions, slots, count);
+    this.addSwirl(out, positions, slots, count, eddies);
     this.withinAirWaves(out, positions, slots, count);
   }
 
@@ -290,26 +360,14 @@ export class SimulatedAir extends BatchedAir implements PropAir {
   private readonly peaks = new FlowPeaks();
   private readonly gusts = new FlowGusts();
   private readonly local = vec3.create();
-  // The gusts at each slot of the batch at hand
-  private gust = new Float64Array(0);
-  // The flow's faces in the kernels' memory, and the batch at hand as rows: each slot's point
-  // from the grid's corner, the grid's velocity there (airFlowVelocity) and the eddies' swirl
+  // The flow's faces in the kernels' memory, and the batch at hand as rows
   private readonly sample: KernelCall<typeof gridVelocity.layout>;
-  private readonly eddy: KernelCall<typeof simplexNoise4Vector.layout>;
   private faces: { u: Block; v: Block; w: Block } | undefined;
   private rows: Table<typeof FLOW_ROWS>;
 
-  constructor(
-    facts: PropFacts,
-    private readonly kernels: KernelModule,
-  ) {
-    super(facts);
+  constructor(facts: PropFacts, kernels: KernelModule) {
+    super(facts, kernels);
     this.sample = new KernelCall(kernels, gridVelocity);
-    const noise = facts.eddyTables(kernels);
-    this.eddy = new KernelCall(kernels, simplexNoise4Vector).set({
-      perm: noise.perm.address,
-      grad: noise.grad.map((block) => block.address),
-    });
     this.rows = this.rowsFor(1);
   }
 
@@ -325,7 +383,7 @@ export class SimulatedAir extends BatchedAir implements PropAir {
   }
 
   // The grid's flow, the gusts it does not resolve where it is, then what the grid cannot hold on
-  // top of it, the gusts last on the eddy field the wakes swirl with
+  // top of it, and last the eddies of them all
   velocities(
     out: Float32Array,
     positions: Float64Array,
@@ -333,11 +391,9 @@ export class SimulatedAir extends BatchedAir implements PropAir {
     count: number,
     turbulence: number,
     eddies: Eddies,
-    swirl: vec3,
   ): void {
-    const { facts, flow, at, air, local, gusts } = this;
-    if (this.gust.length < positions.length / 3) this.gust = new Float64Array(positions.length / 3);
-    const gust = this.gust;
+    this.reserve(positions);
+    const { facts, flow, at, air, local, gusts, gust } = this;
     if (this.rows.capacity < count) {
       this.rows.release();
       this.rows = this.rowsFor(count);
@@ -364,6 +420,7 @@ export class SimulatedAir extends BatchedAir implements PropAir {
       out[s] = ax[i];
       out[s + 1] = ay[i];
       out[s + 2] = az[i];
+      gust[slot] = 0;
       if (turbulence > 0) {
         at[0] = positions[s];
         at[1] = positions[s + 1];
@@ -378,39 +435,15 @@ export class SimulatedAir extends BatchedAir implements PropAir {
         at[0] = positions[s];
         at[1] = positions[s + 1];
         at[2] = positions[s + 2];
-        airAt(local, at, this.subgrid, facts.waves, turbulence, eddies.at, swirl);
+        gust[slots[i]] += airAt(local, at, this.subgrid, facts.waves) * turbulence;
         out[s] += local[0];
         out[s + 1] += local[1];
         out[s + 2] += local[2];
       }
     }
-    this.addWinds(out, positions, slots, count, turbulence, eddies, swirl);
+    this.addWinds(out, positions, slots, count, turbulence);
     this.addVortices(out, positions, slots, count);
-    if (turbulence > 0) {
-      // The rows' points are measured from the grid's corner: the noise is read where they are
-      const { frequency } = eddies;
-      this.eddy
-        .set({
-          frequency,
-          offset: eddies.offsets.flatMap((offset) => [
-            offset[0] + origin[0] * frequency,
-            offset[1] + origin[1] * frequency,
-            offset[2] + origin[2] * frequency,
-          ]),
-          w: eddies.phase,
-        })
-        .run(0, rows.rows);
-      const sx = rows.plane('swirl', 0);
-      const sy = rows.plane('swirl', 1);
-      const sz = rows.plane('swirl', 2);
-      for (let i = 0; i < count; i++) {
-        const slot = slots[i];
-        const s = slot * 3;
-        out[s] += sx[i] * gust[slot];
-        out[s + 1] += sy[i] * gust[slot];
-        out[s + 2] += sz[i] * gust[slot];
-      }
-    }
+    this.addSwirl(out, positions, slots, count, eddies);
     this.withinAirWaves(out, positions, slots, count);
   }
 
@@ -447,7 +480,6 @@ export class SimulatedAir extends BatchedAir implements PropAir {
   private rowsFor(count: number): Table<typeof FLOW_ROWS> {
     const rows = new Table(this.kernels, FLOW_ROWS, count);
     this.sample.set({ point: rows.addresses('point'), out: rows.addresses('air') });
-    this.eddy.set({ point: rows.addresses('point'), out: rows.addresses('swirl') });
     return rows;
   }
 
