@@ -143,6 +143,8 @@ export interface RenderData {
   // False for depth-only draws (writeMask = 0); undefined/true writes color normally.
   colorWrite?: boolean;
   castShadow: boolean;
+  // Casts its shadow but is not drawn to the camera: the head a first-person camera stands in
+  shadowOnly?: boolean;
 
   // PMX model specific (optional)
   pmxAssetId?: string;

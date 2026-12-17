@@ -3,6 +3,7 @@ import type { AnimParamType } from '@animation/graph/graph';
 import type { HGRPClipSource } from '@hgrp/assets/sources';
 import { hgrpControlled, onHGRPControlChange } from '../../stages/hgrp/control';
 import { frameSampleStore } from './frameSample';
+import { isFirstPerson } from './store';
 
 /** The controlled character's locomotion state machine as it plays this frame. */
 export interface ControlStateView {
@@ -15,6 +16,8 @@ export interface ControlStateView {
   // The clip the current state plays (its heaviest), by its label in the clip index
   clip: string | undefined;
   clipTime: number;
+  // The camera sees from the character's eyes
+  firstPerson: boolean;
   params: readonly { name: string; type: AnimParamType; value: number }[];
 }
 
@@ -43,6 +46,7 @@ function read(): ControlStateView | undefined {
     fading: machine.fading,
     clip: clipName && clipLabels(controlled.character.source.clips).get(clipName),
     clipTime: anim.current?.time ?? 0,
+    firstPerson: isFirstPerson(),
     params: [...graph.program.params].map(([name, { type }]) => ({
       name,
       type,

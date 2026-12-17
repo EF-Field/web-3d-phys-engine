@@ -3,6 +3,7 @@
 // (`WRITERS`); no look or stage writes those fields. What belongs to the picture of the moment is
 // the inspector's, and goes with a look.
 
+import { firstPersonSettings } from '@ecs/systems/rendering/firstPerson';
 import { ultimateShowSettings } from '@ecs/systems/rendering/visibility';
 import type { Camera3DComponent } from '@ecs/components/rendering/camera/Camera3DComponent';
 import type { CameraControlComponent } from '@ecs/components/rendering/camera/CameraControlComponent';
@@ -47,6 +48,8 @@ const IMAGE_PARAMS = {
 const CONTROL_PARAMS = {
   // Whether an ultimate's show keeps the squad in view (the game hides it with the level)
   ultimateShowsSquad: { type: 'bool', default: ultimateShowSettings.showSquad },
+  // Vertical, degrees
+  firstPersonFov: { type: 'f32', default: firstPersonSettings.fov, min: 35, max: 90, step: 1 },
 } as const satisfies ParamSchema;
 
 export const PREFERENCES = {
@@ -91,6 +94,7 @@ const WRITERS: { [G in PreferenceGroup]: (values: PreferenceState[G]) => void } 
   },
   control: (values) => {
     ultimateShowSettings.showSquad = values.ultimateShowsSquad;
+    firstPersonSettings.fov = values.firstPersonFov;
   },
 };
 

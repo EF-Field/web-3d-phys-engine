@@ -50,10 +50,11 @@ import { createWebGPURenderer } from '@renderer/webGPU/create';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import { IWebGPURenderer } from '@renderer/webGPU/renderer/types/IWebGPURenderer';
 import { GlobalUniforms, RenderStats, ViewportData } from '@renderer/webGPU/types';
-import { mat3, mat4 } from 'gl-matrix';
+import { mat3, mat4, type vec3 } from 'gl-matrix';
 import { gltfInstanceWorldMatrix } from '../animation/skeletonModel';
 import { entityVfxPreload, instanceEntityVfx } from './EntityRenderVfxSystem';
 import { emptyWrites, mergeWrites } from './entityVfx/writes';
+import { firstPersonCamera, headAround } from './firstPerson';
 import { extractLights } from './lightExtraction';
 import { isDrawn, passesCulling, ultimateShowCasters } from './visibility';
 
@@ -110,6 +111,8 @@ export class WebGPURenderSystem extends System {
   private viewport: RectArea;
   private cameraTargetId?: string;
   private casters?: ReadonlySet<string>;
+  // Where a first-person camera stands this frame: the head around it is not drawn to it
+  private eyeCamera?: vec3;
   private cameraFollow: boolean = false;
   private readonly unshaken = mat4.create();
 
@@ -381,6 +384,7 @@ export class WebGPURenderSystem extends System {
     this.updateGlobalUniforms(deltaTime);
 
     this.casters = ultimateShowCasters(this.world);
+    this.eyeCamera = firstPersonCamera(this.world);
     const screenEffects = this.screenEffects();
     const ignoreSceneLights = Boolean(
       screenEffects?.characterDirectionalLight?.active &&
@@ -738,6 +742,7 @@ export class WebGPURenderSystem extends System {
     // shared asset data (same buffers across entities and node instances); uniformKey is the
     // per-instance transform slot — primitives of one instance share it (same matrices).
     const renderData: RenderData[] = [];
+    const unseen = preload ? undefined : headAround(entity, this.eyeCamera);
     gltfModel.instances.forEach((instance, instanceIndex) => {
       if (!preload) {
         if (!renderComponent.isInstanceVisible(instanceIndex)) return;
@@ -782,6 +787,7 @@ export class WebGPURenderSystem extends System {
           materialKey: ghost?.materialKey ?? primitive.material.materialKey,
           renderOrder: renderComponent.renderOrder,
           castShadow: renderComponent.castShadow && !instanceVfx?.suppressShadow,
+          shadowOnly: unseen?.has(instanceIndex),
           skinKey,
           boneMatrices,
           morphWeights,

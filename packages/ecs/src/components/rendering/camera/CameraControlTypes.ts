@@ -74,6 +74,10 @@ export interface CameraControlConfig {
   follow?: {
     // The followed entity's id; the camera holds still without one
     target: string | undefined;
+    // From behind the target, or from its eyes (EyesComponent, systems/rendering/firstPerson.ts)
+    view: 'third' | 'first';
+    // Whether the wheel goes on from the nearest distance into the first person, and out of it
+    wheelChangesView: boolean;
     // The point of the target the camera looks at, in its model space
     offset: Vec3;
     distance: number;
@@ -124,6 +128,13 @@ export interface CameraControlState {
     distance: number;
     // The look-at point, world space; undefined until the first frame places it on the target
     point: Vec3 | undefined;
+    // In first person, the head at the eyes' height from the target's point, world space, its
+    // bob smoothed; undefined
+    // until the first such frame
+    eye: Vec3 | undefined;
+    // In first person of a character that moves by itself, the yaw (as `yaw`) its head faces,
+    // smoothed; undefined until the first such frame
+    headYaw: number | undefined;
   };
 
   // FPS mode specific state
@@ -215,6 +226,8 @@ export const DEFAULT_CAMERA_CONTROLS: Record<CameraControlMode, CameraControlCon
     mode: 'follow',
     follow: {
       target: undefined,
+      view: 'third',
+      wheelChangesView: true,
       offset: [0, 1.4, 0],
       distance: 3.5,
       minDistance: 1,

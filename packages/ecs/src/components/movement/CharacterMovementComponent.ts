@@ -12,6 +12,9 @@ export type PerGait = Readonly<Record<Gait, number>>;
 export interface MovementTuning {
   // Ground speed of each gait at full intent, units/s
   gaitSpeeds: PerGait;
+  // How fast it goes sideways or backward, facing another way than it goes, at most, units/s;
+  // none where its clips cannot show it
+  strafeSpeed?: number;
   // Toward the asked direction, units/s²
   acceleration: PerGait;
   // Per second: how fast the velocity swings round to the asked direction while asked to move
@@ -114,6 +117,14 @@ export class CharacterMovementComponent extends Component {
   // Facing about world up, radians: yaw 0 faces +Z; and its rate in the ease toward the ask
   yaw = 0;
   yawRate = 0;
+  // What is left of the turn that brings the cast under way to its aim (MoveIntentComponent.aim),
+  // radians, and the last cast seen (SkillCastComponent.cast)
+  aimTurn = 0;
+  aimedCast = 0;
+  // The aim's yaw when last seen: the cast under way is carried round with it
+  aimYaw: number | undefined = undefined;
+  // The yaw a dodge under way goes along when the body faces another; undefined: the clips' own
+  travelYaw: number | undefined = undefined;
   // Seconds the direction has been asked for without a break
   moveTime = 0;
   // World point of the pivot; taken from the transform on the first update
@@ -151,6 +162,10 @@ export class CharacterMovementComponent extends Component {
     this.velocity[0] = this.velocity[1] = 0;
     this.yaw = 0;
     this.yawRate = 0;
+    this.aimTurn = 0;
+    this.aimedCast = 0;
+    this.aimYaw = undefined;
+    this.travelYaw = undefined;
     this.moveTime = 0;
     this.ground = undefined;
     this.jumping = false;

@@ -9,6 +9,7 @@ import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponen
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
 import { wrapAngle } from './angles';
+import { aimYawOf, facingYaw, strafeAngle } from './facing';
 import { OVER_CAP } from './motion';
 import type { AnimGraphInstance } from '@animation/graph/program';
 import { animatorHash } from '@animation/clip/parameters';
@@ -35,6 +36,10 @@ export const HIGH_JUMPS = 2;
 // How many of its own jump heights a character drops in a fall before its animation falls: a
 // lesser drop (off a rock's lip, a bump the ground has no support under) is over before it shows
 const FALL_JUMPS = 0.25;
+// A strafe further off the facing than this goes backward: past the sideways one
+const BACKING = (Math.PI * 5) / 8;
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 /**
  * Feeds each character's movement and intent to the parameters of its animation graph, before
@@ -70,6 +75,7 @@ export class LocomotionAnimSystem extends System {
       const intent = entity.getComponent<MoveIntentComponent>(MoveIntentComponent.componentName);
       const [dx, dz] = intent.direction;
       const moving = dx !== 0 || dz !== 0;
+      const strafe = strafeAngle(intent);
       if (params.speed) graph.set(params.speed, movement.speed);
       const [vx, vz] = movement.velocity;
       if (params.pace) graph.set(params.pace, Math.hypot(vx, vz));
@@ -89,7 +95,24 @@ export class LocomotionAnimSystem extends System {
         graph.set(params.lean, locomotion.lean);
       }
       if (params.turn) {
-        graph.set(params.turn, moving ? wrapAngle(Math.atan2(dx, dz) - movement.yaw) : 0);
+        graph.set(
+          params.turn,
+          moving && strafe === undefined ? wrapAngle(Math.atan2(dx, dz) - movement.yaw) : 0,
+        );
+      }
+      const strafes = strafe !== undefined && movement.tuning.strafeSpeed !== undefined;
+      if (params.strafing) graph.set(params.strafing, strafes);
+      if (params.backing) graph.set(params.backing, strafes && Math.abs(strafe) > BACKING);
+      if (params.side && params.back) {
+        const pace = movement.tuning.strafeSpeed;
+        const [sin, cos] = [Math.sin(movement.yaw), Math.cos(movement.yaw)];
+        const side = pace ? clamp((vx * cos - vz * sin) / pace, -1, 1) : 0;
+        const rest = 1 - Math.abs(side);
+        graph.set(params.side, side);
+        graph.set(
+          params.back,
+          pace && rest > 0 ? clamp(-(vx * sin + vz * cos) / pace / rest, 0, 1) : 0,
+        );
       }
       if (params.gait) graph.set(params.gait, GAIT_MARK[intent.gait]);
       if (params.jumping) graph.set(params.jumping, movement.jumping);
@@ -134,7 +157,11 @@ function asks(
     // A dodge asked on the ground is taken at once (it cuts whatever plays there short, a
     // dodge once that stops blocking): the state the graph moved on to is the dodge, which
     // goes along the facing, so the facing turns to the way asked
-    if (state.dodgeAsked && state.dodgeYaw !== undefined) movement.yaw = state.dodgeYaw;
+    movement.travelYaw = undefined;
+    if (state.dodgeAsked && state.dodgeYaw !== undefined) {
+      movement.yaw = facingYaw(state.dodgeYaw, aimYawOf(intent));
+      if (movement.yaw !== state.dodgeYaw) movement.travelYaw = state.dodgeYaw;
+    }
     state.attackAsked = false;
     state.skillAsked = false;
     state.ultimateAsked = false;

@@ -11,7 +11,14 @@ import { type ControlStateView, controlState } from '../controlState';
 import { editor, editorTime, type EditorState } from '../editor';
 import { type PerformanceView, performanceView } from '../performance';
 import { preferences, type PreferenceState } from '../preferences';
-import { playhead, type ViewBasis, viewBasis, workbench, type WorkbenchState } from '../store';
+import {
+  firstPersonView,
+  playhead,
+  type ViewBasis,
+  viewBasis,
+  workbench,
+  type WorkbenchState,
+} from '../store';
 
 /** Subscribes a component to one slice of the workbench; it re-renders when that slice changes. */
 export function useWorkbench<T>(selector: (state: WorkbenchState) => T): T {
@@ -51,6 +58,11 @@ export function useControlState<T>(selector: (view: ControlStateView | undefined
 /** One part of the controlled character's combat status. */
 export function useCombatStatus<T>(selector: (view: CombatStatusView | undefined) => T): T {
   return useStore(combatStatus, selector);
+}
+
+/** Whether the camera sees from a character's eyes. */
+export function useFirstPerson(): boolean {
+  return useStore(firstPersonView);
 }
 
 /** The playing clip's time, re-rendering the component every frame it moves. */

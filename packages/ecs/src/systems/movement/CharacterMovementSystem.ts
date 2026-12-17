@@ -1,9 +1,14 @@
+import { Physics } from '@physics';
 import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
-import { CharacterMovementComponent } from '../../components/movement/CharacterMovementComponent';
+import {
+  CharacterMovementComponent,
+  type MovementTuning,
+} from '../../components/movement/CharacterMovementComponent';
 import { MoveIntentComponent } from '../../components/movement/MoveIntentComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { AnimCurvesComponent } from '../../components/rendering/AnimCurvesComponent';
 import { RootMotionComponent } from '../../components/rendering/RootMotionComponent';
+import { SkillCameraComponent } from '../../components/rendering/camera/SkillCameraComponent';
 import { CollisionWorldSystem } from '../physics/CollisionWorldSystem';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
@@ -11,6 +16,7 @@ import { System } from '../../core/ecs/System';
 import type { Vec3 } from '../../types/types';
 import { skillDiveOf, skillMoveOf } from '../combat/skillMove';
 import { wrapAngle } from './angles';
+import { aimYawOf, facingYaw, strafeAngle, withinNeck } from './facing';
 import {
   airTurn,
   airVelocity,
@@ -29,6 +35,8 @@ const ROOT_MOTION_ROTATION_WEIGHT = animatorHash('RootMotionRotationWeight');
 // instead of approaching forever
 const ROTATION_SNAP = (3 * Math.PI) / 180;
 const SETTLED_STEP = (0.01 * Math.PI) / 180;
+// Time constant, seconds, of a cast's turn to its aim: done before a strike lands
+const AIM_TIME = 0.04;
 
 /**
  * Moves characters over the ground from their intent (MoveIntentComponent) and the root motion
@@ -98,6 +106,8 @@ export class CharacterMovementSystem extends System {
       }
       const tuning = movement.tuning;
       const [dx, dz] = intent.direction;
+      // The way the body turns to as it moves
+      const facing = facingYaw(Math.atan2(dx, dz), aimYawOf(intent));
       const share = Math.min(Math.hypot(dx, dz), 1);
       const length = Math.hypot(dx, dz);
       const asked: [number, number] = share > 0 ? [dx / length, dz / length] : [0, 0];
@@ -125,6 +135,11 @@ export class CharacterMovementSystem extends System {
         vec3.add(this.rooted, this.rooted, motion.translation);
         quat.fromEuler(this.rotation, 0, (yaw * 180) / Math.PI, 0);
         vec3.transformQuat(this.rooted, this.rooted, this.rotation);
+        if (movement.travelYaw !== undefined) {
+          const along = Math.hypot(this.rooted[0], this.rooted[2]);
+          this.rooted[0] = along * Math.sin(movement.travelYaw);
+          this.rooted[2] = along * Math.cos(movement.travelYaw);
+        }
         vec3.scale(this.rooted, this.rooted, scale);
       }
 
@@ -156,7 +171,8 @@ export class CharacterMovementSystem extends System {
         v[1] = 0;
       } else if (jumped) {
         airVelocity(v, [asked[0] * share, asked[1] * share], intent.gait, tuning, flight);
-        movement.yaw = airTurn(yaw, asked, movement, tuning, flight);
+        const toward: [number, number] = share > 0 ? [Math.sin(facing), Math.cos(facing)] : [0, 0];
+        movement.yaw = airTurn(yaw, toward, movement, tuning, flight);
       } else if (skillMove) {
         const speed = skillMove.window.speed(skillMove.share);
         v[0] = asked[0] * share * speed;
@@ -165,10 +181,10 @@ export class CharacterMovementSystem extends System {
         if (!faceMove || share <= 0) {
           movement.yawRate = 0;
         } else if (turnSpeed === undefined) {
-          movement.yaw = this.turnToward(movement, Math.atan2(dx, dz), intent.gait, deltaTime);
+          movement.yaw = this.turnToward(movement, facing, intent.gait, deltaTime);
         } else {
           movement.yawRate = 0;
-          const turn = wrapAngle(Math.atan2(dx, dz) - yaw);
+          const turn = wrapAngle(facing - yaw);
           const step = turnSpeed * deltaTime;
           movement.yaw = wrapAngle(yaw + Math.max(-step, Math.min(step, turn)));
         }
@@ -178,13 +194,17 @@ export class CharacterMovementSystem extends System {
           movement.yaw = wrapAngle(yaw + rootTurn);
           movement.yawRate = 0;
         } else if (share > 0) {
-          movement.yaw = this.turnToward(movement, Math.atan2(dx, dz), intent.gait, deltaTime);
+          movement.yaw = this.turnToward(movement, facing, intent.gait, deltaTime);
         } else {
           movement.yawRate = 0;
         }
-        const cap = tuning.gaitSpeeds[intent.gait] * intent.speedScale;
+        const cap =
+          Math.min(tuning.gaitSpeeds[intent.gait], strafeCap(tuning, strafeAngle(intent))) *
+          intent.speedScale;
         groundVelocity(v, asked, intent.gait, cap, tuning, deltaTime);
       }
+
+      this.keepToAim(entity, movement, aimYawOf(intent), deltaTime);
 
       const travel = scale * (flight ?? deltaTime);
       const ground = movement.ground;
@@ -267,6 +287,39 @@ export class CharacterMovementSystem extends System {
   }
 
   /**
+   * Keeps the body where its head can turn to the aim, however fast the aim swings. A cast turns
+   * to the aim as it begins, over its first moments, and is carried round with it from there, on
+   * top of whatever its clips turn: a spin they make is played out. While a skill's camera has
+   * the view, the aim is no one's eyes and leaves the body alone.
+   */
+  private keepToAim(
+    entity: Entity,
+    movement: CharacterMovementComponent,
+    aim: number | undefined,
+    deltaTime: number,
+  ): void {
+    const cast = entity.tryGetComponent(SkillCastComponent);
+    const casting = cast?.skill !== undefined;
+    const swung =
+      aim === undefined || movement.aimYaw === undefined ? 0 : wrapAngle(aim - movement.aimYaw);
+    movement.aimYaw = aim;
+    const watched = entity.tryGetComponent(SkillCameraComponent)?.playing !== undefined;
+    if (cast && cast.cast !== movement.aimedCast) {
+      movement.aimedCast = cast.cast;
+      movement.aimTurn = casting && aim !== undefined ? wrapAngle(aim - movement.yaw) : 0;
+    } else if (casting && !watched) {
+      movement.yaw = wrapAngle(movement.yaw + swung);
+    }
+    if (movement.aimTurn !== 0) {
+      const left = movement.aimTurn * (1 - Physics.approach(deltaTime, AIM_TIME));
+      const step = Math.abs(left) < SETTLED_STEP ? movement.aimTurn : movement.aimTurn - left;
+      movement.yaw = wrapAngle(movement.yaw + step);
+      movement.aimTurn -= step;
+    }
+    if (aim !== undefined && !casting && !watched) movement.yaw = withinNeck(movement.yaw, aim);
+  }
+
+  /**
    * Eases the facing toward `target` with a damped spring (SmoothDamp): the gait's smooth time,
    * shortened while the ask is young by the tuning's curve of how long it has lasted, and settled
    * once within ROTATION_SNAP of the target and barely moving.
@@ -346,6 +399,13 @@ export class CharacterMovementSystem extends System {
     }
     return flight;
   }
+}
+
+// How fast a body goes at `angle` off its facing without facing that way: its sideways and backward
+// steps blended, each at the strafe speed, carry it slower between the two
+function strafeCap(tuning: MovementTuning, angle: number | undefined): number {
+  if (angle === undefined || tuning.strafeSpeed === undefined) return Infinity;
+  return tuning.strafeSpeed / (Math.abs(Math.sin(angle)) + Math.abs(Math.cos(angle)));
 }
 
 // The turn of a rotation about the up axis, radians

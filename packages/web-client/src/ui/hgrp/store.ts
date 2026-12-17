@@ -185,9 +185,11 @@ import {
   hgrpNeedsBodyType,
   previewHGRPSkills,
   releaseHGRPCharacter,
+  setHGRPFirstPerson,
   setHGRPFreeCamera,
   setHGRPTimeScale,
   setHGRPTimeStopped,
+  hgrpFirstPerson,
   hgrpFreeCamera,
   hgrpControlled,
   hgrpControlLoading,
@@ -197,6 +199,12 @@ import {
   onHGRPControlLoading,
   switchHGRPControl,
 } from '../../stages/hgrp/control';
+import {
+  enterHGRPPreviewEyes,
+  followHGRPPreviewEyes,
+  hgrpPreviewEyes,
+  leaveHGRPPreviewEyes,
+} from '../../stages/hgrp/previewEyes';
 import { cameraViews } from '../camera/views';
 import type { Text } from '../i18n/text';
 import { frameSampleStore } from './frameSample';
@@ -608,6 +616,9 @@ function readStage(): StageProjection {
 
 // Re-reads what the stage modules own; called after anything that changed it
 function refreshStage(): void {
+  if (connectedWorld && !hgrpControlled()) {
+    followHGRPPreviewEyes(connectedWorld, subjectHGRPCharacter());
+  }
   patch(readStage());
 }
 
@@ -1122,6 +1133,39 @@ export function toggleFreeCamera(): void {
   if (connectedWorld) setHGRPFreeCamera(connectedWorld, !hgrpFreeCamera());
 }
 
+/** Whether the camera sees from the character's eyes; under control the wheel changes it too. */
+export function isFirstPerson(): boolean {
+  return hgrpPreviewEyes() || (!!connectedWorld && hgrpFirstPerson(connectedWorld));
+}
+
+/** Whether the camera can go to a character's eyes, or is there. */
+export function canToggleFirstPerson(): boolean {
+  return isControlling() ? !hgrpFreeCamera() : subjectHGRPCharacter()?.entity !== undefined;
+}
+
+/**
+ * Moves the camera to the character's eyes, or back: behind the one under control, to the orbit
+ * view it left outside control mode.
+ */
+export function toggleFirstPerson(): void {
+  if (!connectedWorld) return;
+  if (isControlling()) {
+    setHGRPFirstPerson(connectedWorld, !hgrpFirstPerson(connectedWorld));
+  } else if (!leaveHGRPPreviewEyes(connectedWorld)) {
+    const subject = subjectHGRPCharacter();
+    if (subject) enterHGRPPreviewEyes(connectedWorld, subject);
+  }
+}
+
+/** Whether the camera sees from a character's eyes, as the picture stands. */
+export const firstPersonView = frameSampleStore(isFirstPerson);
+
+// A view asked of the orbit camera takes it back from the eyes
+function orbitViews() {
+  if (connectedWorld) leaveHGRPPreviewEyes(connectedWorld);
+  return cameraViews();
+}
+
 /** Whether the squad's keys hand control: under the follow camera, not a freed one. */
 export function isLeadingSquad(): boolean {
   return isControlling() && !hgrpFreeCamera();
@@ -1366,19 +1410,19 @@ export function importLookFile(): void {
 }
 
 export function applyCameraView(id: string): void {
-  cameraViews().preset(id);
+  orbitViews().preset(id);
 }
 
 export function frameCameraSubject(): void {
-  cameraViews().focus();
+  orbitViews().focus();
 }
 
 export function faceCameraSubject(): void {
-  cameraViews().face();
+  orbitViews().face();
 }
 
 export function resetCameraView(): void {
-  cameraViews().reset();
+  orbitViews().reset();
 }
 
 export function setCameraLocked(locked: boolean): void {

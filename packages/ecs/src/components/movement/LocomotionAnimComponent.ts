@@ -18,6 +18,14 @@ export interface LocomotionAnimParams {
   // Float: the asked direction's angle from the facing, radians in (-π, π], positive to the
   // left (counter-clockwise seen from above); 0 while not moving
   turn?: string;
+  // Bool: moving another way than the body faces (systems/movement/facing.ts), and whether that is
+  // more backward than not; `turn` is 0 meanwhile
+  strafing?: string;
+  backing?: string;
+  // Float: the share of the steps to the side (-1 fully to the right, 1 to the left) and, of the
+  // rest, backward (0..1), by the ground speed over the strafe speed
+  side?: string;
+  back?: string;
   // Float: the asked gait as the clips number it (their GaitMark curve): walk 1, run 2, sprint 3
   gait?: string;
   // Bool: from the asked jump until the character lands

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  Eye,
   EyeOff,
   Focus,
   Lock,
@@ -26,10 +27,11 @@ import {
   resetCameraView,
   selectLookPreset,
   setTopBarOpen,
+  toggleFirstPerson,
 } from '../store';
 import { CAMERA_VIEW_PRESETS } from '../../camera/views';
 import { useMessages } from './messages';
-import { useText, useWorkbench } from './hooks';
+import { useFirstPerson, useText, useWorkbench } from './hooks';
 
 export function TopBar() {
   const [viewKey, setViewKey] = useState<string>('');
@@ -39,6 +41,7 @@ export function TopBar() {
   const looks = useWorkbench((state) => state.looks);
   const activeLookId = useWorkbench((state) => state.activeLookId);
   const cameraLocked = useWorkbench((state) => state.cameraLocked);
+  const firstPerson = useFirstPerson();
   const m = useMessages();
   const t = m.topBar;
   const tx = useText();
@@ -150,6 +153,17 @@ export function TopBar() {
               aria-label={t.lockLabel}
             >
               {cameraLocked ? <Lock size={14} /> : <LockOpen size={14} />}
+            </ToggleIconButton>
+          </Tooltip>
+          <Tooltip content={t.firstPerson}>
+            <ToggleIconButton
+              size="1"
+              pressed={firstPerson}
+              disabled={!hasSubject}
+              onClick={toggleFirstPerson}
+              aria-label={t.firstPersonLabel}
+            >
+              <Eye size={14} />
             </ToggleIconButton>
           </Tooltip>
           <Tooltip content={t.resetCamera}>

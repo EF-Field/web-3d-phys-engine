@@ -23,6 +23,7 @@ const CYCLES: Record<LocomotionGait, HGRPLocomotionSlot> = {
 };
 const GAITS = ['walk', 'run', 'sprint'] as const;
 const FEET = ['l', 'r'] as const;
+const STRAFES = { left: 'strafe.left', right: 'strafe.right', back: 'strafe.back' } as const;
 const byGait = <T>(of: (gait: LocomotionGait) => T): Record<LocomotionGait, T> => ({
   walk: of('walk'),
   run: of('run'),
@@ -80,6 +81,7 @@ export const LOCOMOTION_SLOTS: readonly HGRPLocomotionSlot[] = [
   LOCOMOTION_STAND,
   ...Object.values(CYCLES),
   ...Object.values(LEANS).flat(),
+  ...Object.values(STRAFES),
   ...TURNS.map((turn) => turn.clip),
   ...Object.values(PIVOTS).flatMap((sides) => Object.values(sides)),
   ...GAITS.flatMap((gait) => [...STARTS[gait].map((start) => start.clip), ...STOPS[gait]]),
@@ -128,10 +130,24 @@ export function hgrpLocomotionSet(
   };
   const ifHas = (slot: HGRPLocomotionSlot) => (has(slot) ? named(slot) : undefined);
 
+  // The set's strafes are a battle walk: taken at the cadence of the run, the gait they break off
+  const strafe = () => {
+    const steps = clip(STRAFES.left);
+    const run = clip(CYCLES.run);
+    if (!steps || !run || !has(STRAFES.right) || !has(STRAFES.back)) return undefined;
+    return {
+      left: named(STRAFES.left),
+      right: named(STRAFES.right),
+      back: named(STRAFES.back),
+      rate: steps.duration / run.duration,
+    };
+  };
+
   return {
     idle: needed(LOCOMOTION_STAND),
     cycles: byGait((gait) => needed(CYCLES[gait])),
     leans: byGait((gait) => byFoot((side) => ifHas(`lean.${gait}.${side}`))),
+    strafe: strafe(),
     starts: byGait((gait) =>
       STARTS[gait]
         .filter((start) => has(start.clip))

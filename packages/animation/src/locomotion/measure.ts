@@ -35,3 +35,22 @@ export function measureLocomotion(
     .sort((a, b) => a - b);
   return { gaitSpeeds, jumpDelay: takeoffs[takeoffs.length >> 1] };
 }
+
+/**
+ * How fast a set's strafe carries the character, in the units `scale` turns the clips' into: the
+ * slowest of its steps', at the rate they are played. Undefined without a strafe.
+ */
+export function measureStrafe(
+  set: LocomotionSet,
+  clip: (name: string) => AnimationClip,
+  scale: number,
+): number | undefined {
+  if (!set.strafe) return undefined;
+  const { left, right, back, rate } = set.strafe;
+  const speeds = [left, right, back].map((name) => {
+    const speed = stanceSpeedOf(clip(name));
+    if (speed === undefined) throw new Error(`${name} carries no body transform or feet to pace`);
+    return speed;
+  });
+  return Math.min(...speeds) * rate * scale;
+}

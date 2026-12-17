@@ -372,7 +372,7 @@ export function buildDrawLists(
   const worldUnitsPerMetre = options.worldUnitsPerMetre ?? sceneSettings.worldUnitsPerMetre;
 
   for (const renderable of frameData.renderables) {
-    route(renderable, lists, viewMatrix, families);
+    if (!renderable.shadowOnly) route(renderable, lists, viewMatrix, families);
   }
   for (const batch of frameData.particles) {
     const batchRoute = routeOf(batch.material, families);

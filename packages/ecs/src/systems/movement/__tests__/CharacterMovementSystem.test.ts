@@ -8,6 +8,7 @@ import { AnimCurvesComponent } from '../../../components/rendering/AnimCurvesCom
 import { RootMotionComponent } from '../../../components/rendering/RootMotionComponent';
 import { World } from '../../../core/ecs/World';
 import { CharacterMovementSystem } from '../CharacterMovementSystem';
+import { NECK_TURN } from '../facing';
 import { testTuning } from './tuning';
 import { animatorHash } from '@animation/clip/parameters';
 import { quat, vec3 } from 'gl-matrix';
@@ -95,6 +96,55 @@ describe('CharacterMovementSystem', () => {
     };
     const plain = await eased();
     expect(await eased(() => 0.5)).toBeGreaterThan(plain);
+  });
+
+  it('turns a cast to its aim as it begins, whatever the clips turn, and only then', async () => {
+    const cast = world.createComponent(SkillCastComponent, {}) as SkillCastComponent;
+    world.getEntitiesWithComponents([MoveIntentComponent])[0].addComponent(cast);
+    intent.aim[0] = 1;
+    await world.updateRender(0.05);
+    expect(movement.yaw).toBeCloseTo(Math.PI / 2 - NECK_TURN, 6);
+    cast.begin('attack');
+    curves.values.set(animatorHash('RootMotionWeight'), 1);
+    quat.fromEuler(motion.rotation, 0, 1, 0);
+    for (let i = 0; i < 30; i++) await world.updateRender(1 / 60);
+    // A quarter turn to the aim, and the clips' degree a frame on top from there
+    expect(movement.yaw).toBeCloseTo(Math.PI / 2 + (29 * Math.PI) / 180, 3);
+  });
+
+  it('keeps the body under a head that looks round, and carries a cast with it', async () => {
+    const cast = world.createComponent(SkillCastComponent, {}) as SkillCastComponent;
+    world.getEntitiesWithComponents([MoveIntentComponent])[0].addComponent(cast);
+    intent.aim[1] = -1;
+    await world.updateRender(1 / 60);
+    expect(Math.abs(movement.yaw)).toBeCloseTo(Math.PI - NECK_TURN, 6);
+    cast.begin('attack');
+    for (let i = 0; i < 60; i++) await world.updateRender(1 / 60);
+    expect(Math.abs(movement.yaw)).toBeCloseTo(Math.PI, 3);
+    intent.aim[0] = 1;
+    intent.aim[1] = 0;
+    await world.updateRender(1 / 60);
+    expect(movement.yaw).toBeCloseTo(Math.PI / 2, 3);
+  });
+
+  it('goes sideways and backward without turning from the aim, at the strafe speed', async () => {
+    movement.tuning = { ...testTuning(), strafeSpeed: 1 };
+    intent.aim[1] = 1;
+    const go = async (x: number, z: number) => {
+      intent.direction[0] = x;
+      intent.direction[1] = z;
+      for (let i = 0; i < 120; i++) await world.updateRender(1 / 60);
+    };
+    await go(0, -1);
+    expect(movement.yaw).toBeCloseTo(0, 6);
+    expect(movement.velocity[1]).toBeCloseTo(-1, 2);
+    await go(Math.SQRT1_2, -Math.SQRT1_2);
+    expect(movement.yaw).toBeCloseTo(0, 6);
+    expect(movement.velocity[0]).toBeCloseTo(0.5, 2);
+    // Within the neck's reach it faces the way it goes, at the gait
+    await go(Math.SQRT1_2, Math.SQRT1_2);
+    expect(movement.yaw).toBeCloseTo(Math.PI / 4, 3);
+    expect(movement.speed).toBeGreaterThan(2);
   });
 
   it('slows to a stop without an intent', async () => {

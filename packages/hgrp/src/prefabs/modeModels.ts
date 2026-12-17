@@ -19,8 +19,10 @@ import { MeshRenderComponent } from '@ecs/components/rendering/render/MeshRender
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { preloadEntities } from '@ecs/systems/rendering/preload';
+import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import type { HGRPBattle } from '../formats/battle';
 import { type HGRPCharacter, hgrpCharacterModel } from './character';
+import { attachHGRPEyes } from './eyes';
 
 /**
  * Loads the models of `battle`'s modes that draw the character with one and stands each as an
@@ -53,11 +55,12 @@ export async function attachHGRPModeModels(
         return undefined;
       }
       const assetId = `${character.assetId}/modes/${key}`;
+      const preset = await readJson<HGRPPreset>(presetFile);
       try {
         await loadHGRPModel({
           model: modelFile,
           assetId,
-          preset: await readJson<HGRPPreset>(presetFile),
+          preset,
           textures: character.source.textures,
           flags: { maxPotential: character.maxPotential },
         });
@@ -65,7 +68,10 @@ export async function attachHGRPModeModels(
         console.error(`[hgrp] ${label} failed to load`, error);
         return undefined;
       }
-      return { modes, entity: modeModelEntity(world, host, label, assetId) };
+      const entity = modeModelEntity(world, host, label, assetId);
+      const drawn = assetRegistry.getAssetDescriptor<'gltf'>(assetId)?.rawData as GLTFModel;
+      attachHGRPEyes(world, entity, drawn, preset.headJoint);
+      return { modes, entity };
     }),
   );
   const models = loaded.filter((row) => row !== undefined);
