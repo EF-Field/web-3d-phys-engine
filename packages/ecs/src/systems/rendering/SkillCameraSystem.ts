@@ -29,6 +29,8 @@ interface CameraPose {
 interface TakeOver {
   host: string;
   fov: number;
+  // The lens it last set: another one found at the hand back is its owner's, and stays
+  applied?: number;
 }
 
 /**
@@ -160,6 +162,7 @@ export class SkillCameraSystem extends System {
         pose.fov += (takeOver.fov - pose.fov) * w;
       }
       this.apply(transform, camera, pose);
+      takeOver.applied = camera.fov;
     }
   }
 
@@ -232,7 +235,7 @@ export class SkillCameraSystem extends System {
   }
 
   private giveBack(cameraId: string, camera: Camera3DComponent, takeOver: TakeOver): void {
-    camera.fov = takeOver.fov;
+    if (camera.fov === takeOver.applied) camera.fov = takeOver.fov;
     camera.setUp([UP[0], UP[1], UP[2]]);
     this.takeOvers.delete(cameraId);
   }

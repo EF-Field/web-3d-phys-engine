@@ -172,6 +172,7 @@ export class DepthPrepass {
   private draws(frameData: FrameData): PrepassDraw[] {
     const draws: PrepassDraw[] = [];
     for (const renderable of frameData.renderables) {
+      if (renderable.shadowOnly) continue;
       const family = this.families.of(renderable.material.materialType);
       const depth = family?.depth;
       if (family && depth?.inDepthPrepass(renderable.material)) {

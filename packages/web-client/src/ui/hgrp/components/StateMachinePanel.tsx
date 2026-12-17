@@ -1,11 +1,12 @@
 import { Button, IconButton, Slider, Tooltip } from '@radix-ui/themes';
-import { ChevronDown, ChevronUp, Pause, Play, Video } from 'lucide-react';
+import { ChevronDown, ChevronUp, Eye, Pause, Play, Video } from 'lucide-react';
 import { useMemo } from 'react';
 import type { ControlStateView } from '../controlState';
 import {
   TIME_SCALES,
   toggleStateMachine,
   setTimeScale,
+  toggleFirstPerson,
   toggleFreeCamera,
   toggleTimeStop,
 } from '../store';
@@ -75,7 +76,8 @@ function formatParam(type: string, value: number, t: Messages['stateMachine']): 
 
 /**
  * Control mode's column on the left edge: the locomotion state machine as it plays, and under
- * it the time stop, while time is stopped the free camera, and how fast time runs.
+ * it the time stop, while time is stopped the free camera, the first-person view, and how fast
+ * time runs.
  */
 export function StateMachinePanel() {
   const timeStopped = useWorkbench((state) => state.control.timeStopped);
@@ -85,6 +87,7 @@ export function StateMachinePanel() {
     0,
     TIME_SCALES.findIndex((scale) => scale >= timeScale),
   );
+  const firstPerson = useControlState(selectFirstPerson) ?? false;
   const t = useMessages().stateMachine;
   return (
     <div className="hgrp-control-side">
@@ -113,6 +116,20 @@ export function StateMachinePanel() {
             <Video size={14} />
             {freeCamera ? t.follow : t.freeCamera}
             <span className="hgrp-time-key">X</span>
+          </Button>
+        </div>
+        <div className="hgrp-time-controls">
+          <Button
+            size="1"
+            variant="soft"
+            color={firstPerson ? 'amber' : 'gray'}
+            onClick={toggleFirstPerson}
+            disabled={freeCamera}
+            aria-pressed={firstPerson}
+          >
+            <Eye size={14} />
+            {t.firstPerson}
+            <span className="hgrp-time-key">V</span>
           </Button>
         </div>
         <div className="hgrp-time-scale">
@@ -147,6 +164,7 @@ const selectFading = (view: View) => view?.fading;
 const selectClip = (view: View) => view?.clip;
 const selectClipTime = (view: View) => view?.clipTime;
 const selectStates = (view: View) => view?.states;
+const selectFirstPerson = (view: View) => view?.firstPerson;
 const selectParams = (view: View) => view?.params;
 
 // Each part below selects what it shows, so a sample wakes only the parts it moved: the clocks

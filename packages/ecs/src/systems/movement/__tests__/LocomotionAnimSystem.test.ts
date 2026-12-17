@@ -192,6 +192,20 @@ describe('LocomotionAnimSystem turn on the spot', () => {
     await world.updateRender(1 / 60);
     expect(params.get('steer')).toBe(false);
   });
+
+  it('dodges backward without turning the body from the aim', async () => {
+    intent.aim[1] = 1;
+    intent.direction[1] = -1;
+    intent.dodge = true;
+    await world.updateRender(1 / 60);
+    graphState = 'dodge_back';
+    await world.updateRender(1 / 60);
+    expect(movement.yaw).toBeCloseTo(0, 6);
+    expect(Math.abs(movement.travelYaw!)).toBeCloseTo(Math.PI, 6);
+    graphState = 'move';
+    await world.updateRender(1 / 60);
+    expect(movement.travelYaw).toBeUndefined();
+  });
 });
 
 describe('LocomotionAnimSystem pace', () => {

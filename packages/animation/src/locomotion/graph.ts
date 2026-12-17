@@ -57,6 +57,9 @@ export interface LocomotionSet {
   cycles: Readonly<Record<LocomotionGait, string>>;
   // Each gait's cycle leaning into a turn toward either side, in step with the cycle
   leans?: Partial<Record<LocomotionGait, Partial<Record<LocomotionFoot, string>>>>;
+  // The steps a body takes without facing the way it goes, in step with the cycles, played
+  // `rate` times as fast as they are animated
+  strafe?: { left: string; right: string; back: string; rate: number };
   // Each gait's starts out of a stand, by the turn toward the asked direction they are
   // animated for (radians, positive to the left)
   starts: Readonly<Record<LocomotionGait, readonly { clip: string; turn: number }[]>>;
@@ -139,6 +142,10 @@ export const LOCOMOTION_PARAMS = {
   lean: 'lean',
   moving: 'moving',
   turn: 'turn',
+  strafing: 'strafing',
+  backing: 'backing',
+  side: 'side',
+  back: 'back',
   gait: 'gait',
   jumping: 'jumping',
   falling: 'falling',
@@ -237,6 +244,51 @@ const DOWN: readonly AnimCondition[] = [
   { param: LOCOMOTION_PARAMS.falling, op: '==', value: false },
 ];
 
+const STRAFE = 'strafe';
+const STRAFING = { param: LOCOMOTION_PARAMS.strafing, op: '==', value: true } as const;
+
+/** Adds the strafe and its transitions from and to the locomotion (see locomotionGraph). */
+function strafeState(
+  set: LocomotionSet,
+  states: Record<string, AnimNodeDef>,
+  transitions: AnimTransitionDef[],
+): void {
+  if (!set.strafe) return;
+  const { left, right, back, rate } = set.strafe;
+  const steps = (clip: string) => ({ kind: 'clip', clip, speed: rate }) as const;
+  const locomotion = Object.keys(states);
+  states[STRAFE] = {
+    kind: 'blend1d',
+    param: LOCOMOTION_PARAMS.side,
+    sync: PHASE_CURVE,
+    children: [
+      { at: -1, node: steps(right) },
+      {
+        at: 0,
+        node: {
+          kind: 'blend1d',
+          param: LOCOMOTION_PARAMS.back,
+          children: [
+            { at: 0, node: { kind: 'clip', clip: set.idle } },
+            { at: 1, node: steps(back) },
+          ],
+        },
+      },
+      { at: 1, node: steps(left) },
+    ],
+  };
+  const moving = { param: LOCOMOTION_PARAMS.moving, op: '==' } as const;
+  const ahead = { ...STRAFING, value: false } as const;
+  const blend = { duration: CYCLE_BLEND, sync: PHASE_CURVE };
+  transitions.unshift(
+    ...locomotion.map((from) => ({ from, to: STRAFE, when: [STRAFING], ...blend })),
+  );
+  transitions.push(
+    { from: STRAFE, to: 'move', when: [{ ...moving, value: true }, ahead], ...blend },
+    { from: STRAFE, to: 'idle', when: [{ ...moving, value: false }], duration: SETTLE_BLEND },
+  );
+}
+
 // A gait's cycle, blended between its leans by LOCOMOTION_PARAMS.lean where the set has both
 function cycleOf(set: LocomotionSet, gait: LocomotionGait): AnimNodeDef {
   const cycle = { kind: 'clip', clip: set.cycles[gait] } as const;
@@ -274,6 +326,9 @@ function cycleOf(set: LocomotionSet, gait: LocomotionGait): AnimNodeDef {
  * - **pivot_<kind>_<side>** turns about while moving, or stopping, asked further off than
  *   PIVOT_ABOVE: a walk's pivot at a walk, the sprint's above it; it goes on into the cycle
  *   in step, or stops if let go.
+ * - **strafe** steps sideways and backward under a body that faces another way than it goes
+ *   (LOCOMOTION_PARAMS.strafing, where the set has the steps), blended by the share of either and
+ *   in step with the cycles; every locomotion state goes into it at once.
  * - **slow_<gait>** slows from the gait into the next slower one while moving on, while a
  *   slower gait is asked and the code brings the speed down to it from above the midpoint of
  *   their speeds (the set's slowdowns, the foot
@@ -436,6 +491,7 @@ export function locomotionGraph(
 
   pivotStates(set, gaitSpeeds, stopOf, states, transitions);
   slowdownStates(set, gaitSpeeds, stopOf, states, transitions);
+  strafeState(set, states, transitions);
 
   const locomotion = Object.keys(states);
   // An action is on the ground: a jump takes off from it at once
@@ -467,6 +523,10 @@ export function locomotionGraph(
         [LOCOMOTION_PARAMS.lean]: { type: 'float' },
         [LOCOMOTION_PARAMS.moving]: { type: 'bool' },
         [LOCOMOTION_PARAMS.turn]: { type: 'float' },
+        [LOCOMOTION_PARAMS.strafing]: { type: 'bool' },
+        [LOCOMOTION_PARAMS.backing]: { type: 'bool' },
+        [LOCOMOTION_PARAMS.side]: { type: 'float' },
+        [LOCOMOTION_PARAMS.back]: { type: 'float' },
         [LOCOMOTION_PARAMS.gait]: { type: 'float' },
         [LOCOMOTION_PARAMS.jumping]: { type: 'bool' },
         [LOCOMOTION_PARAMS.falling]: { type: 'bool' },
@@ -617,6 +677,7 @@ function actionStates(
     when: readonly AnimCondition[],
     how: Pick<AnimTransitionDef, 'duration' | 'exitTime' | 'inertial'>,
   ) => {
+    if (states[STRAFE]) transitions.push({ from, to: STRAFE, when: [STRAFING, ...when], ...how });
     for (const start of starts) {
       transitions.push({ from, to: start.to, when: [...start.when, slow, ...when], ...how });
     }
@@ -709,6 +770,14 @@ function actionStates(
   const ends = (state: string, clip: string) => {
     states[state] = { kind: 'clip', clip, loop: false };
     kinds.set(state, 'dodge');
+    if (states[STRAFE]) {
+      transitions.push({
+        from: state,
+        to: STRAFE,
+        when: [STRAFING, released],
+        duration: CYCLE_BLEND,
+      });
+    }
     transitions.push(
       { from: state, to: 'move', when: [moving, released], duration: CYCLE_BLEND },
       { from: state, to: 'idle', exitTime: 1, duration: SETTLE_BLEND },
@@ -718,7 +787,11 @@ function actionStates(
   const acting = (source: ActionSource) => source !== 'locomotion';
   if (dodge?.back) {
     ends(ACTION_STATES.dodgeBack, dodge.back);
-    entries.push({ to: ACTION_STATES.dodgeBack, when: [dodgeAsked, still], from: anything });
+    const backing = { param: LOCOMOTION_PARAMS.backing, op: '==', value: true } as const;
+    entries.push(
+      { to: ACTION_STATES.dodgeBack, when: [dodgeAsked, still], from: anything },
+      { to: ACTION_STATES.dodgeBack, when: [dodgeAsked, backing], from: anything },
+    );
   }
   const dashes = FEET.flatMap((foot) => {
     const clip = dash?.[foot];

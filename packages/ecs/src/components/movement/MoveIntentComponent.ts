@@ -29,6 +29,11 @@ export class MoveIntentComponent extends Component {
   // at); zero for no preference
   readonly face: [number, number] = [0, 0];
 
+  // World x / z of the way its eyes are held on: its casts go that way, and its body never turns
+  // further from it than a head turns (systems/movement/facing.ts). Zero: the eyes are free, the
+  // body faces the way it goes
+  readonly aim: [number, number] = [0, 0];
+
   constructor() {
     super(MoveIntentComponent.componentName);
   }
@@ -52,5 +57,7 @@ export class MoveIntentComponent extends Component {
     this.steer = false;
     this.face[0] = 0;
     this.face[1] = 0;
+    this.aim[0] = 0;
+    this.aim[1] = 0;
   }
 }

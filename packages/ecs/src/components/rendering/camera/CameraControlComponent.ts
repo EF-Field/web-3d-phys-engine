@@ -338,6 +338,8 @@ export class CameraControlComponent extends Component {
             pitch: 0.2,
             distance: this.config.follow?.distance ?? 3.5,
             point: undefined,
+            eye: undefined,
+            headYaw: undefined,
           },
         };
 

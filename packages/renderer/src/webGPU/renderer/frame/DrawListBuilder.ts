@@ -314,7 +314,7 @@ export function buildDrawLists(
   const viewMatrix = frameData.scene.camera.viewMatrix;
 
   for (const renderable of frameData.renderables) {
-    route(renderable, lists, viewMatrix, families);
+    if (!renderable.shadowOnly) route(renderable, lists, viewMatrix, families);
   }
   for (const batch of frameData.particles) {
     const route = routeOf(batch.material, families);

@@ -10,10 +10,12 @@ import { Transform3DComponent } from '../../components/physics/Transform3DCompon
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
 import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
+import { CameraControlComponent } from '../../components/rendering/camera/CameraControlComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import { skillMoveOf } from '../combat/skillMove';
+import { firstPersonOf } from '../rendering/firstPerson';
 import { TapOrHold } from './tapOrHold';
 
 // From a stand, a direction key let go within this many seconds turns on the spot toward it
@@ -92,6 +94,11 @@ export class PlayerControlSystem extends System {
         }
       }
     }
+    // In first person the eyes are held on where the view looks. By the follow camera's own yaw: a skill's
+    // lens may have the view
+    const control = camera?.tryGetComponent(CameraControlComponent);
+    const look =
+      control && firstPersonOf(this.world, control) ? control.getFollowState()?.yaw : undefined;
     const steer = (['forward', 'backward', 'left', 'right'] as const).some(pressed);
     const dodge = pressed('sprint');
     if (pressed('walk')) this.walking = !this.walking;
@@ -110,11 +117,15 @@ export class PlayerControlSystem extends System {
       !movement ||
       (Math.abs(movement.speed) < STANDING_SHARE * movement.tuning.gaitSpeeds.walk &&
         !movement.jumping);
-    const { move, tap } = this.tapOrHold.update([x, z], standing, deltaTime);
+    const stepped = this.tapOrHold.update([x, z], standing, deltaTime);
+    // In first person the mouse turns the body, so a tap of a direction is a short step
+    const { move, tap } = look === undefined ? stepped : { move: [x, z], tap: undefined };
     for (const entity of controlled) {
       const intent = entity.getComponent<MoveIntentComponent>(MoveIntentComponent.componentName);
       const skillMove = skillMoveOf(entity) !== undefined;
       const hold = holdOf(entity);
+      intent.aim[0] = look === undefined ? 0 : -Math.sin(look);
+      intent.aim[1] = look === undefined ? 0 : -Math.cos(look);
       if (hold === 'on') {
         const lets = keysLetIn(entity);
         intent.direction[0] = skillMove ? move[0] : 0;
@@ -146,6 +157,9 @@ export class PlayerControlSystem extends System {
       } else if (move[0] !== 0 || move[1] !== 0) {
         intent.face[0] = 0;
         intent.face[1] = 0;
+      } else if (look !== undefined) {
+        intent.face[0] = intent.aim[0];
+        intent.face[1] = intent.aim[1];
       }
     }
   }

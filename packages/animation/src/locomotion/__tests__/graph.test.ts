@@ -69,6 +69,16 @@ describe('locomotionGraph', () => {
     expect(() => compileAnimGraph(graph)).not.toThrow();
   });
 
+  it('strafes out of every locomotion state, where the set has the steps', () => {
+    const strafe = { left: 'l', right: 'r', back: 'b', rate: 2 };
+    const { graph } = locomotionGraph('test', { ...full, strafe }, SPEEDS);
+    expect(() => compileAnimGraph(graph)).not.toThrow();
+    if (graph.root.kind !== 'stateMachine') throw new Error('not a state machine');
+    const into = graph.root.transitions.filter(({ to }) => to === 'strafe').map(({ from }) => from);
+    expect(into).toEqual(expect.arrayContaining(['idle', 'move', 'turn_a', 'stop_run']));
+    expect(stateNames(full)).not.toContain('strafe');
+  });
+
   it('adds the turns, pivots and jumps a set has, and compiles', () => {
     const { graph, jumps, turns } = locomotionGraph('test', full, SPEEDS);
     expect(jumps).toBe(true);

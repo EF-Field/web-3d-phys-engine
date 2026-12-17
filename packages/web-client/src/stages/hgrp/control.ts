@@ -1,4 +1,5 @@
 import type { SkillDive } from '@ecs/components/combat/SkillMovesComponent';
+import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import { SkeletonComponent } from '@ecs/components/rendering/SkeletonComponent';
 import { ActiveCameraTag } from '@ecs/components/rendering/camera/ActiveCameraTag';
 import { CameraControlComponent } from '@ecs/components/rendering/camera/CameraControlComponent';
@@ -16,12 +17,14 @@ import {
 import { RootFrameComponent } from '@ecs/components/rendering/RootFrameComponent';
 import { applyHGRPClipCloth } from '@hgrp/prefabs/animator';
 import { CameraModeManager, type FollowView } from '@ecs/systems/rendering/CameraModeManager';
+import { firstPersonOf, setFollowView } from '@ecs/systems/rendering/firstPerson';
 import type { AnimationClip } from '@animation/clip/types';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import { cameraViews } from '../../ui/camera/views';
 import type { Text } from '../../ui/i18n/text';
 import { hgrpHooksByFire } from './fire';
+import { leaveHGRPPreviewEyes } from './previewEyes';
 import {
   homeHGRPCharacter,
   hgrpCharacterName,
@@ -42,10 +45,12 @@ import type { HGRPGameplaySettings } from '@hgrp/formats/gameplaySettings';
 import type { LocomotionSet } from '@animation/locomotion/graph';
 import type { MovementTuning } from '@ecs/components/movement/CharacterMovementComponent';
 import { type HGRPCombat, hgrpCombat, type HGRPSwingSpeed } from '@hgrp/readers/combat';
+import { measureStrafe } from '@animation/locomotion/measure';
 import { rootRiseOf } from '@animation/locomotion/rootMotion';
 import { handSpeedAt } from '@animation/humanoid/hands';
 import { hgrpMotionSource } from '@hgrp/physique/physique';
 import { hgrpBody, hgrpMovementTuning } from '@hgrp/readers/movement';
+import { attachHGRPEyes } from '@hgrp/prefabs/eyes';
 import { attachHGRPModeModels } from '@hgrp/prefabs/modeModels';
 import { attachHGRPSkillVfx, hasHGRPSkillVfx, setHGRPSkillCamera } from '@hgrp/prefabs/skills';
 import { hgrpCharacterSkills, loadHGRPSkillEffects } from '@hgrp/prefabs/skills';
@@ -289,15 +294,20 @@ export async function loadHGRPLocomotion(
       loaded.set(slot, model.animations![index]);
     }),
   );
+  const set = hgrpLocomotionSet(bodyType, (slot) => loaded.get(slot), named);
+  const byName = new Map([...loaded].map(([slot, clip]) => [named(slot), clip]));
   return {
     model,
     battle,
     settings,
-    set: hgrpLocomotionSet(bodyType, (slot) => loaded.get(slot), named),
-    byName: new Map([...loaded].map(([slot, clip]) => [named(slot), clip])),
+    set,
+    byName,
     pivot: character.anchor,
     body: hgrpBody(battle),
-    movement: hgrpMovementTuning(settings.movement, battle, { follower: false }),
+    movement: {
+      ...hgrpMovementTuning(settings.movement, battle, { follower: false }),
+      strafeSpeed: measureStrafe(set, (name) => byName.get(name)!, model.humanoid.rig.scale),
+    },
   };
 }
 
@@ -485,6 +495,7 @@ export async function enterHGRPControl(
   const squad = hgrpSquadSetting(await hgrpContent().gameplaySettings());
 
   if (session) exitHGRPControl(world);
+  const eyes = leaveHGRPPreviewEyes(world);
 
   const camera = activeCamera(world);
   const orbit = camera?.tryGetComponent(CameraControlComponent)?.getOrbitGoal();
@@ -497,6 +508,7 @@ export async function enterHGRPControl(
     member.entity!.removeComponent(RootFrameComponent.componentName);
     if (!hasHGRPSkillVfx(member)) attachHGRPSkillVfx(world, member, skills);
     setHGRPSkillCamera(world, member, skills);
+    attachHGRPEyes(world, member.entity!, modelOf(member)!, member.headJoint);
     members.push({ character: member, bodyType, playback, lookAt });
   };
   // The leader first: the followers name it
@@ -538,6 +550,15 @@ export async function enterHGRPControl(
       },
       { yaw: view?.azimuth ?? 0, pitch: view?.elevation ?? 0.2 },
     );
+    if (eyes) {
+      // On from the eyes the preview looked out of: the way the character faces
+      camera
+        .getComponent<CameraControlComponent>(CameraControlComponent.componentName)
+        .getFollowState()!.yaw =
+        entity.getComponent<Transform3DComponent>(Transform3DComponent.componentName).rotation[1] +
+        Math.PI;
+      setFollowView(world, camera, 'first');
+    }
   }
   emit();
 }
@@ -613,6 +634,21 @@ export function setHGRPFreeCamera(world: World, free: boolean): void {
     session.freeCamera = undefined;
   }
   emit();
+}
+
+/** Whether the camera sees from the eyes of the character under control. */
+export function hgrpFirstPerson(world: World): boolean {
+  const control = session && activeCamera(world)?.tryGetComponent(CameraControlComponent);
+  return !!control && firstPersonOf(world, control) !== undefined;
+}
+
+/**
+ * Puts the camera at the eyes of the character under control, or back behind it. A freed camera
+ * and one a skill's camera holds stay where they are.
+ */
+export function setHGRPFirstPerson(world: World, first: boolean): void {
+  const camera = session && activeCamera(world);
+  if (camera) setFollowView(world, camera, first ? 'first' : 'third');
 }
 
 // World units per metre of the squad's formation led by `character`

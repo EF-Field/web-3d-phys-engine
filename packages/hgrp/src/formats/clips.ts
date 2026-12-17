@@ -19,6 +19,7 @@ export type HGRPLocomotionSlot =
   | 'stand'
   | `cycle.${LocomotionGait}`
   | `lean.${LocomotionGait}.${LocomotionFoot}`
+  | `strafe.${'left' | 'right' | 'back'}`
   | `start.${LocomotionGait}.${number}`
   | `turn.${number}`
   | `pivot.${'walk' | 'sprint'}.${LocomotionFoot}`

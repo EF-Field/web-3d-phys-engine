@@ -11,9 +11,11 @@ import { connectEditor } from './editor';
 import {
   connectHGRPWorkbench,
   isControlling,
+  canToggleFirstPerson,
   isLeadingSquad,
   isTimeStopped,
   switchControl,
+  toggleFirstPerson,
   toggleFreeCamera,
   toggleInspector,
   toggleShortcuts,
@@ -100,6 +102,18 @@ export function mountHGRPWorkbench(world: World): () => void {
     when: isTimeStopped,
   });
 
+  const offFirstPerson = registerShortcut({
+    code: 'KeyV',
+    key: 'V',
+    group: 'character',
+    description: {
+      en: 'See from the character’s eyes, or leave them (under control the wheel all the way in / out too)',
+      zh: '进入 / 退出第一人称（操控时滚轮推到最近再推一次也可进入，往外拉退出）',
+    },
+    handler: toggleFirstPerson,
+    when: canToggleFirstPerson,
+  });
+
   const offStateMachine = registerShortcut({
     code: 'KeyM',
     key: 'M',
@@ -152,6 +166,7 @@ export function mountHGRPWorkbench(world: World): () => void {
   return () => {
     offInspector();
     offTimeStop();
+    offFirstPerson();
     offStateMachine();
     offSlower();
     offFaster();

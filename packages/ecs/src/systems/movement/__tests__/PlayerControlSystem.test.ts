@@ -4,11 +4,14 @@ import { LocomotionAnimComponent } from '../../../components/movement/Locomotion
 import { MoveIntentComponent } from '../../../components/movement/MoveIntentComponent';
 import { PlayerControlComponent } from '../../../components/movement/PlayerControlComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
+import { EyesComponent } from '../../../components/rendering/EyesComponent';
 import { AnimGraphComponent } from '../../../components/rendering/AnimGraphComponent';
 import { ActiveCameraTag } from '../../../components/rendering/camera/ActiveCameraTag';
 import { Camera3DComponent } from '../../../components/rendering/camera/Camera3DComponent';
 import type { AnimGraphInstance } from '@animation/graph/program';
 import { World } from '../../../core/ecs/World';
+import { CameraModeManager } from '../../rendering/CameraModeManager';
+import { setFollowView } from '../../rendering/firstPerson';
 import { PlayerControlSystem } from '../PlayerControlSystem';
 
 describe('PlayerControlSystem', () => {
@@ -74,6 +77,26 @@ describe('PlayerControlSystem', () => {
     keys.addPress('walk');
     await world.updateRender(1 / 60);
     expect(intent.gait).toBe('run');
+  });
+
+  it('aims strikes where the eyes look in first person, and only then', async () => {
+    const [character] = world.getEntitiesWithComponents([PlayerControlComponent]);
+    character.addComponent(
+      world.createComponent(EyesComponent, { node: 0, point: [0, 0, 0], head: new Set<number>() }),
+    );
+    const [camera] = world.getEntitiesWithComponents([ActiveCameraTag]);
+    CameraModeManager.switchToFollowMode(
+      camera,
+      { target: character.id },
+      { yaw: Math.PI / 2, pitch: 0 },
+    );
+    await world.updateRender(1 / 60);
+    expect(intent.aim).toEqual([0, 0]);
+    setFollowView(world, camera, 'first');
+    await world.updateRender(1 / 60);
+    expect(intent.aim).toEqual([-1, expect.closeTo(0, 6)]);
+    // Standing, the body turns on the spot after the eyes
+    expect(intent.face).toEqual([...intent.aim]);
   });
 
   it('drops the presses made while no one is controlled', async () => {

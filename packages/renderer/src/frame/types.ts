@@ -138,6 +138,8 @@ export interface RenderData {
   // render control
   renderOrder: number; // render order
   castShadow: boolean;
+  // Casts its shadow but is not drawn to the camera: the head a first-person camera stands in
+  shadowOnly?: boolean;
 
   // PMX model specific (optional)
   pmxAssetId?: string;

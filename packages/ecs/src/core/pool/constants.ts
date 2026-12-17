@@ -80,6 +80,7 @@ import { DamageTextComponent } from '../../components/rendering/DamageTextCompon
 import { AfterImageGhostComponent } from '../../components/rendering/AfterImageGhostComponent';
 import { AnimatedMaterialComponent } from '../../components/rendering/AnimatedMaterialComponent';
 import { EffectMeshComponent } from '../../components/rendering/EffectMeshComponent';
+import { EyesComponent } from '../../components/rendering/EyesComponent';
 import { FacialComponent } from '../../components/rendering/FacialComponent';
 import { FootIKComponent } from '../../components/rendering/FootIKComponent';
 import { LightSource3DComponent } from '../../components/rendering/LightSource3DComponent';
@@ -177,6 +178,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   Input3DComponent,
   ActiveCameraTag,
   PMXMeshComponent,
+  EyesComponent,
   FacialComponent,
   FootIKComponent,
   SkeletonComponent,
