@@ -3,15 +3,17 @@ import {
   HGRP_STENCIL_EYE_BIT,
   HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID,
   hgrpApplyMaterialOverride,
+  hgrpDepthPrepass,
   hgrpDepthWriteProperty,
   hgrpDrawListGateOn,
   hgrpCastsCharacterShadow,
   hgrpFixedDepthCompare,
   hgrpFurPrepass,
+  hgrpFurShells,
+  hgrpHairYieldsWhole,
   type HGRPMaterialDescriptor,
   hgrpParticleShaderForId,
   hgrpParticleShaderId,
-  hgrpPermutationForShaderId,
   hgrpPermutationEnables,
   hgrpPermutationShaderId,
   hgrpRenderPhase,
@@ -45,7 +47,12 @@ import { createHGRPRenderSettings, type HGRPRenderSettings } from './settings';
 import { hgrpLightHooks } from './lights';
 import { HGRP_STAGE_LIST, HGRPForwardStage } from './HGRPForwardStage';
 import { HGRPMaterialBinder } from './HGRPMaterialBinder';
-import { deriveHGRPShaderModule, hgrpShaderModules } from './shaderModules';
+import {
+  deriveHGRPShaderModule,
+  hgrpPassShaderId,
+  hgrpPermutationOfShader,
+  hgrpShaderModules,
+} from './shaderModules';
 
 /** The HGRP material family, as the renderer draws it. */
 export class HGRPMaterialFamily implements MaterialFamily {
@@ -80,13 +87,13 @@ export class HGRPMaterialFamily implements MaterialFamily {
   // Depth write: opaque materials write; blend materials that still write depth carry the
   // material's own ZWrite state (_ZWrite, the value the authored forward pass binds — its
   // inspector toggle _TransparentDepthWrite usually sets it, but the fur shells override it);
-  // the opaque fur's main draw writes none, its coverage pre-draw already did (hgrpFurPrepass).
+  // a pre-drawn material's main draw writes none, its pre-draw already did (predrawn).
   // Depth test: a blend material's is its own ZTest state (_ZTest, a Unity CompareFunction): the
   // asset set's transparent materials carry LessEqual, which the fur shells need — pushed in clip
   // xy only, they sit at the root surface's depth and pass over one another by draw order.
-  // Opaque materials keep 'less': their Equal pairs with a prepass this renderer does not reuse
-  // (DepthPrepass) — except the opaque fur, whose coverage pre-draw is encoded into the forward
-  // pass's own depth, so its main draw tests Equal.
+  // A pre-drawn opaque material tests Equal against the depth its pre-draw left in the forward
+  // pass's own buffer (HGRPDepthPrepassStage); the others keep 'less'. The separate DepthPrepass,
+  // whose depth the rim samples, takes no part in this.
   pipelineFacts(facts: MaterialPipelineFacts): MaterialDepthFacts {
     const material = facts as HGRPMaterialDescriptor;
     if (material.colorWrite === false) {
@@ -99,20 +106,31 @@ export class HGRPMaterialFamily implements MaterialFamily {
       };
     }
     const blend = material.alphaMode === 'blend';
-    const furPrepassed = hgrpFurPrepass(material);
+    const predrawn = this.predrawn(material);
     return {
       depthWrite: blend
         ? materialFloat(material, hgrpDepthWriteProperty(material.variant)) === 1
-        : !furPrepassed,
+        : !predrawn,
       depthCompare:
         hgrpFixedDepthCompare(material.variant) ??
         (blend
           ? unityCompareFunction(materialFloat(material, '_ZTest'))
-          : furPrepassed
+          : predrawn
             ? 'equal'
             : 'less'),
       stencil: hgrpStencilRole(material),
+      shaderId:
+        this.settings.furVertexLighting && hgrpFurShells(material)
+          ? hgrpPassShaderId('furShells', material.permutation)
+          : undefined,
     };
+  }
+
+  // Whether HGRPDepthPrepassStage lays this material's depth ahead of its main draw. The draw
+  // route and the main draw's depth state both follow it: an Equal main draw without its
+  // pre-draw would vanish.
+  private predrawn(material: HGRPMaterialDescriptor): boolean {
+    return hgrpFurPrepass(material) || (this.settings.depthPrepass && hgrpDepthPrepass(material));
   }
 
   stencilState(stencil: string): Partial<GPUDepthStencilState> {
@@ -130,7 +148,7 @@ export class HGRPMaterialFamily implements MaterialFamily {
     }
     return getOrCreateHGRPMaterialBindGroupLayout(
       this.bindGroupManager,
-      hgrpParticleShaderForId(shaderId)?.permutation ?? hgrpPermutationForShaderId(shaderId),
+      hgrpParticleShaderForId(shaderId)?.permutation ?? hgrpPermutationOfShader(shaderId),
     );
   }
 
@@ -157,11 +175,6 @@ export class HGRPMaterialFamily implements MaterialFamily {
       return {};
     }
 
-    // The iris leaves the opaque walk entirely rather than joining it as well.
-    if (material.eyeLayer === 'iris' && material.floats._PreZStencilRefOption !== undefined) {
-      return { stageLists: [HGRP_STAGE_LIST.eyeOverlay] };
-    }
-
     const isBlend = material.alphaMode === 'blend';
     const stageLists: string[] = [];
     // The outline gate decides whether a material outlines at all — read through the contract,
@@ -186,11 +199,14 @@ export class HGRPMaterialFamily implements MaterialFamily {
       };
     }
 
-    if (hgrpFurPrepass(material)) {
-      stageLists.push(HGRP_STAGE_LIST.furPrepass);
-    }
     if (hgrpPermutationEnables(material.permutation, 'browThrough')) {
       stageLists.push(HGRP_STAGE_LIST.hairUnderBrow);
+    }
+    if (hgrpHairYieldsWhole(material)) {
+      return { stageLists };
+    }
+    if (this.predrawn(material)) {
+      stageLists.push(HGRP_STAGE_LIST.depthPrepass);
     }
     // The stencil choreography (hgrpStencilRole, in PreGBuffer order): the eye group stamps
     // first, so that everything else restamps its own pixels wherever it is in front of a

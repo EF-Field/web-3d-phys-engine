@@ -1,5 +1,6 @@
 import { World } from '@ecs/core/ecs/World';
 import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
+import { createReactionShaderLibrary } from '@reaction/render/library';
 import { createHGRPMaterialFamily } from '@hgrp/render/family';
 import { sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
 
@@ -16,6 +17,7 @@ import { installHGRPWeather } from './weather';
 import { installHGRPWorldActions } from './air';
 import { installHGRPFieldViews } from './attractors';
 import { hgrpRenderSettings } from './renderSettings';
+import { REACTION_COMPONENTS } from '@reaction/ecs/components';
 
 // Stage B: the converted HGRP characters render through the HGRP material family — materials
 // joined from preset.json by glb material name. The roster, the lazy per-character load and
@@ -27,9 +29,12 @@ export const HGRP_CAMERA: CameraConfig = {
   fov: 30,
 };
 
-// What the renderer is created with to draw the HGRP materials
+// What the renderer is created with to draw the HGRP materials, and what burns on the stage
 export function hgrpRendererExtensions(): RendererExtensions {
-  return { materialFamilies: [createHGRPMaterialFamily(hgrpRenderSettings)] };
+  return {
+    materialFamilies: [createHGRPMaterialFamily(hgrpRenderSettings)],
+    shaderLibraries: [createReactionShaderLibrary()],
+  };
 }
 
 // `mountUI` mounts the workbench: the entry's to supply, so the published page loads it as a
@@ -47,6 +52,8 @@ export async function createHGRPStage(world: World, mountUI: (world: World) => u
   await resetHGRPStage();
   await listHGRPScenes();
   void selectHGRPEnvironment(hgrpEnvironment.hdri);
+  // The leaves carry what they are made of whether or not the reaction systems are loaded
+  world.poolComponents(REACTION_COMPONENTS);
   installHGRPWeather(world);
   installHGRPWorldActions(world);
   installHGRPFieldViews(world);

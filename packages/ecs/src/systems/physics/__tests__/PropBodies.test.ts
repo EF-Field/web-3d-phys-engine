@@ -130,11 +130,16 @@ describe('prop bodies', () => {
     // 3 m reach at the caster's scale: the fourth cube, 10 m out, stays
     strikes.active.push({
       effect: {
-        kind: 'field',
-        area: { center: 'caster', radius: 3, height: 2, above: 0 },
-        at: 1,
-        law: { kind: 'radial', strength: -3 * 9.81, core: 0.1 },
-        rate: 2,
+        kind: 'lay',
+        center: 'caster',
+        above: 1,
+        effect: {
+          kind: 'field',
+          region: { kind: 'cylinder', base: [0, -1, 0], radius: 3, height: 2 },
+          law: { kind: 'radial', strength: -3 * 9.81, core: 0.1 },
+          damping: 2,
+          seconds: 3,
+        },
       },
       seconds: 3,
       dealt: false,

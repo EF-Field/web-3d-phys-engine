@@ -527,14 +527,17 @@ class SpawnReader {
     };
   }
 
-  // Targets kept as they are under a key
+  // Targets kept under a key, as they are or as the places they stand at
   private convert(action: Action<'convertTarget'>, start: number): SkillSpawnAction | undefined {
-    if (!action.keeps) return this.skips.add('converted targets');
+    if (!action.keeps && !action.toPosition) return this.skips.add('converted targets');
     const { from } = action;
-    if (from.kind === 'search') return this.find(action.key, from.search, start);
+    if (from.kind === 'search') {
+      if (action.toPosition) return this.skips.add('searched targets turned into places');
+      return this.find(action.key, from.search, start);
+    }
     const anchor = anchorOf(from);
     if (!anchor) return this.skips.add(`keeps ${targetName(from)}`);
-    return { kind: 'keep', start, key: action.key, from: anchor };
+    return { kind: 'keep', start, key: action.key, from: anchor, placed: action.toPosition };
   }
 
   // A selector's finder in SkillSpawnSystem's terms; validators and post-processors are kept
@@ -1034,6 +1037,8 @@ function standsOn(action: SkillSpawnAction): string[] {
       return action.at === 'view' ? [] : keyOf(action.at.anchor);
     case 'find':
       return keyOf(action.center);
+    case 'keep':
+      return keyOf(action.from);
     default:
       return [];
   }

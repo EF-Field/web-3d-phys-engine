@@ -272,7 +272,7 @@ export async function setHGRPWeaponRefined(
 // rebuilds whole panels and must not run at download rate
 const progressListeners = new Set<() => void>();
 
-function notifyLoadProgress(): void {
+export function notifyLoadProgress(): void {
   for (const listener of progressListeners) listener();
 }
 

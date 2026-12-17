@@ -315,6 +315,7 @@ function createDebugPanel(): DebugPanel {
   registerShortcut({
     code: 'KeyP',
     key: 'P',
+    group: 'general',
     description: { en: 'Open or close the debug panel', zh: '打开或关闭调试面板' },
     handler: () => setVisible(panelElement.hidden),
   });

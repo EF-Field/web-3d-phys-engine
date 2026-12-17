@@ -1,15 +1,23 @@
+import { loadKernels } from '@kernels/load';
 import RAPIER from '@dimforge/rapier3d-simd-compat';
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { VortexComponent, type VortexLoop } from '../../../components/physics/VortexComponent';
-import { SimpleAir } from '../props/air';
-import { PropFacts } from '../props/facts';
+import type { Eddies } from '../propAir';
+import { SimpleAir } from '../props/models/air';
+import { PropFacts } from '../props/facts/facts';
 import { emptyInput, type VortexInput } from '../props/protocol';
 import { driftVortex, shedLoop } from '../vortex';
 
 const UNIT = 4;
-const still = () => vec3.create();
+const NOWHERE = [0, 0, 0] as const;
+const still: Eddies = {
+  at: () => vec3.create(),
+  frequency: 1,
+  phase: 0,
+  offsets: [NOWHERE, NOWHERE, NOWHERE],
+};
 
 interface Shed {
   loop: VortexLoop;
@@ -62,22 +70,22 @@ describe('the vortices a blade sheds, as the props feel them', () => {
     await RAPIER.init();
   });
 
-  it('turn the air about the loop’s edges, in world units, and drive it through its middle', () => {
+  it('turn the air about the loop’s edges, in world units, and drive it through its middle', async () => {
     const facts = new PropFacts(RAPIER);
     facts.take({ ...emptyInput(), dt: 1 / 60, vortices: [loop(1)] });
-    const air = new SimpleAir(facts);
-    const middle = air.velocity(vec3.create(), [UNIT / 2, 0, UNIT / 2], 0, still, vec3.create());
+    const air = new SimpleAir(facts, await loadKernels());
+    const middle = air.velocity(vec3.create(), [UNIT / 2, 0, UNIT / 2], 0, still);
     // Right-handed about +y: the air runs up through it
     expect(middle[1]).toBeGreaterThan(0);
     // Near one edge it turns about it as a long line does, Γ/(2πd), in world units a second
     const d = 0.2;
-    const near = air.velocity(vec3.create(), [UNIT / 2, d * UNIT, 0], 0, still, vec3.create());
+    const near = air.velocity(vec3.create(), [UNIT / 2, d * UNIT, 0], 0, still);
     const line = (1 / (2 * Math.PI * d)) * UNIT;
     expect(Math.hypot(...near)).toBeGreaterThan(0.5 * line);
     expect(Math.hypot(...near)).toBeLessThan(1.5 * line);
     expect(air.mayReach(0.5 * line)).toBe(true);
     // Far beyond its reach it moves nothing
-    const far = air.velocity(vec3.create(), [50 * UNIT, 0, 0], 0, still, vec3.create());
+    const far = air.velocity(vec3.create(), [50 * UNIT, 0, 0], 0, still);
     expect(Array.from(far)).toEqual([0, 0, 0]);
   });
 

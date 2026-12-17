@@ -34,6 +34,9 @@ import { FieldWellViewComponent } from '../../components/physics/FieldWellViewCo
 import { ForceFieldViewComponent } from '../../components/physics/ForceFieldViewComponent';
 import { StrikeTraceComponent } from '../../components/physics/StrikeTraceComponent';
 import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
+import { BlastComponent } from '../../components/physics/BlastComponent';
+import { WindMotorComponent } from '../../components/physics/WindMotorComponent';
+import { ImpulseComponent } from '../../components/physics/ImpulseComponent';
 import { HeatFieldComponent } from '../../components/physics/HeatFieldComponent';
 import { SpatialGridComponent } from '../../components/physics/SpatialGridComponent';
 import { StateSkillsComponent } from '../../components/combat/StateSkillsComponent';
@@ -92,6 +95,11 @@ import { SocketComponent } from '../../components/rendering/SocketComponent';
 import { PoseSourceComponent } from '../../components/rendering/PoseSourceComponent';
 import { ClothComponent } from '../../components/rendering/ClothComponent';
 import { ModeModelsComponent } from '../../components/rendering/ModeModelsComponent';
+import { BreakableComponent } from '../../components/physics/BreakableComponent';
+import { ShardsComponent } from '../../components/physics/ShardsComponent';
+import { ShatterComponent } from '../../components/physics/ShatterComponent';
+import { FlinchComponent } from '../../components/movement/FlinchComponent';
+import { WanderComponent } from '../../components/movement/WanderComponent';
 import { ModelBoundsComponent } from '../../components/rendering/ModelBoundsComponent';
 import { SkillVisibilityComponent } from '../../components/rendering/SkillVisibilityComponent';
 import { UltimateShowComponent } from '../../components/rendering/UltimateShowComponent';
@@ -134,6 +142,9 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   AIComponent,
   ColliderComponent,
   RigidPropsComponent,
+  BreakableComponent,
+  ShardsComponent,
+  ShatterComponent,
   SpatialGridComponent,
   PropEmitterComponent,
   WakeEmitterComponent,
@@ -201,6 +212,8 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   AfterImageGhostComponent,
   MoveIntentComponent,
   PlayerControlComponent,
+  WanderComponent,
+  FlinchComponent,
   CharacterMovementComponent,
   LocomotionAnimComponent,
   AttackComboComponent,
@@ -215,6 +228,9 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   SkillWeaponComponent,
   SpawnedHostComponent,
   ForceFieldComponent,
+  BlastComponent,
+  ImpulseComponent,
+  WindMotorComponent,
   HeatFieldComponent,
   AirFlowComponent,
   PhysicsZoneComponent,

@@ -33,6 +33,19 @@ describe('launch through air', () => {
     expect(position[1]).toBeCloseTo(0, 1);
   });
 
+  it('aims a light body drag takes most of the speed of', () => {
+    // A 10 cm cube of 50 kg/m³ thrown 8 m: it has to leave more than twice as fast as it crosses
+    const from: [number, number, number] = [0, 1.5, 0];
+    const rate = 0.189;
+    const v = launch(from, [0, 0, 8], 6, 9.81, rate)!;
+    expect(v[2]).toBeGreaterThan(12);
+    const position = [...from] as [number, number, number];
+    const velocity = [...v] as [number, number, number];
+    for (let i = 0; i < 1333; i++) flyThroughAir(position, velocity, [0, 0, 0], rate, 9.81, 1e-3);
+    expect(position[2]).toBeCloseTo(8, 1);
+    expect(position[1]).toBeCloseTo(0, 0);
+  });
+
   it('gives no throw for a body drag keeps from getting there in time', () => {
     // A gram's cube of 10 cm: it falls at under a metre a second
     expect(launch([0, 1.5, 0], [6, 0, 0], 6, 9.81, 9.45)).toBeUndefined();

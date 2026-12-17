@@ -4,8 +4,7 @@ import { execSync } from 'child_process';
 import fs from 'fs-extra';
 import { resolve } from 'path';
 import { defineConfig } from 'vite';
-import { gltfLoader, wgslLoader } from '../../scripts/vite-asset-loaders.ts';
-import { lowerDecorators } from '../../scripts/vite-decorators.ts';
+import { aliasesOf, sourcePlugins } from '../../scripts/vite-sources.ts';
 import { hgrpAssetManifestDevPlugin } from './hgrpAssets.ts';
 import { polyHavenAssetsDevPlugin } from './polyHavenAssets.ts';
 
@@ -38,7 +37,8 @@ const REACT_VENDOR =
 const HGRP_UI =
   /[\\/]web-client[\\/]src[\\/]ui[\\/]hgrp[\\/](components[\\/]|styles[\\/]|mount\.tsx)/;
 const HGRP_ENTITY_TAB = /[\\/]web-client[\\/]src[\\/]ui[\\/](entityTab\.ts|inspector[\\/])/;
-const HGRP_CORE = /[\\/]packages[\\/](ecs|renderer|animation|factory|physics|reaction|hgrp|web-client)[\\/]src[\\/]/;
+const HGRP_CORE =
+  /[\\/]packages[\\/](ecs|renderer|animation|factory|kernels|physics|reaction|hgrp|web-client)[\\/]src[\\/]/;
 const HGRP_ENTRY = /[\\/]web-client[\\/]src[\\/]hgrp\.ts$/;
 function hgrpChunk(id: string): string | undefined {
   if (HGRP_UI.test(id)) return 'ui';
@@ -71,9 +71,7 @@ export default defineConfig(({ mode, command }) => {
     // below), else a self-signed one that only works on localhost-class origins
     plugins: [
       react(),
-      lowerDecorators(),
-      wgslLoader(),
-      gltfLoader(),
+      ...sourcePlugins(),
       hgrpAssetManifestDevPlugin(),
       polyHavenAssetsDevPlugin(),
       ...(command === 'build' && mode === 'hgrp'
@@ -97,7 +95,7 @@ export default defineConfig(({ mode, command }) => {
       // Module workers: the asset worker imports WebAssembly as an ES module (mikktspace), whose
       // instantiation is a top-level await that a classic (iife) worker cannot hold
       format: 'es',
-      plugins: () => [lowerDecorators(), wgslLoader(), gltfLoader()],
+      plugins: () => sourcePlugins(),
       rolldownOptions: { treeshake: dropDiagnosticLogs },
     },
     publicDir: 'public',
@@ -130,25 +128,7 @@ export default defineConfig(({ mode, command }) => {
         },
       },
     },
-    resolve: {
-      alias: {
-        '@ecs': resolve(import.meta.dirname, '../ecs/src'),
-        '@ecs/core': resolve(import.meta.dirname, '../ecs/src/core'),
-        '@ecs/components': resolve(import.meta.dirname, '../ecs/src/components'),
-        '@ecs/systems': resolve(import.meta.dirname, '../ecs/src/systems'),
-        '@ecs/entities': resolve(import.meta.dirname, '../ecs/src/entities'),
-        '@ecs/constants': resolve(import.meta.dirname, '../ecs/src/constants'),
-        '@ecs/types': resolve(import.meta.dirname, '../ecs/src/types'),
-        '@renderer': resolve(import.meta.dirname, '../renderer/src'),
-        '@renderer/*': resolve(import.meta.dirname, '../renderer/src'),
-        '@animation': resolve(import.meta.dirname, '../animation/src'),
-        '@factory': resolve(import.meta.dirname, '../factory/src'),
-        '@workers': resolve(import.meta.dirname, '../workers/src'),
-        '@physics': resolve(import.meta.dirname, '../physics/src'),
-        '@reaction': resolve(import.meta.dirname, '../reaction/src'),
-        '@hgrp': resolve(import.meta.dirname, '../hgrp/src'),
-      },
-    },
+    resolve: { alias: aliasesOf('web-client') },
     optimizeDeps: {
       include: ['@gltf-transform/core', '@gltf-transform/extensions'],
     },

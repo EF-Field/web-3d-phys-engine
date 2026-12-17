@@ -55,6 +55,31 @@ fn ray_to_ground(r: f32, mu: f32, ground: f32) -> f32 {
     return -r * mu - sqrt(discriminant);
 }
 
+// The transmittance from radius r along cos zenith mu to the top of the atmosphere, integrated
+const TRANSMITTANCE_STEPS: u32 = 40u;
+
+fn atmosphere_transmittance(a: Atmosphere, r: f32, mu: f32) -> vec3<f32> {
+    let distance = max(ray_to_sphere(r, mu, a.radii.y), 0.0);
+    let dt = distance / f32(TRANSMITTANCE_STEPS);
+    var depth = vec3<f32>(0.0);
+    for (var i = 0u; i < TRANSMITTANCE_STEPS; i++) {
+        let t = (f32(i) + 0.5) * dt;
+        let radius = sqrt(r * r + t * t + 2.0 * r * mu * t);
+        depth += atmosphere_medium(a, radius - a.radii.x).extinction * dt;
+    }
+    return exp(-depth);
+}
+
+// The sun's light reaching the observer (the key light), relative to its irradiance outside
+// the atmosphere, integrated without the tables: nothing once the planet stands in the way
+fn atmosphere_observer_sunlight(a: Atmosphere) -> vec3<f32> {
+    let mu = a.sun.y;
+    if ray_to_ground(a.radii.z, mu, a.radii.x) > 0.0 {
+        return vec3<f32>(0.0);
+    }
+    return atmosphere_transmittance(a, a.radii.z, mu);
+}
+
 // --- Transmittance LUT: (r, mu) of rays that reach the top, Bruneton's parametrization ----
 
 fn transmittance_uv(a: Atmosphere, r: f32, mu: f32) -> vec2<f32> {

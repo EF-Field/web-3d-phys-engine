@@ -360,6 +360,16 @@ describe('instance output', () => {
     expect(meanY).toBeLessThan(-3);
     expect(meanY).toBeGreaterThan(-7);
   });
+
+  it('applies gravity downwards on a turned and unevenly scaled node', () => {
+    const fx = effect(system({ gravityModifier: { kind: 'const', value: 1 }, emission: burst(1) }));
+    Object.assign(fx.nodes[0], { rotation: [-0.5, 0.5, 0.5, 0.5], scale: [3, 3, 0.1] });
+    const sim = run(simulate(fx), 0.5, 60);
+    const [x, y, z] = sim.batches[0].instances;
+    expect(x).toBeCloseTo(0, 5);
+    expect(y).toBeLessThan(-0.05);
+    expect(z).toBeCloseTo(0, 5);
+  });
 });
 
 describe('effect controller', () => {

@@ -32,7 +32,7 @@ export function accelerationAt(
   const dx = p[0] - source[0];
   const dy = p[1] - source[1];
   const dz = p[2] - source[2];
-  const distance = Math.hypot(dx, dy, dz);
+  const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
   const scale = distance > 0 ? magnitude(law, distance) / distance : 0;
   out[offset] = dx * scale;
   out[offset + 1] = dy * scale;

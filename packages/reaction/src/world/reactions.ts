@@ -48,8 +48,9 @@ export class LocalReactions implements Reactions {
     const all = this.carriers;
     all.length = 0;
     for (const carrier of carriers) all.push(carrier);
+    const span = scene.paused ? 0 : deltaTime * scene.timeScale;
     for (const props of this.fields.values()) {
-      props.prepare();
+      props.prepare(span);
       for (const prop of props.carriers) all.push(prop);
     }
     this.step.update(scene, all, ground, deltaTime);

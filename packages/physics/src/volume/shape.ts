@@ -1,9 +1,10 @@
+import { quat, vec3 } from 'gl-matrix';
 import type { Point, Vec3 } from '../vec';
 import * as box from './box';
 import type { Box } from './box';
 import * as capsule from './capsule';
 import * as compound from './compound';
-import type { Compound } from './compound';
+import type { Compound, Quat } from './compound';
 import type { Capsule } from './capsule';
 import * as cylinder from './cylinder';
 import type { Cylinder } from './cylinder';
@@ -117,6 +118,40 @@ export function rescale(shape: Shape, origin: Point, unit: number): Shape {
 /** The shape moved by `offset`. */
 export function translate(shape: Shape, offset: Point): Shape {
   return rescale(shape, [-offset[0], -offset[1], -offset[2]], 1);
+}
+
+/**
+ * The shape turned by `rotation` about the origin. A cylinder is carried round with its axis kept
+ * upright; a box, which lies along the axes, becomes a compound of one.
+ */
+export function turned(shape: Shape, rotation: Quat): Shape {
+  const at = (p: Point): Vec3 => {
+    const out: Vec3 = [0, 0, 0];
+    vec3.transformQuat(out, p as vec3, rotation);
+    return out;
+  };
+  switch (shape.kind) {
+    case 'sphere':
+      return { ...shape, center: at(shape.center) };
+    case 'cylinder':
+      return { ...shape, base: at(shape.base) };
+    case 'capsule':
+      return { ...shape, from: at(shape.from), to: at(shape.to) };
+    case 'box':
+      return {
+        kind: 'compound',
+        at: at(shape.center),
+        rotation,
+        parts: [
+          { at: [0, 0, 0], rotation: [0, 0, 0, 1], solid: { kind: 'box', size: shape.size } },
+        ],
+      };
+    case 'compound': {
+      const both: Quat = [0, 0, 0, 1];
+      quat.multiply(both, rotation, shape.rotation);
+      return { ...shape, at: at(shape.at), rotation: both };
+    }
+  }
 }
 
 /**

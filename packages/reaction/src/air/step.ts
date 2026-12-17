@@ -1,7 +1,7 @@
 import { Physics } from '@physics';
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
-import { settleAir, type Air } from './air';
+import { type Air, atmosphereDensity, settleAir } from './air';
 import { type CellForces, forcedSpeed, forceFaces, sinkAir } from './forces';
 import {
   type AirTie,
@@ -29,8 +29,8 @@ export const AIR_TRANSPORT_STEPS = 4;
 export const AIR_DRAIN = 0.999999;
 const MAX_SUBSTEPS = 64;
 // Share of the atmosphere's pressure below which a cell draws air in from the cells around it at
-// once: the incompressible step holds only near the atmosphere's pressure, and buoyancy's
-// g·Δρ/ρ has no bound as a cell empties (a hot cell is thin and still at the pressure around it)
+// once: the incompressible step holds only near the atmosphere's pressure. Not its density: a hot
+// cell is thin and still at the pressure around it
 export const AIR_THIN = 0.9;
 
 /** A face: the cells on its negative and positive side (-1 outside the grid), and its velocity. */
@@ -250,14 +250,24 @@ function setWalls(air: Air): void {
 }
 
 /**
- * Buoyancy on the vertical faces: the column of air over a face is pushed up by
- * g·(ρ_around − ρ)/ρ, ρ_around the density of the air it displaces — the atmosphere outside an
- * open grid, the air's own mean in a closed one (where it is the departure from the mean that
- * lifts).
+ * m/s² buoyancy gives air of `density` among air of `around`, as the step applies it ahead of
+ * its projection. Air that rises has to move the air around it out of its way: a round parcel
+ * moves half the mass it displaces along with it, so it gains g·Δρ/(ρ + ρ_around/2), at most 2g
+ * however thin it is. The projection, which takes the air's inertia as the same everywhere,
+ * leaves 2/3 of what a round parcel is given; this is that acceleration before it does.
+ */
+export function buoyancy(around: number, density: number): number {
+  return (3 * Physics.const.GRAVITY * (around - density)) / (2 * density + around);
+}
+
+/**
+ * Buoyancy on the vertical faces, against the density of the air displaced — the atmosphere
+ * outside an open grid, the air's own mean in a closed one (where it is the departure from the
+ * mean that lifts).
  */
 function buoy(air: Air, dt: number): void {
   const { nx, ny, nz } = air;
-  let around = air.reservoir.mass;
+  let around = atmosphereDensity(air);
   if (!air.open.sides && !air.open.top) {
     around = 0;
     for (let c = 0; c < air.cells; c++) around += air.density[c];
@@ -269,13 +279,23 @@ function buoy(air: Air, dt: number): void {
       for (let x = 0; x < nx; x++) {
         const below = air.density[x + nx * (y - 1 + ny * z)];
         const density = y < ny ? 0.5 * (below + air.density[x + nx * (y + ny * z)]) : below;
-        if (density > 0) {
-          air.v[x + nx * (y + (ny + 1) * z)] +=
-            (dt * Physics.const.GRAVITY * (around - density)) / density;
-        }
+        if (density > 0) air.v[x + nx * (y + (ny + 1) * z)] += dt * buoyancy(around, density);
       }
     }
   }
+}
+
+/**
+ * Cell volumes a cell standing at `over` times the atmosphere's pressure gives out in a step,
+ * negative for what it takes in. What leaves goes at the cell's own content, thinner with each
+ * transport sub-step, so the volume that brings it down to the atmosphere's pressure is not the
+ * excess `over - 1`, which would empty a cell several times over: each of the sub-steps takes
+ * the same share of what is left, and together they leave 1/over of it. What comes in is at
+ * its neighbours' content, and the shortfall is the measure of it.
+ */
+function expansionOf(over: number): number {
+  if (!(over > 1)) return over - 1;
+  return AIR_TRANSPORT_STEPS * (1 - over ** (-1 / AIR_TRANSPORT_STEPS));
 }
 
 /**
@@ -306,7 +326,9 @@ function project(air: Air, dt: number): void {
             air.w[x + nx * (y + ny * z)]) /
           h;
         const expansion =
-          air.cellPressure[c] > 0 ? (air.cellPressure[c] / air.reservoir.pressure - 1) / dt : 0;
+          air.cellPressure[c] > 0
+            ? expansionOf(air.cellPressure[c] / air.reservoir.pressure) / dt
+            : 0;
         rhs[c] = divergence - expansion;
         mean += expansion;
         let n = 0;
@@ -411,8 +433,11 @@ function transport(air: Air, dt: number): void {
       else ledger.boundaryEnthalpy += carried;
       if (to >= 0) air.enthalpy[to] += carried;
       else ledger.boundaryEnthalpy -= carried;
-      // The droplets of a fog ride the flow; the atmosphere brings none
-      if (from < 0) return;
+      // The droplets of a fog ride the flow, the atmosphere's in through an open face
+      if (from < 0) {
+        atmosphereDrops(air, to, share);
+        return;
+      }
       for (const s of gases) {
         const mass = (droplets[s * cells + from] * share) / volume;
         if (mass === 0) continue;
@@ -426,6 +451,18 @@ function transport(air: Air, dt: number): void {
       else ledger.boundaryEnthalpy -= wet;
     });
   }
+}
+
+/** The droplets `share` m³ of the atmosphere bring into cell `to` through an open face. */
+function atmosphereDrops(air: Air, to: number, share: number): void {
+  const { reservoir, ledger, vapour, cells } = air;
+  if (vapour < 0 || !(reservoir.condensed[vapour] > 0)) return;
+  const mass = (reservoir.condensed[vapour] / reservoir.volume) * share;
+  const wet = (reservoir.condensedEnthalpy / reservoir.volume) * share;
+  air.condensed[vapour * cells + to] += mass;
+  air.condensedEnthalpy[to] += wet;
+  ledger.boundary[vapour] += mass;
+  ledger.boundaryEnthalpy += wet;
 }
 
 /**
@@ -467,7 +504,9 @@ function rain(air: Air, dt: number): void {
 /**
  * The mixing below the grid's scale: each gas down its own concentration, carrying its
  * enthalpy at the temperature of the side it leaves, and heat down the temperature, with the
- * same diffusivity (a Lewis number of 1). Open faces mix with the atmosphere.
+ * same diffusivity (a Lewis number of 1). Open faces mix with the atmosphere. What conducts
+ * between two cells is their halves in series, so the heat capacity it goes by is the harmonic
+ * mean of theirs: an all but empty cell takes no more heat than brings it to its neighbour.
  */
 function diffuse(rules: Rules, air: Air, dt: number): void {
   const D = air.diffusivity;
@@ -510,7 +549,7 @@ function diffuse(rules: Rules, air: Air, dt: number): void {
       }
       const ra = a >= 0 ? capacity[a] / volume : reservoir.heatCapacity;
       const rb = b >= 0 ? capacity[b] / volume : reservoir.heatCapacity;
-      moved += reach * 0.5 * (ra + rb) * (ta - tb);
+      if (ra > 0 && rb > 0) moved += ((reach * 2 * ra * rb) / (ra + rb)) * (ta - tb);
       if (a >= 0) air.enthalpy[a] -= moved;
       else ledger.boundaryEnthalpy += moved;
       if (b >= 0) air.enthalpy[b] += moved;
@@ -519,12 +558,9 @@ function diffuse(rules: Rules, air: Air, dt: number): void {
   }
 }
 
-/**
- * The fastest buoyancy can speed the air up, m/s²: g·|ρ_around − ρ|/ρ at the cell where it is
- * largest.
- */
+/** The fastest buoyancy can speed the air up, m/s²: at the cell where it is largest. */
 function buoyancyBound(air: Air): number {
-  let around = air.reservoir.mass / air.reservoir.volume;
+  let around = atmosphereDensity(air);
   if (!air.open.sides && !air.open.top) {
     around = 0;
     for (let c = 0; c < air.cells; c++) around += air.density[c];
@@ -533,9 +569,9 @@ function buoyancyBound(air: Air): number {
   let most = 0;
   for (let c = 0; c < air.cells; c++) {
     const density = air.density[c];
-    if (density > 0) most = Math.max(most, Math.abs(around - density) / density);
+    if (density > 0) most = Math.max(most, Math.abs(buoyancy(around, density)));
   }
-  return Physics.const.GRAVITY * most;
+  return most;
 }
 
 /**
@@ -627,6 +663,7 @@ function fillVoids(air: Air): boolean {
       const carried = (reservoir.enthalpy / reservoir.mass) * moved;
       air.enthalpy[to] += carried;
       ledger.boundaryEnthalpy += carried;
+      atmosphereDrops(air, to, (moved / reservoir.mass) * reservoir.volume);
       return;
     }
     const share = moved / held[from];
@@ -674,7 +711,7 @@ export function stepAir(
     settleAir(rules, air);
   }
   // Once the cells have given what they give, before the flow reads their densities: buoyancy's
-  // g·Δρ/ρ must not meet a cell all but empty
+  // lift is for air at the atmosphere's pressure, not for a cell all but empty
   if (fillVoids(air)) settleAir(rules, air);
   buoy(air, dt);
   if (forces) forceFaces(air, forces, dt);

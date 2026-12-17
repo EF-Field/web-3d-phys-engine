@@ -8,6 +8,8 @@ import {
   AIR_WAVE_PARAMS,
   type AirSettings,
   type AirWaveSettings,
+  CLOUD_PARAMS,
+  type CloudSettings,
 } from '../../../stages/hgrp/air';
 import {
   ATTRACTOR_PARAMS,
@@ -15,13 +17,27 @@ import {
   FIELD_VIEW_PARAMS,
   type FieldViewSettings,
 } from '../../../stages/hgrp/attractors';
+import { ENEMY_PARAMS, type EnemySettings } from '../../../stages/hgrp/enemies';
+import { HGRP_FIRE_OPEN } from '../../../stages/hgrp/fire';
 import { LAUNCHER_PARAMS, type LauncherSettings } from '../../../stages/hgrp/launchers';
 import { LEAF_FALL_PARAMS, type LeafFallSettings } from '../../../stages/hgrp/leafFall';
 import { LEAF_PALETTES } from '../../../stages/hgrp/proceduralLooks';
-import { CUBE_PARAMS, type CubeSettings } from '../../../stages/hgrp/props';
+import {
+  CUBE_PARAMS,
+  type CubeSettings,
+  FIRE_PARAMS,
+  type FireSettings,
+} from '../../../stages/hgrp/props';
 import { STRIKE_VIEW_PARAMS, type StrikeViewSettings } from '../../../stages/hgrp/strikeView';
 import {
   addAttractor,
+  addCloud,
+  addEnemy,
+  enemies,
+  enemyModels,
+  onEnemiesChange,
+  readEnemies,
+  removeEnemies,
   addLauncher,
   launchers as launchersLaid,
   removeLaunchers,
@@ -34,7 +50,9 @@ import {
   leafFallStats,
   leafLook,
   leafPiles,
+  lightFire,
   removeAttractors,
+  removeClouds,
   removeCubes,
   removeLeafPiles,
   setCube,
@@ -52,16 +70,21 @@ import {
   LazyAccordion,
   PaletteStrip,
   type SectionDefinition,
+  SelectField,
   SliderField,
   SwitchField,
 } from './ControlFields';
 import { ParamFields } from './ParamFields';
+import { useText } from './hooks';
 import { useMessages } from './messages';
 
 // The leaf shape's parameters shown as its look: the palette is the leaf fall's choice
 const LEAF_LOOK_FIELDS = Object.keys(PROCEDURAL_SHAPE_PARAMS.leaf).filter(
   (name) => name !== 'palette',
 );
+
+// Whether heaps of leaves can be dropped by hand: kept for trying the physics on, not offered
+const LEAF_PILES_SHOWN: boolean = false;
 
 export function PhysicsTab() {
   const t = useMessages().physics;
@@ -73,6 +96,10 @@ export function PhysicsTab() {
   const cube = cubes();
   // How many cubes one press adds or removes
   const [count, setCount] = useState(20);
+  // What the next cloud is laid with
+  const [cloud, setCloud] = useState<CloudSettings>(() => paramDefaults(CLOUD_PARAMS));
+  // What the next fire is lit with
+  const [fire, setFire] = useState<FireSettings>(() => paramDefaults(FIRE_PARAMS));
   const piles = leafPiles();
   // How many leaves one press lets down in a heap
   const [pileCount, setPileCount] = useState(300);
@@ -81,7 +108,7 @@ export function PhysicsTab() {
   const [attractor, setAttractor] = useState<AttractorSettings>(() =>
     paramDefaults(ATTRACTOR_PARAMS),
   );
-  const { count: launchers, missed } = launchersLaid();
+  const launchers = launchersLaid();
   // What the next launcher is laid with: one laid is its entity's to change
   const [launcher, setLauncher] = useState<LauncherSettings>(() => paramDefaults(LAUNCHER_PARAMS));
 
@@ -111,6 +138,69 @@ export function PhysicsTab() {
           />
         </div>
       ),
+    },
+    {
+      id: 'clouds',
+      title: t.clouds,
+      render: () => (
+        <div className="hgrp-field-list">
+          <ParamFields
+            schema={CLOUD_PARAMS}
+            values={cloud}
+            labels={t}
+            onChange={(name, value) => setCloud((held) => ({ ...held, [name]: value }))}
+          />
+          <div className="hgrp-field-row">
+            <Button size="1" variant="soft" onClick={() => void addCloud(cloud).then(bump)}>
+              {t.addCloud}
+            </Button>
+            <Button
+              size="1"
+              variant="soft"
+              color="red"
+              disabled={!stageAir().airMomentum}
+              onClick={() => removeClouds()}
+            >
+              {t.removeClouds}
+            </Button>
+          </div>
+        </div>
+      ),
+    },
+    ...(HGRP_FIRE_OPEN
+      ? [
+          {
+            id: 'fire',
+            title: t.fire,
+            render: () => (
+              <div className="hgrp-field-list">
+                <ParamFields
+                  schema={FIRE_PARAMS}
+                  values={fire}
+                  labels={t}
+                  onChange={(name, value) => setFire((held) => ({ ...held, [name]: value }))}
+                />
+                <div className="hgrp-field-row">
+                  <Button
+                    size="1"
+                    variant="soft"
+                    color="orange"
+                    disabled={!stageAir().airMomentum}
+                    onClick={() => lightFire(fire)}
+                  >
+                    {t.lightFire}
+                  </Button>
+                </div>
+              </div>
+            ),
+          },
+        ]
+      : []),
+    {
+      id: 'enemies',
+      defaultOpen: true,
+      title: t.enemies,
+      render: () => <EnemyFields />,
     },
     {
       id: 'strikes',
@@ -197,7 +287,7 @@ export function PhysicsTab() {
           },
         ]
       : []),
-    ...(piles
+    ...(LEAF_PILES_SHOWN && piles
       ? [
           {
             id: 'leafPiles',
@@ -334,11 +424,6 @@ export function PhysicsTab() {
                 <div className="hgrp-field-row">
                   <span className="hgrp-field-label">{t.attractorsOut(launchers)}</span>
                 </div>
-                {missed > 0 ? (
-                  <div className="hgrp-field-row">
-                    <span className="hgrp-field-label">{t.launchersMissed(missed)}</span>
-                  </div>
-                ) : null}
                 <div className="hgrp-field-row">
                   <Button
                     size="1"
@@ -435,6 +520,65 @@ export function PhysicsTab() {
   return (
     <div className="hgrp-section-stack">
       <LazyAccordion sections={sections} />
+    </div>
+  );
+}
+
+// What the next enemy is put with: one about keeps its own. Enemies load, break and come back by
+// themselves, so the fields follow the stage
+function EnemyFields() {
+  const t = useMessages().physics;
+  const tx = useText();
+  const [settings, setSettings] = useState<EnemySettings>(() => paramDefaults(ENEMY_PARAMS));
+  const [chosen, setChosen] = useState<string>();
+  const [held, setHeld] = useState(enemies);
+  useEffect(() => {
+    void readEnemies();
+    return onEnemiesChange(() => setHeld(enemies()));
+  }, []);
+  const { models, first } = enemyModels();
+  const model = chosen ?? first;
+  return (
+    <div className="hgrp-field-list">
+      {model !== undefined && (
+        <SelectField
+          label={t.enemyModel}
+          value={model}
+          options={models.map(({ id, name, height }) => ({
+            value: id,
+            label: height === undefined ? tx(name) : `${tx(name)} · ${height.toFixed(1)} m`,
+          }))}
+          onValueChange={setChosen}
+        />
+      )}
+      <ParamFields
+        schema={ENEMY_PARAMS}
+        values={settings}
+        labels={t}
+        onChange={(name, value) => setSettings((now) => ({ ...now, [name]: value }))}
+      />
+      <div className="hgrp-field-row">
+        <span className="hgrp-field-label">{t.enemiesOut(held)}</span>
+      </div>
+      <div className="hgrp-field-row">
+        <Button
+          size="1"
+          variant="soft"
+          disabled={model === undefined}
+          onClick={() => model !== undefined && addEnemy(model, settings)}
+        >
+          {t.addEnemy}
+        </Button>
+        <Button
+          size="1"
+          variant="soft"
+          color="red"
+          disabled={held.count === 0}
+          onClick={() => removeEnemies()}
+        >
+          {t.removeEnemies}
+        </Button>
+      </div>
     </div>
   );
 }

@@ -33,6 +33,8 @@ import {
 import { InstanceStage } from '../instancing/InstanceStage';
 import { ParticleStage } from '../particles/ParticleStage';
 import { sceneSettings } from '../sceneSettings';
+import type { AerialPerspectiveStage } from './AerialPerspectiveStage';
+import type { FieldMediumStage } from './FieldMediumStage';
 import { SceneColorAdjustmentStage } from './SceneColorAdjustmentStage';
 import { SceneDepthResolvePass } from './SceneDepthResolvePass';
 import { SkyStage } from './SkyStage';
@@ -86,6 +88,8 @@ export interface ForwardPassStages {
   sceneColorAdjustmentStage: SceneColorAdjustmentStage;
   sceneDepthResolve: SceneDepthResolvePass;
   skyStage: SkyStage;
+  aerialPerspective: AerialPerspectiveStage;
+  fieldMedia: FieldMediumStage;
 }
 
 /**
@@ -244,8 +248,8 @@ export class ForwardPass {
     // The family stages' pre-draws into the depth first (the opaque fur's strand coverage, which
     // its main draw in the opaque walk tests Equal against). Then opaque (state-sorted, eye group
     // before the rest — DrawLists.opaque) and the instance batches, then the family stages'
-    // draws over the complete opaque depth (the HGRP outline hulls, iris overlays and the hair
-    // around the brow), then — in a second pass, once the scene depth holds the opaque depth —
+    // draws over the complete opaque depth (the HGRP outline hulls and the hair
+    // around the brow and iris), then — in a second pass, once the scene depth holds the opaque depth —
     // transparent (back-to-front, the particle batches sorted in among the
     // blend meshes and drawn by the particle stage) on top of everything — the
     // overlay-shadow shells multiply over the iris and the forehead, gated by the stencil the
@@ -267,23 +271,46 @@ export class ForwardPass {
       frameData.scene.camera,
       this.targets.getShadingFrameBindGroup(),
     );
+    // The scene depth takes the whole opaque depth once the opaque walk is done, for what
+    // reads it: the aerial perspective measures each surface's distance, a decal reconstructs
+    // the surface it projects onto, a soft fade measures its gap to it. The aerial
+    // perspective and the field media come before the scene darkening, like the sky, so they
+    // need the depth there.
+    const aerial = this.stages.aerialPerspective.active();
+    const media = this.stages.fieldMedia.active();
+    const overScene = aerial || media;
+    let overOpaque = renderPass;
+    if (overScene) {
+      renderPass.end();
+      this.stages.sceneDepthResolve.encode(commandEncoder);
+      const shadingFrame = this.targets.getShadingFrameBindGroup();
+      this.stages.fieldMedia.march(commandEncoder, shadingFrame);
+      overOpaque = this.beginOverPass(
+        commandEncoder,
+        'over_opaque_pass',
+        this.gpuPassTimer.timestampWrites(commandEncoder, 'overOpaque'),
+      );
+      if (aerial) this.stages.aerialPerspective.encode(overOpaque, shadingFrame);
+      this.stages.fieldMedia.encode(overOpaque);
+    }
     const adjustment = frameData.scene.colorAdjustment;
     const adjustmentStage = this.stages.sceneColorAdjustmentStage;
     const sceneColorCopy = this.targets.getSceneColorCopyTexture();
     if (adjustmentStage.readsSceneColor(adjustment)) {
-      renderPass.end();
+      overOpaque.end();
       this.copySceneColor(commandEncoder);
-      const adjustmentPass = this.beginOverPass(commandEncoder, 'scene_color_adjustment_pass');
+      const adjustmentPass = this.beginOverPass(
+        commandEncoder,
+        'scene_color_adjustment_pass',
+        this.gpuPassTimer.timestampWrites(commandEncoder, 'colorAdjustment'),
+      );
       adjustmentStage.encode(adjustmentPass, adjustment, sceneColorCopy);
       adjustmentPass.end();
     } else {
-      adjustmentStage.encode(renderPass, adjustment, sceneColorCopy);
-      renderPass.end();
+      adjustmentStage.encode(overOpaque, adjustment, sceneColorCopy);
+      overOpaque.end();
     }
-
-    // The scene depth takes the whole opaque depth here, for the transparents that read it: a
-    // decal reconstructs the surface it projects onto, a soft fade measures its gap to it.
-    this.stages.sceneDepthResolve.encode(commandEncoder);
+    if (!overScene) this.stages.sceneDepthResolve.encode(commandEncoder);
     const transparentPass = this.beginOverPass(
       commandEncoder,
       'transparent_render_pass',

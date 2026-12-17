@@ -1,32 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { ROW_FLOATS } from '../props/protocol';
-import { blendPose, POSE_FLOATS, readPose, writeRows } from '../props/rows';
+import { POSE_FLOATS } from '../props/protocol';
+import { blendPose, writeRows } from '../props/main/rows';
 
+const ROW_FLOATS = 12;
 const rowsOf = (pose: ArrayLike<number>, scale: number) => {
   const rows = new Float32Array(ROW_FLOATS);
   writeRows(rows, 0, pose, 0, scale);
   return rows;
 };
-const poseOf = (rows: Float32Array) => {
-  const pose = new Float32Array(POSE_FLOATS);
-  readPose(rows, 0, pose, 0);
-  return pose;
-};
 
 describe('blending drawn poses', () => {
-  it('reads back the pose rows were written with', () => {
-    const half = Math.SQRT1_2;
-    const rows = rowsOf([2, 4, -6, 0, half, 0, half], 3);
-    const pose = poseOf(rows);
-    const again = rowsOf(pose, pose[7]);
-    expect(pose[7]).toBeCloseTo(3, 5);
-    for (let k = 0; k < ROW_FLOATS; k++) expect(again[k]).toBeCloseTo(rows[k], 5);
-  });
-
   it('moves halfway, turns halfway the short way and keeps the rotation rigid', () => {
     const half = Math.SQRT1_2;
     // A quarter turn about y, the second written as its negated quaternion
-    const from = poseOf(rowsOf([0, 0, 0, 0, 0, 0, 1], 2));
+    const from = new Float32Array([0, 0, 0, 0, 0, 0, 1, 2]);
     const to = new Float32Array([2, 4, -6, 0, -half, 0, -half, 2]);
     const out = new Float32Array(POSE_FLOATS);
     blendPose(out, from, to, 0, 0.5);
@@ -37,9 +24,8 @@ describe('blending drawn poses', () => {
   });
 
   it('takes the target as it is when either end draws nothing', () => {
-    const shown = poseOf(rowsOf([1, 1, 1, 0, 0, 0, 1], 1));
-    const gone = poseOf(new Float32Array(ROW_FLOATS));
-    expect(gone[7]).toBe(0);
+    const shown = new Float32Array([1, 1, 1, 0, 0, 0, 1, 1]);
+    const gone = new Float32Array(POSE_FLOATS);
     const out = new Float32Array(POSE_FLOATS);
     blendPose(out, shown, gone, 0, 0.5);
     expect([...out]).toEqual([...gone]);

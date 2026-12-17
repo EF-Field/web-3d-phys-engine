@@ -3,6 +3,7 @@ import { Sliders, X } from 'lucide-react';
 import { InspectorTabId, setInspectorOpen, setInspectorTab } from '../store';
 import { CameraTab } from './CameraTab';
 import { CharacterTab } from './CharacterTab';
+import { DebugTab } from './DebugTab';
 import { MmdTab } from './MmdTab';
 import { PhysicsTab } from './PhysicsTab';
 import { SceneTab } from './SceneTab';
@@ -41,11 +42,12 @@ export function InspectorDrawer() {
       >
         <Tabs.List size="1" className="hgrp-inspector-tablist">
           <Tabs.Trigger value="stage">{t.tabs.stage}</Tabs.Trigger>
+          <Tabs.Trigger value="scene">{t.tabs.scene}</Tabs.Trigger>
           <Tabs.Trigger value="character">{t.tabs.character}</Tabs.Trigger>
           <Tabs.Trigger value="camera">{t.tabs.camera}</Tabs.Trigger>
-          <Tabs.Trigger value="scene">{t.tabs.scene}</Tabs.Trigger>
           <Tabs.Trigger value="physics">{t.tabs.physics}</Tabs.Trigger>
           <Tabs.Trigger value="mmd">{t.tabs.mmd}</Tabs.Trigger>
+          <Tabs.Trigger value="debug">{t.tabs.debug}</Tabs.Trigger>
         </Tabs.List>
 
         <div className="hgrp-inspector-scroll">
@@ -55,6 +57,7 @@ export function InspectorDrawer() {
           {activeTab === 'scene' && <SceneTab />}
           {activeTab === 'physics' && <PhysicsTab />}
           {activeTab === 'mmd' && <MmdTab />}
+          {activeTab === 'debug' && <DebugTab />}
         </div>
       </Tabs.Root>
     </aside>

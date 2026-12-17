@@ -12,6 +12,16 @@ export type ComputeFrame = Pick<
   cullViews: readonly CullView[];
 };
 
+/** The pass a stage's jobs are recorded into. */
+export interface ComputeJobs {
+  /**
+   * The pass to record the job `label` names into. It may be another pass than the last job's
+   * (each job is timed in one of its own when asked, gpuTimingSettings.computeJobs), so a job
+   * sets its pipeline and bind groups itself. `steps` is how many steps the job runs.
+   */
+  pass(label: string, steps?: number): GPUComputePassEncoder;
+}
+
 /**
  * One kind of per-frame GPU work whose result only the GPU reads this frame (a CPU reader
  * would get it a frame late). ComputePass runs the stages in a fixed order, before any render
@@ -26,5 +36,5 @@ export interface ComputeStage {
    */
   prepare(frame: ComputeFrame): boolean;
   /** Records the dispatches prepare found; allocates nothing. */
-  encode(pass: GPUComputePassEncoder): void;
+  encode(jobs: ComputeJobs): void;
 }

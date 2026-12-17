@@ -25,21 +25,23 @@ import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/sh
  *
  * Draws the hair strands inside the brow cut-out — the bangs _HairBrowMask marks — right
  * after the opaque walk, with the hair stencil yield (hgrp-shading-model §5:
- * Ref _HairStencilRef, ReadMask 16, GEqual): the strands skip every pixel the brow stamped in
- * the opaque walk and the body did not take back, so the brow shows through the bangs at full
- * strength, while the face in front of a brow still hides it. The hair's main draw leaves these
- * strands out (materials/HGRPHair.wgsl), so nothing is drawn twice.
+ * Ref _HairStencilRef, ReadMask 16, GEqual): the strands skip every pixel the brow or the iris
+ * stamped in the opaque walk and the body did not take back, so both show through the bangs at
+ * full strength, while the face in front of them still hides them. The hair's main draw leaves these
+ * strands out (materials/HGRPHair.wgsl), so nothing is drawn twice. Their depth is laid first,
+ * under the same yield, and the shading draw tests Equal against it: a hair without a mask
+ * yields whole (hgrpHairYieldsWhole), and its layers would each be shaded otherwise.
  *
- * The same strands are drawn a second time, after the iris overlays, ONLY over the pixels they
+ * The same strands are drawn a second time, after the outline hulls, ONLY over the pixels they
  * yielded, blended at HGRPRenderSettings.hairOverBrowOpacity — the translucent veil the bangs are
  * in the reference renders over the brows and eyes (encodeOverBrow).
  *
  * Same shading and vertex stage as the hair material; only the discard polarity, the stencil
  * and the blend differ, which the semantic pipeline key cannot express — so the pipelines are
- * pass-private, one pair per Hair permutation met.
+ * pass-private, one per mode and Hair permutation met.
  */
 
-type UnderBrowMode = 'yield' | 'over';
+type UnderBrowMode = 'depth' | 'yield' | 'over';
 
 // Passes only where the eye bit is set (ref & 16 = 0 < stencil & 16), i.e. exactly the pixels
 // the yield skipped; writes nothing.
@@ -70,6 +72,7 @@ export class HGRPHairUnderBrowStage {
     for (const { renderable } of items) {
       const material = renderable.material as HGRPMaterialDescriptor;
       compiling.push(
+        this.pipelines.compile(this.pipelineRequest(material, 'depth')),
         this.pipelines.compile(this.pipelineRequest(material, 'yield')),
         this.pipelines.compile(this.pipelineRequest(material, 'over')),
       );
@@ -107,12 +110,17 @@ export class HGRPHairUnderBrowStage {
    * afterwards.
    */
   encode(renderPass: GPURenderPassEncoder, items: DrawItem[], frameData: FrameData): void {
+    this.encodeWith(renderPass, items, frameData, (item) =>
+      this.pipelines.get(
+        this.pipelineRequest(item.renderable.material as HGRPMaterialDescriptor, 'depth'),
+      ),
+    );
     this.encodeWith(renderPass, items, frameData, (item) => item.pipeline!);
   }
 
   /**
    * Encode the veil: the same strands over the brow and iris pixels they yielded, blended at
-   * HGRPRenderSettings.hairOverBrowOpacity. Runs after the iris overlays, which draw into those
+   * HGRPRenderSettings.hairOverBrowOpacity. Runs after the outline hulls, which skip those
    * pixels; the caller's encode-state cache is invalid afterwards.
    */
   encodeOverBrow(renderPass: GPURenderPassEncoder, items: DrawItem[], frameData: FrameData): void {
@@ -216,10 +224,13 @@ export class HGRPHairUnderBrowStage {
           },
           fragment: {
             module: shaderModule,
-            entryPoint: 'fs_main',
+            entryPoint: mode === 'depth' ? 'fs_depth' : 'fs_main',
             targets: [
-              mode === 'yield'
-                ? { format: this.context.getSceneColorFormat() }
+              mode !== 'over'
+                ? {
+                    format: this.context.getSceneColorFormat(),
+                    writeMask: mode === 'depth' ? 0 : GPUColorWrite.ALL,
+                  }
                 : {
                     format: this.context.getSceneColorFormat(),
                     blend: {
@@ -238,15 +249,15 @@ export class HGRPHairUnderBrowStage {
             cullMode: material.cullMode,
             frontFace: 'ccw',
           },
-          // The yield is an opaque draw like the hair body's: depth-tested and written against
-          // everything the opaque walk drew. The veil tests against the brow and iris it covers
+          // The depth draw tests against everything the opaque walk drew, and the yield shades
+          // what it left. The veil tests against the brow and iris it covers
           // and leaves their depth in place.
           depthStencil:
-            mode === 'yield'
+            mode !== 'over'
               ? {
                   format: this.context.getDepthStencilFormat(),
-                  depthWriteEnabled: true,
-                  depthCompare: 'less',
+                  depthWriteEnabled: mode === 'depth',
+                  depthCompare: mode === 'depth' ? 'less' : 'equal',
                   ...hgrpStencilState('hairYield'),
                 }
               : {

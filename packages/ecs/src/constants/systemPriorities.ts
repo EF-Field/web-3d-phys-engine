@@ -77,6 +77,8 @@ export const SystemPriorities = {
   STATE_EFFECT: base(SystemGroup.RENDER_GAMEPLAY) + 10, // Process state effects
 
   PLAYER_CONTROL: base(SystemGroup.CONTROL) + 0, // Turn the player's input into a move intent, relative to the camera
+  FLINCH: base(SystemGroup.CONTROL) + 3, // Begin the flinches under the last frame's blows, which stop what wanders
+  WANDER: base(SystemGroup.CONTROL) + 5, // Turn what wanders on its own into its move intent
   SQUAD_FOLLOW: base(SystemGroup.CONTROL) + 10, // Turn the squad leader's movement into its followers' move intents
   COMBAT_MODE: base(SystemGroup.CONTROL) + 20, // Keep the combat modes and skill keys; tell the graphs what the keys cast
   LOCOMOTION_ANIM: base(SystemGroup.CONTROL) + 30, // Feed the characters' movement to the animation graphs' parameters
@@ -100,12 +102,13 @@ export const SystemPriorities = {
   ANIMATION_DRIVEN: base(SystemGroup.SKILLS) + 40, // Decide state from what the clips wrote this frame (parameters): visibility, toggles
   SOCKETS: base(SystemGroup.SKILLS) + 50, // Place carried entities on their host's composed pose
   WAVES: base(SystemGroup.SKILLS) + 51, // Run the waves on through the ground and the air, throw what rests where a ground wave's front passes, remove those run past their reach; before this frame's impacts set new ones off
-  FORCE_FIELDS: base(SystemGroup.SKILLS) + 52, // Lay the force fields the casts open in the world (kick, accelerate, damp, draw) about where they center
+  CAST_EFFECTS: base(SystemGroup.SKILLS) + 52, // Lay what the casts do to the world (blasts, impulses, fields, heat) where they center, entities of their own
   VORTICES: base(SystemGroup.SKILLS) + 53, // Age the vortices the blades shed, carry them on the air, remove those gone still; before this frame's loops are shed
-  MOTION_EFFECTS: base(SystemGroup.SKILLS) + 54, // Deal what the bodies and blades do to the world (sweeps, blasts, landings, the walk's wake) from the frame's final poses
+  MOTION_EFFECTS: base(SystemGroup.SKILLS) + 54, // Deal what the bodies and blades do to the world (sweeps, the walk's wake) from the frame's final poses
   AIR_WAVES: base(SystemGroup.SKILLS) + 55, // Move the air waves the sweeps threw: slow and widen them, turn them off the ground, hand the air what they lose
-  PROP_ACTIONS: base(SystemGroup.SKILLS) + 56, // Gather what acts on the loose props from the frame's final poses: the wakes' air and what the casts do
-  AIR_WAVE_VIEW: base(SystemGroup.SKILLS) + 57, // Show the air waves where they are now, when asked to
+  BURSTS: base(SystemGroup.SKILLS) + 56, // Set off the blasts and impulses laid this frame, whatever laid them, and remove them
+  SHATTER: base(SystemGroup.SKILLS) + 56, // Break the bodies a blow of this frame was too hard for into loose props, before the props' changes go to the simulation; right after the bursts, whose slot it shares
+  PROP_ACTIONS: base(SystemGroup.SKILLS) + 57, // Gather what acts on the loose props from the frame's final poses: the wakes' air and what the casts do
   PROP_WORLD: base(SystemGroup.SKILLS) + 58, // Send the frame's prop changes and actions to the prop simulation; draw its latest result
   STRIKE_VIEW: base(SystemGroup.SKILLS) + 59, // Leave the volumes the strikes act on the props with drawn in the world, fading, when asked to
   PROP_EMITTERS: base(SystemGroup.SKILLS) + 60, // Let the weather's props fall (leaves) at the rate the prop simulation just moved on
@@ -114,8 +117,10 @@ export const SystemPriorities = {
   WAVE_VIEW: base(SystemGroup.SKILLS) + 63, // Show the waves' fronts where they have run to, when asked to
   PROP_LAUNCHERS: base(SystemGroup.SKILLS) + 64, // Throw the launchers' props at the controlled character at the rate the prop simulation just moved on
   VORTEX_VIEW: base(SystemGroup.SKILLS) + 65, // Show the vortices the blades shed where their air turns now, when asked to
+  AIR_WAVE_VIEW: base(SystemGroup.SKILLS) + 66, // Show the air waves where they are now, when asked to
 
   PARTICLES: base(SystemGroup.EFFECTS) + 0, // Simulate particle effects on the frame's final transforms (sockets placed)
+  EFFECT_WIND: base(SystemGroup.EFFECTS) + 5, // Run the playing effects' wind motors as winds of the world, where their clips pose them
   EFFECT_MESH: base(SystemGroup.EFFECTS) + 10, // Place and show effect mesh renderers from the frame's simulated effects
   ENTITY_VFX: base(SystemGroup.EFFECTS) + 20, // Evaluate entity render VFX on the frame's final transforms
   LIGHT_GROUPS: base(SystemGroup.EFFECTS) + 30, // Step light group cross-fades into the member lights' weights

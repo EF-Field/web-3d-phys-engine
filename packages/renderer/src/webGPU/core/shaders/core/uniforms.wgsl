@@ -60,8 +60,8 @@ struct SceneLighting {
     frame_params: vec4<f32>,
     // The scene shadow map's light camera (passes/SceneShadowPass.ts), zero-to-one depth
     scene_light_view_proj: mat4x4<f32>,
-    // x: one shadow-map texel in uv; y unused; z: strength; w: 1 when the map holds this
-    // frame's casters
+    // x: one shadow-map texel in uv; y: 1 when the characters' map holds this frame's casters,
+    // read for their shadow on the scene; z: strength; w: 1 when the scene is shadowed
     scene_shadow_params: vec4<f32>,
     // The lookup's offsets in world units before its slope scaling: x along the normal, y
     // toward the light; zw unused

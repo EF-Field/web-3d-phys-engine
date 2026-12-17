@@ -1,6 +1,7 @@
+import { gpuTimingSettings } from '../../../frame/gpuTimings';
 import { Inject, ServiceTokens } from '../../core/decorators';
 import { GPUPassTimer } from '../../core/GPUPassTimer';
-import type { ComputeFrame, ComputeStage } from './ComputeStage';
+import type { ComputeFrame, ComputeJobs, ComputeStage } from './ComputeStage';
 
 /**
  * The frame's compute work, encoded ahead of every render pass so they read its results. The
@@ -27,11 +28,26 @@ export class ComputePass {
 
   encode(commandEncoder: GPUCommandEncoder): void {
     if (this.active.length === 0) return;
-    const pass = commandEncoder.beginComputePass({
-      label: 'compute_pass',
-      timestampWrites: this.gpuPassTimer.timestampWrites(commandEncoder, 'compute'),
-    });
-    for (const stage of this.active) stage.encode(pass);
+    const begin = (label: string, steps?: number) =>
+      commandEncoder.beginComputePass({
+        label: 'compute_pass',
+        timestampWrites: this.gpuPassTimer.timestampWrites(commandEncoder, label, steps),
+      });
+    if (gpuTimingSettings.computeJobs) {
+      let open: GPUComputePassEncoder | undefined;
+      const jobs: ComputeJobs = {
+        pass: (label, steps) => {
+          open?.end();
+          open = begin(`compute:${label}`, steps);
+          return open;
+        },
+      };
+      for (const stage of this.active) stage.encode(jobs);
+      open?.end();
+      return;
+    }
+    const pass = begin('compute');
+    for (const stage of this.active) stage.encode({ pass: () => pass });
     pass.end();
   }
 }

@@ -536,14 +536,16 @@ export interface VfxLineRenderer {
   alignment?: 'view' | 'transformZ';
 }
 
-export interface VfxWindMotor {
+export interface VfxLodGroup {
   node: number;
-  enabled?: boolean;
-  windSpeed: number;
-  radius: number;
-  rangeIn: number;
-  focus: number;
-  motorType?: number;
+  lod0Nodes: number[];
+  culledNodes: number[];
+}
+
+export interface VfxPlayVfxAsset {
+  node: number;
+  playTime: number;
+  entityVfx: string[];
 }
 
 export interface VfxForceField {
@@ -562,18 +564,6 @@ export interface VfxForceField {
   multiplyDragByParticleVelocity: boolean;
 }
 
-export interface VfxLodGroup {
-  node: number;
-  lod0Nodes: number[];
-  culledNodes: number[];
-}
-
-export interface VfxPlayVfxAsset {
-  node: number;
-  playTime: number;
-  entityVfx: string[];
-}
-
 export interface VfxEffect {
   schemaVersion: 1;
   name: string;
@@ -582,6 +572,7 @@ export interface VfxEffect {
   meshRenderers: VfxMeshRenderer[];
   trailRenderers?: VfxTrailRenderer[];
   sceneDarks?: VfxSceneDark[];
+  windMotors?: VfxWindMotor[];
   screenEffects?: VfxScreenEffect[];
   lights?: VfxLight[];
   billboards?: VfxBillboard[];
@@ -592,7 +583,6 @@ export interface VfxEffect {
   quadScreenFits?: VfxQuadScreenFit[];
   scaleByFovs?: VfxScaleByFov[];
   lineRenderers?: VfxLineRenderer[];
-  windMotors?: VfxWindMotor[];
   forceFields?: VfxForceField[];
   lodGroups?: VfxLodGroup[];
   playVfxAssets?: VfxPlayVfxAsset[];
@@ -658,8 +648,30 @@ export interface VfxCutsceneEffectEntry {
 }
 
 /**
- * Active screen-effect component participating in priority resolution
- * priority resolution (highest `priority` wins; ties go to the later/newest active component).
+ * An HGWindMotor: while its node is active and it is enabled it blows the air about its node, at
+ * `speed` m/s (Physics.Wind.Motor has the law). A ball reaches `radius` about the node, only
+ * within `angle` degrees about the node's +z; a box runs along the node's +z for `length`,
+ * reaching `halfSize` to either side across (x) and up and down (y). Sizes in the node's frame: its
+ * scale applies. `ramp` is in metres for a
+ * ball, a share of the length for a box.
+ */
+export type VfxWindMotor = {
+  node: number; // index into VfxEffect.nodes
+  enabled: boolean;
+  speed: number;
+  ramp: number;
+  inward: boolean;
+} & (
+  | { shape: 'ball'; radius: number; angle: number }
+  | { shape: 'box'; halfSize: [number, number]; length: number; bothWays: boolean }
+);
+
+/**
+ * A VFXPP component: while its node is active and it is enabled, it sets that effect of the
+ * whole picture (SceneScreenEffects), participating in priority resolution (highest `priority`
+ * wins; ties go to the later/newest active component, or most intense when unprioritized).
+ * `centerOnNode`: the radial centre is its node's origin, else the middle of the screen.
+ * Colours linear.
  */
 export type VfxScreenEffect =
   | {
@@ -962,6 +974,14 @@ export interface VfxNodeTrack {
     saturation?: number[]; // 1 per frame
     enabled?: number[]; // 1 / 0 per frame
   };
+  // The node's HGWindMotor fields the clip keys
+  wind?: {
+    speed?: number[]; // 1 per frame, as the two below
+    ramp?: number[];
+    radius?: number[];
+    inward?: number[]; // 1 / 0 per frame
+    enabled?: number[]; // 1 / 0 per frame
+  };
   // The node's VFXPP components' fields the clip keys, by kind
   screenEffects?: Partial<Record<VfxScreenEffect['kind'], VfxScreenEffectKeys>>;
   // The node's VFXSequenceFrame keyed channels (1 per frame)
@@ -972,14 +992,6 @@ export interface VfxNodeTrack {
   volume?: { enabled?: number[]; blendFactor?: number[]; weight?: number[] };
   // The node's LineRenderer keyed channels
   line?: { widthMultiplier?: number[]; enabled?: number[] };
-  // The node's HGWindMotor keyed channels
-  windMotor?: {
-    enabled?: number[];
-    windSpeed?: number[];
-    radius?: number[];
-    rangeIn?: number[];
-    focus?: number[];
-  };
   // Additional ParticleSystem clip channels (burst count, shape, startColor.a, force/limit/rotOL)
   particleSystem?: {
     burstCount?: Record<string, number[]>;

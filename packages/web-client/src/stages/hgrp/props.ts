@@ -8,13 +8,17 @@ import type { World } from '@ecs/core/ecs/World';
 import { PropEmitterComponent } from '@ecs/components/physics/PropEmitterComponent';
 import { InstanceRenderComponent } from '@ecs/components/rendering/InstanceRenderComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
+import { createHeatFieldEntity } from '@ecs/entities/areaEffects/heatField';
 import { createRigidProps, dropProps, retireProps } from '@ecs/entities/rigidProps';
 import { CollisionWorldSystem } from '@ecs/systems/physics/CollisionWorldSystem';
-import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
+import { PropWorldSystem } from '@ecs/systems/physics/props/main/PropWorldSystem';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import type { Vec3 } from '@ecs/types/types';
 import { GLTF_DEFAULT_MATERIAL, type GLTFMaterial } from '@renderer/assets/GltfModel';
 import type { ParamSchema, ParamValues } from '@renderer/params/schema';
+import { HGRP_FIRE_HEAT } from '@hgrp/physique/data';
+import { ReactivePropsComponent } from '@reaction/ecs/ReactivePropsComponent';
+import type { PropMatter } from '@reaction/world/props';
 import { hgrpStage } from './characters';
 import { hgrpLeafLook } from './proceduralLooks';
 
@@ -42,11 +46,24 @@ export function hgrpLeafProp(materialKey: string): RigidPropKind {
   };
 }
 
+/** What a leaf prop is made of: dry wood of its mass, with both its faces as its surface. */
+export function hgrpLeafMatter(kind: RigidPropKind): PropMatter {
+  const [x, , z] = kind.halfExtents;
+  return {
+    parts: [{ substance: 'wood', mass: kind.mass }],
+    area: 2 * (2 * x) * (2 * z),
+    gap: LEAF_GAP,
+  };
+}
+
+// Metres of air between a lying leaf and what it lies on
+const LEAF_GAP = 1e-3;
+
 const CUBES = 'hgrp-cubes';
 // How many cubes can be out at once
 const CUBE_CAPACITY = 1000;
 // Metres: a cube's edge at size 1, and the disc over the character added cubes drop from
-const CUBE_EDGE = 0.1;
+export const CUBE_EDGE = 0.1;
 const DROP_RADIUS = 3;
 const DROP_HEIGHT = 3;
 
@@ -75,7 +92,8 @@ function cubesOf(world: World): Entity | undefined {
     .find((entity) => entity.getLabel() === CUBES);
 }
 
-function massOf(density: number): number {
+/** Kilograms of a cube at size 1, of `density` kilograms a cubic metre. */
+export function massOf(density: number): number {
   return density * CUBE_EDGE ** 3;
 }
 
@@ -254,14 +272,15 @@ function buildLeafPiles(world: World): Entity {
         height: LEAF_PILE_HEIGHT * unit,
         seed: 17,
       }),
+      new ReactivePropsComponent({ matter: [hgrpLeafMatter(kind)] }),
     ],
   );
   // A cell about a leaf of the middle size long
   const length = 2 * kind.halfExtents[0] * unit * ((LEAF_PILE_SIZE[0] + LEAF_PILE_SIZE[1]) / 2);
-  entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).pile = {
-    cellSize: length,
-    bulk: LEAF_PILE_BULK,
-    highlight: false,
+  entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).modules = {
+    heap: { cellSize: length, bulk: LEAF_PILE_BULK },
+    clusters: true,
+    crowd: true,
   };
   return entity;
 }
@@ -309,6 +328,37 @@ export function removeHGRPLeafPiles(world: World): number {
   if (!props || !entity) return 0;
   const emitter = entity.getComponent<PropEmitterComponent>(PropEmitterComponent.componentName);
   return retireProps(props, entity, Infinity, emitter.generator);
+}
+
+/** What the next fire is lit with. */
+export const FIRE_PARAMS = {
+  // Metres: the disc of ground it heats. Leaves that fell about lie far apart, a few to the
+  // square metre; a torch's 0.15 lights a heap at one place, to burn on from there by itself
+  fireRadius: { type: 'f32', default: 1, min: 0.1, max: 4, step: 0.05 },
+  // Metres over the ground it heats up to: past a ball of leaves an attractor holds in the air
+  fireHeight: { type: 'f32', default: 2.5, min: 0.1, max: 6, step: 0.1 },
+} as const satisfies ParamSchema;
+
+export type FireSettings = ParamValues<typeof FIRE_PARAMS>;
+
+/**
+ * Lays the heat of a skill's fire hit (HGRP_FIRE_HEAT) on the ground at the controlled character
+ * (the camera's target when none is controlled): what burns there is lit, where the stage's
+ * physics is simulated (matter does not react at the simple level).
+ */
+export function lightHGRPFire(world: World, fire: FireSettings): void {
+  const unit = hgrpStage.globalScale;
+  const ground = hgrpGroundUnder(world, hgrpFocus(world), unit);
+  createHeatFieldEntity(world, {
+    at: [ground[0], ground[1], ground[2]],
+    region: {
+      kind: 'cylinder',
+      base: [0, 0, 0],
+      radius: fire.fireRadius * unit,
+      height: fire.fireHeight * unit,
+    },
+    ...HGRP_FIRE_HEAT.skill,
+  });
 }
 
 function propWorldOf(world: World): PropWorldSystem | null {

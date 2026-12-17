@@ -1,3 +1,4 @@
+import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
 import { CharacterMovementComponent } from '../../components/movement/CharacterMovementComponent';
 import { MoveIntentComponent } from '../../components/movement/MoveIntentComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
@@ -103,6 +104,8 @@ export class CharacterMovementSystem extends System {
       // A skill that dives takes the flight from gravity: its clips carry the character while
       // they move it, else it drops straight
       const dive = movement.airborne ? skillDiveOf(entity) : undefined;
+      const carried =
+        dive && (dive.descends || entity.tryGetComponent(SkillCastComponent)!.elapsed < dive.start);
       const curves = entity.tryGetComponent(AnimCurvesComponent)?.values;
       const rootWeight = Math.min(Math.max(curves?.get(ROOT_MOTION_WEIGHT) ?? 0, 0), 1);
       const rotationWeight = curves?.get(ROOT_MOTION_ROTATION_WEIGHT) ?? 0;
@@ -134,7 +137,7 @@ export class CharacterMovementSystem extends System {
         deltaTime,
         bodied ? -Infinity : 0,
         dive && {
-          step: rootWeight > 0 ? (rootWeight * this.rooted[1]) / scale : undefined,
+          step: carried && rootWeight > 0 ? (rootWeight * this.rooted[1]) / scale : undefined,
           speed: dive.speed ?? tuning.maxFallingSpeed,
         },
       );

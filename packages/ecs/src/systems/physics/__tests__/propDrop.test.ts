@@ -7,7 +7,7 @@ import { InstanceRenderComponent } from '../../../components/rendering/InstanceR
 import type { Entity } from '../../../core/ecs/Entity';
 import type { World } from '../../../core/ecs/World';
 import { createRigidProps, dropProps, retireProps } from '../../../entities/rigidProps';
-import type { PropWorldSystem } from '../props/PropWorldSystem';
+import type { PropWorldSystem } from '../props/main/PropWorldSystem';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
 
 const CAPACITY = 10;
@@ -97,6 +97,19 @@ describe('dropping and retiring props', () => {
     dropProps(props, entity, 1, { ...DROP, size: [2, 2] }, mersenne(1));
     await t.run(1 / 60);
     expect(bodies()[live()[0]]!.collider(0).mass()).toBeCloseTo(8, 5);
+  });
+
+  it('weighs a prop as its kind is when it is placed, those out already as they were', async () => {
+    const generator = mersenne(1);
+    dropProps(props, entity, 1, { ...DROP, size: [1, 1] }, generator);
+    await t.run(1 / 60);
+    const [first] = live();
+    field.kinds[0].mass = 5;
+    dropProps(props, entity, 1, { ...DROP, size: [1, 1] }, generator);
+    await t.run(1 / 60);
+    const second = live().find((i) => i !== first)!;
+    expect(bodies()[first]!.collider(0).mass()).toBeCloseTo(1, 5);
+    expect(bodies()[second]!.collider(0).mass()).toBeCloseTo(5, 5);
   });
 
   it('retires random live props, the drawn ones keeping the first slots and their seeds', async () => {

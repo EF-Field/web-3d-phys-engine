@@ -1,15 +1,15 @@
 import { bloomSettings } from '@renderer/webGPU/renderer/passes/BloomPass';
-import { sharpenSettings } from '@renderer/webGPU/renderer/passes/SharpenPass';
-import { taaSettings } from '@renderer/webGPU/renderer/passes/TAAPass';
 import { tonemapSettings } from '@renderer/webGPU/renderer/passes/TonemapPass';
 import { paramDefaults } from '@renderer/params/schema';
 import {
   ATMOSPHERE_PARAMS,
   type AtmosphereParams,
+  CLOUD_PARAMS,
+  type CloudParams,
   EnvironmentSource,
   sceneEnvironment,
 } from '@renderer/webGPU/renderer/sceneEnvironment';
-import { AntiAliasingMode, sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
+import { sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
 import type { HGRPLightRigSettings } from '@hgrp/render/settings';
 
 import { untranslated, type Text } from '../../ui/i18n/text';
@@ -26,7 +26,8 @@ import { hgrpRenderSettings } from './renderSettings';
 type Rgb = [number, number, number];
 
 // Everything about the picture that is not a character: the lighting rig the scene settings
-// hold, the environment, the self-shadow and the post chain. One look is one
+// hold, the environment, the self-shadow and the grading of the post chain (anti-aliasing and
+// sharpening are the user's preferences, ui/hgrp/preferences.ts). One look is one
 // calibrated state of these, so a session's dialled-in values can be kept and compared.
 export interface HGRPLook {
   lighting: {
@@ -41,6 +42,7 @@ export interface HGRPLook {
       yaw: number;
       hdri?: HGRPHdriId;
       atmosphere?: AtmosphereParams;
+      clouds?: CloudParams;
       sky?: boolean;
     };
     shadow: { enabled: boolean; strength: number; depthBias: number; normalBias: number };
@@ -48,15 +50,6 @@ export interface HGRPLook {
   };
   post: {
     exposure: number;
-    antiAliasing: AntiAliasingMode;
-    taaBlend: number;
-    sharpen?: {
-      enabled: boolean;
-      amount: number;
-      radius: number;
-      threshold: number;
-      taps: 1 | 2 | 4;
-    };
     bloom: {
       threshold: number;
       characterThreshold: number;
@@ -99,6 +92,7 @@ export function currentLook(): HGRPLook {
         yaw: sceneEnvironment.yaw,
         hdri: hgrpEnvironment.hdri,
         atmosphere: structuredClone(sceneEnvironment.atmosphere),
+        clouds: structuredClone(sceneEnvironment.clouds),
         sky: hgrpEnvironment.sky,
       },
       shadow: { ...sceneSettings.shadow },
@@ -110,9 +104,6 @@ export function currentLook(): HGRPLook {
     },
     post: {
       exposure: sceneSettings.exposure,
-      antiAliasing: sceneSettings.antiAliasing,
-      taaBlend: taaSettings.blend,
-      sharpen: { ...sharpenSettings },
       bloom: {
         threshold: bloomSettings.threshold,
         characterThreshold: bloomSettings.characterThreshold,
@@ -163,6 +154,9 @@ export function applyLook(look: Partial<HGRPLook>): void {
           structuredClone(lighting.environment.atmosphere),
         );
       }
+      if (lighting.environment.clouds) {
+        Object.assign(sceneEnvironment.clouds, structuredClone(lighting.environment.clouds));
+      }
       if (typeof lighting.environment.sky === 'boolean') {
         setHGRPSky({ sky: lighting.environment.sky });
       }
@@ -180,9 +174,6 @@ export function applyLook(look: Partial<HGRPLook>): void {
   const post = look.post;
   if (post) {
     if (isFinite(post.exposure)) sceneSettings.exposure = post.exposure;
-    if (post.antiAliasing) sceneSettings.antiAliasing = post.antiAliasing;
-    if (isFinite(post.taaBlend)) taaSettings.blend = post.taaBlend;
-    if (post.sharpen) Object.assign(sharpenSettings, post.sharpen);
     if (post.bloom) {
       const { tint, ...scalars } = post.bloom;
       Object.assign(bloomSettings, scalars);
@@ -205,7 +196,8 @@ function isFinite(value: unknown): value is number {
 // reference whatever the session changed since. Studio lights with its HDRI and shows no sky;
 // the others are outdoor times of day, each an atmosphere under its sun that both lights the
 // scene and is drawn behind it in an open-air set, so the light and the visible sky cannot
-// disagree. The
+// disagree. Outdoors the key light's color and intensity are the sun's outside the air; the
+// atmosphere dims and colours it (sceneEnvironment.KEY_LIGHT_REFERENCE). The
 // sky's level follows the ambient intensity (the shading scales the environment to it), so a
 // dark look darkens its sky with its ambient.
 let studio: HGRPLook | undefined;
@@ -216,11 +208,16 @@ function variant(changes: (look: HGRPLook) => void): HGRPLook {
   return look;
 }
 
-function outdoor(look: HGRPLook, atmosphere: Partial<AtmosphereParams> = {}): void {
+function outdoor(
+  look: HGRPLook,
+  atmosphere: Partial<AtmosphereParams> = {},
+  clouds: Partial<CloudParams> = {},
+): void {
   look.lighting.environment = {
     ...look.lighting.environment,
     source: 'procedural',
     atmosphere: { ...paramDefaults(ATMOSPHERE_PARAMS), ...atmosphere },
+    clouds: { ...paramDefaults(CLOUD_PARAMS), ...clouds },
     sky: true,
   };
 }
@@ -236,7 +233,6 @@ function builtinPresets(): HGRPLookPreset[] {
       builtin: true,
       look: variant((look) => {
         look.lighting.lightDirection = [-0.433, 0.6, 0.67];
-        look.lighting.lightColor = [1, 0.97, 0.92];
         outdoor(look);
       }),
     },
@@ -247,11 +243,9 @@ function builtinPresets(): HGRPLookPreset[] {
       look: variant((look) => {
         // A low late-afternoon sun behind the character, in front of the default camera
         look.lighting.lightDirection = [0.3, 0.3, -0.9];
-        look.lighting.lightColor = [1, 0.82, 0.62];
-        look.lighting.lightIntensity = lightIntensity * 1.3;
         look.lighting.clearColor = [0.1, 0.1, 0.115];
         // Late-afternoon haze
-        outdoor(look, { visibility: 30000 });
+        outdoor(look, { visibility: 30000 }, { coverage: 0.3, type: 0.75 });
       }),
     },
     {
@@ -260,11 +254,15 @@ function builtinPresets(): HGRPLookPreset[] {
       builtin: true,
       look: variant((look) => {
         look.lighting.lightDirection = [-0.2, 0.9, 0.39];
-        look.lighting.lightIntensity = lightIntensity * 0.8;
         look.lighting.ambientIntensity = Math.min(1.5, ambientIntensity * 1.6);
         look.lighting.clearColor = [0.14, 0.14, 0.15];
         // Overcast as thick haze: the sun dimmed, the sky near even
-        outdoor(look, { visibility: 4000, aerosolAlbedo: 0.97, mieAnisotropy: 0.6 });
+        // and a low, closed layer of stratus
+        outdoor(
+          look,
+          { visibility: 4000, aerosolAlbedo: 0.97, mieAnisotropy: 0.6 },
+          { coverage: 0.9, type: 0.15, base: 900, thickness: 1200 },
+        );
       }),
     },
     {

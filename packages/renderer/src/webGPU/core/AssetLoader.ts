@@ -12,6 +12,7 @@ import { isKTX2 } from '../../assets/ktx2/file';
 import type { GLTFDocumentEdits } from '../../assets/gltfEdits';
 import { modelNodePaths } from '../../assets/gltfAnimations';
 import type { ParsedGLTFMaterial, ParsedGLTFModel } from '../../assets/gltfParse';
+import type { ShardSource } from '../../assets/shardMeshes';
 import { AssetWorkers } from '../../assets/worker/pool';
 import { ownedBuffer } from '../../assets/worker/transfer';
 import {
@@ -23,6 +24,7 @@ import {
   GLTF_TEXTURE_SLOTS,
   gltfModelTextureIds,
 } from '../../assets/GltfModel';
+import type { ShardCut, ShardPattern } from '../../geometry/shards/types';
 import {
   AssetDescriptor,
   AssetMetadata,
@@ -276,6 +278,22 @@ export class AssetLoader {
       await this.assetWorkers().run('gltf', { source: { bytes } }),
       assetId,
     );
+  }
+
+  /**
+   * The boxes a body breaks into (geometry/shards), worked out off the main thread: they
+   * fill its meshes in their base colours.
+   */
+  static async cutShards({ meshes, textures }: ShardSource, cut: ShardCut): Promise<ShardPattern> {
+    const sent = await Promise.all(
+      textures.map(async (texture) =>
+        'texels' in texture
+          ? // A copy: what goes to a worker is gone from here, and these are still drawn with
+            { ...texture.texels, data: texture.texels.data.slice() }
+          : ownedBuffer(await texture.read()),
+      ),
+    );
+    return this.assetWorkers().run('shards', { meshes, textures: sent, cut });
   }
 
   private static workers: AssetWorkers | undefined;

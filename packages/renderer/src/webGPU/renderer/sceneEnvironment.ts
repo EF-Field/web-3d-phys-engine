@@ -28,6 +28,30 @@ export const ATMOSPHERE_PARAMS = {
 
 export type AtmosphereParams = ParamValues<typeof ATMOSPHERE_PARAMS>;
 
+/**
+ * One layer of clouds in the atmosphere (shaders/lighting/clouds.wgsl), SI: the air's water
+ * between two altitudes, shaped by noise and laid out by a weather map, carried by the wind at
+ * its height.
+ */
+export const CLOUD_PARAMS = {
+  enabled: { type: 'bool', default: true },
+  // The share of the sky the layer covers
+  coverage: { type: 'f32', default: 0.35, min: 0, max: 1, step: 0.01 },
+  // m: the layer's base above the ground and its thickness
+  base: { type: 'f32', default: 1500, min: 200, max: 8000, step: 50 },
+  thickness: { type: 'f32', default: 1500, min: 100, max: 8000, step: 50 },
+  // 1/m: the extinction of the cloud's water at full density; cumulus 0.03-0.1
+  extinction: { type: 'f32', default: 0.05, min: 0.005, max: 0.2, step: 0.005 },
+  // From flat stratus (0) through cumulus to towering cumulonimbus (1): how high the layer's
+  // clouds reach within it
+  type: { type: 'f32', default: 0.6, min: 0, max: 1, step: 0.01 },
+  // m/s, and degrees from +z toward +x: the wind at the layer
+  windSpeed: { type: 'f32', default: 8, min: 0, max: 60, step: 0.5 },
+  windHeading: { type: 'f32', default: 60, min: 0, max: 360, step: 1 },
+} as const satisfies ParamSchema;
+
+export type CloudParams = ParamValues<typeof CLOUD_PARAMS>;
+
 // The planet: radii and the observer's height in m, coefficients in 1/m at the ground
 // (Bruneton 2017's Earth, the values Hillaire 2020 uses)
 const EARTH = {
@@ -63,6 +87,7 @@ export const sceneEnvironment = {
   // Rotation of the environment about the world up axis, degrees
   yaw: 0,
   atmosphere: paramDefaults(ATMOSPHERE_PARAMS),
+  clouds: paramDefaults(CLOUD_PARAMS),
   // Whether the environment is drawn behind the scene (passes/SkyStage.ts) in place of
   // sceneSettings.clearColor
   background: false,
@@ -76,12 +101,23 @@ export function effectiveEnvironmentSource(): EnvironmentSource {
 // struct Atmosphere: seven vec4s
 export const ATMOSPHERE_FLOATS = 28;
 
-/** The atmosphere as struct Atmosphere lays it out: kilometres and coefficients per km. */
+/**
+ * The key light the shading is calibrated for (lightIntensity 1, white): the sun 30° high on a
+ * clear day. Outdoors the key light is the sunlight the atmosphere lets through divided by this
+ * one's, so the calibrated picture holds under the reference sun, and a lower sun or a hazier
+ * sky dims and colours the key light by the same air the sky is drawn from.
+ */
+export const KEY_LIGHT_REFERENCE = {
+  atmosphere: paramDefaults(ATMOSPHERE_PARAMS),
+  sunDirection: [0, Math.sin(Math.PI / 6), Math.cos(Math.PI / 6)] as Rgb,
+};
+
+/** An atmosphere as struct Atmosphere lays it out: kilometres and coefficients per km. */
 export function packAtmosphere(
+  p: AtmosphereParams,
   sunDirection: readonly [number, number, number],
   out: Float32Array = new Float32Array(ATMOSPHERE_FLOATS),
 ): Float32Array {
-  const p = sceneEnvironment.atmosphere;
   const km = 1000;
   const rayleigh = EARTH.rayleighScattering;
   // The aerosols take what the visibility leaves of the extinction after the molecules' (at the
@@ -113,5 +149,58 @@ export function packAtmosphere(
     ],
     24,
   );
+  return out;
+}
+
+// struct CloudLayer: three vec4s
+export const CLOUD_LAYER_FLOATS = 12;
+
+// The share of the sky the layer's clouds cover (columns of optical depth above 1) against the
+// shader's coverage term, measured on the GPU over a 256² grid of columns across the 40 km
+// weather tile, averaged over stratus and cumulus. The coverage term only thresholds the noise,
+// whose values crowd together, so the share rises from nothing to overcast within a narrow band
+// of it; packCloudLayer inverts the curve, so the parameter means the share. A change of the
+// noise or of shaders/lighting/clouds.wgsl's density needs the curve measured again.
+const CLOUD_COVER_CURVE: readonly (readonly [cover: number, term: number])[] = [
+  [0, 0.0625],
+  [0.0375, 0.125],
+  [0.285, 0.1875],
+  [0.636, 0.25],
+  [0.866, 0.3125],
+  [0.961, 0.375],
+  [0.99, 0.4375],
+  [1, 0.53],
+];
+
+function cloudCoverageTerm(cover: number): number {
+  if (cover <= 0) return 0;
+  for (let i = 1; i < CLOUD_COVER_CURVE.length; i++) {
+    const [c1, t1] = CLOUD_COVER_CURVE[i];
+    if (cover <= c1) {
+      const [c0, t0] = CLOUD_COVER_CURVE[i - 1];
+      return t0 + ((cover - c0) / (c1 - c0)) * (t1 - t0);
+    }
+  }
+  return CLOUD_COVER_CURVE[CLOUD_COVER_CURVE.length - 1][1];
+}
+
+/**
+ * A cloud layer as struct CloudLayer lays it out, kilometres and coefficients per km, at
+ * `time` seconds of the wind.
+ */
+export function packCloudLayer(
+  p: CloudParams,
+  time: number,
+  out: Float32Array = new Float32Array(CLOUD_LAYER_FLOATS),
+): Float32Array {
+  const km = 1000;
+  const heading = (p.windHeading * Math.PI) / 180;
+  const coverage = p.enabled ? cloudCoverageTerm(p.coverage) : 0;
+  out.set([p.base / km, (p.base + p.thickness) / km, coverage, p.extinction * km], 0);
+  out.set(
+    [p.type, (Math.sin(heading) * p.windSpeed) / km, (Math.cos(heading) * p.windSpeed) / km, time],
+    4,
+  );
+  out.set([p.enabled ? p.coverage : 0, 0, 0, 0], 8);
   return out;
 }

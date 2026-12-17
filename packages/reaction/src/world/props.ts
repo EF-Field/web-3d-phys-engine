@@ -63,6 +63,12 @@ export interface PropStore {
   readonly rules: Rules;
   /** K a prop's matter is at when it first reacts: the air's. */
   ambient: number;
+  /**
+   * Whether the next step is about to take the calls. Until then it only wants to know who comes
+   * and goes and the heat laid: where a prop lies now is not where it will lie when the step is
+   * taken.
+   */
+  readonly listening: boolean;
   /** Calls taken so far, and how many of them the rows of the last report have seen. */
   readonly applied: number;
   readonly reported: number;
@@ -91,10 +97,12 @@ export interface PropStore {
     high: number,
     deep: number,
   ): void;
-  /** The heat laid where a prop lies: a bath of `temperature` K through `conductance`. */
-  heat(index: number, temperature: number, conductance: number): void;
-  /** No heat is laid where a prop lies. */
-  unheat(index: number): void;
+  /**
+   * `seconds` more of the heat laid where a prop lies: a bath of `temperature` K through
+   * `conductance`. It is given over the steps to come, however late they are: what a burst
+   * gives does not depend on how the steps keep up.
+   */
+  heat(index: number, temperature: number, conductance: number, seconds: number): void;
   /** No prop reacts, and what they held is gone; what the parked props hold stays. */
   clear(): void;
   /** Where the row of prop `index` starts in `rows`, or -1 when the last report had none. */
@@ -102,6 +110,10 @@ export interface PropStore {
 }
 
 type Bath = Extract<Source, { kind: 'bath' }>;
+
+// s: the most heat a prop is still to be given. Steps that never catch up must not leave one
+// heated long after the heat is gone; a move's burst lasts less
+const MAX_HEAT_DUE = 1;
 
 // One prop of a field, reacting
 class PropBody implements Carrier {
@@ -116,10 +128,14 @@ class PropBody implements Carrier {
   base: Vec3 = [0, 0, 0];
   room: Vec3 | undefined = [0, 0, 0];
   gap: number | undefined = undefined;
+  readonly crowded = true;
   drain: Carrier | undefined = undefined;
   burning: Burning | undefined = undefined;
   awaiting: { burns: Burn[]; outside: number; fed: number; span: number }[] = [];
+  // What heats it, W/m²K of it, and the s of it no step has given yet
   readonly bath: Bath = { kind: 'bath', temperature: 0, conductance: 0 };
+  conductance = 0;
+  due = 0;
   readonly heated: Source[] = [this.bath];
   readonly unheated: Source[] = [];
 
@@ -152,6 +168,8 @@ export class PropBodies implements PropStore {
   /** The reacting props, as the step takes them. */
   readonly carriers: PropBody[] = [];
   ambient = 293.15;
+  // They are stepped where they are told
+  readonly listening = true;
   applied = 0;
   reported = 0;
   rows = new Float64Array(0);
@@ -188,6 +206,7 @@ export class PropBodies implements PropStore {
     prop.layers = [createBody(this.rules, { parts: [], temperature: this.ambient })];
     prop.layerExchange = 0;
     prop.laid = prop.unheated;
+    prop.due = 0;
     prop.gap = matter.gap;
     prop.burning = undefined;
     prop.awaiting = [];
@@ -255,29 +274,30 @@ export class PropBodies implements PropStore {
     room[2] = deep;
   }
 
-  /** Makes the props ready to be stepped: each shows the world the outside of its box. */
-  prepare(): void {
+  /**
+   * Makes the props ready for a step of `span` s: each shows the world the outside of its box,
+   * and is given the heat due to it, as much weaker as it falls short of the step.
+   */
+  prepare(span: number): void {
     for (const prop of this.carriers) {
       const { body } = prop;
       const [wide, high, deep] = prop.room!;
       // A box drawn about a prop that lies aslant has more outside than the prop has surface
       body.outside = Math.min(2 * (wide * high + high * deep + deep * wide), body.area);
+      const given = Math.min(prop.due, span);
+      prop.laid = given > 0 ? prop.heated : prop.unheated;
+      if (given > 0) prop.bath.conductance = prop.conductance * (given / span);
+      prop.due -= given;
     }
   }
 
-  heat(index: number, temperature: number, conductance: number): void {
+  heat(index: number, temperature: number, conductance: number, seconds: number): void {
     this.applied++;
     const prop = this.bodies.get(index);
     if (!prop) return;
     prop.bath.temperature = temperature;
-    prop.bath.conductance = conductance;
-    prop.laid = prop.heated;
-  }
-
-  unheat(index: number): void {
-    this.applied++;
-    const prop = this.bodies.get(index);
-    if (prop) prop.laid = prop.unheated;
+    prop.conductance = conductance;
+    prop.due = Math.min(prop.due + seconds, MAX_HEAT_DUE);
   }
 
   clear(): void {

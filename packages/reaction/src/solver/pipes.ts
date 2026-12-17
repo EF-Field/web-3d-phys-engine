@@ -216,6 +216,24 @@ export function evenStep(remaining: number, bound: number): number {
 }
 
 /**
+ * The steps a frame takes of the time it owes, even and within a stability `bound`, at most
+ * `most`, and what stays owed. Steps that take all of it leave exactly none: a remainder of
+ * rounding would be a step of its own in a frame that is owed nothing more, and what is divided
+ * by its length (a projection's expansion) would have no bound.
+ */
+export function owedSteps(
+  owed: number,
+  bound: number,
+  most: number,
+): { steps: number; dt: number; owed: number } {
+  const dt = evenStep(owed, bound);
+  if (!(dt > 0)) return { steps: 0, dt: 0, owed };
+  const needed = Math.round(owed / dt);
+  if (needed <= most) return { steps: needed, dt, owed: 0 };
+  return { steps: most, dt, owed: owed - most * dt };
+}
+
+/**
  * Let the liquid flow for `dt`, in even sub-steps within the stability bound of the depth each
  * starts from. `depth` is advanced in place; `scratch` is a field of the same size.
  */

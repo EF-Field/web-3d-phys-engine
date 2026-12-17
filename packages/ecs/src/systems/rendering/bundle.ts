@@ -6,6 +6,7 @@ import { EntityRenderVfxSystem } from './EntityRenderVfxSystem';
 import { FollowCameraSystem } from './FollowCameraSystem';
 import { LightGroupSystem } from './LightGroupSystem';
 import { OrbitCameraControlSystem } from './OrbitCameraControlSystem';
+import { EffectWindSystem } from './EffectWindSystem';
 import { ParticleSimulationSystem } from './ParticleSimulationSystem';
 import { SequenceCameraSystem } from './SequenceCameraSystem';
 import { SkillCameraSystem } from './SkillCameraSystem';
@@ -34,6 +35,7 @@ export function renderSystems({
 }: RenderSystemsOptions): SystemBundle {
   return systemBundle('render', [
     new ParticleSimulationSystem(),
+    new EffectWindSystem(),
     new EffectMeshSystem(),
     new EntityRenderVfxSystem(),
     new LightGroupSystem(),

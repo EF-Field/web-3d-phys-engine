@@ -50,6 +50,12 @@ export interface Matter {
   enthalpy: number;
 }
 
+// What a body was given to take light with lies in its matter: `share` of it leaves with it
+function partWithHeat(from: Body, share: number): void {
+  from.pilot.heat *= 1 - share;
+  from.kindling *= 1 - share;
+}
+
 /** Take `share` of everything `from` holds out of it, with the enthalpy it carries. */
 export function takeMatter(from: Body, share: number): Matter {
   const matter = { masses: new Float64Array(from.masses.length), enthalpy: 0 };
@@ -69,6 +75,7 @@ export function takeMatterInto(from: Body, share: number, into: Matter): void {
   const enthalpy = from.enthalpy * share;
   from.enthalpy -= enthalpy;
   into.enthalpy += enthalpy;
+  partWithHeat(from, share);
   from.ledger.outflow -= enthalpy;
   from.ledger.massOut += mass;
 }
@@ -97,6 +104,7 @@ export function moveMatter(from: Body, to: Body, share: number): void {
   const enthalpy = from.enthalpy * share;
   from.enthalpy -= enthalpy;
   to.enthalpy += enthalpy;
+  partWithHeat(from, share);
   from.ledger.outflow -= enthalpy;
   to.ledger.inflow += enthalpy;
   from.ledger.massOut += mass;

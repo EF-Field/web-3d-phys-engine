@@ -1,4 +1,4 @@
-import type { Air } from './air';
+import { type Air, atmosphereDensity } from './air';
 
 // The grid is a window on an unbounded atmosphere, and the window can move: by whole cells
 // along the ground, so the air it keeps stays where it is in the world. What the window leaves
@@ -39,7 +39,7 @@ export function entered(nx: number, nz: number, x: number, z: number, dx: number
 
 /**
  * The air's cells and faces moved by (dx, dz) cells, the cells the window came to cover filled
- * with the atmosphere at the wind's velocity. Returns what that brought into the air net of what it
+ * with the atmosphere, its fog included, at the wind's velocity. Returns what that brought into the air net of what it
  * left behind: kg by substance, and J. The origin and the ledger are the caller's.
  */
 export function slideAir(
@@ -68,17 +68,19 @@ export function slideAir(
       }
     }
   }
-  for (let s = 0; s < count; s++) net.masses[s] += covered * reservoir.masses[s] * volume;
-  net.enthalpy += covered * reservoir.enthalpy * volume;
+  for (let s = 0; s < count; s++) {
+    net.masses[s] += covered * (reservoir.masses[s] + reservoir.condensed[s]) * volume;
+  }
+  net.enthalpy += covered * (reservoir.enthalpy + reservoir.condensedEnthalpy) * volume;
 
   const perCell = (values: Float64Array, fill: number) =>
     moveCells(values, nx, ny, nz, dx, dz, fill);
   for (let s = 0; s < count; s++) {
     perCell(air.masses.subarray(s * cells, (s + 1) * cells), reservoir.masses[s] * volume);
-    perCell(air.condensed.subarray(s * cells, (s + 1) * cells), 0);
+    perCell(air.condensed.subarray(s * cells, (s + 1) * cells), reservoir.condensed[s] * volume);
   }
   perCell(air.enthalpy, reservoir.enthalpy * volume);
-  perCell(air.condensedEnthalpy, 0);
+  perCell(air.condensedEnthalpy, reservoir.condensedEnthalpy * volume);
   perCell(air.temperature, reservoir.temperature);
   perCell(air.cellPressure, reservoir.pressure);
   perCell(air.heatCapacity, reservoir.heatCapacity * volume);
@@ -93,7 +95,7 @@ export function slideAir(
 export function slideFlow(air: Air, dx: number, dz: number): void {
   const { nx, ny, nz, reservoir, wind } = air;
   moveCells(air.pressure, nx, ny, nz, dx, dz, 0);
-  moveCells(air.density, nx, ny, nz, dx, dz, reservoir.mass / reservoir.volume);
+  moveCells(air.density, nx, ny, nz, dx, dz, atmosphereDensity(air));
   moveCells(air.u, nx + 1, ny, nz, dx, dz, wind[0]);
   moveCells(air.v, nx, ny + 1, nz, dx, dz, wind[1]);
   moveCells(air.w, nx, ny, nz + 1, dx, dz, wind[2]);

@@ -1,4 +1,5 @@
 import { eulerDegZXY } from '@animation/camera/pose';
+import { Physics } from '@physics';
 import type { ParticleEffectResources } from '@renderer/assets/vfx/resources';
 import type {
   VfxBackFaceHide,
@@ -8,6 +9,7 @@ import type {
   VfxQuadScreenFit,
   VfxScaleByFov,
   VfxSequenceFrame,
+  VfxWindMotor,
 } from '@renderer/assets/vfx/types';
 import {
   type LightData,
@@ -22,6 +24,7 @@ import {
   TRAIL_SEGMENT,
 } from '@renderer/frame/types';
 import { mat3, mat4, quat, vec3 } from 'gl-matrix';
+import { placedWindMotor } from '../EffectWindSystem';
 import type { ActiveCameraLens } from '../cameraFrame';
 import { collectCulledLodNodes, effectNodeToRoot } from './effectNodes';
 import {
@@ -30,16 +33,10 @@ import {
   type LightState,
   restLight,
   restScreenEffect,
-  restWindMotor,
   type SceneDarkState,
   type ScreenEffectState,
-  type WindMotorState,
 } from './effectPose';
-import {
-  accumulateWindMotorVelocity,
-  type ActiveForceField,
-  type ActiveWindMotor,
-} from './externalForces';
+import type { ActiveForceField } from './externalForces';
 import { LineRendererSimulation } from './lineRenderer';
 import {
   createParentParticle,
@@ -307,14 +304,8 @@ export class ParticleEffectSimulation {
   private readonly identityMat = mat4.create();
   private readonly seqFrameScratch = { displayFrame: 0, firstFrame: 0 };
   private readonly volumeKeysScratch = { blendFactor: 1, weight: 1 };
-  private readonly windMotorScratch: WindMotorState = {
-    windSpeed: 0,
-    radius: 0,
-    rangeIn: 0,
-    focus: 0,
-  };
   private readonly activeForceFields: ActiveForceField[] = [];
-  private readonly activeWindMotors: ActiveWindMotor[] = [];
+  private readonly placedWinds: Physics.Wind.PlacedMotor[] = [];
   private readonly hasExternalForceSystems: boolean;
   private readonly cameraRightScratch = vec3.create();
   private readonly cameraUpScratch = vec3.create();
@@ -821,7 +812,7 @@ export class ParticleEffectSimulation {
       if (this.hasExternalForceSystems) {
         this.collectExternalForces(stepEndTime);
         input.forceFields = this.activeForceFields;
-        input.windMotors = this.activeWindMotors;
+        input.windMotors = this.placedWinds;
       } else {
         input.forceFields = undefined;
         input.windMotors = undefined;
@@ -916,15 +907,16 @@ export class ParticleEffectSimulation {
    */
   sampleWindMotors(worldPos: vec3, out: vec3): boolean {
     if (!this.onStage || !this.effect.windMotors?.length) return false;
-    this.collectWindMotors(
-      this.effectTime,
-      this.worldFrameRoot,
-      this.worldUnitsPerMetre,
-      this.activeWindMotors,
-    );
+    this.collectWindMotors(this.effectTime, this.frameRoot, this.placedWinds);
+    const invUnits = this.worldUnitsPerMetre > 0 ? 1 / this.worldUnitsPerMetre : 1;
+    const point: Physics.Vec3 = [
+      worldPos[0] * invUnits,
+      worldPos[1] * invUnits,
+      worldPos[2] * invUnits,
+    ];
     let hit = false;
-    for (let i = 0; i < this.activeWindMotors.length; i++) {
-      if (accumulateWindMotorVelocity(this.activeWindMotors[i], worldPos, out)) hit = true;
+    for (let i = 0; i < this.placedWinds.length; i++) {
+      if (Physics.Wind.addVelocity(out, this.placedWinds[i], point)) hit = true;
     }
     return hit;
   }
@@ -971,26 +963,28 @@ export class ParticleEffectSimulation {
       }
       this.activeForceFields.push({ def: ff, worldMatrix, invWorld, rotWorld });
     }
-    this.collectWindMotors(time, this.rootEnd, 1, this.activeWindMotors);
+    this.collectWindMotors(time, this.rootEnd, this.placedWinds);
   }
 
-  private collectWindMotors(time: number, root: mat4, units: number, out: ActiveWindMotor[]): void {
+  private collectWindMotors(
+    time: number,
+    root: mat4,
+    out: Physics.Wind.PlacedMotor[],
+  ): void {
     out.length = 0;
     const motors = this.effect.windMotors;
     if (!motors?.length) return;
     if (this.pose) this.pose.at(time, this.stop);
     for (const motor of motors) {
       if (this.culledLodNodes.has(motor.node)) continue;
-      let on: boolean;
-      if (this.pose) {
-        on = this.pose.windMotorAt(motor, this.windMotorScratch);
-      } else {
-        restWindMotor(motor, this.windMotorScratch);
-        on =
-          motor.enabled !== false &&
-          effectNodeToRoot(this.effect, motor.node, this.frameNode).active;
-      }
-      if (!on || this.windMotorScratch.windSpeed === 0) continue;
+      const blowing = this.pose
+        ? this.pose.windAt(motor)
+        : effectNodeToRoot(this.effect, motor.node, this.frameNode).active &&
+            motor.enabled &&
+            motor.speed !== 0
+          ? motor
+          : undefined;
+      if (!blowing) continue;
       const active = this.placeNodeWorld(
         motor.node,
         root,
@@ -1000,23 +994,8 @@ export class ParticleEffectSimulation {
         time,
       );
       if (!active) continue;
-      const pos = mat4.getTranslation(vec3.create(), this.systemMatrix);
-      const forward = vec3.fromValues(
-        this.systemMatrix[8],
-        this.systemMatrix[9],
-        this.systemMatrix[10],
-      );
-      if (vec3.length(forward) > 1e-6) vec3.normalize(forward, forward);
-      else vec3.set(forward, 0, 0, 1);
-      out.push({
-        pos,
-        forward,
-        windSpeed: this.windMotorScratch.windSpeed,
-        radius: this.windMotorScratch.radius * units,
-        rangeIn: this.windMotorScratch.rangeIn * units,
-        focus: this.windMotorScratch.focus,
-        motorType: motor.motorType ?? 0,
-      });
+      const placed = placedWindMotor(blowing, this.systemMatrix, 1);
+      if (placed) out.push(placed);
     }
   }
 
@@ -1593,9 +1572,23 @@ export class ParticleEffectSimulation {
   }
 
   /**
+   * Wind motor `motor` at the time the last advance reached, its node's transform to the effect
+   * root into `out`; none while it is off.
+   */
+  windAt(motor: VfxWindMotor, out: mat4): VfxWindMotor | undefined {
+    if (this.pose) {
+      this.pose.at(this.effectTime, this.stop);
+      this.pose.nodeToRoot(motor.node, out);
+      return this.pose.windAt(motor);
+    }
+    const { active } = effectNodeToRoot(this.effect, motor.node, out);
+    return active && motor.enabled && motor.speed !== 0 ? motor : undefined;
+  }
+
+  /**
    * Resolves each of the effect's active post-process components into `out` by descending
-   * priority: highest priority wins, and on a tie the newer component wins (while equal or lower
-   * equal priority the later/newest active component wins.
+   * priority: highest priority wins, and on a tie the newer component wins (while equal or
+   * lower priority falls back to higher intensity when neither has an authored priority).
    */
   screenEffects(out: SceneScreenEffects): void {
     if (!this.onStage || !this.isOverlayHeld()) return;
@@ -2268,7 +2261,7 @@ export class ParticleEffectSimulation {
   /**
    * The effect is over, or its systems are done: nothing alive, nothing more to emit. An effect
    * that darkens the scene, sets a screen effect or lights it holds that until its end, whatever
-   * its systems do.
+   * its systems do; one with a wind motor lasts until its clips have run, when it has an end.
    */
   finished(stopEmittingAt: number | undefined): boolean {
     if (this.ended) return true;
@@ -2290,6 +2283,7 @@ export class ParticleEffectSimulation {
     const emitting = this.time < this.stopsEmittingAt(stopEmittingAt);
     // A switched-off system is done once no clip can switch it on again
     const settled = !this.pose || this.pose.settled(this.effectTime, stop);
+    if (windMotors?.length && !settled && Number.isFinite(this.end)) return false;
     const trailsDone =
       this.effectTime >= stop + this.outlives ||
       this.trails.every((t) => t.simulation.idle(this.effectTime));

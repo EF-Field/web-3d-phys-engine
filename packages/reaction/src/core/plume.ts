@@ -119,8 +119,10 @@ export function measurePlume(rules: Rules, body: Body, medium: Medium): void {
     return;
   }
   const temperature = flame.power > 0 ? flame.temperature : body.temperature;
-  const lift = Math.max(0, (temperature - medium.temperature) / medium.temperature);
-  const velocity = Math.max(settings.stillRise, Math.sqrt(Physics.const.GRAVITY * diameter * lift));
+  const velocity = Math.max(
+    settings.stillRise,
+    Physics.Fluid.Plume.riseSpeed(diameter, temperature, medium.temperature),
+  );
   // m³/s of plume at the source
   const flux = ((Math.PI * diameter * diameter) / 4) * velocity;
   plume.diameter = diameter;

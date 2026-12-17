@@ -16,8 +16,7 @@ export const PROP_CALL = {
   discard: 3,
   place: 4,
   heat: 5,
-  unheat: 6,
-  clear: 7,
+  clear: 6,
 } as const;
 export const PROP_CALL_FLOATS = 8;
 
@@ -41,10 +40,7 @@ export function replayPropCalls(props: PropStore, calls: Float64Array, count: nu
         props.place(index, b, c, calls[at + 4], calls[at + 5], calls[at + 6], calls[at + 7]);
         break;
       case PROP_CALL.heat:
-        props.heat(index, b, c);
-        break;
-      case PROP_CALL.unheat:
-        props.unheat(index);
+        props.heat(index, b, c, calls[at + 4]);
         break;
       case PROP_CALL.clear:
         props.clear();

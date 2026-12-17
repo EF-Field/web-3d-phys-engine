@@ -18,10 +18,12 @@ import { movementSystems } from '@ecs/systems/movement/bundle';
 import { physicsSystems } from '@ecs/systems/physics/bundle';
 import { PooledPropBackend } from '@ecs/systems/physics/props/pooledBackend';
 import { cameraSystems, renderSystems } from '@ecs/systems/rendering/bundle';
+import { paramDefaults } from '@renderer/params/schema';
 import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
 import { Game } from '../game/Game';
 import { createBackdrop, floorSettings } from '../stages/backdrop';
+import { CAMERA_HANDLING_PARAMS } from '../ui/camera/handling';
 import { installCameraViews } from '../ui/camera/views';
 import { registerShortcut } from '../ui/shortcuts';
 
@@ -95,6 +97,7 @@ export async function bootApp({
     registerShortcut({
       code: 'KeyT',
       key: 'T',
+      group: 'camera',
       description: { en: 'Show or hide the orbit target marker', zh: '显示或隐藏环绕目标点标记' },
     });
   }
@@ -161,6 +164,7 @@ export interface CameraConfig {
 }
 
 function create3DCamera(world: World, config: CameraConfig = {}) {
+  const handling = paramDefaults(CAMERA_HANDLING_PARAMS);
   // Default configuration with easy-to-adjust parameters
   const {
     // Position and orientation
@@ -172,26 +176,26 @@ function create3DCamera(world: World, config: CameraConfig = {}) {
     // Camera properties
     fov = 50,
     aspectRatio = 16 / 9,
-    near = 0.1,
-    far = 1000,
+    near = handling.near,
+    far = handling.far,
 
-    // Control sensitivity (optimized for better UX)
-    zoomSensitivity = 0.002, // Faster zoom
-    panSensitivity = 0.01, // Faster panning
-    rotationSensitivity = 0.008, // Slightly faster rotation
-    moveSpeed = 15.0, // Faster WASD movement
+    // Control sensitivity
+    zoomSensitivity = handling.zoomSensitivity,
+    panSensitivity = handling.panSensitivity,
+    rotationSensitivity = handling.rotationSensitivity,
+    moveSpeed = handling.moveSpeed,
 
     // Control options
-    enablePan = true,
-    enableZoom = true,
-    enableRotation = true,
+    enablePan = handling.enablePan,
+    enableZoom = handling.enableZoom,
+    enableRotation = handling.enableRotation,
     rotateButton = 0,
     panButtons = [2],
     panPlane = 'view',
 
     // Distance limits
-    minDistance = 1,
-    maxDistance = 100,
+    minDistance = handling.minDistance,
+    maxDistance = handling.maxDistance,
   } = config;
 
   // Convert degrees to radians

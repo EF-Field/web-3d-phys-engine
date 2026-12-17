@@ -1,6 +1,6 @@
 import { Physics } from '@physics';
 import { describe, expect, it } from 'vitest';
-import { impactBlast, sweepPush, sweepVortex, wakePush } from '../castPushes';
+import { impactBlast, sweepPush, sweepVortex, wakeDrag } from '../castPushes';
 
 describe('what a move gives the air', () => {
   // A blade 1.2 m long and 0.15 m across, its broad side carried 0.25 m along x in a frame
@@ -82,11 +82,29 @@ describe('what a move gives the air', () => {
   });
 
   it('gives the air a walker’s drag, and nothing to air going along with it', () => {
-    const push = wakePush([0, 0, 0], [0.05, 0, 0], 0.065, 1.65, 1 / 60, [0, 0, 0])!;
-    expect(push.impulse[0]).toBeGreaterThan(0);
-    expect(push.shape.kind).toBe('capsule');
-    expect(wakePush([0, 0, 0], [0.05, 0, 0], 0.065, 1.65, 1 / 60, [3, 0, 0])).toBeUndefined();
+    const dt = 1 / 60;
+    const drag = wakeDrag([0, 0, 0], [0.05, 0, 0], 0.065, 1.65, dt, [0, 0, 0])!;
+    expect(drag.toward).toEqual([0.05 / dt, 0, 0]);
+    expect(drag.shape.kind).toBe('capsule');
+    // ½·ρ·C_d·A·v²·dt of momentum, to the first order of a short step
+    const given = drag.taken * 3 * Physics.const.AIR_DENSITY * Physics.Volume.measure(drag.shape);
+    const area = Physics.Fluid.Upright.dragArea(Math.sqrt(0.065 / 1.65), 1.65);
+    const force = 0.5 * Physics.const.AIR_DENSITY * area * 9;
+    expect(given / (force * dt)).toBeLessThan(1);
+    expect(given / (force * dt)).toBeGreaterThan(1 - 2 * drag.taken);
+    expect(wakeDrag([0, 0, 0], [0.05, 0, 0], 0.065, 1.65, dt, [3, 0, 0])).toBeUndefined();
     // Put somewhere else, not moved
-    expect(wakePush([0, 0, 0], [5, 0, 0], 0.065, 1.65, 1 / 60, [0, 0, 0])).toBeUndefined();
+    expect(wakeDrag([0, 0, 0], [5, 0, 0], 0.065, 1.65, dt, [0, 0, 0])).toBeUndefined();
+  });
+
+  it('stills a wind past a standing body at most, however hard it blows and long the step', () => {
+    let last = 0;
+    for (const wind of [1, 10, 100, 1e6]) {
+      const drag = wakeDrag([0, 0, 0], [0, 0, 0], 0.065, 1.65, 1 / 15, [wind, 0, 0])!;
+      expect(drag.toward).toEqual([0, 0, 0]);
+      expect(drag.taken).toBeGreaterThan(last);
+      expect(drag.taken).toBeLessThan(1);
+      last = drag.taken;
+    }
   });
 });

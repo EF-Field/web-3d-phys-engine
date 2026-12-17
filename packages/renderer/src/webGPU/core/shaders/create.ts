@@ -719,6 +719,7 @@ export function createSkyShaderModule(): ShaderModule {
       'lighting/atmosphere.wgsl',
       'core/sky_types.wgsl',
       'bindings/sky_bindings.wgsl',
+      'core/fullscreen.wgsl',
     ],
     compilationOptions: { vertexFormat: [] },
   };
@@ -735,9 +736,150 @@ export function createAtmosphereLUTsShaderModule(): ShaderModule {
       'core/atmosphere_types.wgsl',
       'lighting/atmosphere.wgsl',
       'bindings/atmosphere_lut_bindings.wgsl',
+      'lighting/atmosphere_scattering.wgsl',
     ],
     "The physical atmosphere's transmittance, multiple-scattering and sky-view tables",
   );
+}
+
+export const AERIAL_PERSPECTIVE_VOLUME_SHADER = 'aerial_perspective_volume';
+
+export function createAerialPerspectiveVolumeShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    AERIAL_PERSPECTIVE_VOLUME_SHADER,
+    'compute/aerial_perspective.wgsl',
+    [
+      'core/constants.wgsl',
+      'core/atmosphere_types.wgsl',
+      'core/aerial_perspective_types.wgsl',
+      'lighting/atmosphere.wgsl',
+      'bindings/aerial_perspective_volume_bindings.wgsl',
+      'lighting/atmosphere_scattering.wgsl',
+      'core/fullscreen.wgsl',
+    ],
+    "The air's in-scattering and transmittance over the camera's view, per froxel",
+  );
+}
+
+export const CLOUD_NOISE_SHADER = 'cloud_noise';
+
+export function createCloudNoiseShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    CLOUD_NOISE_SHADER,
+    'compute/cloud_noise.wgsl',
+    ['math/tileable_noise.wgsl', 'math/scalar.wgsl', 'bindings/cloud_noise_bindings.wgsl'],
+    "The cloud layer's tiling noise textures, filled once",
+  );
+}
+
+export const CLOUDS_SHADER = 'clouds';
+
+export function createCloudsShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    CLOUDS_SHADER,
+    'compute/clouds.wgsl',
+    [
+      'core/constants.wgsl',
+      'core/atmosphere_types.wgsl',
+      'core/cloud_types.wgsl',
+      'math/scalar.wgsl',
+      'lighting/atmosphere.wgsl',
+      'bindings/cloud_bindings.wgsl',
+      'lighting/atmosphere_scattering.wgsl',
+      'lighting/scattering_phase.wgsl',
+      'lighting/cloud_scattering.wgsl',
+      'lighting/clouds.wgsl',
+      'core/fullscreen.wgsl',
+    ],
+    'The cloud layer over the camera view, marched and accumulated over frames',
+  );
+}
+
+export const FIELD_MEDIUM_VOLUME_SHADER = 'field_medium_volume';
+
+export function createFieldMediumVolumeShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    FIELD_MEDIUM_VOLUME_SHADER,
+    'compute/field_medium_volume.wgsl',
+    ['core/field_medium_types.wgsl', 'bindings/field_medium_volume_bindings.wgsl'],
+    "A field medium's cells as the texture its march filters",
+  );
+}
+
+export const FIELD_MEDIUM_LIGHT_SHADER = 'field_medium_light';
+
+export function createFieldMediumLightShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    FIELD_MEDIUM_LIGHT_SHADER,
+    'compute/field_medium_light.wgsl',
+    ['core/field_medium_types.wgsl', 'bindings/field_medium_light_bindings.wgsl'],
+    'How deep each cell of a field medium lies in its matter, toward the light and the sky',
+  );
+}
+
+export const FIELD_MEDIUM_COMPOSITE_SHADER = 'field_medium_composite';
+
+export function createFieldMediumCompositeShaderModule(): ShaderModule {
+  return {
+    id: FIELD_MEDIUM_COMPOSITE_SHADER,
+    name: 'Field medium composite',
+    description: "A field medium's march laid over the scene",
+    type: 'render',
+    fileName: 'passes/field_medium_composite.wgsl',
+    sourceCode: shaderFragmentRegistry.get('passes/field_medium_composite.wgsl') || '',
+    includes: ['core/fullscreen.wgsl', 'bindings/field_medium_composite_bindings.wgsl'],
+    compilationOptions: { vertexFormat: [] },
+  };
+}
+
+export const FIELD_MEDIUM_SHADER = 'field_medium';
+
+export function createFieldMediumShaderModule(): ShaderModule {
+  return {
+    id: FIELD_MEDIUM_SHADER,
+    name: 'Field medium',
+    description: "Matter suspended in a field simulation's cells and the air around, marched",
+    type: 'render',
+    fileName: 'passes/field_medium.wgsl',
+    sourceCode: shaderFragmentRegistry.get('passes/field_medium.wgsl') || '',
+    includes: [
+      'core/constants.wgsl',
+      'core/uniforms.wgsl',
+      'bindings/shading_frame_bindings.wgsl',
+      'lighting/scene_light.wgsl',
+      'lighting/scene_shadow.wgsl',
+      'core/field_medium_types.wgsl',
+      'bindings/field_medium_bindings.wgsl',
+      'core/fullscreen.wgsl',
+      'lighting/scattering_phase.wgsl',
+      'lighting/cloud_scattering.wgsl',
+    ],
+    compilationOptions: { vertexFormat: [] },
+  };
+}
+
+export const AERIAL_PERSPECTIVE_SHADER = 'aerial_perspective';
+
+export function createAerialPerspectiveShaderModule(): ShaderModule {
+  return {
+    id: AERIAL_PERSPECTIVE_SHADER,
+    name: 'Aerial perspective',
+    description: 'The air between the camera and the opaque scene, over the scene',
+    type: 'render',
+    fileName: 'passes/aerial_perspective.wgsl',
+    sourceCode: shaderFragmentRegistry.get('passes/aerial_perspective.wgsl') || '',
+    includes: [
+      'core/constants.wgsl',
+      'core/uniforms.wgsl',
+      'bindings/shading_frame_bindings.wgsl',
+      'lighting/scene_light.wgsl',
+      'core/atmosphere_types.wgsl',
+      'core/aerial_perspective_types.wgsl',
+      'bindings/aerial_perspective_bindings.wgsl',
+      'core/fullscreen.wgsl',
+    ],
+    compilationOptions: { vertexFormat: [] },
+  };
 }
 
 export const ENVIRONMENT_BAKE_SHADER = 'environment_bake';
@@ -784,6 +926,14 @@ export function createShaderModules(): ShaderModule[] {
     createInstanceCullShaderModule(),
     createSkyShaderModule(),
     createAtmosphereLUTsShaderModule(),
+    createAerialPerspectiveVolumeShaderModule(),
+    createCloudNoiseShaderModule(),
+    createCloudsShaderModule(),
+    createAerialPerspectiveShaderModule(),
+    createFieldMediumShaderModule(),
+    createFieldMediumVolumeShaderModule(),
+    createFieldMediumLightShaderModule(),
+    createFieldMediumCompositeShaderModule(),
     createEnvironmentBakeShaderModule(),
   ];
 }

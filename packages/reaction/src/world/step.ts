@@ -1,3 +1,4 @@
+import { SpatialGrid } from '@ecs/core/spatial/SpatialGrid';
 import { airOverlap, depositIntoAir, drainFallen, giveToAir, sampleAir } from '../air/coupling';
 import type { Air } from '../air/air';
 import { drawFromAir, type AirDraw } from '../air/draws';
@@ -9,12 +10,15 @@ import {
   conductThrough,
   contactLink,
   exposeToFire,
+  FireHeat,
   radiantLink,
   wickAmong,
   type HeatLink,
   type Touching,
 } from '../core/contact';
-import { findFires } from '../core/fire';
+import { coverInCrowd, crowdExchange, findCrowd, radiateInCrowd, type Crowd } from '../core/crowd';
+import { findFires, type Fire } from '../core/fire';
+import { findFireLight, lightByFires, type FireLight } from '../core/fireLight';
 import { layerBody, layerLinks } from '../core/layers';
 import {
   type Box,
@@ -26,6 +30,8 @@ import {
   findExposures,
   flameBox,
   type Placed,
+  type PlacedCatch,
+  type Vec3,
 } from '../core/geometry';
 import {
   drainCondensate,
@@ -36,7 +42,14 @@ import {
 } from '../core/gas';
 import { flameBase, flameReach } from '../core/flame';
 import { gapAccess, type Medium } from '../core/medium';
-import { airCoupling, stepBody, stepInside, surfaceCoupling, takeConvected } from '../core/step';
+import {
+  burnGranted,
+  airCoupling,
+  stepBody,
+  stepInside,
+  surfaceCoupling,
+  takeConvected,
+} from '../core/step';
 import type { Rules } from '../core/rules';
 import { footprint, restOn, settleWithAir, shedOnto, standIn } from '../surface/coupling';
 import { stepSurface } from '../surface/step';
@@ -69,6 +82,16 @@ function touchingOf(contact: {
   };
 }
 
+function bySource(catches: readonly PlacedCatch[]): Map<number, PlacedCatch[]> {
+  const found = new Map<number, PlacedCatch[]>();
+  for (const caught of catches) {
+    const same = found.get(caught.source);
+    if (same) same.push(caught);
+    else found.set(caught.source, [caught]);
+  }
+  return found;
+}
+
 // A medium of the scene's kind to sample a place of the air into; what lies beyond the air
 // (the surroundings it radiates to) stays the scene's
 function placedMedium(scene: Medium, into: Medium | undefined): Medium {
@@ -98,12 +121,18 @@ interface Frame {
   field: SurfaceField | undefined;
   // The air right over the ground's layer
   over: Box | undefined;
+  // The bodies that radiate at each other through the cells of a grid
+  crowd: Crowd | undefined;
+  // The fires, the carriers burning in each, and what they send over the bodies of the crowd
+  fires: Fire[];
+  burningIn: Carrier[][];
+  light: FireLight | undefined;
   // Share of each body's surface that faces no other body, and the share the air reaches
   // freely: a surface facing another close by has only the gap's standing air
   open: number[];
   access: number[];
-  // What lies under what, looked for when the first body has something run off it
-  catches: ReturnType<typeof findCatches> | undefined;
+  // What lies under what, by the body above, looked for when the first has something run off it
+  catches: Map<number, PlacedCatch[]> | undefined;
   // K of the air each tied body lay in when it was last stepped
   airAround: Map<Carrier, number>;
   // Seconds of the whole update and of one step of it
@@ -123,6 +152,11 @@ export class ReactionStep {
   private around: Medium | undefined = undefined;
   // What the bodies that stay where they are see of each other, from one update to the next
   private readonly sights = new SightMemo();
+  // What the bodies are looked for in, kept so that a search allocates nothing for it: each lays
+  // them out at the width its own reach asks for. The pairs near each other, and what lies under
+  // what
+  private readonly pairs = new SpatialGrid(1);
+  private readonly columns = new SpatialGrid(1, { planar: true });
 
   /** `deltaTime` seconds of the scene: its `carriers`, over `ground` where it has one. */
   update(
@@ -213,7 +247,7 @@ export class ReactionStep {
     }
     if (air) this.around = placedMedium(medium, this.around);
     const wind = scene.windDirection;
-    scene.contacts = findContacts(rules, placed).map((contact) => ({
+    scene.contacts = findContacts(rules, placed, this.pairs).map((contact) => ({
       share: contact.share,
       conductance: contact.conductance,
       a: bodies[contact.a],
@@ -226,7 +260,20 @@ export class ReactionStep {
     const glowing = bodies.some(
       ({ body }) => body.mass > 0 && Math.abs(body.temperature - medium.surroundings) > 5,
     );
-    const found = glowing ? findSights(placed, this.sights) : [];
+    const loose: number[] = [];
+    const apart: number[] = [];
+    bodies.forEach(({ crowded }, index) => (crowded ? loose : apart).push(index));
+    const found = glowing
+      ? findSights(
+          apart.map((index) => placed[index]),
+          this.sights,
+          this.pairs,
+        )
+      : [];
+    for (const sight of found) {
+      sight.a = apart[sight.a];
+      sight.b = apart[sight.b];
+    }
     // A heap shows through the faces of its room no more surface than its pieces have
     const shows = bodies.map(({ room, body }) => {
       if (!room) return 1;
@@ -262,16 +309,21 @@ export class ReactionStep {
         access[index] -= (closed * sight.area) / area;
       }
     });
+    const crowd = glowing && loose.length > 1 ? findCrowd(placed, loose, this.pairs) : undefined;
+    if (crowd) coverInCrowd(crowd, medium, rules.content.contact.air, open, access);
     const fires = findFires(rules, placed);
     const burningIn = fires.map((fire) => fire.members.map((index) => bodies[index]));
     // A fire stands outside what burns in it, where its air is: of a body in it, its gases wash
     // and its radiation falls on the surface that faces no other body. A leaf under others is
     // heated by those others, not by the fire
-    scene.exposures = findExposures(placed, fires, [
-      wind[0] * medium.speed,
-      wind[1] * medium.speed,
-      wind[2] * medium.speed,
-    ]).map((exposure) => ({
+    const blowing: Vec3 = [wind[0] * medium.speed, wind[1] * medium.speed, wind[2] * medium.speed];
+    const light =
+      fires.length > 0 && loose.length > 0
+        ? findFireLight(placed, loose, fires, blowing, open, this.pairs)
+        : undefined;
+    const exposures = findExposures(placed, fires, blowing, apart);
+    for (const exposure of light?.near ?? []) exposures.push(exposure);
+    scene.exposures = exposures.map((exposure) => ({
       immersed: exposure.immersed * Math.max(0, open[exposure.target]),
       view: exposure.view * Math.max(0, open[exposure.target]),
       flame: fires[exposure.source].flame,
@@ -292,6 +344,10 @@ export class ReactionStep {
       under,
       field,
       over,
+      crowd,
+      fires,
+      burningIn,
+      light,
       open,
       access,
       catches: undefined,
@@ -323,6 +379,10 @@ export class ReactionStep {
       touched.set(sight.a, (touched.get(sight.a) ?? 0) + link.conductance);
       touched.set(sight.b, (touched.get(sight.b) ?? 0) + link.conductance);
     }
+    frame.crowd?.members.forEach((index, m) => {
+      const exchange = crowdExchange(placed[index], frame.crowd!.seen[m]);
+      touched.set(bodies[index], (touched.get(bodies[index]) ?? 0) + exchange);
+    });
     const ties = new Map<Carrier, AirTie>();
     // What each body asks of the air's cells in this step
     const draws = new Map<Carrier, AirDraw>();
@@ -349,6 +409,7 @@ export class ReactionStep {
           reactive.layerExchange = exchange;
         }
       }
+      if (air && reactive.burning) burnGranted(rules, surface, reactive.burning);
       layerBody(rules, reactive.layers, reactive.layerExchange);
       // Without an air that keeps books a body burns against the medium as it is offered
       if (!air) {
@@ -362,6 +423,8 @@ export class ReactionStep {
           fed: 0,
           flame: 0,
           answered: 0,
+          covered: 0,
+          rising: new Float64Array(rules.reactions.length),
         };
       }
       stepBody(rules, reactive.body, around, reactive.acting, dt, reactive.burning);
@@ -395,10 +458,9 @@ export class ReactionStep {
       }
       // What runs off falls on what lies under the body, and past that on the ground
       if (reactive.body.effluent.liquid.some((kg) => kg > 0)) {
-        frame.catches ??= findCatches(placed);
+        frame.catches ??= bySource(findCatches(placed, this.columns));
         let left = 1;
-        for (const caught of frame.catches) {
-          if (caught.source !== index) continue;
+        for (const caught of frame.catches.get(index) ?? []) {
           drainLiquid(reactive.body, bodies[caught.target].body, caught.share / left);
           left -= caught.share;
         }
@@ -439,14 +501,23 @@ export class ReactionStep {
     for (let k = 0; k < seen.length; k += 2) {
       scene.sights[seen[k]].heat += conducted[seen[k + 1]] / span;
     }
+    if (frame.crowd) radiateInCrowd(rules, frame.crowd, frame.placed, dt);
     wickAmong(rules, scene.contacts.map(touchingOf), dt).forEach((liquid, index) => {
       scene.contacts[index].liquid += liquid / span;
     });
-    for (const exposure of scene.exposures) {
-      exposure.heat +=
-        exposeToFire(rules, exposure.flame, exposure.sources, exposure.target.body, exposure, dt) /
-        span;
+    // By the fire it is of: what its flames have left to give
+    const heats = new Map<Carrier[], FireHeat>();
+    for (const sources of frame.burningIn) heats.set(sources, new FireHeat(sources, dt));
+    // Far first: what a flame sends out leaves it whoever stands close by
+    if (frame.light) {
+      lightByFires(rules, frame.light, frame.fires, [...heats.values()], frame.placed, dt);
     }
+    for (const exposure of scene.exposures) {
+      const fire = heats.get(exposure.sources)!;
+      exposure.heat +=
+        exposeToFire(rules, exposure.flame, fire, exposure.target.body, exposure, dt) / span;
+    }
+    for (const fire of heats.values()) fire.close();
   }
 
   // What the bodies gave the air, what the world pushed it with and what the bodies ask of it

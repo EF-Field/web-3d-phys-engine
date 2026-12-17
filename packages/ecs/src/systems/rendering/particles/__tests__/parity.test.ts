@@ -1032,7 +1032,7 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     ).toBe(1);
   });
 
-  it('applies HGWindMotor + track.windMotor to particles and ClothSystem.wind', () => {
+  it('applies HGWindMotor + track.wind to particles and ClothSystem.wind', () => {
     (World as unknown as { instance: World | null }).instance = null;
     const world = new World();
     const pSys = new ParticleSimulationSystem();
@@ -1056,15 +1056,17 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
         externalForces: { multiplier: 1, influenceFilter: 0 },
       }),
     );
+    fx.nodes[0].position = [0, 0, -1];
     fx.windMotors = [
       {
         node: 0,
         enabled: true,
-        windSpeed: 10,
+        speed: 10,
+        ramp: 0,
+        inward: false,
+        shape: 'ball',
         radius: 8,
-        rangeIn: 2,
-        focus: 1,
-        motorType: 1,
+        angle: 360,
       },
     ];
     fx.animations = [
@@ -1074,7 +1076,7 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
         frames: 2,
         loop: false,
         speed: 1,
-        tracks: [{ node: 0, windMotor: { windSpeed: [4, 4] } }],
+        tracks: [{ node: 0, wind: { speed: [4, 4] } }],
       },
     ];
 
@@ -1090,7 +1092,7 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     fxEntity.addComponent(world.createComponent(ParticleRenderComponent, undefined as never));
     world.addEntity(fxEntity);
 
-    // Character with ClothComponent + WindComponent within motor radius (distance = 5 <= radius 8 -> falloff = 0.5 -> wind = 2 m/s along +Z)
+    // Character with ClothComponent + WindComponent within motor radius (motor at z = -1, cloth at z = 4 -> r = 5 <= 8 -> 4 * (1 - (5/8)^2) = 2.4375 m/s along +Z)
     const env = world.createEntity('object');
     env.addComponent(world.createComponent(WindComponent, { direction: [1, 0, 0], speed: 1 }));
     world.addEntity(env);
@@ -1138,7 +1140,7 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     );
 
     const charEntity = world.createEntity('object');
-    charEntity.addComponent(world.createComponent(Transform3DComponent, { position: [0, 0, 5] }));
+    charEntity.addComponent(world.createComponent(Transform3DComponent, { position: [0, 0, 4] }));
     charEntity.addComponent(
       world.createComponent(Mesh3DComponent, {
         descriptor: { type: 'gltf', primitiveType: 'triangle-list', assetId: clothAssetId },
@@ -1150,19 +1152,40 @@ describe('VFX particle, trail, force-field, volume, and simulation parity', () =
     charEntity.addComponent(world.createComponent(ClothComponent, {}));
     world.addEntity(charEntity);
 
+    // Emit particle at z = -1 then move effect forward or keep particle slightly off motor center (r > 0 for ball wind)
+    fx.systems[0].shape = {
+      type: 'box',
+      radius: 1,
+      radiusThickness: 1,
+      angle: 0,
+      arc: 360,
+      arcMode: 'random',
+      length: 1,
+      donutRadius: 0,
+      boxThickness: [0, 0, 0],
+      position: [0, 0, 1],
+      rotation: [0, 0, 0, 1],
+      scale: [0, 0, 0],
+      alignToDirection: false,
+      randomDirection: 0,
+      sphericalDirection: 0,
+      randomPosition: 0,
+      meshEmitFrom: 'vertex',
+    };
+
     pSys.update(0.1);
     clothSys.update(0.1);
 
     const pBatch = fxEntity.getComponent<ParticleRenderComponent>(
       ParticleRenderComponent.componentName,
     ).batches[0];
-    // Particle at motor origin blown along +Z by animated windSpeed 4 m/s
+    // Particle at r = 1 along +Z blown outward by animated wind speed 4 m/s
     expect(pBatch.instances[PARTICLE_INSTANCE.velocity + 2]).toBeGreaterThan(0.2);
 
     const job = charEntity.getComponent<ClothComponent>(ClothComponent.componentName).job!;
-    // Base WindComponent (1,0,0)*1 + HGWindMotor (0,0,1)*4*0.5 = (1, 0, 2)
+    // Base WindComponent (1,0,0)*1 + HGWindMotor (0,0,1)*4*(1-(5/8)^2) = (1, 0, 2.4375)
     expect(job.wind[0]).toBeCloseTo(1, 4);
-    expect(job.wind[2]).toBeCloseTo(2, 4);
+    expect(job.wind[2]).toBeCloseTo(2.4375, 4);
   });
 
   it('resolves runtime VFXFollowBoneTool targetPath against host SkeletonComponent and active camera', () => {

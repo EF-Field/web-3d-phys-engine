@@ -3,7 +3,7 @@ import type { FieldProgram } from '@renderer/frame/fields';
 import type { ParamSchema } from '@renderer/params/schema';
 import type { Rules } from '../core/rules';
 import { phaseEnthalpy } from '../core/substance';
-import type { Air } from '../air/air';
+import { type Air, atmosphereDensity } from '../air/air';
 import {
   absorbLayer,
   AIR_DRAIN,
@@ -69,10 +69,12 @@ const FIELDS = [
   // the reference) the frame's uses give it, served in full
   'useShare',
   'useHeat',
-  // m/s the frame's pushes give the cell's air, as a mean over the cell, by axis
+  // m/s the frame's pushes give the cell's air by axis, and the share of its own velocity they
+  // take, as means over the cell
   'pushX',
   'pushY',
   'pushZ',
+  'pushTaken',
   // The magic forces on the cell (air/forces.ts): m/s² by axis, the rate it is brought toward a
   // velocity and that velocity times the rate by axis (each axis triple consecutive), the share
   // of itself it sends away per second
@@ -152,6 +154,8 @@ const PARAMS = {
   reservoir_temperature: f32,
   reservoir_capacity: f32,
   reservoir_heat: f32,
+  reservoir_drops: f32,
+  reservoir_drop_heat: f32,
 } satisfies ParamSchema;
 
 // A short stable name for a text: the program's id must change with what is generated into it
@@ -287,6 +291,10 @@ export function airParams(
   const layer = absorbLayer(air);
   let heat = reservoir.enthalpy;
   air.gases.forEach((s, k) => (heat -= reservoir.masses[s] * references[k]));
+  // The atmosphere's droplets, their J counted from their gas at the reference like the cells'
+  const vapour = air.gases.indexOf(air.vapour);
+  const drops = vapour >= 0 ? reservoir.condensed[air.vapour] : 0;
+  const dropHeat = vapour >= 0 ? reservoir.condensedEnthalpy - drops * references[vapour] : 0;
   const params: Record<string, number> = {
     nx: air.nx,
     ny: air.ny,
@@ -301,7 +309,7 @@ export function airParams(
     reference,
     wind_x: wind[0],
     wind_z: wind[2],
-    around: reservoir.mass / reservoir.volume,
+    around: atmosphereDensity(air),
     settling: air.settlingSpeed,
     diffusivity: air.diffusivity,
     ground_drag: air.groundDrag,
@@ -313,6 +321,8 @@ export function airParams(
     reservoir_temperature: reservoir.temperature,
     reservoir_capacity: reservoir.heatCapacity / reservoir.volume,
     reservoir_heat: heat / reservoir.volume,
+    reservoir_drops: drops / reservoir.volume,
+    reservoir_drop_heat: dropHeat / reservoir.volume,
   };
   air.gases.forEach((s, k) => (params[`reservoir${k}`] = reservoir.masses[s] / reservoir.volume));
   return params;

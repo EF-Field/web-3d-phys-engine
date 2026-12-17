@@ -107,7 +107,8 @@ export function flameBox(flame: Pick<Flame, 'diameter' | 'height'>, box: Box): B
   };
 }
 
-function distanceToSegment(p: Vec3, a: Vec3, b: Vec3): number {
+/** m from a point to the nearest of a segment. */
+export function distanceToSegment(p: Vec3, a: Vec3, b: Vec3): number {
   const ab: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const ap: Vec3 = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
   const lengthSquared = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
@@ -209,29 +210,39 @@ function liquidConductivity(rules: Rules, body: Body): number {
  * The joint between two surfaces is a gap, and conducts as what fills it does: air, or the
  * liquid on either body.
  */
-export function findContacts(rules: Rules, placed: readonly Placed[]): PlacedContact[] {
+export function findContacts(
+  rules: Rules,
+  placed: readonly Placed[],
+  grid?: SpatialGrid,
+): PlacedContact[] {
   const settings = rules.content.contact;
   const contacts: PlacedContact[] = [];
   const boxes = placed.map((item) => item.box);
-  nearPairs(boxes, settings.reach, settings.reach, (a, b) => {
-    const one = placed[a].body;
-    const other = placed[b].body;
-    if (!(one.mass > 0) || !(other.mass > 0)) return;
-    const area = touchingArea(placed[a].box, placed[b].box, settings.reach);
-    if (!(area > 0)) return;
-    const gap = Math.max(placed[a].gap ?? settings.gap, placed[b].gap ?? settings.gap);
-    const filling = Math.max(
-      liquidConductivity(rules, one),
-      liquidConductivity(rules, other),
-      settings.air,
-    );
-    contacts.push({
-      a,
-      b,
-      share: Math.min(1, area / Math.min(one.area, other.area)),
-      conductance: filling / gap,
-    });
-  });
+  nearPairs(
+    boxes,
+    settings.reach,
+    settings.reach,
+    (a, b) => {
+      const one = placed[a].body;
+      const other = placed[b].body;
+      if (!(one.mass > 0) || !(other.mass > 0)) return;
+      const area = touchingArea(placed[a].box, placed[b].box, settings.reach);
+      if (!(area > 0)) return;
+      const gap = Math.max(placed[a].gap ?? settings.gap, placed[b].gap ?? settings.gap);
+      const filling = Math.max(
+        liquidConductivity(rules, one),
+        liquidConductivity(rules, other),
+        settings.air,
+      );
+      contacts.push({
+        a,
+        b,
+        share: Math.min(1, area / Math.min(one.area, other.area)),
+        conductance: filling / gap,
+      });
+    },
+    grid,
+  );
   return contacts;
 }
 
@@ -337,7 +348,11 @@ export class SightMemo {
  * them most. A face has no more to give than its own area, and what is nearer takes it first:
  * a leaf in a heap sees the leaves next to it and not the ones behind them.
  */
-export function findSights(placed: readonly Placed[], memo?: SightMemo): PlacedSight[] {
+export function findSights(
+  placed: readonly Placed[],
+  memo?: SightMemo,
+  grid?: SpatialGrid,
+): PlacedSight[] {
   memo?.begin();
   const found: { sight: PlacedSight; gap: number; faces: [number, number] }[] = [];
   const left = new Float64Array(placed.length * 6);
@@ -428,6 +443,7 @@ export function findSights(placed: readonly Placed[], memo?: SightMemo): PlacedS
         faces: [a * 6 + axis * 2 + aSide, b * 6 + axis * 2 + (1 - aSide)],
       });
     },
+    grid,
   );
   found.sort((x, y) => x.gap - y.gap);
   const sights: PlacedSight[] = [];
@@ -536,7 +552,7 @@ export function findCatches(
 const FAINT_VIEW = 1e-4;
 
 /**
- * Every body a fire reaches, by gas or by radiation: `source` is the fire's index. A fire of
+ * Every body of `targets` a fire reaches, by gas or by radiation: `source` is the fire's index. A fire of
  * one flame does not reach the body it burns on, which its flame feeds where it burns; the
  * bodies of a fire of several are reached by the fire they stand in.
  */
@@ -544,13 +560,14 @@ export function findExposures(
   placed: readonly Placed[],
   fires: readonly Fire[],
   wind: Vec3,
+  targets: readonly number[] = placed.map((_, index) => index),
 ): PlacedExposure[] {
   const exposures: PlacedExposure[] = [];
   fires.forEach(({ flame, box: from, members }, source) => {
     const alone = members.length === 1 ? members[0] : -1;
     const { base, tip } = flameAxis(flame, from, wind);
     const radius = Math.sqrt((from.size[0] * from.size[2]) / Math.PI);
-    for (let target = 0; target < placed.length; target++) {
+    for (const target of targets) {
       if (target === alone || !(placed[target].body.mass > 0)) continue;
       // Coarse probe, by what flameExposure works out: no point of the axis is nearer than the
       // body's middle is to the axis, and a box shows no more outline than its three faces
@@ -568,12 +585,19 @@ export function findExposures(
       }
     }
   });
-  // A surface stands in one gas at a time: where the columns of several flames take in the
-  // same body, each has its part of it, and the parts make up no more than the whole
-  const washed = new Float64Array(placed.length);
+  washOnce(exposures, placed.length);
+  return exposures;
+}
+
+/**
+ * A surface stands in one gas at a time: where the columns of several flames take in the same
+ * body, each has its part of it, and the parts make up no more than the whole. The exposures are
+ * all there are of their targets, of `count` placed bodies.
+ */
+export function washOnce(exposures: readonly PlacedExposure[], count: number): void {
+  const washed = new Float64Array(count);
   for (const exposure of exposures) washed[exposure.target] += exposure.immersed;
   for (const exposure of exposures) {
     if (washed[exposure.target] > 1) exposure.immersed /= washed[exposure.target];
   }
-  return exposures;
 }

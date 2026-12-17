@@ -19,9 +19,13 @@ export interface SkillMoveWindow {
 /**
  * A skill cast in the air that brings the caster down: carried by its clips' root motion, height
  * included, while they move it (their RootMotionWeight), and falling straight at `speed` units/s
- * (the character's own fastest fall without one) while they do not, until it is down.
+ * (the character's own fastest fall without one) while they do not, until it is down. Clips that
+ * are weighted to move the caster yet never bring it down (`descends` false) carry it only for
+ * the first `start` seconds of the cast.
  */
 export interface SkillDive {
+  start: number;
+  descends: boolean;
   speed?: number;
 }
 

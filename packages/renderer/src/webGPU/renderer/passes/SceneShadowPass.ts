@@ -21,7 +21,6 @@ import { BufferType } from '../../core/types';
 import type { CullView } from '../compute/cull/InstanceCullStage';
 import { GLTF_MATERIAL_LAYOUT_ID, InstanceStage } from '../instancing/InstanceStage';
 import { sceneSettings, ShadowLookup } from '../sceneSettings';
-import { type CasterDraw, CharacterShadowPass } from './CharacterShadowPass';
 
 export interface SceneShadowTargets {
   getShadowView(): GPUTextureView;
@@ -41,11 +40,11 @@ type CasterKind = 'solid' | 'cutout' | ProceduralMaterial;
  * Scene shadow pass
  *
  * Renders the key light's shadow over the near range of the camera, depth-only: the static
- * glTF instance batches (scenery), the procedural ones that are not precipitation, and the characters
- * cast, and the Default Lit model
- * (lighting/default_lit.wgsl, lighting/scene_shadow.wgsl) receives it on its direct term.
- * Characters do not receive it: their shading keeps its own self-shadow (CharacterShadowPass),
- * whose map shares this one's texture as layer 0.
+ * glTF instance batches (scenery) and the procedural ones that are not precipitation cast, and
+ * the Default Lit model (lighting/default_lit.wgsl, lighting/scene_shadow.wgsl) receives it on
+ * its direct term. The characters' shadow on the scene is not drawn here: the same light drew
+ * them into their own map (CharacterShadowPass, layer 0 of this one's texture), finer than this
+ * map would hold them, and the lookup reads both. Characters do not receive the scene's shadow.
  *
  * The volume is the bounding sphere of the camera frustum's slice out to the shadow distance,
  * seen from the light, deepened toward the light by the caster reach so a roof above the view
@@ -56,7 +55,6 @@ export class SceneShadowPass {
   private readonly pipelines = new RenderPipelineCache(() => this.device);
   private shaderModule?: GPUShaderModule;
   private cameraBindGroup?: GPUBindGroup;
-  private characterCameraBindGroup?: GPUBindGroup;
 
   readonly lightViewProj = mat4.create();
   private valid = false;
@@ -72,17 +70,24 @@ export class SceneShadowPass {
 
   constructor(
     private readonly targets: SceneShadowTargets,
-    private readonly characters: CharacterShadowPass,
     private readonly instanceStage: InstanceStage,
   ) {}
 
-  /** What the shading looks the map up with (packSceneLighting) */
-  lookup(): ShadowLookup {
+  /** Whether this frame's scene has a shadow map, once `prepare` ran. */
+  get active(): boolean {
+    return this.valid;
+  }
+
+  /**
+   * What the shading looks the map up with (packSceneLighting); `characters`, whether the
+   * characters' map holds this frame's casters, which the lookup then reads too.
+   */
+  lookup(characters: boolean): ShadowLookup {
     const size = this.targets.getShadowMapSize();
     const { strength, normalBias, depthBias } = sceneSettings.sceneShadow;
     return {
       lightViewProj: this.lightViewProj,
-      params: [1 / size, 0, strength, this.valid ? 1 : 0],
+      params: [1 / size, characters ? 1 : 0, strength, this.valid ? 1 : 0],
       lookupOffsets: [
         (normalBias * 2 * this.radius) / size,
         depthBias * sceneSettings.worldUnitsPerMetre,
@@ -152,7 +157,7 @@ export class SceneShadowPass {
     this.device.queue.writeBuffer(this.cameraBuffer(), 0, new Float32Array(this.lightViewProj));
   }
 
-  execute(commandEncoder: GPUCommandEncoder, frameData: FrameData, casters: CasterDraw[]): void {
+  execute(commandEncoder: GPUCommandEncoder, frameData: FrameData): void {
     if (!this.valid) return;
 
     const renderPass = commandEncoder.beginRenderPass({
@@ -191,12 +196,6 @@ export class SceneShadowPass {
         renderPass.drawIndexed(geometry.indexCount, batch.records.count);
       }
     }
-
-    this.characterCameraBindGroup ??= this.characters.createCameraBindGroup(
-      'scene_shadow_character_camera_bind_group',
-      this.cameraBuffer(),
-    );
-    this.characters.encodeCasters(renderPass, frameData, casters, this.characterCameraBindGroup);
     renderPass.end();
   }
 

@@ -88,7 +88,7 @@ export const sceneSettings = {
   },
 
   // Scene shadow (passes/SceneShadowPass.ts): the key light's shadow on the scenery and the
-  // other Default Lit surfaces, cast by the scenery and the characters, over the camera's near
+  // other Default Lit surfaces, cast by the scenery (the characters cast from their own map), over the camera's near
   // range. Lengths are metres of the authored world (worldUnitsPerMetre converts them).
   sceneShadow: {
     enabled: true,
@@ -297,6 +297,8 @@ export function packSceneLighting(
   sceneShadow?: ShadowLookup,
   screenEffects?: SceneScreenEffects,
   camera?: CameraData,
+  // What the environment lets through of the key light, per channel
+  keyLight: ArrayLike<number> = [1, 1, 1],
 ): Float32Array {
   const cdl = screenEffects?.characterDirectionalLight?.active
     ? screenEffects.characterDirectionalLight
@@ -323,7 +325,8 @@ export function packSceneLighting(
     ? activeCdl.lightColor
     : (activeCv?.lightColor ?? sceneSettings.lightColor);
   for (let i = 0; i < 3; i++) {
-    out[4 + i] = lc[i] * keyScale;
+    const envKey = ignoreSceneEnv ? 1 : keyLight[i];
+    out[4 + i] = lc[i] * envKey * keyScale;
   }
   const baseAmbient = ignoreSceneEnv
     ? 1

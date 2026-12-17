@@ -323,9 +323,9 @@ describe('CombatModeSystem', () => {
     const strikes = new CastEffectsComponent();
     character.addComponent(strikes);
     const effect: CastEffect = {
-      kind: 'kick',
-      area: { center: 'caster', radius: 5, height: 1, above: 0 },
-      velocity: [0, 6, 0],
+      kind: 'lay',
+      center: 'caster',
+      effect: { kind: 'blast', energy: 1000 },
     };
     replace(
       [],

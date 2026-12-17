@@ -1,9 +1,9 @@
 // The atmosphere's look-up tables (renderer/passes/AtmosphereLUTs.ts), each a compute pass over
 // its texels, in order: the transmittance, the multiple scattering (reads the transmittance) and
-// the sky from the observer (reads both). One binding layout for all three kernels
-// (bindings/atmosphere_lut_bindings.wgsl); each reads what it needs and writes its own table.
+// the sky from the observer (reads both); and the key light the atmosphere lets through. One
+// binding layout for all the kernels (bindings/atmosphere_lut_bindings.wgsl); each reads what it
+// needs and writes its own output.
 
-const TRANSMITTANCE_STEPS: u32 = 40u;
 const MULTISCATTERING_STEPS: u32 = 20u;
 // Directions the multiple scattering integrates over: one per thread of its workgroup
 const MULTISCATTERING_DIRECTIONS: u32 = 64u;
@@ -12,25 +12,6 @@ const SKY_VIEW_STEPS: u32 = 32u;
 fn texel_uv(id: vec2<u32>) -> vec2<f32> {
     let size = vec2<f32>(textureDimensions(output));
     return (vec2<f32>(id) + 0.5) / size;
-}
-
-fn transmittance_to_top(r: f32, mu: f32) -> vec3<f32> {
-    let uv = transmittance_uv(atmosphere, r, mu);
-    return textureSampleLevel(transmittance_lut, lut_sampler, uv, 0.0).rgb;
-}
-
-// The sun's light reaching radius r, cos sun zenith mu_sun: the transmittance to the top, nothing
-// where the planet stands in the way
-fn sunlight(r: f32, mu_sun: f32) -> vec3<f32> {
-    if ray_to_ground(r, mu_sun, atmosphere.radii.x) > 0.0 {
-        return vec3<f32>(0.0);
-    }
-    return transmittance_to_top(r, mu_sun);
-}
-
-fn multiscattering(r: f32, mu_sun: f32) -> vec3<f32> {
-    let uv = multiscattering_uv(atmosphere, r, mu_sun);
-    return textureSampleLevel(multiscattering_lut, lut_sampler, uv, 0.0).rgb;
 }
 
 // Where a ray from radius r along cos zenith mu leaves the air: the ground or the top
@@ -51,17 +32,19 @@ fn cs_transmittance(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let r_mu = transmittance_r_mu(atmosphere, texel_uv(id.xy));
-    let r = r_mu.x;
-    let mu = r_mu.y;
-    let distance = max(ray_to_sphere(r, mu, atmosphere.radii.y), 0.0);
-    let dt = distance / f32(TRANSMITTANCE_STEPS);
-    var depth = vec3<f32>(0.0);
-    for (var i = 0u; i < TRANSMITTANCE_STEPS; i++) {
-        let t = (f32(i) + 0.5) * dt;
-        let radius = sqrt(r * r + t * t + 2.0 * r * mu * t);
-        depth += atmosphere_medium(atmosphere, radius - atmosphere.radii.x).extinction * dt;
-    }
-    textureStore(output, id.xy, vec4<f32>(exp(-depth), 1.0));
+    let transmittance = atmosphere_transmittance(atmosphere, r_mu.x, r_mu.y);
+    textureStore(output, id.xy, vec4<f32>(transmittance, 1.0));
+}
+
+// --- Key light --------------------------------------------------------------------------------
+// The sunlight at the observer through this atmosphere, and through the reference one under the
+// reference sun, which the CPU divides by: the reference sun is the key light the shading is
+// calibrated for.
+
+@compute @workgroup_size(1)
+fn cs_key_light() {
+    key_light[0] = vec4<f32>(atmosphere_observer_sunlight(atmosphere), 1.0);
+    key_light[1] = vec4<f32>(atmosphere_observer_sunlight(reference_atmosphere), 1.0);
 }
 
 // --- Multiple scattering ----------------------------------------------------------------------
@@ -107,7 +90,7 @@ fn cs_multiscattering(
         let step_transmittance = exp(-medium.extinction * dt);
         // ∫ over the step of the throughput, per unit of the source: (1 - e^-σΔt) / σ
         let integral = (1.0 - step_transmittance) / max(medium.extinction, vec3<f32>(1e-8));
-        let lit = sunlight(radius, dot(p, sun) / radius);
+        let lit = atmosphere_sunlight(atmosphere, radius, dot(p, sun) / radius);
         l2 += throughput * integral * medium.scattering * lit * isotropic;
         f += throughput * integral * medium.scattering;
         throughput *= step_transmittance;
@@ -116,8 +99,7 @@ fn cs_multiscattering(
         let p = vec3<f32>(0.0, r, 0.0) + dir * hit.x;
         let up = normalize(p);
         let mu_ground = dot(up, sun);
-        l2 += throughput * sunlight(atmosphere.radii.x + 1e-4, mu_ground) * max(mu_ground, 0.0) *
-            atmosphere.ground_albedo.rgb / PI;
+        l2 += throughput * atmosphere_ground(atmosphere, mu_ground);
     }
     // Every direction carries 1 / n of the sphere, and f's isotropic phase is that sphere's
     shared_l2[lane] = l2 / f32(MULTISCATTERING_DIRECTIONS);
@@ -151,8 +133,7 @@ fn cs_sky_view(@builtin(global_invocation_id) id: vec3<u32>) {
     let sun = sky_view_sun(atmosphere);
     let r = atmosphere.radii.z;
     let cos_theta = dot(dir, sun);
-    let phase_r = rayleigh_phase(cos_theta);
-    let phase_m = mie_phase(cos_theta, atmosphere.radii.w);
+    let phases = atmosphere_phases(atmosphere, cos_theta);
 
     let hit = ray_length(r, dir.y);
     var radiance = vec3<f32>(0.0);
@@ -164,23 +145,19 @@ fn cs_sky_view(@builtin(global_invocation_id) id: vec3<u32>) {
         let dt = t1 - t0;
         let t = 0.5 * (t0 + t1);
         t0 = t1;
-        let p = vec3<f32>(0.0, r, 0.0) + dir * t;
-        let radius = length(p);
-        let mu_sun = dot(p, sun) / radius;
-        let medium = atmosphere_medium(atmosphere, radius - atmosphere.radii.x);
-        let step_transmittance = exp(-medium.extinction * dt);
-        let integral = (1.0 - step_transmittance) / max(medium.extinction, vec3<f32>(1e-8));
-        let single = (medium.rayleigh * phase_r + vec3<f32>(medium.mie * phase_m)) *
-            sunlight(radius, mu_sun);
-        let multiple = medium.scattering * multiscattering(radius, mu_sun);
-        radiance += throughput * integral * (single + multiple);
-        throughput *= step_transmittance;
+        let step = atmosphere_scattering_step(
+            atmosphere,
+            vec3<f32>(0.0, r, 0.0) + dir * t,
+            sun,
+            phases,
+            dt,
+        );
+        radiance += throughput * step.radiance;
+        throughput *= step.transmittance;
     }
     if hit.y > 0.5 {
         let p = vec3<f32>(0.0, r, 0.0) + dir * hit.x;
-        let mu_ground = dot(normalize(p), sun);
-        radiance += throughput * sunlight(atmosphere.radii.x + 1e-4, mu_ground) *
-            max(mu_ground, 0.0) * atmosphere.ground_albedo.rgb / PI;
+        radiance += throughput * atmosphere_ground(atmosphere, dot(normalize(p), sun));
     }
     textureStore(output, id.xy, vec4<f32>(radiance, 1.0));
 }

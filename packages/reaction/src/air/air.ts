@@ -1,8 +1,8 @@
 import { Physics } from '@physics';
-import { createGasVolume, type GasVolume, type GasVolumeProps } from '../core/gas';
+import { createGasVolume, type GasVolume, type GasVolumeProps, settleGas } from '../core/gas';
 import type { Vec3 } from '../core/geometry';
 import type { Rules } from '../core/rules';
-import { phaseEnthalpy } from '../core/substance';
+import { phaseEnthalpy, type Substance } from '../core/substance';
 import { vaporPressure } from '../core/vapor';
 import { AirChanges } from './tiles';
 
@@ -82,7 +82,7 @@ export interface Air {
   temperature: Float64Array;
   // Pa the cell's gas would exert in its fixed volume
   cellPressure: Float64Array;
-  // kg/m³, J/K
+  // kg/m³ of the cell's gases and the droplets they bear, which weigh on them; J/K
   density: Float64Array;
   heatCapacity: Float64Array;
   // Droplets of liquid suspended in each cell: a fog. They ride the flow, fall at
@@ -99,6 +99,8 @@ export interface Air {
   // gave and took: `addGas`, `addHeat`), by tile: what the GPU, where it steps the air, is yet
   // to be told
   changes: AirChanges;
+  // Whether droplets were laid in its cells (cloud.ts): it is drawn though the atmosphere is clear
+  clouded: boolean;
   // A gas volume of one cell, the laws of `core/gas` run on
   readonly scratch: GasVolume;
 }
@@ -147,7 +149,75 @@ export interface AirProps {
  * air inside is left as it is and comes to it by its flow.
  */
 export function setAtmosphere(rules: Rules, air: Air, atmosphere: AirProps['atmosphere']): void {
-  Object.assign(air.reservoir, createGasVolume(rules, { ...atmosphere, volume: 1 }));
+  Object.assign(air.reservoir, atmosphereOf(rules, atmosphere));
+}
+
+/**
+ * A m³ of the atmosphere, its vapour and droplets in the equilibrium a cell settles to
+ * (`settleAirCells`): what fills a cell of it and what its open faces let in, so the fog it holds
+ * is the fog its cells hold. `settleGas` alone condenses toward it in damped halves and may
+ * stop past it, the latent heat having lifted the saturation above the vapour left.
+ */
+function atmosphereOf(rules: Rules, atmosphere: AirProps['atmosphere']): GasVolume {
+  const gas = createGasVolume(rules, { ...atmosphere, volume: 1 });
+  const water = rules.substances.find(
+    (s) => s.liquid >= 0 && s.gas >= 0 && gas.masses[s.index] + gas.condensed[s.index] > 0,
+  );
+  if (!water) return gas;
+  const v = water.index;
+  const w = gas.masses[v] + gas.condensed[v];
+  const enthalpy = gas.enthalpy + gas.condensedEnthalpy;
+  let offset = 0;
+  let capacity = 0;
+  for (const substance of rules.substances) {
+    const mass = gas.masses[substance.index] + (substance.index === v ? gas.condensed[v] : 0);
+    if (!(mass > 0) || substance.gas < 0) continue;
+    offset += mass * substance.base[substance.gas];
+    capacity += mass * substance.cp[substance.gas];
+  }
+  const { drops, temperature } = condensation(water, w, enthalpy, offset, capacity, gas.volume);
+  const wet = drops * phaseEnthalpy(water, water.liquid, temperature);
+  gas.masses[v] = w - drops;
+  gas.condensed[v] = drops;
+  gas.condensedEnthalpy = wet;
+  gas.enthalpy = enthalpy - wet;
+  // Measures it; at the equilibrium nothing more condenses
+  settleGas(rules, gas);
+  return gas;
+}
+
+/**
+ * The droplets `w` kg of water in both phases leave in `volume` m³ of air of `enthalpy` J, as
+ * the root of (w − d) = m_sat(T(d)) (see `settleAir`), and the temperature they leave it at.
+ * `offset` and `capacity` are Σ m·base_gas and Σ m·cp_gas with the water all vapour.
+ */
+function condensation(
+  water: Substance,
+  w: number,
+  enthalpy: number,
+  offset: number,
+  capacity: number,
+  volume: number,
+): { drops: number; temperature: number } {
+  const latentBase = water.base[water.gas] - water.base[water.liquid];
+  const latentSlope = water.cp[water.gas] - water.cp[water.liquid];
+  const saturated = (temperature: number): number =>
+    (vaporPressure(water, temperature, Infinity) * water.def.thermo.molarMass! * volume) /
+    (Physics.const.GAS_CONSTANT * temperature);
+  const at = (drops: number) =>
+    (enthalpy - offset + drops * latentBase) / (capacity - drops * latentSlope);
+  let drops = 0;
+  if (capacity > 0 && w - saturated(at(0)) > 0) {
+    let low = 0;
+    let high = w;
+    for (let i = 0; i < SETTLE_BISECTIONS; i++) {
+      const mid = 0.5 * (low + high);
+      if (w - mid - saturated(at(mid)) > 0) low = mid;
+      else high = mid;
+    }
+    drops = 0.5 * (low + high);
+  }
+  return { drops, temperature: capacity > 0 ? at(drops) : NaN };
 }
 
 export function createAirGrid(rules: Rules, props: AirProps): Air {
@@ -158,7 +228,7 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
   const cells = nx * ny * nz;
   const count = rules.substances.length;
   const volume = props.cellSize ** 3;
-  const reservoir = createGasVolume(rules, { ...props.atmosphere, volume: 1 });
+  const reservoir = atmosphereOf(rules, props.atmosphere);
   const scratch = createGasVolume(rules, { ...props.atmosphere, volume });
   const gases = rules.substances
     .filter((s) => s.gas >= 0 && s.def.thermo.molarMass !== undefined)
@@ -213,6 +283,7 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
       fallenEnthalpy: 0,
     },
     changes: AirChanges.create(nx, ny, nz, gases, count),
+    clouded: false,
     scratch,
   };
   fillWithAtmosphere(rules, air);
@@ -220,8 +291,8 @@ export function createAirGrid(rules: Rules, props: AirProps): Air {
 }
 
 /**
- * Every cell of the air made the atmosphere's, still but for the wind through open sides, its
- * droplets and pressure correction gone. Returns what that brought into the air net of what it
+ * Every cell of the air made the atmosphere's, its fog included, still but for the wind
+ * through open sides, its pressure correction gone. Returns what that brought into the air net of what it
  * held: kg by substance and J, of what it held only the finite (the ledger is the caller's).
  */
 export function fillWithAtmosphere(
@@ -248,6 +319,15 @@ export function fillWithAtmosphere(
   }
   air.condensed.fill(0);
   air.condensedEnthalpy.fill(0);
+  // The atmosphere's droplets, a fog it holds
+  if (air.vapour >= 0) {
+    const drops = reservoir.condensed[air.vapour] * volume;
+    const wet = reservoir.condensedEnthalpy * volume;
+    air.condensed.fill(drops, air.vapour * cells, (air.vapour + 1) * cells);
+    air.condensedEnthalpy.fill(wet);
+    net.masses[air.vapour] += drops * cells;
+    net.enthalpy += wet * cells;
+  }
   air.pressure.fill(0);
   air.v.fill(0);
   // The wind blows through the open grid
@@ -278,13 +358,6 @@ export function settleAirCells(rules: Rules, air: Air, only?: ArrayLike<number>)
   const { cells, gases, vapour } = air;
   const volume = air.cellSize ** 3;
   const water = vapour >= 0 ? rules.substances[vapour] : undefined;
-  const latentBase = water ? water.base[water.gas] - water.base[water.liquid] : 0;
-  const latentSlope = water ? water.cp[water.gas] - water.cp[water.liquid] : 0;
-  const saturated = (temperature: number): number =>
-    water
-      ? (vaporPressure(water, temperature, Infinity) * water.def.thermo.molarMass! * volume) /
-        (Physics.const.GAS_CONSTANT * temperature)
-      : 0;
   const count = only ? only.length : cells;
   for (let j = 0; j < count; j++) {
     const c = only ? only[j] : j;
@@ -302,36 +375,30 @@ export function settleAirCells(rules: Rules, air: Air, only?: ArrayLike<number>)
       moles += mass / substance.def.thermo.molarMass!;
     }
     const enthalpy = air.enthalpy[c] + air.condensedEnthalpy[c];
-    const at = (drops: number) =>
-      (enthalpy - offset + drops * latentBase) / (capacity - drops * latentSlope);
     let drops = 0;
-    if (water && capacity > 0) {
+    let temperature = capacity > 0 ? (enthalpy - offset) / capacity : NaN;
+    if (water) {
       const w = air.masses[vapour * cells + c] + air.condensed[vapour * cells + c];
-      if (w - saturated(at(0)) > 0) {
-        let low = 0;
-        let high = w;
-        for (let i = 0; i < SETTLE_BISECTIONS; i++) {
-          const mid = 0.5 * (low + high);
-          if (w - mid - saturated(at(mid)) > 0) low = mid;
-          else high = mid;
-        }
-        drops = 0.5 * (low + high);
-      }
+      ({ drops, temperature } = condensation(water, w, enthalpy, offset, capacity, volume));
       air.masses[vapour * cells + c] = w - drops;
       air.condensed[vapour * cells + c] = drops;
     }
-    const temperature = capacity > 0 ? at(drops) : NaN;
     const wet = water && drops > 0 ? drops * phaseEnthalpy(water, water.liquid, temperature) : 0;
     air.condensedEnthalpy[c] = wet;
     air.enthalpy[c] = enthalpy - wet;
     air.temperature[c] = temperature;
     const gasMoles = water ? moles - drops / water.def.thermo.molarMass! : moles;
-    const gasMass = total - drops;
     air.cellPressure[c] =
       capacity > 0 ? (gasMoles * Physics.const.GAS_CONSTANT * temperature) / volume : 0;
-    air.density[c] = gasMass / volume;
+    air.density[c] = total / volume;
     air.heatCapacity[c] = water ? capacity - drops * water.cp[water.gas] : capacity;
   }
+}
+
+/** kg/m³ of the atmosphere outside, its droplets included. */
+export function atmosphereDensity({ reservoir, vapour }: Air): number {
+  const drops = vapour >= 0 ? reservoir.condensed[vapour] : 0;
+  return (reservoir.mass + drops) / reservoir.volume;
 }
 
 /** kg of gas `s` into cell `c` (out when negative), from outside the air's own step. */

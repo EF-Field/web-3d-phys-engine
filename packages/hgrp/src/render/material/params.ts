@@ -60,10 +60,64 @@ function packFurStrands(material: HGRPMaterialDescriptor): number {
   return hgrpFurPrepass(material) ? 0 : 1;
 }
 
-// The opaque fur's strand cut runs in a depth-only pre-draw (HGRPFurPrepassStage), and its main
+// The opaque fur's strand cut runs in a depth-only pre-draw (HGRPDepthPrepassStage), and its main
 // draw tests Equal against the depth that left, writing none.
 export function hgrpFurPrepass(material: HGRPMaterialDescriptor): boolean {
   return material.alphaMode !== 'blend' && hgrpPermutationEnables(material.permutation, 'fur');
+}
+
+// The transparent fur shells whose slow lighting can come from the vertices
+// (lighting/hgrp_vertex_light.wgsl): that path carries no second specular layer, stretched
+// highlight or matcap.
+export function hgrpFurShells(material: HGRPMaterialDescriptor): boolean {
+  const has = (id: HGRPSubsystemId) => hgrpPermutationEnables(material.permutation, id);
+  return (
+    material.alphaMode === 'blend' &&
+    material.variant === 'CharacterNPR' &&
+    has('fur') &&
+    !has('clearCoat') &&
+    !has('anisotropy') &&
+    !has('matcapReflection')
+  );
+}
+
+const DEPTH_PREPASS_VARIANTS: ReadonlySet<HGRPShaderVariant> = new Set<HGRPShaderVariant>([
+  'CharacterNPR',
+  'CharacterNPR_Skin',
+  'CharacterNPR_Hair',
+  'CharacterNPR_Eye',
+]);
+
+// Whether a material can be pre-drawn depth-only with exactly its main draw's discards
+// (passes/hgrp_depth_prepass.wgsl), its main draw then testing Equal. The effect variants cut
+// their own way, and an alpha-tested eye would clip at its parallax-shifted uv: those keep
+// writing their own depth.
+export function hgrpDepthPrepass(material: HGRPMaterialDescriptor): boolean {
+  return (
+    material.alphaMode !== 'blend' &&
+    DEPTH_PREPASS_VARIANTS.has(material.variant) &&
+    !(material.variant === 'CharacterNPR_Eye' && material.alphaMode === 'mask')
+  );
+}
+
+// Whether a pre-drawn material's main draw can discard: the alpha clip, the hair's brow cut-out,
+// the character dissolve.
+export function hgrpDiscards(material: HGRPMaterialDescriptor): boolean {
+  return (
+    material.alphaMode === 'mask' ||
+    hgrpPermutationEnables(material.permutation, 'browThrough') ||
+    hgrpPermutationEnables(material.permutation, 'characterDissolve')
+  );
+}
+
+// Whether every strand of a hair yields to the brow: drawn under it with no mask to pick the
+// strands (textures.ts `_HairBrowMask` unset). Its main draw would discard every pixel, so
+// HGRPHairUnderBrowStage alone draws it.
+export function hgrpHairYieldsWhole(material: HGRPMaterialDescriptor): boolean {
+  return (
+    hgrpPermutationEnables(material.permutation, 'browThrough') &&
+    material.textures._HairBrowMask === undefined
+  );
 }
 
 // alpha_cutoff doubles as the clip switch: 0 disables the discard in the shader.
@@ -819,6 +873,13 @@ export const HGRP_MATERIAL_PARAMS: HGRPParamsStruct = {
     ),
     // VFX_CHARACTER_DISSOLVE
     ...CHARACTER_DISSOLVE_FIELDS,
+    f32('fur_color_enable', 'fur', float('_FurColorEnable', 0, TOGGLE), 'switches the tip tint'),
+    vec4(
+      'fur_color',
+      'fur',
+      color('_FurColor', WHITE),
+      'multiplies the base color toward the tips',
+    ),
   ],
 };
 

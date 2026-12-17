@@ -30,8 +30,9 @@ export type Collider3DShape =
   | { kind: 'box'; center: Vec3; halfExtents: Vec3 }
   // Static endless ground: solid below the plane through the entity's origin facing its +y
   | { kind: 'plane' }
-  // A character's body: `height` from the bottom of the capsule to its top
-  | { kind: 'capsule'; radius: number; height: number }
+  // A character's body: `height` from the bottom of the capsule to its top. One that `blocks` and
+  // any other body stop at each other; two that do not walk through one another
+  | { kind: 'capsule'; radius: number; height: number; blocks?: boolean }
   // A tube, a sensor that blocks nothing: a capsule along each segment of the line through
   // `points` (x y z each, in the entity's frame), as thick as the mean of `radii` (one a point)
   // at its ends. It meets the static world through queries (CollisionWorldSystem.castTube)

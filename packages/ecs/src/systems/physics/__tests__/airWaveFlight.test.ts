@@ -6,10 +6,11 @@ import { World } from '../../../core/ecs/World';
 import { airBladeOf, createAirWaveEntity } from '../../../entities/areaEffects/airWave';
 import { WaveComponent } from '../../../components/physics/WaveComponent';
 import { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
-import { PropState, ROW_FLOATS } from '../props/protocol';
-import type { RegisteredField } from '../props/registeredField';
+import { fieldOutput, outputBytes, POSE_FLOATS } from '../props/protocol';
+import { registeredField } from '../props/main/registeredField';
 import { ColliderComponent } from '../../../components/physics/ColliderComponent';
 import { AirWaveSystem } from '../AirWaveSystem';
+import { BurstSystem } from '../BurstSystem';
 import { CollisionWorldSystem } from '../CollisionWorldSystem';
 
 describe('the air blades', () => {
@@ -31,6 +32,7 @@ describe('the air blades', () => {
     flight = new AirWaveSystem();
     world.addSystem(new CollisionWorldSystem());
     world.addSystem(flight);
+    world.addSystem(new BurstSystem());
     await world.initSystems();
     const floor = world.createEntity('object');
     floor.addComponent(
@@ -104,17 +106,20 @@ describe('the air blades', () => {
         rotation: [0, 0, 0, 1] as [number, number, number, number],
       })),
     }) as RigidPropsComponent;
-    const to = new Float32Array(count * ROW_FLOATS);
+    const output = fieldOutput(new SharedArrayBuffer(outputBytes(count)), count);
+    const registered = registeredField(
+      1,
+      output,
+      new Float32Array(count * POSE_FLOATS),
+      1,
+      undefined,
+      () => {},
+    );
     props.props.forEach((prop, i) => {
-      to[i * ROW_FLOATS + 3] = prop.position[0];
-      to[i * ROW_FLOATS + 7] = prop.position[1];
-      to[i * ROW_FLOATS + 11] = prop.position[2];
+      registered.to.set([...prop.position, ...prop.rotation, 1], i * POSE_FLOATS);
+      registered.places.moved(i);
     });
-    props.field = {
-      id: 1,
-      to,
-      output: { states: new Uint8Array(count).fill(PropState.ASLEEP) },
-    } as unknown as RegisteredField;
+    props.field = registered;
     field.addComponent(props);
     world.addEntity(field);
     const wave = throwWave();

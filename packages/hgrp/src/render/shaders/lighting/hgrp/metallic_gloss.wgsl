@@ -8,3 +8,8 @@
 fn hgrp_metallic_gloss(uv0: vec2<f32>) -> vec4<f32> {
     return textureSample(metallic_gloss_map, base_sampler, uv0);
 }
+
+// The same for a vertex stage, off the mip its shading normal reads (lighting/hgrp/normal.wgsl).
+fn hgrp_metallic_gloss_vertex(uv0: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(metallic_gloss_map, base_sampler, uv0, 2.0);
+}

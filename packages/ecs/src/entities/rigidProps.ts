@@ -15,7 +15,8 @@ import { InstanceRenderComponent } from '../components/rendering/InstanceRenderC
 import type { Component } from '../core/ecs/Component';
 import type { Entity } from '../core/ecs/Entity';
 import type { World } from '../core/ecs/World';
-import type { PropWorldSystem } from '../systems/physics/props/PropWorldSystem';
+import { writeRows } from '../systems/physics/props/main/rows';
+import type { PropWorldSystem } from '../systems/physics/props/main/PropWorldSystem';
 import type { Vec3 } from '../types/types';
 
 export interface RigidPropsFieldProps {
@@ -65,15 +66,19 @@ export function createRigidProps(
       },
     };
   });
-  // The records' params stay as written here: PropDynamicsSystem writes the poses alone. A seed
-  // for a procedural material, no atlas cell for a glTF one
+  // The records' params stay as written here: PropDynamicsSystem writes the poses alone, over
+  // those each prop enters the world at
+  const pose = new Float32Array(7);
   props.props.forEach((prop, i) => {
     const { records } = batches[prop.kind];
     if (records.kind !== 'upload') return;
     const shaped = props.kinds[prop.kind].material.materialType === 'procedural';
-    records.data[field.slots[i] * MESH_INSTANCE_FLOATS + MESH_INSTANCE.params] = shaped
-      ? (prop.seed ?? 0)
-      : -1;
+    const at = field.slots[i] * MESH_INSTANCE_FLOATS;
+    records.data[at + MESH_INSTANCE.params] = shaped ? (prop.seed ?? 0) : -1;
+    if (prop.dormant) return;
+    pose.set(prop.position);
+    pose.set(prop.rotation, 3);
+    writeRows(records.data, at + MESH_INSTANCE.row0, pose, 0, field.drawScale(i));
   });
   entity.addComponent(field);
   entity.addComponent(world.createComponent(InstanceRenderComponent, { batches }));

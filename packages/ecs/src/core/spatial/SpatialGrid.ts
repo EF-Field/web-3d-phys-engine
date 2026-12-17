@@ -1,3 +1,6 @@
+import { cellHash } from './cellHash';
+import { type Scope, Selection } from './Scope';
+
 /**
  * A uniform grid over space, kept sparse: things by the cell they are in, to find what is near a
  * place, how many share a cell, which pairs lie close, and to go through the cells that hold
@@ -47,6 +50,9 @@ export class SpatialGrid {
   // Per thing: the query that last visited it
   private seen = new Uint32Array(256);
   private query = 0;
+  // Per cell likewise, for the queries of several boxes; and the cells a selection went through
+  private seenCells = new Uint32Array(0);
+  private readonly picked = new Selection();
 
   constructor(cellSize: number, options: { planar?: boolean } = {}) {
     this.size = cellSize;
@@ -68,6 +74,11 @@ export class SpatialGrid {
   /** How many entries the grid holds: one per thing, or several for one put in by volume. */
   get count(): number {
     return this.entries;
+  }
+
+  /** Changes with every filling. */
+  get version(): number {
+    return this.filling;
   }
 
   /** The things of every cell, cell after cell (valid after `end`). */
@@ -312,6 +323,54 @@ export class SpatialGrid {
     this.within(x - radius, y - radius, z - radius, x + radius, y + radius, z + radius, visit);
   }
 
+  /** The cells that `scope`, `slack` wider every way, reaches into, each once. */
+  selectCells(scope: Scope, into: Selection, slack = 0): void {
+    into.count = 0;
+    const { bounds } = scope;
+    const several = bounds.length > 6;
+    if (several && this.seenCells.length < this.used) {
+      this.seenCells = new Uint32Array(this.sizes.length);
+    }
+    const seen = this.seenCells;
+    const query = several ? this.nextQuery() : 0;
+    for (let b = 0; b < bounds.length; b += 6) {
+      this.cellsWithin(
+        bounds[b] - slack,
+        bounds[b + 1] - slack,
+        bounds[b + 2] - slack,
+        bounds[b + 3] + slack,
+        bounds[b + 4] + slack,
+        bounds[b + 5] + slack,
+        (cell) => {
+          if (several) {
+            if (seen[cell] === query) return;
+            seen[cell] = query;
+          }
+          into.push(cell);
+        },
+      );
+    }
+  }
+
+  /** The things of those cells, each once: all that lie in the scope, and some a cell further. */
+  selectThings(scope: Scope, into: Selection, slack = 0): void {
+    this.selectCells(scope, this.picked, slack);
+    into.count = 0;
+    const { sorted, starts, seen, picked } = this;
+    const query = this.nextQuery();
+    for (let k = 0; k < picked.count; k++) {
+      const cell = picked.items[k];
+      for (let e = starts[cell], last = starts[cell + 1]; e < last; e++) {
+        const thing = sorted[e];
+        if (this.spread) {
+          if (seen[thing] === query) continue;
+          seen[thing] = query;
+        }
+        into.push(thing);
+      }
+    }
+  }
+
   /**
    * Visits every pair of things in the same cell or in two cells that touch (by a face, an edge
    * or a corner), each pair once: with cells at least as wide as a reach, every pair that lies
@@ -347,6 +406,7 @@ export class SpatialGrid {
     this.query = (this.query + 1) >>> 0;
     if (this.query === 0) {
       this.seen.fill(0);
+      this.seenCells.fill(0);
       this.query = 1;
     }
     return this.query;
@@ -373,7 +433,7 @@ export class SpatialGrid {
     const mask = this.mask;
     const stamp = this.filling;
     const table = this.table;
-    let at = hash(ix, iy, iz) & mask;
+    let at = cellHash(ix, iy, iz) & mask;
     for (;;) {
       const t = at * SLOT;
       if (table[t] !== stamp) break;
@@ -413,7 +473,7 @@ export class SpatialGrid {
       const ix = this.cellX[c];
       const iy = this.cellY[c];
       const iz = this.cellZ[c];
-      let at = hash(ix, iy, iz) & this.mask;
+      let at = cellHash(ix, iy, iz) & this.mask;
       while (this.table[at * SLOT] === stamp) at = (at + 1) & this.mask;
       this.place(at, ix, iy, iz, c);
     }
@@ -445,17 +505,6 @@ const FORWARD = (() => {
   return Int32Array.from(out);
 })();
 const PLANAR_FORWARD = Int32Array.from([1, 0, -1, 1, 0, 0, 1, 0, 1, 0, 0, 1]);
-
-// Neighbouring cells' coordinates differ in their low bits only: mixed through to the high ones
-// (a 32-bit finalizer), or linear probing runs long chains over a dense block of cells
-function hash(ix: number, iy: number, iz: number): number {
-  let h = Math.imul(ix, 0x9e3779b1) ^ Math.imul(iy, 0x85ebca77) ^ Math.imul(iz, 0xc2b2ae3d);
-  h ^= h >>> 16;
-  h = Math.imul(h, 0x85ebca6b);
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35);
-  return h ^ (h >>> 16);
-}
 
 function grown(array: Int32Array, length: number): Int32Array {
   const next = new Int32Array(length);

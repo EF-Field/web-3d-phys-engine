@@ -7,8 +7,9 @@ import { RigidPropsComponent } from '../../components/physics/RigidPropsComponen
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { dealAction, WorldActionsComponent } from '../../components/physics/WorldActionsComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
+import { createBlastEntity } from '../../entities/areaEffects/burst';
 import { System } from '../../core/ecs/System';
-import { dealBlast } from '../combat/MotionEffectSystem';
+import { Scope } from '../../core/spatial/Scope';
 import { impactBlast } from '../combat/castPushes';
 import { airFlowVelocity } from './airFlow';
 import {
@@ -20,7 +21,7 @@ import {
   type TubeCast,
 } from './airWave';
 import { CollisionWorldSystem } from './CollisionWorldSystem';
-import { PropState, ROW_FLOATS } from './props/protocol';
+import { POSE_FLOATS } from './props/protocol';
 
 /**
  * Flies the air blades the strikes throw (AirWaveComponent, entities of their own), each frame:
@@ -34,6 +35,8 @@ export class AirWaveSystem extends System {
   static readonly systemName = 'AirWaveSystem';
 
   private readonly air = vec3.create();
+  // Where the blade at hand swept, world units
+  private readonly swept = new Scope();
 
   constructor() {
     super(AirWaveSystem.systemName, SystemPriorities.AIR_WAVES, 'render');
@@ -129,14 +132,17 @@ export class AirWaveSystem extends System {
   // costs it m·v² at its speed: the kinetic energy the prop takes, and as much again lost in
   // the blow, as when a body far heavier than what it hits carries it along
   private throwProps(wave: AirWaveComponent, anchor: Physics.Vec3, unit: number): void {
-    const [low, high] = boundsOf([
-      ...airWaveTube(wave, anchor),
-      ...airWaveTube(wave, [
-        anchor[0] - wave.moved[0],
-        anchor[1] - wave.moved[1],
-        anchor[2] - wave.moved[2],
-      ]),
-    ]);
+    const { swept } = this;
+    swept.clear();
+    // Each length of the crescent from where it stood to where it is
+    for (const capsule of airWaveTube(wave, anchor)) {
+      const [low, high] = Physics.Volume.bounds(capsule);
+      for (let k = 0; k < 3; k++) {
+        low[k] = (low[k] - Math.max(0, wave.moved[k])) * unit;
+        high[k] = (high[k] - Math.min(0, wave.moved[k])) * unit;
+      }
+      swept.box(low[0], low[1], low[2], high[0], high[1], high[2]);
+    }
     const speed = Math.hypot(...wave.velocity);
     const point: Physics.Vec3 = [0, 0, 0];
     let spent = 0;
@@ -145,54 +151,33 @@ export class AirWaveSystem extends System {
       const field = props.field;
       if (!field) continue;
       const { to } = field;
-      const { states } = field.output;
-      for (let i = 0; i < props.props.length; i++) {
-        if (states[i] === PropState.DORMANT) continue;
-        const at = i * ROW_FLOATS;
-        point[0] = to[at + 3] / unit;
-        point[1] = to[at + 7] / unit;
-        point[2] = to[at + 11] / unit;
-        if (!inside(point, low, high)) continue;
+      const { items, count } = field.places.select(swept);
+      for (let n = 0; n < count; n++) {
+        const i = items[n];
+        const at = i * POSE_FLOATS;
+        point[0] = to[at] / unit;
+        point[1] = to[at + 1] / unit;
+        point[2] = to[at + 2] / unit;
         if (!inAirWave(wave, anchor, point)) continue;
         const key = `${field.id}:${i}`;
         if (wave.hit.has(key)) continue;
         wave.hit.add(key);
-        const prop = props.props[i];
-        const scale = prop.scale ?? 1;
-        spent += props.kinds[prop.kind].mass * scale ** 3 * speed * speed;
+        spent += props.mass(i) * speed * speed;
       }
     }
     if (spent > 0) spendAirWave(wave, spent);
   }
 
-  // What a blade had left when it met the ground, the ground's at `point` (metres): a blast
+  // What a blade had left when it met the ground, the ground's at `point` (metres): a blast, all
+  // of it air's
   private blast(out: WorldActionsComponent, point: ArrayLike<number>, energy: number): void {
-    dealBlast(this.world, out, point, energy);
+    const { unit } = out;
+    createBlastEntity(this.world, {
+      at: [point[0] * unit, point[1] * unit, point[2] * unit],
+      energy,
+      ground: 0,
+    });
   }
-}
-
-function boundsOf(tube: Physics.Volume.Capsule[]): [Physics.Vec3, Physics.Vec3] {
-  const low: Physics.Vec3 = [Infinity, Infinity, Infinity];
-  const high: Physics.Vec3 = [-Infinity, -Infinity, -Infinity];
-  for (const capsule of tube) {
-    const [a, b] = Physics.Volume.bounds(capsule);
-    for (let k = 0; k < 3; k++) {
-      low[k] = Math.min(low[k], a[k]);
-      high[k] = Math.max(high[k], b[k]);
-    }
-  }
-  return [low, high];
-}
-
-function inside(point: Physics.Vec3, low: Physics.Vec3, high: Physics.Vec3): boolean {
-  return (
-    point[0] >= low[0] &&
-    point[0] <= high[0] &&
-    point[1] >= low[1] &&
-    point[1] <= high[1] &&
-    point[2] >= low[2] &&
-    point[2] <= high[2]
-  );
 }
 
 function inWorld<S extends Physics.Volume.Shape>(shape: S, unit: number): S {

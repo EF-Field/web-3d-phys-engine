@@ -33,24 +33,36 @@ export interface BlastWave {
 }
 
 /** A vector field of zero mean, about unit size, that varies smoothly over space and time. */
-export type Turbulence = (out: vec3, point: ReadonlyVec3) => vec3;
+type Turbulence = (out: vec3, point: ReadonlyVec3) => vec3;
+
+type Offset = readonly [number, number, number];
 
 /**
- * The air's velocity at `point`, world units a second: each source's velocity weighted by how
- * near its center the point is (smoothstep from the center out to its radius), plus a
- * turbulent part `turbulence` times as large as each source's speed — the wake of a moving body
- * swirls, which is what tips a leaf lying flat in a flow along the ground. Each blast wave
- * adds its outward flow along the ground where its ring is.
+ * A turbulent field that is noise of a known make, so that it can be worked out for many points
+ * at once by whoever holds the noise's tables: component k is the noise at the point times
+ * `frequency` plus `offsets[k]`, at `phase` in its fourth dimension. `at` is the reference, a
+ * point at a time.
+ */
+export interface Eddies {
+  at: Turbulence;
+  frequency: number;
+  phase: number;
+  offsets: readonly [Offset, Offset, Offset];
+}
+
+/**
+ * The air's velocity at `point`, world units a second, into `out`: each source's velocity
+ * weighted by how near its center the point is (smoothstep from the center out to its radius),
+ * and each blast wave's outward flow along the ground where its ring is. Returns the speed this
+ * air swirls by, each part's own: the wake of a moving body is turbulent, which is what tips a
+ * leaf lying flat in a flow along the ground.
  */
 export function airAt(
   out: vec3,
   point: ReadonlyVec3,
   sources: readonly AirSource[],
   waves: readonly BlastWave[],
-  turbulence: number,
-  field: Turbulence,
-  swirl: vec3,
-): vec3 {
+): number {
   vec3.zero(out);
   let gust = 0;
   for (const source of sources) {
@@ -72,10 +84,7 @@ export function airAt(
     out[2] += (dz / d) * speed;
     gust += speed;
   }
-  if (gust > 0 && turbulence > 0) {
-    vec3.scaleAndAdd(out, out, field(swirl, point), gust * turbulence);
-  }
-  return out;
+  return gust;
 }
 
 /**
@@ -160,7 +169,7 @@ function dragArea(kind: AirShape, scale: number, tumbling = false): number {
 }
 
 /**
- * The drag rate of a prop flying whose orientation is not followed (a pile's flying props),
+ * The drag rate of a prop flying whose orientation is not followed (those flying without bodies),
  * per world unit: ½·ρ·C_d·A / m of aeroForce's law at full drag, for the prop drawn `scale`
  * times its kind's size (its area goes as scale², its mass as scale³). A flying plate is
  * broadside to its relative flow, which is also why its fall in still air is a leaf's, slow:
@@ -347,10 +356,14 @@ export class FlowGusts {
     const fx = x - x0;
     const fy = y - y0;
     const fz = z - z0;
-    const a = this.cell(x0, y0, z0) + (this.cell(x1, y0, z0) - this.cell(x0, y0, z0)) * fx;
-    const b = this.cell(x0, y1, z0) + (this.cell(x1, y1, z0) - this.cell(x0, y1, z0)) * fx;
-    const c = this.cell(x0, y0, z1) + (this.cell(x1, y0, z1) - this.cell(x0, y0, z1)) * fx;
-    const d = this.cell(x0, y1, z1) + (this.cell(x1, y1, z1) - this.cell(x0, y1, z1)) * fx;
+    const c000 = this.cell(x0, y0, z0);
+    const c010 = this.cell(x0, y1, z0);
+    const c001 = this.cell(x0, y0, z1);
+    const c011 = this.cell(x0, y1, z1);
+    const a = c000 + (this.cell(x1, y0, z0) - c000) * fx;
+    const b = c010 + (this.cell(x1, y1, z0) - c010) * fx;
+    const c = c001 + (this.cell(x1, y0, z1) - c001) * fx;
+    const d = c011 + (this.cell(x1, y1, z1) - c011) * fx;
     const near = a + (b - a) * fy;
     return near + (c + (d - c) * fy - near) * fz;
   }
@@ -361,9 +374,13 @@ export class FlowGusts {
   // velocity half a cell either way give (flowStrain), without interpolating
   private cell(i: number, j: number, k: number): number {
     const field = this.field!;
+    const index = i + field.nx * (j + field.ny * k);
+    return this.known[index] ? this.strain[index] : this.work(i, j, k, index);
+  }
+
+  private work(i: number, j: number, k: number, index: number): number {
+    const field = this.field!;
     const { nx, ny, nz, u, v, w } = field;
-    const index = i + nx * (j + ny * k);
-    if (this.known[index]) return this.strain[index];
     const g = this.gradient;
     const at = [i, j, k];
     const sizes = [nx, ny, nz];

@@ -117,14 +117,6 @@ export interface LineKeys {
   enabled: number;
 }
 
-/** An HGWindMotor's fields at one time. */
-export interface WindMotorState {
-  windSpeed: number;
-  radius: number;
-  rangeIn: number;
-  focus: number;
-}
-
 /**
  * Additional ParticleSystem clip channels (VfxNodeTrack.particleSystem); NaN where unkeyed.
  */
@@ -148,13 +140,6 @@ export function createParticleSystemKeys(): ParticleSystemKeys {
     limitSpeed: [Number.NaN, Number.NaN, Number.NaN],
     forceOverLifetime: [Number.NaN, Number.NaN, Number.NaN],
   };
-}
-
-export function restWindMotor(motor: VfxWindMotor, out: WindMotorState): void {
-  out.windSpeed = motor.windSpeed;
-  out.radius = motor.radius;
-  out.rangeIn = motor.rangeIn;
-  out.focus = motor.focus;
 }
 
 /** A VFXSceneDark's fields at one time (VfxSceneDark). */
@@ -546,28 +531,6 @@ export class EffectPose {
     }
   }
 
-  /**
-   * Keyed `VfxWindMotor` channels at the posed time, into `out`.
-   * Returns whether the wind motor is enabled and every node on its chain is active.
-   */
-  windMotorAt(motor: VfxWindMotor, out: WindMotorState): boolean {
-    restWindMotor(motor, out);
-    let enabled = motor.enabled !== false;
-    for (const { animation, slot, track } of this.tracks[motor.node] ?? []) {
-      const keyed = track.windMotor;
-      const clipTime = this.clipTimes[slot];
-      if (!keyed || animation.frames < 1 || Number.isNaN(clipTime)) continue;
-      this.frame(animation, clipTime);
-      const { i, j, u } = this;
-      if (keyed.windSpeed) out.windSpeed = keyed.windSpeed[i] * (1 - u) + keyed.windSpeed[j] * u;
-      if (keyed.radius) out.radius = keyed.radius[i] * (1 - u) + keyed.radius[j] * u;
-      if (keyed.rangeIn) out.rangeIn = keyed.rangeIn[i] * (1 - u) + keyed.rangeIn[j] * u;
-      if (keyed.focus) out.focus = keyed.focus[i] * (1 - u) + keyed.focus[j] * u;
-      if (keyed.enabled) enabled = keyed.enabled[i] !== 0;
-    }
-    return this.compose(motor.node, 0) && enabled;
-  }
-
   /** Whether a clip keys `VfxNodeTrack.particleSystem` curves on node `index`. */
   drivesParticleSystem(index: number): boolean {
     return this.tracks[index]?.some(({ track }) => track.particleSystem) ?? false;
@@ -658,6 +621,25 @@ export class EffectPose {
       if (keyed.enabled) enabled = keyed.enabled[i] !== 0;
     }
     return this.compose(sceneDark.node, 0) && enabled;
+  }
+
+  /** `motor` at the posed time, as its node's clips key it; none while it is off. */
+  windAt(motor: VfxWindMotor): VfxWindMotor | undefined {
+    const now = { ...motor };
+    for (const { animation, slot, track } of this.tracks[motor.node] ?? []) {
+      const keyed = track.wind;
+      const clipTime = this.clipTimes[slot];
+      if (!keyed || animation.frames < 1 || Number.isNaN(clipTime)) continue;
+      this.frame(animation, clipTime);
+      const { i, j, u } = this;
+      const between = (values: number[]) => values[i] * (1 - u) + values[j] * u;
+      if (keyed.speed) now.speed = between(keyed.speed);
+      if (keyed.ramp) now.ramp = between(keyed.ramp);
+      if (keyed.radius && now.shape === 'ball') now.radius = between(keyed.radius);
+      if (keyed.inward) now.inward = keyed.inward[i] !== 0;
+      if (keyed.enabled) now.enabled = keyed.enabled[i] !== 0;
+    }
+    return this.compose(motor.node, 0) && now.enabled && now.speed !== 0 ? now : undefined;
   }
 
   /**

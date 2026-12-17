@@ -1,7 +1,7 @@
 import { Physics } from '@physics';
 import type { AirFlowField } from '@ecs/components/physics/AirFlowComponent';
 import type { DealtAction } from '@ecs/components/physics/WorldActionsComponent';
-import type { Air } from '../air/air';
+import { type Air, atmosphereDensity } from '../air/air';
 import type { MediumForce } from '../air/forces';
 import type { Push } from '../air/momentum';
 import type { Vec3 } from '../core/geometry';
@@ -31,7 +31,7 @@ export function airFlowOf(air: Air, placement: WorldPlacement): AirFlowField {
     w: air.w,
     density: air.density,
     wind: air.wind,
-    ambientDensity: air.reservoir.mass / air.reservoir.volume,
+    ambientDensity: atmosphereDensity(air),
   };
 }
 
@@ -41,7 +41,7 @@ function metresOf<S extends Physics.Volume.Shape>(shape: S, placement: WorldPlac
 
 /**
  * The pushes the air takes for what the scene's casts and moves dealt it by their momentum
- * (WorldActionsComponent, world units): a push as it is, a blast outward from its axis, a
+ * (WorldActionsComponent, world units): a push and a drag as they are, a blast outward from its axis, a
  * vortex loop by the impulse it carries, ρ·Γ·A, in the air its blade went through. A body
  * force (a kick) is not the air's: a force all but uniform over a body of still air is
  * held by the pressure it raises, and what of it would move the air is its edges — a ring of
@@ -59,6 +59,13 @@ export function pushesOf(dealt: readonly DealtAction[], placement: WorldPlacemen
           impulse: [action.impulse[0], action.impulse[1], action.impulse[2]],
         });
         break;
+      case 'drag':
+        pushes.push({
+          shape: metresOf(action.shape, placement),
+          toward: [action.toward[0], action.toward[1], action.toward[2]],
+          taken: action.taken,
+        });
+        break;
       case 'blast':
         pushes.push({ shape: metresOf(action.shape, placement), outward: action.impulse });
         break;
@@ -67,6 +74,8 @@ export function pushesOf(dealt: readonly DealtAction[], placement: WorldPlacemen
         break;
       case 'kick':
       case 'sweep':
+      case 'blow':
+      case 'shatter':
         break;
     }
   }

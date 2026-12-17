@@ -50,7 +50,8 @@ export interface CasterDraw {
  * (hgrp-shading-model §1.5 / §2), and with that term at 1 a character has no hair
  * shadow on the face and no sleeve shadow on the arm. The captured frame also has
  * `_CharacterParams1.z = 1`, which turns the DIRECTIONAL shadow off for characters — so a
- * character's shadows are its own, and this pass covers only the characters.
+ * character's shadows are its own, and this pass covers only the characters. The scene reads the
+ * map too, for the shadow they cast on it (lighting/scene_shadow.wgsl).
  *
  * The volume is the bounding sphere of the shadow-casting HGRP draws, so it is stable as they
  * move (a tight box fit swims). Bind-pose geometry bounds are what the frame carries, so a
@@ -95,7 +96,13 @@ export class CharacterShadowPass {
   // lookup (lighting/character_shadow.wgsl scales both offsets by its slope term).
   shadowParams(): [number, number, number, number] {
     const size = this.targets.getShadowMapSize();
-    return [1 / size, 0, sceneSettings.shadow.strength, this.valid ? 1 : 0];
+    const read = this.valid && sceneSettings.shadow.enabled;
+    return [1 / size, 0, sceneSettings.shadow.strength, read ? 1 : 0];
+  }
+
+  /** Whether the map holds this frame's casters, once `prepare` ran. */
+  get active(): boolean {
+    return this.valid;
   }
 
   lookupOffsets(): [number, number] {
@@ -126,11 +133,12 @@ export class CharacterShadowPass {
 
   /**
    * Fits the light volume to this frame's casters, writes the light camera and resolves the
-   * casters' cutout and dissolve bindings, returning the frame's casters for `execute` and the
-   * scene shadow (encodeCasters). Runs before the SceneLighting uniform is packed, because that
-   * uniform carries the matrix the shading reads.
+   * casters' cutout and dissolve bindings, returning the frame's casters for `execute`. Runs
+   * before the SceneLighting uniform is packed, because that uniform carries the matrix the
+   * shading reads. `sceneReads`: the scene is shadowed this frame and reads the map for the
+   * characters' shadow on it, which keeps the map drawn with the self-shadow switched off.
    */
-  async prepare(frameData: FrameData): Promise<CasterDraw[]> {
+  async prepare(frameData: FrameData, sceneReads: boolean): Promise<CasterDraw[]> {
     this.valid = false;
     const casters = this.casters(frameData);
     const cutouts = new Map<string, GPUBindGroup>();
@@ -147,7 +155,7 @@ export class CharacterShadowPass {
         dissolves.set(key, draw.dissolveGroup);
       }
     }
-    if (!sceneSettings.shadow.enabled || casters.length === 0) {
+    if ((!sceneSettings.shadow.enabled && !sceneReads) || casters.length === 0) {
       return casters;
     }
 
@@ -219,32 +227,16 @@ export class CharacterShadowPass {
       },
     });
 
-    this.encodeCasters(renderPass, frameData, casters, this.ensureCameraBindGroup());
+    this.encodeCasters(renderPass, frameData, casters);
     renderPass.end();
   }
 
-  /** A bind group of the casters' light camera (group 1) over a view-projection buffer. */
-  createCameraBindGroup(label: string, buffer: GPUBuffer): GPUBindGroup {
-    return this.device.createBindGroup({
-      label,
-      layout: this.cameraLayout(),
-      entries: [{ binding: 0, resource: { buffer } }],
-    });
-  }
-
-  /**
-   * Draws this frame's character casters depth-only into an open pass, from the light camera
-   * `camera` holds: this pass's own map, or the scene shadow's. `casters` are those `prepare`
-   * returned for the frame.
-   */
-  encodeCasters(
+  private encodeCasters(
     renderPass: GPURenderPassEncoder,
     frameData: FrameData,
     casters: CasterDraw[],
-    camera: GPUBindGroup,
   ): void {
-    if (casters.length === 0) return;
-    renderPass.setBindGroup(1, camera);
+    renderPass.setBindGroup(1, this.ensureCameraBindGroup());
 
     // Grouped by pipeline: solid, cutout, dissolving, dissolving cutout
     const rank = (draw: CasterDraw) => (draw.cutout ? 1 : 0) + (draw.clips ? 2 : 0);
@@ -326,10 +318,11 @@ export class CharacterShadowPass {
   }
 
   private ensureCameraBindGroup(): GPUBindGroup {
-    this.cameraBindGroup ??= this.createCameraBindGroup(
-      'character_shadow_camera_bind_group',
-      this.cameraBuffer(),
-    );
+    this.cameraBindGroup ??= this.device.createBindGroup({
+      label: 'character_shadow_camera_bind_group',
+      layout: this.cameraLayout(),
+      entries: [{ binding: 0, resource: { buffer: this.cameraBuffer() } }],
+    });
     return this.cameraBindGroup;
   }
 

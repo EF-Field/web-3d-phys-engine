@@ -1,14 +1,12 @@
-import { resolve } from 'path';
 import { defineConfig } from 'vitest/config';
-import { gltfLoader, wgslLoader } from '../../scripts/vite-asset-loaders.ts';
-import { lowerDecorators } from '../../scripts/vite-decorators.ts';
+import { aliasesOf, sourcePlugins } from '../../scripts/vite-sources.ts';
 
-// Mirrors packages/ecs/vitest.config.ts (same shared asset loaders, same alias set — the
-// aliases are also declared in the root tsconfig and web-client's vite config). Node
+// Mirrors packages/ecs/vitest.config.ts (same shared asset loaders; the aliases of what the
+// renderer's source reaches, scripts/vite-sources.ts). Node
 // environment: the renderer's testable surface is pure data/layout code; anything that needs
 // a GPUDevice can only be exercised in the browser.
 export default defineConfig({
-  plugins: [lowerDecorators(), wgslLoader(), gltfLoader()],
+  plugins: sourcePlugins(),
   test: {
     environment: 'node',
     globals: true,
@@ -17,16 +15,6 @@ export default defineConfig({
     testTimeout: 10000,
   },
   resolve: {
-    alias: [
-      { find: /^@ecs\/(.*)/, replacement: resolve(import.meta.dirname, '../ecs/src/$1') },
-      { find: /^@ecs$/, replacement: resolve(import.meta.dirname, '../ecs/src') },
-      { find: /^@renderer\/(.*)/, replacement: resolve(import.meta.dirname, 'src/$1') },
-      { find: /^@renderer$/, replacement: resolve(import.meta.dirname, 'src') },
-      { find: /^@animation\/(.*)/, replacement: resolve(import.meta.dirname, '../animation/src/$1') },
-      { find: /^@animation$/, replacement: resolve(import.meta.dirname, '../animation/src') },
-      { find: /^@workers\/(.*)/, replacement: resolve(import.meta.dirname, '../workers/src/$1') },
-      { find: /^@physics\/(.*)/, replacement: resolve(import.meta.dirname, '../physics/src/$1') },
-      { find: /^@physics$/, replacement: resolve(import.meta.dirname, '../physics/src') },
-    ],
+    alias: aliasesOf('renderer'),
   },
 });

@@ -9,7 +9,6 @@ import {
   frameCameraSubject,
   getActiveCameraComponents,
   resetCameraView,
-  setUltimateShowsSquad,
 } from '../store';
 import { CAMERA_VIEW_PRESETS } from '../../camera/views';
 import {
@@ -17,7 +16,6 @@ import {
   SectionDefinition,
   SelectField,
   SliderField,
-  SwitchField,
   Vec3Field,
 } from './ControlFields';
 import { useMessages } from './messages';
@@ -69,11 +67,6 @@ export function CameraTab() {
               )}
             </div>
             <div className="hgrp-readout-pill">{t.controlHelp}</div>
-            <SwitchField
-              label={t.ultimateShowsSquad}
-              checked={controlMode.ultimateShowsSquad}
-              onCheckedChange={setUltimateShowsSquad}
-            />
             <Button size="1" variant="soft" onClick={exitControl}>
               <LogOut size={12} />
               {t.exitControl}
@@ -151,11 +144,6 @@ export function CameraTab() {
   ];
 
   if (orbitConfig && orbitState) {
-    const pushOrbit = (updates: Partial<typeof orbitConfig>) => {
-      control.updateConfig({ orbit: { ...control.getOrbitConfig()!, ...updates } });
-      bump();
-    };
-
     sections.push({
       id: 'orbit',
       title: t.orbit,
@@ -201,6 +189,17 @@ export function CameraTab() {
             step={0.5}
             onChange={(deg) => {
               control.updateOrbitState({ elevation: (deg * Math.PI) / 180 });
+              bump();
+            }}
+          />
+          <SliderField
+            label={t.fov}
+            value={camera.fov}
+            min={20}
+            max={120}
+            step={1}
+            onChange={(v) => {
+              camera.fov = v;
               bump();
             }}
           />

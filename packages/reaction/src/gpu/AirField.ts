@@ -5,6 +5,7 @@ import {
   type FieldReadback,
   type FieldTiles,
 } from '@renderer/frame/fields';
+import type { FieldMedium } from '@renderer/frame/fields';
 import type { Box } from '../core/geometry';
 import type { Rules } from '../core/rules';
 import { fillWithAtmosphere, settleAirCells, type Air } from '../air/air';
@@ -15,7 +16,7 @@ import { type CellForces, forcedSpeed } from '../air/forces';
 import { AIR_TILE, AIR_TILE_CELLS, type AirChanges, movedCell, TileSet } from '../air/tiles';
 import type { AirTie } from '../air/ties';
 import { moveCells, moveOrigin, slideAir, slideFallen, slideFlow } from '../air/window';
-import { evenStep } from '../solver/pipes';
+import { owedSteps } from '../solver/pipes';
 import { AIR_TOTALS, airParams, airProgram, gasField, gasReference } from './airProgram';
 
 // Steps a frame asks of the GPU at most; time owed past them waits for the next frame
@@ -330,7 +331,8 @@ export class AirField<K = unknown> {
     // The mirror shows the flow as the GPU's step balanced it, never a push as it was given:
     // the pushes on their way only bound the flow the steps are sized for
     if (this.pushes.length > 0) {
-      const gained = gatherPushes(air, this.pushes);
+      const { gained, taken } = gatherPushes(air, this.pushes);
+      write.set('pushTaken', Float32Array.from(taken));
       ['pushX', 'pushY', 'pushZ'].forEach((name, axis) => {
         write.set(name, Float32Array.from(gained.subarray(axis * cells, (axis + 1) * cells)));
       });
@@ -381,9 +383,7 @@ export class AirField<K = unknown> {
         this.restart(frame);
         return undefined;
       }
-      dt = evenStep(this.owed, stable);
-      steps = dt > 0 ? Math.min(MAX_STEPS, Math.round(this.owed / dt)) : 0;
-      this.owed = Math.max(0, this.owed - steps * dt);
+      ({ steps, dt, owed: this.owed } = owedSteps(this.owed, stable, MAX_STEPS));
       if (steps > 0) this.stepped.push({ frame, time: steps * dt });
     }
     const scatter = this.scatterOf(changes);
@@ -463,6 +463,42 @@ export class AirField<K = unknown> {
               if (epoch === this.epoch) this.receive(copy, frame, tiles?.list ?? [], shift);
             },
           },
+    };
+  }
+
+  /**
+   * The droplets the air holds as the renderer draws them, a fog in the world: the grid's where
+   * the GPU steps it (placed by `placement`), the atmosphere's around it. Drawn while the
+   * atmosphere holds droplets or clouds were laid in the grid, so a clear scene pays for no march through empty air; nothing
+   * when the content gives the droplets no optics.
+   */
+  medium(
+    entityId: number,
+    placement: { unit: number; offset: readonly [number, number, number] },
+  ): FieldMedium | undefined {
+    const { air } = this;
+    if (air.vapour < 0) return undefined;
+    if (!air.clouded && !(air.reservoir.condensed[air.vapour] > 0)) return undefined;
+    const optics = this.rules.content.plume.optics[this.rules.substances[air.vapour].id];
+    if (!optics?.condenses) return undefined;
+    const { unit, offset } = placement;
+    return {
+      entityId,
+      key: 'air',
+      program: this.program,
+      field: 'drops',
+      flow: ['east', 'top', 'north'],
+      massExtinction: optics.extinction,
+      around: air.reservoir.condensed[air.vapour] / air.reservoir.volume,
+      albedo: optics.albedo,
+      origin: [
+        offset[0] + air.origin[0] * unit,
+        offset[1] + air.origin[1] * unit,
+        offset[2] + air.origin[2] * unit,
+      ],
+      cellSize: air.cellSize,
+      size: [air.nx, air.ny, air.nz],
+      unit,
     };
   }
 
@@ -792,6 +828,12 @@ export class AirField<K = unknown> {
   ): void {
     const { air, program, references, slots } = this;
     if (!this.uploaded || frame <= this.seen) return;
+    // Ahead of everything else: what the bodies are told they got must not be of a lost air,
+    // which they would hand back to the one that starts over
+    if (!finite(copy)) {
+      this.restart(frame);
+      return;
+    }
     this.seen = frame;
     const { nx, ny, nz, cells, gases, ledger } = air;
     const { tiling } = air.changes;
@@ -931,6 +973,15 @@ export class AirField<K = unknown> {
     this.loadFlow((name) => fieldOf(program, cells, copy.state, name, copy.first));
     for (const { dx, dz } of this.shifts) slideFlow(air, dx, dz);
   }
+}
+
+// Whether every value of a copy is a number: a sum takes on any that is not
+function finite({ state, tiles, sums }: FieldReadback): boolean {
+  let sum = 0;
+  for (const values of [state, tiles, sums]) {
+    for (let i = 0; i < values.length; i++) sum += values[i];
+  }
+  return Number.isFinite(sum);
 }
 
 // The most any cell's faces gained (m/s) from all the pushes on their way together

@@ -15,7 +15,7 @@ struct GLTFVertexInput {
 
 struct GLTFVertexOutput {
     // Invariant: a draw tested _ZTest Equal against a pre-draw of the same geometry from another
-    // module (the opaque fur, passes/hgrp_fur_prepass.wgsl) needs bit-identical depth.
+    // module (the HGRP depth pre-draws, passes/hgrp_depth_prepass.wgsl) needs bit-identical depth.
     @builtin(position) @invariant position: vec4<f32>,
     @location(0) world_position: vec3<f32>,
     @location(1) world_normal: vec3<f32>,

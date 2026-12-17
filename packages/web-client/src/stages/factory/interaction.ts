@@ -153,6 +153,7 @@ export function installFactoryInput(world: World, session: FactorySession): () =
     registerShortcut({
       code: 'Tab',
       key: 'Tab',
+      group: 'factory',
       description: {
         en: 'Switch between viewing and editing the factory',
         zh: '切换查看 / 编辑工厂',
@@ -162,6 +163,7 @@ export function installFactoryInput(world: World, session: FactorySession): () =
     registerShortcut({
       code: 'CapsLock',
       key: 'Caps Lock',
+      group: 'factory',
       description: {
         en: 'Switch between the normal and the build view',
         zh: '切换普通视角 / 建造视角',
@@ -170,12 +172,14 @@ export function installFactoryInput(world: World, session: FactorySession): () =
     registerShortcut({
       code: 'Home',
       key: 'Home',
+      group: 'factory',
       description: { en: 'Reset the camera', zh: '重置相机' },
       handler: () => session.resetCamera(),
     }),
     registerShortcut({
       code: 'KeyR',
       key: 'R',
+      group: 'factory',
       description: {
         en: 'Turn what is being placed, or the selection where it stands',
         zh: '旋转要放置的建筑或传送带，或原地旋转所选',
@@ -185,6 +189,7 @@ export function installFactoryInput(world: World, session: FactorySession): () =
     registerShortcut({
       code: 'KeyM',
       key: 'M',
+      group: 'factory',
       description: { en: 'Building menu', zh: '建筑菜单' },
       handler: () => (session.store.getState().menu ? session.closeMenu() : session.openMenu()),
     }),
@@ -192,6 +197,7 @@ export function installFactoryInput(world: World, session: FactorySession): () =
       registerShortcut({
         code: `Digit${slot + 1}`,
         key: `${slot + 1}`,
+        group: 'factory',
         description: {
           en: `Hotbar slot ${slot + 1}: its building, or pick one`,
           zh: `快捷栏 ${slot + 1}：拿起该建筑，空位则打开菜单选择`,
@@ -202,6 +208,7 @@ export function installFactoryInput(world: World, session: FactorySession): () =
     registerShortcut({
       code: 'KeyE',
       key: 'E',
+      group: 'factory',
       description: {
         en: 'Belt tool: click where the belt starts, then where it ends',
         zh: '传送带工具：点击起点，再点击终点',
@@ -211,6 +218,7 @@ export function installFactoryInput(world: World, session: FactorySession): () =
     registerShortcut({
       code: 'KeyQ',
       key: 'Q',
+      group: 'factory',
       description: {
         en: 'Pipe tool: click where the pipe starts, then where it ends',
         zh: '管道工具：点击起点，再点击终点',
@@ -220,6 +228,7 @@ export function installFactoryInput(world: World, session: FactorySession): () =
     registerShortcut({
       code: 'KeyX',
       key: 'X',
+      group: 'factory',
       description: {
         en: 'Remove the selection; with nothing selected, the remove tool on and off',
         zh: '删除所选；未选中时进入 / 退出拆除模式',
@@ -229,11 +238,13 @@ export function installFactoryInput(world: World, session: FactorySession): () =
     registerShortcut({
       code: 'Copy',
       key: 'Ctrl / ⌘ C',
+      group: 'factory',
       description: { en: 'Copy the selection', zh: '复制所选' },
     }),
     registerShortcut({
       code: 'Paste',
       key: 'Ctrl / ⌘ V',
+      group: 'factory',
       description: {
         en: 'Paste: R turns it, a click places it',
         zh: '粘贴：R 旋转，点击放置',
@@ -242,6 +253,7 @@ export function installFactoryInput(world: World, session: FactorySession): () =
     registerShortcut({
       code: 'Escape',
       key: 'Esc',
+      group: 'factory',
       description: {
         en: 'Cancel, as a right click does: the belt being laid, then back to selecting, then the selection',
         zh: '取消（同右键点击）：先取消正在铺的传送带，再回到选择，再清空所选',

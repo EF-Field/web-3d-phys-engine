@@ -23,7 +23,7 @@ import { System } from '../../core/ecs/System';
 import type { Vec3 } from '../../types/types';
 import { rgba } from '../../utils/color';
 import { PropActionSystem } from '../physics/PropActionSystem';
-import { arcOf } from '../physics/props/facts';
+import { arcOf } from '../physics/props/facts/facts';
 import type { SweepInput } from '../physics/props/protocol';
 
 // Linear colours and opacities when new: a blade's swept slab, a kick's column, a blast as it

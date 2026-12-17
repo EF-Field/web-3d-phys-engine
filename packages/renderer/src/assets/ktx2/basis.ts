@@ -1,6 +1,7 @@
 // basis_universal's transcoder (basis/, the official Emscripten build) driven for one job:
 // a KTX2 file of UASTC blocks in, BC7 or ASTC blocks out, level by level.
 
+import type { DecodedImage } from '../image/decode';
 import type { CompressedTexture, CompressedTextureTarget } from './types';
 
 interface BasisKTX2File {
@@ -49,23 +50,57 @@ export function transcodeKTX2File(
   bytes: ArrayBuffer,
   target: CompressedTextureTarget,
 ): CompressedTexture {
+  return readKTX2File(module, bytes, (file) => {
+    const formats = module.transcoder_texture_format;
+    const format = (target === 'bc7' ? formats.cTFBC7_RGBA : formats.cTFASTC_4x4_RGBA).value;
+    const levels: Uint8Array[] = [];
+    for (let level = 0; level < file.getLevels(); level++) {
+      levels.push(transcodeLevel(file, level, format));
+    }
+    return { kind: 'compressed', target, width: file.getWidth(), height: file.getHeight(), levels };
+  });
+}
+
+/** The texels (RGBA8) of a KTX2 file's largest level no more than `side` across. */
+export function decodeKTX2File(
+  module: BasisModule,
+  bytes: ArrayBuffer,
+  side: number,
+): DecodedImage {
+  return readKTX2File(module, bytes, (file) => {
+    const size = (level: number) => ({
+      width: Math.max(1, file.getWidth() >> level),
+      height: Math.max(1, file.getHeight() >> level),
+    });
+    let level = 0;
+    while (level < file.getLevels() - 1 && Math.max(size(level).width, size(level).height) > side) {
+      level++;
+    }
+    const format = module.transcoder_texture_format.cTFRGBA32.value;
+    return { ...size(level), data: transcodeLevel(file, level, format) };
+  });
+}
+
+function transcodeLevel(file: BasisKTX2File, level: number, format: number): Uint8Array {
+  const data = new Uint8Array(file.getImageTranscodedSizeInBytes(level, 0, 0, format));
+  if (!file.transcodeImage(data, level, 0, 0, format, 0, -1, -1)) {
+    throw new Error(`transcoding level ${level} failed`);
+  }
+  return data;
+}
+
+function readKTX2File<T>(
+  module: BasisModule,
+  bytes: ArrayBuffer,
+  read: (file: BasisKTX2File) => T,
+): T {
   const file = new module.KTX2File(new Uint8Array(bytes));
   try {
     if (!file.isValid()) throw new Error('not a valid KTX2 file');
     if (!file.isUASTC()) throw new Error('not UASTC LDR 4x4');
     if (file.getLayers() > 1 || file.getFaces() > 1) throw new Error('not a plain 2D texture');
     if (!file.startTranscoding()) throw new Error('startTranscoding failed');
-    const formats = module.transcoder_texture_format;
-    const format = (target === 'bc7' ? formats.cTFBC7_RGBA : formats.cTFASTC_4x4_RGBA).value;
-    const levels: Uint8Array[] = [];
-    for (let level = 0; level < file.getLevels(); level++) {
-      const data = new Uint8Array(file.getImageTranscodedSizeInBytes(level, 0, 0, format));
-      if (!file.transcodeImage(data, level, 0, 0, format, 0, -1, -1)) {
-        throw new Error(`transcoding level ${level} failed`);
-      }
-      levels.push(data);
-    }
-    return { kind: 'compressed', target, width: file.getWidth(), height: file.getHeight(), levels };
+    return read(file);
   } finally {
     file.close();
     file.delete();

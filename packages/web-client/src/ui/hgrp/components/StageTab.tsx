@@ -1,19 +1,13 @@
 import { Button, Dialog, Flex, TextField } from '@radix-ui/themes';
-import {
-  ATMOSPHERE_PARAMS,
-  type EnvironmentSource,
-} from '@renderer/webGPU/renderer/sceneEnvironment';
 import { Download, Save, Trash2, Upload } from 'lucide-react';
 import { useState } from 'react';
 import {
   deleteSavedLook,
   exportCurrentLook,
   getStageDebugOptions,
-  hgrpStage,
   importLookFile,
   saveCurrentLook,
   selectLookPreset,
-  setStageGlobalScale,
 } from '../store';
 import {
   ColorField,
@@ -24,12 +18,10 @@ import {
   SwitchField,
   Vec3Field,
 } from './ControlFields';
-import { FLOOR_PARAMS, floorFields } from '../../../stages/backdrop';
-import { ParamFields } from './ParamFields';
-import { WeatherFields } from './WeatherFields';
 import { useMessages } from './messages';
 import { useText, useWorkbench } from './hooks';
 
+/** The picture: the look presets, and the light and the post chain a look is made of. */
 export function StageTab() {
   const looks = useWorkbench((state) => state.looks);
   const activeLookId = useWorkbench((state) => state.activeLookId);
@@ -41,29 +33,17 @@ export function StageTab() {
   const tx = useText();
   const [lookName, setLookName] = useState(t.defaultLookName);
 
-  const opts = getStageDebugOptions();
   const {
     sceneSettings,
-    sceneEnvironment,
-    hgrpEnvironment,
-    hdris,
-    selectHGRPEnvironment,
-    setHGRPSky,
     bloomSettings,
     tonemapSettings,
-    taaSettings,
-    sharpenSettings,
     hgrpRenderSettings,
     hgrpLightRig,
     loadedLightCount,
     lightPages,
     setHGRPLightPage,
-    floorSettings,
-    applyFloorSettings,
     activeSceneLightCount,
-  } = opts;
-  const weather = opts.weather();
-  const wind = opts.wind();
+  } = getStageDebugOptions();
   const currentLook = looks.find((entry) => entry.id === activeLookId);
   const canDelete = Boolean(currentLook && !currentLook.builtin);
 
@@ -114,17 +94,6 @@ export function StageTab() {
               {m.common.import}
             </Button>
           </div>
-          <SliderField
-            label={t.globalScale}
-            value={hgrpStage.globalScale}
-            min={0.1}
-            max={20}
-            step={0.1}
-            onChange={(value) => {
-              setStageGlobalScale(value);
-              bump();
-            }}
-          />
         </div>
       ),
     },
@@ -235,38 +204,6 @@ export function StageTab() {
       ),
     },
     {
-      id: 'backdrop',
-      title: t.backdrop,
-      render: () => (
-        <div className="hgrp-field-list">
-          <ColorField
-            label={t.background}
-            value={sceneSettings.clearColor}
-            onChange={(next) => {
-              sceneSettings.clearColor = [next[0], next[1], next[2]];
-              applyFloorSettings();
-              bump();
-            }}
-          />
-          <ParamFields
-            schema={FLOOR_PARAMS}
-            values={floorSettings}
-            labels={{
-              ...t,
-              floorColorA: floorSettings.mode === 'checker' ? t.floorColorA : t.floorColor,
-            }}
-            optionLabels={t.floorModes}
-            fields={floorFields(floorSettings.mode)}
-            onChange={(name, value) => {
-              (floorSettings as Record<string, unknown>)[name] = value;
-              applyFloorSettings();
-              bump();
-            }}
-          />
-        </div>
-      ),
-    },
-    {
       id: 'light-rig',
       title: t.lightRig,
       badge: `${activeSceneLightCount()} / ${loadedLightCount()}`,
@@ -315,91 +252,8 @@ export function StageTab() {
       ),
     },
     {
-      id: 'environment',
-      title: t.environment,
-      render: () => (
-        <div className="hgrp-field-list">
-          <SelectField
-            label={t.source}
-            value={sceneEnvironment.source}
-            options={[
-              { value: 'hdri', label: t.sources.hdri },
-              { value: 'procedural', label: t.sources.procedural },
-            ]}
-            onValueChange={(value) => {
-              sceneEnvironment.source = value as EnvironmentSource;
-              bump();
-            }}
-          />
-          {sceneEnvironment.source === 'procedural' && (
-            <ParamFields
-              schema={ATMOSPHERE_PARAMS}
-              values={sceneEnvironment.atmosphere}
-              labels={t.atmosphereFields}
-              onChange={(name, value) => {
-                (sceneEnvironment.atmosphere as Record<string, unknown>)[name] = value;
-                bump();
-              }}
-            />
-          )}
-          <SelectField
-            label={t.hdri}
-            value={hgrpEnvironment.hdri}
-            options={hdris.map((hdri) => ({
-              value: hdri.id,
-              label:
-                hgrpEnvironment.loading === hdri.id
-                  ? t.hdriLoading(tx(hdri.label))
-                  : tx(hdri.label),
-            }))}
-            onValueChange={(value) => {
-              const done = selectHGRPEnvironment(value as typeof hgrpEnvironment.hdri);
-              bump();
-              void done.then(bump);
-            }}
-          />
-          <SwitchField
-            label={t.sky}
-            checked={hgrpEnvironment.sky}
-            onCheckedChange={(v) => {
-              setHGRPSky({ sky: v });
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.rotation}
-            value={sceneEnvironment.yaw}
-            min={-180}
-            max={180}
-            step={1}
-            onChange={(v) => {
-              sceneEnvironment.yaw = v;
-              bump();
-            }}
-          />
-        </div>
-      ),
-    },
-    ...(weather
-      ? [
-          {
-            id: 'weather',
-            title: t.weather,
-            badge: weather.preview
-              ? t.weatherBadges.preview
-              : weather.raining
-                ? t.weatherBadges.raining
-                : weather.snowing
-                  ? t.weatherBadges.snowing
-                  : undefined,
-            render: () => <WeatherFields weather={weather} wind={wind} onChange={bump} />,
-          },
-        ]
-      : []),
-    {
       id: 'post',
       title: t.post,
-      defaultOpen: true,
       render: () => (
         <div className="hgrp-field-list">
           <SliderField
@@ -410,80 +264,6 @@ export function StageTab() {
             step={0.01}
             onChange={(v) => {
               sceneSettings.exposure = v;
-              bump();
-            }}
-          />
-          <SelectField
-            label={t.antiAliasing}
-            value={sceneSettings.antiAliasing}
-            options={opts.aaModes.map((mode) => ({ value: mode, label: mode }))}
-            onValueChange={(value) => {
-              sceneSettings.antiAliasing = value as typeof sceneSettings.antiAliasing;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.taaBlend}
-            value={taaSettings.blend}
-            min={0.02}
-            max={0.5}
-            step={0.01}
-            onChange={(v) => {
-              taaSettings.blend = v;
-              bump();
-            }}
-          />
-          <SwitchField
-            label={t.sharpen}
-            checked={sharpenSettings.enabled}
-            onCheckedChange={(value) => {
-              sharpenSettings.enabled = value;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.sharpenAmount}
-            value={sharpenSettings.amount}
-            min={0}
-            max={2}
-            step={0.01}
-            onChange={(v) => {
-              sharpenSettings.amount = v;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.sharpenRadius}
-            value={sharpenSettings.radius}
-            min={0.5}
-            max={3}
-            step={0.05}
-            onChange={(v) => {
-              sharpenSettings.radius = v;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.sharpenThreshold}
-            value={sharpenSettings.threshold}
-            min={0}
-            max={0.1}
-            step={0.001}
-            onChange={(v) => {
-              sharpenSettings.threshold = v;
-              bump();
-            }}
-          />
-          <SelectField
-            label={t.sharpenTaps}
-            value={String(sharpenSettings.taps)}
-            options={[
-              { value: '1', label: t.sharpenTapOptions[1] },
-              { value: '2', label: t.sharpenTapOptions[2] },
-              { value: '4', label: t.sharpenTapOptions[4] },
-            ]}
-            onValueChange={(value) => {
-              sharpenSettings.taps = Number(value) as 1 | 2 | 4;
               bump();
             }}
           />

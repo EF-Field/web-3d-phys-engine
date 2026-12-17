@@ -75,6 +75,11 @@ export const HGRP_ASSET_KINDS = {
   entityIndex: /^_entities\/index\.json$/,
   entityModel: /^_entities\/(?!textures\/)[^/]+\/(?:[^/]+\.glb|preset\.json|clips\/[^/]+\.glb)$/,
   entityTexture: /^_entities\/textures\/[^/]+\.(?:png|ktx2)$/,
+  // The enemies (hgrp-cook convert convertEnemyLibrary, formats/enemies.ts), laid out likewise
+  enemyIndex: /^_enemies\/index\.json$/,
+  enemyModel:
+    /^_enemies\/(?!textures\/)[^/]+\/(?:[^/]+\.glb|preset\.json|avatar(?:\.binding)?\.json|clips\/[^/]+\.glb)$/,
+  enemyTexture: /^_enemies\/textures\/[^/]+\.(?:png|ktx2)$/,
   // The effect library (hgrp-cook vfx): the effects with their materials, published in
   // packs by the folders naming them (hgrp-cook vfx-packs), and the meshes and textures
   // they share; a character's triggers name its effects

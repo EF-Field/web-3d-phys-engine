@@ -1,3 +1,5 @@
+import { loadKernels } from '@kernels/load';
+import type { KernelModule } from '@kernels/module';
 import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
 import RAPIER from '@dimforge/rapier3d-simd-compat';
 import { vec3 } from 'gl-matrix';
@@ -10,8 +12,8 @@ import {
   RigidPropsComponent,
 } from '../../../components/physics/RigidPropsComponent';
 import { createRigidProps } from '../../../entities/rigidProps';
-import { PropFacts, type PropSweep } from '../props/facts';
-import { type PropModel, SimplePropModel, SimulatedPropModel } from '../props/models';
+import { PropFacts, type PropSweep } from '../props/facts/facts';
+import { type PropModel, SimplePropModel, SimulatedPropModel } from '../props/models/models';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
 
 const UNIT = 4;
@@ -38,15 +40,17 @@ function blade(velocity: [number, number, number], mass: number): PropSweep {
 
 describe('the levels of physics, one prop at a time', () => {
   let facts: PropFacts;
+  let kernels: KernelModule;
 
   beforeAll(async () => {
     await RAPIER.init();
     facts = new PropFacts(RAPIER);
+    kernels = await loadKernels();
   });
 
   it('simple: a blade carries what it hits on at its share of its speed and lifts it', () => {
     const out = new Float32Array(3);
-    const model = new SimplePropModel(facts);
+    const model = new SimplePropModel(facts, kernels);
     model.config = {
       ...SIMPLE_PHYSICS,
       sweep: { ...SIMPLE_PHYSICS.sweep, attack: { transfer: 0.5, lift: 1 } },
@@ -56,7 +60,7 @@ describe('the levels of physics, one prop at a time', () => {
   });
 
   it('simulated: a blade hits a leaf at rest as a heavy body hits a light one', () => {
-    const model: PropModel = new SimulatedPropModel(facts);
+    const model: PropModel = new SimulatedPropModel(facts, kernels);
     const out = new Float32Array(3);
     model.strike(out, 0, blade([10, 0, 0], 2), [0, 0, 0], 0.001, UNIT);
     // (1 + e)·M/(M + m) of the blade's speed, along the way it moves, and no lift of its own
@@ -66,7 +70,7 @@ describe('the levels of physics, one prop at a time', () => {
   });
 
   it('simulated: a leaf already outrunning the blade is not hit, nor by a blade of no mass', () => {
-    const model: PropModel = new SimulatedPropModel(facts);
+    const model: PropModel = new SimulatedPropModel(facts, kernels);
     const ahead = Float32Array.of(12, 0, 0);
     model.strike(ahead, 0, blade([10, 0, 0], 2), [0, 0, 0], 0.001, UNIT);
     expect(Array.from(ahead)).toEqual([12, 0, 0]);
@@ -76,7 +80,7 @@ describe('the levels of physics, one prop at a time', () => {
   });
 
   it('simulated: what slides along the blade is carried by friction only, up to its share', () => {
-    const model: PropModel = new SimulatedPropModel(facts);
+    const model: PropModel = new SimulatedPropModel(facts, kernels);
     const out = new Float32Array(3);
     model.strike(out, 0, blade([10, 10, 0], 2), [0, 0, 0], 0.001, UNIT);
     const along = 1.2 * (2 / 2.001) * 10;
@@ -85,7 +89,7 @@ describe('the levels of physics, one prop at a time', () => {
   });
 
   it('simulated: a body part pushes only what it moves into, from where it touches', () => {
-    const model: PropModel = new SimulatedPropModel(facts);
+    const model: PropModel = new SimulatedPropModel(facts, kernels);
     const foot = {
       center: vec3.fromValues(0, 0, 0),
       radius: 1,
@@ -102,10 +106,10 @@ describe('the levels of physics, one prop at a time', () => {
 
   it('frees a heap by a pull upward past its weight at either level, and sideways only simulated', () => {
     const g = 9.81;
-    expect(new SimplePropModel(facts).frees([0, 10, 0], g)).toBe(true);
-    expect(new SimplePropModel(facts).frees([8, 0, 0], g)).toBe(false);
-    expect(new SimulatedPropModel(facts).frees([8, 0, 0], g)).toBe(true);
-    expect(new SimulatedPropModel(facts).frees([4, 0, 0], g)).toBe(false);
+    expect(new SimplePropModel(facts, kernels).frees([0, 10, 0], g)).toBe(true);
+    expect(new SimplePropModel(facts, kernels).frees([8, 0, 0], g)).toBe(false);
+    expect(new SimulatedPropModel(facts, kernels).frees([8, 0, 0], g)).toBe(true);
+    expect(new SimulatedPropModel(facts, kernels).frees([4, 0, 0], g)).toBe(false);
   });
 });
 
@@ -143,7 +147,11 @@ describe('a blade through a heap, at each level', () => {
       })),
     });
     const field = entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName);
-    field.pile = { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3, highlight: false };
+    field.modules = {
+      heap: { cellSize: 2 * LEAF.halfExtents[0] * UNIT, bulk: 3 },
+      clusters: true,
+      crowd: true,
+    };
     await t.run(4);
     return field;
   };
@@ -158,15 +166,16 @@ describe('a blade through a heap, at each level', () => {
         t.world.addEntity(air);
       }
       const field = await heap(t);
-      const pile = t.field(field).pile!;
-      expect(pile.size).toBe(16);
+      const { modules } = t.field(field);
+      const { pose } = modules!.rows;
+      expect(modules!.heap!.size).toBe(16);
       // A blade standing through the row at x = 0.75, across it along z at 30 m/s in a frame
       // Where each leaf is along z, world units: in its heap, flying or a body of its own
       const along = () =>
         Array.from({ length: 16 }, (_, i) => {
           const body = t.bodies(field)[i];
           if (body) return body.translation().z;
-          return pile.pose[i * 7 + 2];
+          return pose[i * 7 + 2];
         });
       const before = along();
       const x = 0.75;

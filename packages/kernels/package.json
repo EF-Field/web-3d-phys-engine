@@ -1,0 +1,14 @@
+{
+  "name": "@web-3d-phys-engine/kernels",
+  "version": "0.1.0",
+  "description": "Batch kernels of Web 3D Phys Engine: tables of rows worked on by a prebuilt WebAssembly (simd128) module.",
+  "type": "module",
+  "scripts": {
+    "build:wasm": "cd crate && RUSTFLAGS='-C target-feature=+simd128' cargo build --release --target wasm32-unknown-unknown && cp target/wasm32-unknown-unknown/release/kernels.wasm ../wasm/kernels.wasm",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "simplex-noise": "4.0.3"
+  },
+  "license": "MIT"
+}

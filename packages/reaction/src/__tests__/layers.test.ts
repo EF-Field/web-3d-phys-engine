@@ -189,3 +189,26 @@ describe('thick wood on fire', () => {
     expect(block.wood).toBeGreaterThan(0.45);
   });
 });
+
+describe('the heat a pilot gave a layer', () => {
+  it('goes with the matter the layer hands on', () => {
+    const surface = createBody(rules, {
+      parts: [{ substance: 'wood', mass: 1e-2 }],
+      temperature: 400,
+      area: 1e-2,
+    });
+    const before = surface.mass;
+    Object.assign(surface.pilot, { temperature: 1200, heat: 50, share: 0.5 });
+    surface.kindling = 20;
+    const layers = [surface];
+    layerBody(rules, layers, 400);
+    expect(layers.length).toBeGreaterThan(1);
+    const left = surface.mass / before;
+    expect(left).toBeLessThan(0.5);
+    expect(surface.pilot.heat).toBeCloseTo(50 * left, 9);
+    expect(surface.kindling).toBeCloseTo(20 * left, 9);
+    // So a step never finds more to char with than the layer holds
+    stepBody(rules, surface, createAir(rules.substances.length), [], 0.05);
+    expect(surface.temperature).toBeGreaterThan(300);
+  });
+});

@@ -4,11 +4,13 @@ import type {
   CombatHook,
   CombatModeDef,
 } from '@ecs/components/combat/CombatStatesComponent';
-import type {
-  CastCenter,
-  CastEffect,
-  CastHitShape,
-  MoveTier,
+import {
+  type CastCenter,
+  type CastEffect,
+  type CastWorldEffect,
+  type CastHitShape,
+  hitVolumes,
+  type MoveTier,
 } from '@ecs/components/combat/CastEffectsComponent';
 import type { SkillDive, SkillMoveWindow } from '@ecs/components/combat/SkillMovesComponent';
 import type {
@@ -40,11 +42,13 @@ import type {
 import { Physics } from '@physics';
 import { curveOf, keyOf, type Skip, SkillValues } from './context';
 import {
+  groundSlam,
   HGRP_LANDING,
   HGRP_LAUNCH_SPREAD,
+  HGRP_BLOW_OFF_HEIGHT,
+  HGRP_MOVE_EFFECTS,
   HGRP_SWEEP,
-  skillEffectHooks,
-  writtenSkills,
+  moveEffectHooks,
 } from './castEffects';
 import { HGRP_FIRE_HEAT, type HGRPHitHeat } from '../physique/data';
 import { HGRP_ULTIMATE_STATES, type HGRPUltimateState } from './ultimateStates';
@@ -92,7 +96,8 @@ export interface HGRPCombatPlan {
   skills: string[];
   // The attack asked in the air: the skill that drops the character (not one of `skills`: it
   // plays in the air), how it drops, and the skill it ends in on landing
-  plunge?: { skill: string; dive: SkillDive; end: string };
+  // Whether its clips bring the character down (SkillDive.descends) is the clips' to say
+  plunge?: { skill: string; dive: Omit<SkillDive, 'descends'>; end: string };
   slots: Omit<SkillSlotsProps, 'keys'>;
   modes: CombatModeDef[];
   // What the casts do on their states and markers: open and close modes, change the keys
@@ -250,13 +255,17 @@ const bundleSkillOf = (battle: HGRPBattle, key: SkillKey): string | undefined =>
 // its modes' attack lists and command mappings give. battle.json also carries skills that combo
 // caches and allow windows only name: another character's, left in timelines copied from that
 // character's, whose montages are that character's Animator's (`missingMontages`). The
-// character never casts them.
+// character never casts them, and a mode copied along with them maps commands to them too.
 function heldSkills(battle: HGRPBattle): Set<string> {
-  const ids = [...battle.bundle.held];
-  for (const mode of battle.modes) {
-    ids.push(...(mode.attacks ?? []), ...(mode.commands ?? []).map(({ skill }) => skill));
-  }
-  return new Set(ids);
+  const own = (id: string) =>
+    (battle.skills[id] ? actionsOf(battle.skills[id], 'animation') : []).every(
+      ({ montage }) => battle.montages[montage],
+    );
+  const mapped = battle.modes.flatMap((mode) => [
+    ...(mode.attacks ?? []),
+    ...(mode.commands ?? []).map(({ skill }) => skill),
+  ]);
+  return new Set([...battle.bundle.held, ...mapped.filter(own)]);
 }
 
 // A mode as the combat modes take it: the skill a fresh attack plays (its command mapping's,
@@ -520,10 +529,7 @@ export function hgrpCombatPlan(
     }));
     if (allowed.length > 0) allows.set(id, allowed);
   }
-  hooks.push(
-    ...castHooks(battle, attackLists, keys, plunge, writtenSkills(battle, base), notes, swing),
-  );
-  hooks.push(...skillEffectHooks(battle, base));
+  hooks.push(...castHooks(battle, attackLists, keys, plunge, notes, swing));
 
   return {
     combo,
@@ -556,21 +562,20 @@ const KEY_TIERS: Readonly<Record<SkillKey, MoveTier>> = {
 };
 
 // What the moves do to the world around by their momentum: every hit of an attack or of a key's
-// skill (bladeSwings) is a sweep of the blade over the swing it lands in, as heavy as its move (a blade that
-// strikes the ground sets off an impact of its own, MotionEffectSystem), and the plunging
-// attack's landing is an impact of the caster's body. The plunging attack sweeps the blade all the
+// skill (bladeSwings) is a sweep of the blade over the swing it lands in, as heavy as its move , and the plunging
+// attack's landing is a blast of the caster's fall. The plunging attack sweeps the blade all the
 // way down and over the swing of its landing's hits: the data hits only as it lands, the blade
 // coming down through all it falls past. A hit that throws its targets up throws
 // what lies in its volumes (launches), and a hit that burns lays heat in its (fireHits), as
 // hot as its move's tier. Every search of a hit box of those skills
-// opens its volumes as a hit area for its frames (hitAreas). A skill whose effects are written
-// (`written`, HGRP_SKILL_EFFECTS) does by its moves only what they say: no sweep, slam or launch
+// opens its volumes as a hit area for its frames (hitAreas). What else a move does is written
+// (HGRP_MOVE_EFFECTS): its slams are then those written, and one whose rows are all it does
+// neither sweeps nor launches
 function castHooks(
   battle: HGRPBattle,
   attacks: readonly string[][],
   keys: Readonly<Record<SkillKey, string[]>>,
   plunge: { skill: string; end: string } | undefined,
-  written: ReadonlySet<string>,
   notes: string[],
   swing: HGRPSwingSpeed | undefined,
 ): CombatHook[] {
@@ -592,7 +597,7 @@ function castHooks(
   const keySweeps = (Object.keys(keys) as SkillKey[]).flatMap((key) =>
     keys[key].flatMap((id) => {
       const skill = battle.skills[id];
-      if (!skill || id === landing || written.has(id)) return [];
+      if (!skill || id === landing || HGRP_MOVE_EFFECTS[id]?.only) return [];
       const sweep: CastEffect = { ...HGRP_SWEEP, tier: KEY_TIERS[key] };
       return bladeSwings(battle, id, skill, swing).map(({ hit, start, end }) =>
         hook(id, aimed(skill, sweep, hit), start, end),
@@ -617,33 +622,34 @@ function castHooks(
     const skill = battle.skills[id];
     return skill ? hitAreas(skill).map((area) => hook(id, area.effect, area.start, area.end)) : [];
   });
-  // A slam is weighed against the plunging attack's landing: without one it has no measure
-  const plungeEnergy = landing && battle.skills[landing]?.blackboard[SLAM_ENERGY_KEY]?.value;
-  const slams = [...new Set([...attacks.flat(), ...Object.values(keys).flat()])].flatMap((id) => {
-    const skill = battle.skills[id];
-    if (!skill || id === landing || !plungeEnergy || written.has(id)) return [];
-    return groundSlams(battle, skill, plungeEnergy).map((slam) =>
-      hook(id, slam.effect, slam.start, slam.end),
-    );
-  });
-  const launched = [...new Set([...attacks.flat(), ...Object.values(keys).flat()])].flatMap(
-    (id) => {
-      const skill = battle.skills[id];
-      if (!skill || written.has(id)) return [];
-      return launches(id, skill, notes).map((launch) =>
-        hook(id, launch.effect, launch.start, launch.end),
-      );
-    },
-  );
-  // A hit burns by its damage's type, whatever move it is of: an attack's as a skill's
-  const burns = damageTypeOf(battle) === FIRE;
-  const burning: [string, MoveTier][] = [
+  // Each move's tier; a skill reached both ways is its key's
+  const tiers = new Map<string, MoveTier>([
     ...attacks.flat().map((id): [string, MoveTier] => [id, 'attack']),
     ...(Object.keys(keys) as SkillKey[]).flatMap((key) =>
       keys[key].map((id): [string, MoveTier] => [id, KEY_TIERS[key]]),
     ),
-  ];
-  const heated = [...new Map(burning).entries()].flatMap(([id, tier]) => {
+  ]);
+  // A slam is weighed against the plunging attack's landing: without one it has no measure
+  const plungeEnergy = landing && battle.skills[landing]?.blackboard[SLAM_ENERGY_KEY]?.value;
+  const slams = [...tiers.keys()].flatMap((id) => {
+    const skill = battle.skills[id];
+    if (!skill || id === landing || !plungeEnergy || HGRP_MOVE_EFFECTS[id]) return [];
+    return groundSlams(battle, skill, plungeEnergy).map((slam) =>
+      hook(id, slam.effect, slam.start, slam.end),
+    );
+  });
+  const launchers = new Set([...attacks.flat(), ...Object.values(keys).flat()]);
+  if (landing) launchers.add(landing);
+  const launched = [...launchers].flatMap((id) => {
+    const skill = battle.skills[id];
+    if (!skill || HGRP_MOVE_EFFECTS[id]?.only) return [];
+    return launches(id, skill, notes).map((launch) =>
+      hook(id, launch.effect, launch.start, launch.end),
+    );
+  });
+  // A hit burns by its damage's type, whatever move it is of: an attack's as a skill's
+  const burns = damageTypeOf(battle) === FIRE;
+  const heated = [...tiers].flatMap(([id, tier]) => {
     const skill = battle.skills[id];
     if (!skill) return [];
     return fireHits(battle, id, skill, HGRP_FIRE_HEAT[tier], burns, notes).map((heat) =>
@@ -660,6 +666,7 @@ function castHooks(
     ...slams,
     ...launched,
     ...heated,
+    ...moveEffectHooks(battle, tiers.keys()),
   ];
 }
 
@@ -788,16 +795,77 @@ function fireHits(
       notes.push(`${id} burns at frame ${start} in volumes it cannot place`);
       return [];
     }
-    const effect: CastEffect = { kind: 'heat', area: { center, shapes }, ...heat };
+    const effect: CastEffect = {
+      kind: 'lay',
+      center,
+      effect: { kind: 'heat', region: hitVolumes(shapes), ...heat },
+    };
     return [{ effect, start, end }];
   });
 }
 
-// A skill's launches: each hit that throws its targets up (`airborne`) throws what lies in the
-// hit volumes its targets were found in, up to the height the data throws them to, against
-// gravity alone. The volumes are those of the last hit box search to keep its targets before
-// the throw, on the caster's root (CastHitShape `known`), or on the search's center where that is
-// the caster; a launch with a volume placed anywhere else is noted, not dealt.
+// s within which the throws of a move are one hit's: the target takes the last, not their sum
+const ONE_THROW = 0.1;
+
+type Throw = Extract<CastWorldEffect, { kind: 'impulse' }>['velocity'];
+
+// The velocity a hit's reaction throws its targets at, m/s in the caster's frame or away from it:
+// `airborne` and `launchUpward` up to their height against gravity alone; `blowOff` and `crush`
+// to land their distance off, up to their height or, with none of their own,
+// HGRP_BLOW_OFF_HEIGHT
+function throwOf(
+  action: HGRPSkillAction,
+  values: SkillValues,
+): { velocity: Throw; ballistic: boolean } | 'unknown' | undefined {
+  const g = Physics.const.GRAVITY;
+  switch (action.kind) {
+    case 'airborne':
+    case 'launchUpward': {
+      const height = values.of(action.height);
+      if (!(height !== undefined && height > 0)) return undefined;
+      return { velocity: [0, Math.sqrt(2 * g * height), 0], ballistic: true };
+    }
+    case 'blowOff':
+    case 'crush': {
+      const distance = values.of(action.distance);
+      if (!(distance !== undefined && distance > 0)) return undefined;
+      const height = (action.height !== null && values.of(action.height)) || HGRP_BLOW_OFF_HEIGHT;
+      const [, up, along] = Physics.Motion.lob([0, 0, 0], [0, 0, distance], height, g);
+      const { type, between, invert } = action.direction;
+      const turn = invert ? -1 : 1;
+      if (between) return 'unknown';
+      if (type === 'sourceForward' || type === 'ownerForward') {
+        return { velocity: [0, up, along * turn], ballistic: true };
+      }
+      if (type === 'sourceToTarget' || type === 'ownerToTarget') {
+        return { velocity: { away: along * turn, up }, ballistic: true };
+      }
+      return 'unknown';
+    }
+    case 'pushBack': {
+      const distance = values.of(action.distance);
+      const duration = values.of(action.duration);
+      if (!(distance && duration)) return undefined;
+      if (action.from.kind !== 'source' && action.from.kind !== 'owner') return 'unknown';
+      const speed = distance / duration;
+      if (action.direction === 'sourceForward') {
+        return { velocity: [0, 0, speed], ballistic: false };
+      }
+      if (action.direction === 'sourceToTarget') {
+        return { velocity: { away: speed, up: 0 }, ballistic: false };
+      }
+      return 'unknown';
+    }
+    default:
+      return undefined;
+  }
+}
+
+// A skill's throws: each hit that throws, blows off or pushes its targets (throwOf) does so to
+// what lies in the hit volumes its targets were found in. The volumes are those of the last hit
+// box search to keep its targets before the throw (any targets, for a hit on the one it found),
+// on the caster's root (CastHitShape `known`), or on the search's center where that is the
+// caster; a throw with a volume or a direction the data does not place is noted, not dealt.
 function launches(
   id: string,
   skill: HGRPSkill,
@@ -805,24 +873,29 @@ function launches(
 ): { effect: CastEffect; start: number; end: number }[] {
   const values = new SkillValues(skill);
   const actions = flatActions(skill.actions);
-  return actions.flatMap((action) => {
-    if (action.kind !== 'airborne' || action.target.kind !== 'context') return [];
-    const height = values.of(action.height);
-    if (!(height !== undefined && height > 0)) return [];
-    const shapes = placedVolumes(actions, action.start, action.target.key);
-    if (shapes.length === 0) {
-      notes.push(`${id} launches at frame ${action.start} from volumes it cannot place`);
+  const thrown = actions.flatMap((action) => {
+    const given = throwOf(action, values);
+    if (!given || !('target' in action)) return [];
+    const { target } = action;
+    if (action.kind === 'airborne' && target.kind !== 'context') return [];
+    const key = target.kind === 'context' ? target.key : undefined;
+    const shapes = placedVolumes(actions, action.start, key);
+    if (given === 'unknown' || shapes.length === 0) {
+      const what = given === 'unknown' ? 'in a direction' : 'from volumes';
+      notes.push(`${id} throws at frame ${action.start} ${what} it cannot place`);
       return [];
     }
-    const speed = Math.sqrt(2 * Physics.const.GRAVITY * height);
     const effect: CastEffect = {
-      kind: 'kick',
-      area: { center: 'caster', shapes },
-      velocity: [0, speed, 0],
-      spread: HGRP_LAUNCH_SPREAD,
-      ballistic: true,
+      kind: 'lay',
+      center: 'caster',
+      effect: { kind: 'impulse', region: hitVolumes(shapes), spread: HGRP_LAUNCH_SPREAD, ...given },
     };
     return [{ effect, start: action.start, end: action.end }];
+  });
+  thrown.sort((a, b) => a.start - b.start);
+  return thrown.filter(({ start }, i) => {
+    const next = thrown[i + 1];
+    return !next || (next.start - start) / skill.frameRate >= ONE_THROW;
   });
 }
 
@@ -884,7 +957,7 @@ function groundSlams(
     const key = `${start} ${JSON.stringify(center)}`;
     if (!center || !(slam > 0) || seen.has(key)) return [];
     seen.add(key);
-    return [{ effect: { kind: 'impact' as const, center, slam }, start, end }];
+    return [{ effect: groundSlam(center, slam), start, end }];
   });
 }
 
@@ -932,12 +1005,18 @@ function aimed(
   return length > 0 ? { ...sweep, aim: [x / length, 0, z / length] } : sweep;
 }
 
-// The hit boxes a skill's timeline searches, each search's volumes over its frames. A volume
-// sized by a value of the skill's blackboard is left out: what it holds is the cast's
+// The hit boxes a skill's timeline searches, each search's volumes over its frames, and those of
+// its auras that strike about the caster. A volume sized by a value of the skill's blackboard is
+// left out: what it holds is the cast's
 function hitAreas(skill: HGRPSkill): { effect: CastEffect; start: number; end: number }[] {
   return skill.actions.flatMap((action) => {
-    if (action.kind !== 'findTarget' || action.search.finder.kind !== 'hitBox') return [];
-    const shapes = action.search.finder.shapes.flatMap((shape) => {
+    const volumes =
+      action.kind === 'findTarget' && action.search.finder.kind === 'hitBox'
+        ? action.search.finder.shapes
+        : action.kind === 'aura' && strikes(action) && action.root.kind === 'owner'
+          ? [action.shape]
+          : [];
+    const shapes = volumes.flatMap((shape) => {
       const area = hitShapeOf(shape);
       return area ? [area] : [];
     });
@@ -1086,14 +1165,19 @@ function swingSpeeds(
   return speeds;
 }
 
-// The frames a skill's blade hits in: its damage actions and the searches of its weapon's hit
-// box (a move whose hits the hit box deals has no damage action of its own), runs of them
-// touching one another one window
+// Whether an aura strikes what it reaches
+const strikes = (action: HGRPSkillAction) =>
+  action.kind === 'aura' && action.actions.some((inner) => inner.kind === 'damage');
+
+// The frames a skill's blade hits in: its damage actions, the searches of its weapon's hit
+// box (a move whose hits the hit box deals has no damage action of its own) and the auras that
+// strike (a dash, hitting all it passes), runs of them touching one another one window
 function bladeHits(skill: HGRPSkill): { start: number; end: number }[] {
   const windows = skill.actions
     .filter(
       (action) =>
         action.kind === 'damage' ||
+        strikes(action) ||
         (action.kind === 'findTarget' && action.search.finder.kind === 'hitBox'),
     )
     .map(({ start, end }) => ({ start, end }))
@@ -1154,17 +1238,17 @@ function asksWithout(conditions: readonly HGRPCondition[], buff: string) {
 }
 
 // The plunge: the bundle's plunging attack start and end skills, both animated. Its clips carry
-// the character down where they move it, and it falls straight where they do not, at the
-// plunging attack's own speed where its settings override the fall
+// the character down where they bring it down, and it falls straight once its start is over
+// where they do not, at the plunging attack's own speed where its settings override the fall
 function plungeOf(battle: HGRPBattle, notes: string[]): HGRPCombatPlan['plunge'] {
   const { plunge } = battle.bundle;
   if (!plunge) return undefined;
-  const { start: skill, end, speed } = plunge;
+  const { start: skill, end, startDuration, speed } = plunge;
   if (!animated(battle, skill) || !animated(battle, end)) {
     notes.push(`plunge ${skill} → ${end} is not in the skill data or plays nothing`);
     return undefined;
   }
-  return { skill, end, dive: speed === null ? {} : { speed } };
+  return { skill, end, dive: { start: startDuration, ...(speed === null ? {} : { speed }) } };
 }
 
 // A ChangeSkillAction as a key change and the cast seconds it is made at, or why it cannot be

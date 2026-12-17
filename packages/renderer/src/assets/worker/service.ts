@@ -5,20 +5,35 @@
 
 import { WebIO } from '@gltf-transform/core';
 import { transfer } from 'comlink';
+import { shardPattern } from '../../geometry/shards/pattern';
 import { convertGLTFClipDocument } from '../gltfAnimations';
 import { applyGLTFDocumentEdits } from '../gltfEdits';
 import { decodeImage } from '../image/decode';
 import { withGLTFCodecs } from '../gltfIO';
 import { parseGLTFDocument } from '../gltfParse';
 import { generateMissingTangents } from '../gltfTangents';
-import { instantiateBasis, transcodeKTX2File, type BasisModule } from '../ktx2/basis';
+import {
+  type BasisModule,
+  decodeKTX2File,
+  instantiateBasis,
+  transcodeKTX2File,
+} from '../ktx2/basis';
+import { isKTX2 } from '../ktx2/file';
 import type { AssetJobKind, AssetJobs } from './protocol';
 import { transferablesOf } from './transfer';
+
+// Texels across a texture a shard's colour is averaged from: a shard shows one colour
+const SHARD_TEXELS = 256;
 
 /** One worker's asset service: its glTF reader and KTX2 transcoder, made when first needed. */
 export function createAssetService() {
   let basis: Promise<BasisModule> | undefined;
   let io: Promise<WebIO> | undefined;
+
+  const transcoder = () => {
+    if (!basis) throw new Error('KTX2 transcoder not initialized');
+    return basis;
+  };
 
   const gltfIO = () => (io ??= withGLTFCodecs(new WebIO()));
 
@@ -29,8 +44,7 @@ export function createAssetService() {
       return decodeImage(new Uint8Array(bytes));
     },
     async ktx2({ bytes, target }) {
-      if (!basis) throw new Error('KTX2 transcoder not initialized');
-      return transcodeKTX2File(await basis, bytes, target);
+      return transcodeKTX2File(await transcoder(), bytes, target);
     },
     async gltf({ source, edits, posed }) {
       const reader = await gltfIO();
@@ -45,6 +59,17 @@ export function createAssetService() {
     async clip({ bytes, modelPaths }) {
       const doc = await (await gltfIO()).readBinary(new Uint8Array(bytes));
       return convertGLTFClipDocument(doc, modelPaths);
+    },
+    async shards({ meshes, textures, cut }) {
+      const texels = await Promise.all(
+        textures.map(async (texture) => {
+          if (!(texture instanceof ArrayBuffer)) return texture;
+          return isKTX2(new Uint8Array(texture))
+            ? decodeKTX2File(await transcoder(), texture, SHARD_TEXELS)
+            : decodeImage(new Uint8Array(texture));
+        }),
+      );
+      return shardPattern(meshes, texels, cut);
     },
   };
 

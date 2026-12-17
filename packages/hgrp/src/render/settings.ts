@@ -1,9 +1,25 @@
+import { paramDefaults, type ParamSchema, type ParamValues } from '@renderer/params/schema';
+
+/** How the family's passes draw. The depth pre-draw leaves the picture the same. */
+export const HGRP_PASS_PARAMS = {
+  depthPrepass: {
+    type: 'bool',
+    default: true,
+    description: 'Lay the character depth first, so each pixel is shaded once',
+  },
+  furVertexLighting: {
+    type: 'bool',
+    default: true,
+    description: 'Evaluate the slow lighting of transparent fur per vertex (slightly smoother)',
+  },
+} as const satisfies ParamSchema;
+
 /**
  * The HGRP family's presentation knobs: what a stage or the workbench dials and the family's
  * draws read each frame. One object per family instance (createHGRPMaterialFamily), owned by
  * whoever created the family.
  */
-export interface HGRPRenderSettings {
+export interface HGRPRenderSettings extends ParamValues<typeof HGRP_PASS_PARAMS> {
   /**
    * How much the bangs cover the brows and eyes they yield to (HGRPHairUnderBrowStage). The
    * stencil yield leaves the brow and the iris fully in front of the bangs, yet in the reference
@@ -37,6 +53,7 @@ export interface HGRPLightRigSettings {
 
 export function createHGRPRenderSettings(): HGRPRenderSettings {
   return {
+    ...paramDefaults(HGRP_PASS_PARAMS),
     hairOverBrowOpacity: 0.5,
     hideShadowShells: false,
     // Rim and fog start off: both wash the showcase picture out

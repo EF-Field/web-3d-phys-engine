@@ -38,7 +38,7 @@ pnpm dev
 
 **Vitest is the only test runner** (Jest was removed 2026-12-03). There is **no root `test`
 script** and no root vitest config — tests run per package. Five packages have a Vitest setup:
-ecs (`packages/ecs/vitest.config.ts`, jsdom + setup file), renderer
+ecs (`packages/ecs/vitest.config.ts`, node environment + setup file), renderer
 (`packages/renderer/vitest.config.ts`, node environment, mirrors the ecs aliases/loaders),
 animation (`packages/animation/vitest.config.ts`, node environment, its own alias only) and
 web-client (`packages/web-client/vitest.config.ts`, node environment, the renderer's aliases;
@@ -71,6 +71,12 @@ SwiftShader loses its device compiling the character shaders) against the gitign
 and for every character does what entering control mode does — the model, every clip its
 locomotion and skills play, every skill effect, their pipelines compiled — failing on anything the
 stage throws or logs as an error. It is skipped without a set. Run it after a re-cook.
+Its `leafFire` suite is the smoke test of burning (`pnpm --filter @web-3d-phys-engine/web-client
+exec vitest run --config vitest.assets.config.ts leafFire --reporter=verbose`, about a minute and a half on an idle
+machine): ten thousand leaves on fire under a character's strikes, held to no error, no value that is
+no number, and the logic tick's budget. Run it when the reactions, the air or the loose props change.
+`leafFireBall` beside it burns a ball of leaves an attractor holds while the character walks and casts;
+what it looks for comes by chance, so run it a few times.
 
 Tests that load a converted glb (clip sampling, root motion, gait speeds, the humanoid binding)
 live in renderer's `assets/__tests__/`: they need the glTF import, which is the renderer's, and
@@ -82,7 +88,7 @@ Test infrastructure caveats:
   devDependencies, Vitest on the same Vite as the app (no second Vite in the lockfile); the package
   configs and test files resolve them from there.
 - Any vitest config that loads renderer/ecs source needs the shared `wgslLoader`/`gltfLoader`
-  plugins from `scripts/vite-asset-loaders.ts` and `lowerDecorators` from `scripts/vite-decorators.ts` (ecs's config uses them; web-client's vite config
+  plugins from `scripts/vite-asset-loaders.ts` and `lowerDecorators` from `scripts/vite-decorators.ts`, taken together as `sourcePlugins()` (`scripts/vite-sources.ts`; ecs's config uses them; web-client's vite config
   imports the same module — don't fork a second copy).
 - Several directories named `test/` contain manual console-logging harnesses, not real tests
   (`renderer/src/webGPU/core/pipeline/test/`, `renderer/src/webGPU/core/shaders/test/`). The
@@ -151,7 +157,7 @@ went into carving one working tree into six per-problem commits.
 
 ### Monorepo layout and module resolution (read this first)
 
-Nine source packages plus an asset submodule:
+Ten source packages plus an asset submodule:
 
 - `packages/ecs` — ECS core plus all game components/systems (including the render *systems*).
 - `packages/animation` — animation data and evaluation, no GPU and no ECS: the clip model and
@@ -160,7 +166,8 @@ Nine source packages plus an asset submodule:
   accumulator) and locomotion (`locomotion/`: the measurements — root motion, gait speed,
   takeoff, a whole set's `measureLocomotion` — and the locomotion state machine built from
   a clip set by role, `graph.ts`). ecs's `entities/controlledCharacter.ts` puts an entity
-  under the player's keys with such a set (`takeCharacterControl` / `releaseCharacterControl`). `AnimatedModel` (`rig.ts`) is the model as animation sees it; the renderer's
+  under the player's keys with such a set (`takeCharacterControl` / `releaseCharacterControl`); `entities/roamer.ts` sets
+  a body of any skeleton going about on its own with three loops (`roam`; the set's enemies). `AnimatedModel` (`rig.ts`) is the model as animation sees it; the renderer's
   `GLTFModel` extends it. The glTF importer of clips (`convertGLTFAnimations`,
   `attachGLTFClips`) stays in the renderer's `assets/`.
 - `packages/physics` — the physics formulas every other package shares, pure functions in SI
@@ -169,14 +176,32 @@ Nine source packages plus an asset submodule:
   (`relax.ts`), the laws of force fields (`field/`: a plane field's uniform acceleration, a point
 source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid drag (`fluid/`: the law and its exact step in `drag.ts`, one file per
   shape for its C_d·A and forces — `plate`, `box`, `sphere`, `upright` — the momentum a body
-  sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`), the shapes things act on
-  (`volume/`: sphere, cylinder, capsule, box — containment, bounds, volume) throws (`motion/launch.ts`: the velocity that lands a body
-  at a point, aimed through drag) and the grids
+  sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`), wind motors
+  (`wind/`: the air a ball or a box of wind blows at a point), the shapes things act on
+  (`volume/`: sphere, cylinder, capsule, box — containment, bounds, volume), throws (`motion/launch.ts`: the velocity that lands a body
+  at a point, aimed through drag), blows that break a body (`impact/`: the impulse a striker passes on, how the pieces burst), a tumbling box against a plane (`contact/`) and the grids
   (`grid/staggered.ts`: staggered-grid sampling; `grid/uniform.ts`: the volume of a shape in each
   cell). A formula a second package needs lives here, never as a copy; world
   units are converted at the caller. Callers import only the namespace, `import { Physics } from
   '@physics'`, so every call names the subset it comes from (`Physics.Fluid.Plate.force`,
   `Physics.Grid.Staggered.velocityAt`). Design: the kb's `design/physics/physics-package.md`.
+- `packages/kernels` — batch kernels on the CPU, no GPU and no ECS: tables of rows in a
+  WebAssembly module's memory (`table.ts`: a column is one or more planes of one `f32` a row,
+  so a kernel reads four neighbouring rows as one vector) and the kernels that work on them
+  (`kernel.ts`: a kernel is an exported name and a params layout, `KernelCall` its params
+  block; `library.ts` declares the ones the module holds — staggered-grid and cell-field
+  sampling, 4D simplex noise matching `simplex-noise`, flight through air, a dying spin's turn,
+  a force field's source over the points it reaches, boxes meeting a plane each). The module is Rust
+  (`crate/`, `wide` over simd128, no wasm-bindgen) and is checked in prebuilt
+  (`wasm/kernels.wasm`; `pnpm --filter @web-3d-phys-engine/kernels build:wasm` rebuilds it,
+  the only step that needs cargo) and `loadKernels` (`load.ts`) instantiates it through Vite's
+  `.wasm?init` import: fetched in a page or a worker, read from the file in a test — one in
+  the `node` environment, since under jsdom Vitest transforms as for a browser and the import
+  fetches a URL no server answers. No row's result depends on another's, so a run of rows
+  is a unit of work (`cutRows`). A kernel repeats a formula of `packages/physics` in `f32` and
+  its test holds it to that formula. It imports no package; ecs's prop simulation runs the
+  flying props' step and the air grid's velocity on it (`PropWorld.kernels`). Design: the
+  kb's `design/compute/compute-jobs.md`.
 - `packages/workers` — the engine's worker pool, no GPU and no ECS: `WorkerPool` (`pool.ts`:
   services shared by the least busy worker or leased to one caller) and what a worker runs to
   offer them (`serve.ts`), over comlink. It imports no package; callers import `@workers/pool` /
@@ -220,10 +245,10 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   and settle with those: `sampleAir` / `depositIntoAir` / `giveToAir`, then `advanceAir`; its flow is the scene's medium
   field: `air/momentum.ts` gives it impulses, `Push`, and reads its velocity at a point, and
   `core/drag.ts` is the force it puts on what it flows past; `air/window.ts` moves the grid by whole cells as a window on an atmosphere without end, what it leaves and what it comes to cover crossing the boundary, and `AirWindowSystem` keeps it on the player's character (`air.absorb`: a layer along the open boundary where the flow is brought to the atmosphere's); `ecs/worldFlow.ts` lays the air in the scene and `AirMomentumSystem` runs it: its flow goes out as ecs's
-  `AirFlowComponent`, and what the characters' moves do to the world by their momentum (sweeps, impacts: ecs's
-  `WorldActionsComponent`, written by the combat `MotionEffectSystem`) comes in as pushes; the body forces of the
+  `AirFlowComponent`, and what the characters' moves do to the world by their momentum (sweeps: ecs's
+  `WorldActionsComponent`, written by the combat `MotionEffectSystem`; blasts, by `BurstSystem`) comes in as pushes; the body forces of the
   casts — magic: pulls, kicks, and the force fields laid in the world as entities of their own
-  (`ForceFieldComponent`, type `areaEffect`, laid by `ForceFieldSystem`, removed by `LifecycleSystem` when their
+  (`ForceFieldComponent`, type `areaEffect`, laid by `createWorldEffect`, removed by `LifecycleSystem` when their
   time is up) — reach the loose props, through `PropActionSystem`, and of them only a field's damping the air,
   a force over a body of still air being held by the pressure it raises).
   `world/` holds a scene's reactions with no ECS in them: the step over carriers (`step.ts`), the
@@ -290,15 +315,18 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   live there too.
 
 **Nothing is ever built as a package.** All cross-package imports go through the `@ecs/*` /
-`@renderer/*` / `@animation/*` / `@factory/*` / `@physics/*` / `@workers/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
+`@renderer/*` / `@animation/*` / `@factory/*` / `@physics/*` / `@kernels/*` / `@workers/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
 across directories. Package-name imports (`@web-3d-phys-engine/*`) do not appear in source, and
 ecs/renderer deliberately declare no workspace dependency on each other (doing so created a pnpm
 cyclic-dependency warning). `packages/renderer`'s `main: dist` + `tsc -b` build script is
 vestigial — nothing consumes `dist`.
 
-Aliases are declared in **places that must stay in sync**: root `tsconfig.json` `paths`,
-`packages/web-client/vite.config.ts` `resolve.alias`, and the vitest configs of ecs, renderer,
-animation, factory, physics, workers, reaction, hgrp and web-client (a package's config lists the aliases of what it may import).
+Aliases are declared in **two places that must stay in sync**: root `tsconfig.json` `paths`
+(what the type checker resolves) and the table in `scripts/vite-sources.ts` (`IMPORTS`: what
+each package's source may import of the others), from which web-client's vite config and every
+package's vitest config take theirs (`aliasesOf('<package>')`; `sourcePlugins()` is the
+decorator lowering and the `.wgsl` / `.gltf` loaders together). A new package is a `paths` entry
+and a row of that table, no edit to any config.
 
 TypeScript uses `module: ESNext` + `moduleResolution: bundler`. Why (and why NodeNext doesn't
 work here, and how to handle a dependency whose `exports` map blocks deep type imports) is
@@ -309,7 +337,7 @@ documented in `docs/toolchain.md` — read it before touching module/resolution 
 Target rule: dependencies flow one way — `web-client → hgrp → ecs → renderer → animation →
 (third-party only)`; ecs, hgrp and web-client also import animation and factory directly
 (`packages/factory`, like animation, imports no other package; the renderer never imports it);
-`packages/physics` and `packages/workers` import no other package and any package may import them; and an `@hgrp`
+`packages/physics`, `packages/kernels` and `packages/workers` import no other package and any package may import them; and an `@hgrp`
 import below web-client is a layering violation. `packages/animation`
 imports no other package: a `@renderer` / `@ecs` import there is a layering violation.
 The renderer owns its input vocabulary (`geometry/`, `assets/`, `material/`, `frame/` — the
@@ -324,12 +352,51 @@ any new renderer→ecs import as a layering violation, not a convenience.
   uniform grid refilled each step and sorted by cell (CSR, typed arrays, no allocation once
   grown; planar columns, volumes visited once per query, close pairs, coarser grids derived
   from finer ones), and `SpatialIndex`, the grids of a step by population, each laid out on its
-  first query after its owner says it `moved`. Neither holds an ECS type, so the prop worker
+  first query after its owner says it `moved`. `KeptGrid` is for what is there in numbers and
+  mostly lies still (the leaf heaps): kept between steps, its things put and removed one at a
+  time. None holds an ECS type, so the prop worker
   and reaction's `core/` use them too. No second hash grid is written anywhere.
+  **What acts somewhere iterates a scope, never the whole field**: whoever knows where something
+  acts this step lays it as boxes in a `Scope`, and a pass goes through what `select` /
+  `selectCells` give for it, its own exact test on top. What changed is handed over as a list
+  (`FieldOutput.written` / `restated`, `PropRows.restated`), never found by looking at
+  everything. A pass that does work on every thing (the flight of all that flies, a self-check)
+  says why in its comment. Design: the kb's `design/engine-architecture/spatial-scope.md`.
   The world's entities are searched through `SpatialGridComponent` (a system `track`s a
   population: components, types, how an entity is placed; `near` / `grid` / `members` read the
   step's grid) and `SpatialGridSystem` (SPATIAL_GRID: starts each step); the dormant 2D gameplay
   systems search the screen-plane populations of `systems/screenPopulations.ts`.
+- **A field of loose props is composed of modules** (`systems/physics/props/modules/`): columns
+  every module reads (`PropRows`: pose, velocity, and which module holds each prop, changed only
+  through `give`) and one `PropModule` for each way props are or thing they do together (in free
+  motion `Flight`, plates, or `Tumbling`, solid boxes; at rest `Heap` or `Lying`; `Clusters`,
+  `Embodied`, `Crowd`, `Fading`), each answering the stages of a call for the props it
+  holds. Modules hand props on by role (`PropRoles`), never naming one another; a cluster is in
+  turn an `Arrangement`, a `Cohesion` and a `Burst`. `RigidPropsComponent.modules` says which a
+  field has, `FieldModules` builds them, `PropStages` runs the stages. A new kind of behaviour is
+  a module, never a subclass or a branch on the kind of prop. Design: the kb's
+  `design/physics/prop-pile-review.md`. The rest of `props/` goes by where it runs and what it
+  answers: `main/` the main thread's side, `simulation/` the world in the worker and its step,
+  `facts/` what acts on the props this call, `models/` how each physics level answers it; at the
+  root only what both threads read (`protocol.ts`, `view.ts`, the backends).
+- **Anything with a mesh can break**: `makeBreakable` (`entities/breakable.ts`) gives an entity —
+  a glTF model, an engine shape or a mesh of its own — its `BreakableComponent`: the mesh cut into boxes of a given size off the main thread,
+  once a mesh and size, with the mass, the threshold (N·s), the energy it bursts with (J/kg), the shards' density and lifetime;
+  hgrp's `makeHGRPBreakable` only names the parts and colours of a set's body for it.
+  `ShatterSystem` breaks it and knows no striker: what lands is a `DealtAction`
+  (`WorldActionsComponent`: a `sweep`, `kick` or `blast`, or a `blow` — a mass at a velocity, a
+  projectile's hit — each against the threshold; `shatter`, laid as a `WorldEffect`, whatever
+  the threshold). Who reacts to a break reads `ShardsComponent` (which body, what impulse, where).
+  The shards are a field of loose props handed over as a `PropTable`, of the modules `Tumbling`,
+  `Lying` and `Fading` (`modules: { motion: 'box', lifetime }`): rows on the kernels with no rapier
+  bodies.
+- **A physical effect is an entity, laid through one entry**: `createWorldEffect`
+  (`entities/areaEffects/worldEffect.ts`; `WorldEffect`: blast, impulse, field, heat, wave, wind, air
+  blade, in SI) is what a cast, a projectile's hit or a stage calls; each effect's own system runs
+  it and none knows who set it off. A move lays one through a cast's `lay` effect
+  (`CastEffectSystem`), and which move lays what is a row of hgrp's `HGRP_MOVE_EFFECTS`
+  (`readers/castEffects.ts`): giving a move an explosion is a row there, never new code. Design:
+  the kb's `design/physics/area-effects.md`.
 - `World` (`packages/ecs/src/core/ecs/World.ts`) is the coordinator — there is no separate
   SystemManager. Systems register with a `SystemPriorities` value (lower = earlier;
   per-group ranges `group * 1000`, step 10 inside a group, so a new system takes a free value
@@ -473,7 +540,7 @@ declaration tables in `packages/hgrp/src/render/material/` (one folder = descrip
 subsystems, permutation, texture slots, field tables, layout/packer, WGSL codegen, GUI schema,
 self-check), which also drive the CPU packer and the bind group layouts. Change the table,
 never a derived copy; `hgrp_outline.wgsl` is the one hand-written group-2 layout left. Pass
-shaders that shade through a material's bind group (eye overlay, brow-through, hair stencil)
+shaders that shade through a material's bind group (depth pre-draw, brow-through)
 carry the material's permutation suffix and get one pipeline per permutation in their stage
 (hgrp `render/`). Numeric gates (`_Pantyhose`, `_EyeHighLight`) stay uniform
 fields; the uniform struct itself is shared by every permutation of a variant.

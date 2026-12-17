@@ -2,13 +2,10 @@ import { Physics } from '@physics';
 import type { VfxParticleSystem, VfxTrails } from '@renderer/assets/vfx/types';
 import { PARTICLE_INSTANCE, PARTICLE_INSTANCE_FLOATS } from '@renderer/frame/types';
 import { mat3, mat4, quat, vec3 } from 'gl-matrix';
+import { matrixRotation } from '../../../utils/matrixRotation';
 import { evalCurve, evalCurve3, evalGradient, evalKeyedCurve, isZeroCurve } from './curves';
 import { createParticleSystemKeys, type EmissionKeys, type ParticleSystemKeys } from './effectPose';
-import {
-  type ActiveForceField,
-  type ActiveWindMotor,
-  evaluateExternalForces,
-} from './externalForces';
+import { type ActiveForceField, evaluateExternalForces } from './externalForces';
 import { fractalNoise } from './noise';
 import { PARTICLE_RANDOMS, ParticleRandom, Salt } from './random';
 import type { ParticleEffectResources, ParticleShapeMesh } from '@renderer/assets/vfx/resources';
@@ -29,7 +26,7 @@ export interface ParticleStepInput {
   spaceCurrent?: mat4;
   // Active force fields and wind motors for systems with `externalForces`
   forceFields?: readonly ActiveForceField[];
-  windMotors?: readonly ActiveWindMotor[];
+  windMotors?: readonly Physics.Wind.PlacedMotor[];
 }
 
 /**
@@ -241,7 +238,7 @@ export class ParticleSystemSimulation {
   private readonly current = mat4.create();
   private readonly emitterCurrent = mat4.create();
   private activeForceFields: readonly ActiveForceField[] | undefined;
-  private activeWindMotors: readonly ActiveWindMotor[] | undefined;
+  private activeWindMotors: readonly Physics.Wind.PlacedMotor[] | undefined;
 
   // Sub-emitters: a system another one emits from (SubModule) does not emit on its own; a
   // system with death sub-emitters records where its particles die, in world space, each step
@@ -367,11 +364,9 @@ export class ParticleSystemSimulation {
     }
 
     const spaceCurr = this.custom && input.spaceCurrent ? input.spaceCurrent : input.current;
-    mat4.getRotation(rotationCurrent, spaceCurr);
-    quat.normalize(rotationCurrent, rotationCurrent);
+    matrixRotation(rotationCurrent, spaceCurr);
     quat.invert(rotationInverse, rotationCurrent);
-    mat4.getRotation(rotationEmitter, input.current);
-    quat.normalize(rotationEmitter, rotationEmitter);
+    matrixRotation(rotationEmitter, input.current);
     quat.invert(rotationEmitterInv, rotationEmitter);
     const dx = input.current[12] - input.previous[12];
     const dy = input.current[13] - input.previous[13];
@@ -551,8 +546,7 @@ export class ParticleSystemSimulation {
     current: vec3,
     dt = this.stepDt > 0 ? this.stepDt : 1,
   ): void {
-    mat4.getRotation(rotationCurrent, this.current);
-    quat.normalize(rotationCurrent, rotationCurrent);
+    matrixRotation(rotationCurrent, this.current);
     quat.invert(rotationInverse, rotationCurrent);
     quat.copy(rotationEmitter, rotationCurrent);
     quat.copy(rotationEmitterInv, rotationInverse);

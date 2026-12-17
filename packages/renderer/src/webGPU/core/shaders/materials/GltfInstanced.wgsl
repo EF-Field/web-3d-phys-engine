@@ -27,7 +27,8 @@ struct InstanceBatchUniforms {
     emission_green: vec4<f32>,
     emission_blue: vec4<f32>,
     // x: the radius kept clear of the batch about the camera's target, in view half heights
-    // (0: none); y: the camera's distance to its target
+    // (0: none); y: the camera's distance to its target; z: 1 when the instances have colours of
+    // their own
     camera_clearance: vec4<f32>,
 }
 
@@ -62,6 +63,17 @@ fn decode_instance_emission(params: vec2<f32>) -> vec3<f32> {
     let packed = u32(params.x);
     let hue = vec3<f32>(f32((packed >> 16u) & 255u), f32((packed >> 8u) & 255u), f32(packed & 255u));
     return hue / 255.0 * params.y;
+}
+
+// A tinted batch's MESH_INSTANCE params.y: sRGB 0xRRGGBB, linear
+fn decode_instance_tint(value: f32) -> vec3<f32> {
+    let packed = u32(value);
+    let srgb = vec3<f32>(vec3<u32>(packed >> 16u, packed >> 8u, packed) & vec3<u32>(255u)) / 255.0;
+    return select(
+        pow((srgb + 0.055) / 1.055, vec3<f32>(2.4)),
+        srgb / 12.92,
+        srgb <= vec3<f32>(0.04045),
+    );
 }
 
 // A bone's pose at a fractional frame, between that row and the next
@@ -164,6 +176,9 @@ fn vs_main(input: GLTFVertexInput, instance: InstanceInput) -> InstancedVertexOu
         output.uv1 = (corner + input.texcoord_1) / batch.atlas.xy;
     }
     output.color = input.color_0;
+    if batch.camera_clearance.z > 0.0 {
+        output.color = vec4<f32>(output.color.rgb * decode_instance_tint(instance.params.y), output.color.a);
+    }
     return output;
 }
 

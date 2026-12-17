@@ -22,6 +22,7 @@ const IBL_MIPS = 6;
 // The source level the spherical harmonics are projected from (32 x 32 per face)
 const SH_LEVEL = 3;
 const FORMAT: GPUTextureFormat = 'rgba16float';
+const WHITE: readonly [number, number, number] = [1, 1, 1];
 // SHAr, SHAg, SHAb and (peak, 0, 0, 0): struct EnvironmentSH in core/uniforms.wgsl
 export const ENVIRONMENT_SH_BYTE_SIZE = 64;
 
@@ -78,6 +79,14 @@ export class EnvironmentBakePass {
     return this.linearSampler!;
   }
 
+  /**
+   * What the environment does to the key light, per channel: the atmosphere's sunlight relative
+   * to the reference sun's; an HDRI leaves it as set.
+   */
+  getKeyLight(): readonly [number, number, number] {
+    return effectiveEnvironmentSource() === 'procedural' ? this.atmosphere.getKeyLight() : WHITE;
+  }
+
   getSHBuffer(): GPUBuffer {
     this.ensureResources();
     return this.shBuffer!;
@@ -89,7 +98,11 @@ export class EnvironmentBakePass {
     const source = effectiveEnvironmentSource();
     const procedural =
       source === 'procedural'
-        ? packAtmosphere(sceneSettings.lightDirection, this.atmosphereData)
+        ? packAtmosphere(
+            sceneEnvironment.atmosphere,
+            sceneSettings.lightDirection,
+            this.atmosphereData,
+          )
         : undefined;
     const key = procedural ? `atmosphere:${procedural.join(',')}` : sceneEnvironment.hdri!;
     if (key === this.bakedKey) {

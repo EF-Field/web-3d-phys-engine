@@ -420,11 +420,13 @@ export type HGRPSkillAction = { start: number; end: number } & (
       search: HGRPSearch;
     }
   | {
-      // The targets `from` names are kept under `key`, as they are (`keeps`) or transformed
+      // The targets `from` names are kept under `key`, as they are (`keeps`), as the places they
+      // stand at (`toPosition`) or transformed some other way
       kind: 'convertTarget';
       key: string;
       from: HGRPTarget;
       keeps: boolean;
+      toPosition: boolean;
     }
   // What a hit does to the targets it reaches, at its frames (the hit reactions): thrown up,
   // blown off, knocked or taken down, pushed back, pulled. Seconds and metres
@@ -437,6 +439,23 @@ export type HGRPSkillAction = { start: number; end: number } & (
       height: HGRPValue;
       duration: HGRPValue;
       speedFactor: number;
+    }
+  | {
+      // Thrown straight up to `height`, kept aloft `duration`
+      kind: 'launchUpward';
+      target: HGRPTarget;
+      height: HGRPValue;
+      duration: HGRPValue;
+    }
+  | {
+      // As a crush, of a target that need not go down
+      kind: 'blowOff';
+      target: HGRPTarget;
+      distance: HGRPValue;
+      distanceRandom: HGRPValue;
+      height: HGRPValue | null;
+      direction: HGRPDirection;
+      duration: HGRPValue;
     }
   | {
       // Blown off `distance` (give or take `distanceRandom`) along `direction`, rising `height`
@@ -465,13 +484,12 @@ export type HGRPSkillAction = { start: number; end: number } & (
       immobilized: number;
     }
   | {
-      // Pushed `distance` over `duration` away from `from`; `direction` is the source's
-      // PushBackDirection value, which its enums do not name; `distanceCurve`: the distance
+      // Pushed `distance` over `duration` along `direction`, whose source is `from`; `distanceCurve`: the distance
       // follows a curve the contract does not carry
       kind: 'pushBack';
       target: HGRPTarget;
       from: HGRPTarget;
-      direction: number;
+      direction: HGRPDirection['type'];
       distance: HGRPValue;
       duration: HGRPValue;
       distanceCurve: boolean;
@@ -559,6 +577,17 @@ export type HGRPSkillAction = { start: number; end: number } & (
       conditions: HGRPCondition[];
       then: HGRPTimelineAction[];
       else: HGRPTimelineAction[];
+    }
+  | {
+      // From `start` to `end`, `actions` run on each target `shape` about `root` reaches, at
+      // most `perTarget` times each (null: every time); the volume `follows` its root or stays
+      // where it opened
+      kind: 'aura';
+      root: HGRPTarget;
+      follows: boolean;
+      perTarget: number | null;
+      shape: HGRPHitShape;
+      actions: HGRPTimelineAction[];
     }
 );
 
@@ -724,8 +753,9 @@ export interface HGRPBattle {
     dodge: string | null;
     // Every attack, active and passive skill the character holds
     held: string[];
-    // The plunging attack's start and end skills, and its own fall speed (null: the world's)
-    plunge: { start: string; end: string; speed: number | null } | null;
+    // The plunging attack's start and end skills, the seconds its start lasts before the fall,
+    // and its own fall speed (null: the world's)
+    plunge: { start: string; end: string; startDuration: number; speed: number | null } | null;
   };
   modes: HGRPMode[];
   // The entity blackboard's defaults

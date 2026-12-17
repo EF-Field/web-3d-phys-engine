@@ -1,5 +1,5 @@
 import { World } from '@ecs/core/ecs/World';
-import { GPUTimingReport, nextGPUTimings } from '@renderer/frame/gpuTimings';
+import { GPUTimingReport, gpuTimingSettings, nextGPUTimings } from '@renderer/frame/gpuTimings';
 import { afterPresentedFrames } from '@renderer/frame/presented';
 import { taaSettleFrames } from '@renderer/webGPU/renderer/passes/TAAPass';
 import { sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
@@ -49,6 +49,7 @@ import {
 //   window.hgrp.apply(request)          a later request, resolved once it is on screen
 //   window.hgrp.gpuTimings()            GPU milliseconds per pass, averaged over the next
 //                                       window of frames (timing stays on afterwards)
+//   window.hgrp.logCompute()            the same with each compute job timed on its own, logged
 //
 // Requests run one at a time, in call order.
 
@@ -263,6 +264,7 @@ export interface HGRPAutomation {
   parse(search: string): HGRPSceneRequest;
   catalog: typeof catalog;
   gpuTimings(): Promise<GPUTimingReport>;
+  logCompute(): Promise<void>;
 }
 
 declare global {
@@ -289,7 +291,31 @@ export function installHGRPAutomation(world: World): void {
     parse: parseHGRPSceneRequest,
     catalog,
     gpuTimings: nextGPUTimings,
+    logCompute,
   };
+}
+
+async function logCompute(): Promise<void> {
+  gpuTimingSettings.computeJobs = true;
+  // The window under way, and one for frames encoded before the switch
+  await nextGPUTimings();
+  await nextGPUTimings();
+  const { passes, steps, span, overlap } = await nextGPUTimings();
+  gpuTimingSettings.computeJobs = false;
+  const jobs = Object.entries(passes)
+    .filter(([label]) => label.startsWith('compute:'))
+    .sort((a, b) => b[1] - a[1])
+    .map(
+      ([label, ms]) =>
+        `  ${label.padEnd(20)} ${ms.toFixed(2)} ms  ${steps[label].toFixed(2)} steps`,
+    );
+  console.log(
+    [
+      `gpu ${span.toFixed(1)} ms, of it ${overlap.toFixed(1)} ms while the frame before still ran`,
+      ...jobs,
+      `  ${'forward'.padEnd(20)} ${(passes.forward ?? 0).toFixed(2)} ms`,
+    ].join('\n'),
+  );
 }
 
 function sceneryIds(): HGRPSceneryId[] {

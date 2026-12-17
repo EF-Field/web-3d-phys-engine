@@ -4,9 +4,9 @@ import type { World } from '@ecs/core/ecs/World';
 import { createPropLauncher } from '@ecs/entities/propLauncher';
 import type { ParamSchema, ParamValues } from '@renderer/params/schema';
 import { hgrpStage } from './characters';
-import { hgrpCubeField, hgrpGroundAhead } from './props';
+import { CUBE_EDGE, hgrpCubeField, hgrpGroundAhead, massOf } from './props';
 
-// Launchers laid by hand to play with the props: each throws the cubes at the controlled
+// Launchers laid by hand to play with the props: each throws cubes of its own density at the controlled
 // character, to be struck as they come. Once laid, a launcher is its entity's components and
 // nothing else: where it stands the transform, its rate, speed and spread the launcher's
 
@@ -21,10 +21,14 @@ export const LAUNCHER_PARAMS = {
   launcherRate: { type: 'f32', default: 1, min: 0.1, max: 20, step: 0.1 },
   // m/s along the ground: slower throws rise higher to reach as far
   launcherSpeed: { type: 'f32', default: 6, min: 1, max: 30, step: 0.5 },
-  // Metres: the disc about the character the cubes land somewhere over
+  // Metres: the disc about the character's middle the cubes come through somewhere
   launcherSpread: { type: 'f32', default: 0.5, min: 0, max: 5, step: 0.1 },
   // Metres over the ground it stands
   launcherHeight: { type: 'f32', default: 1.5, min: 0.2, max: 6, step: 0.1 },
+  // Metres: the edge of the cubes it throws, give or take a fifth
+  launcherSize: { type: 'f32', default: 0.3, min: 0.05, max: 1, step: 0.05 },
+  // Kilograms a cubic metre of them, foam's: a blow knocks them away, the wind moves them
+  launcherDensity: { type: 'f32', default: 30, min: 1, max: 1000, step: 1 },
 } as const satisfies ParamSchema;
 
 export type LauncherSettings = ParamValues<typeof LAUNCHER_PARAMS>;
@@ -36,15 +40,9 @@ function launchersOf(world: World): Entity[] {
     .filter((entity) => entity.getLabel() === LAUNCHER);
 }
 
-/** How many launchers are laid, and how many throws they gave up, the cubes too light to get there. */
-export function hgrpLaunchers(world: World): { count: number; missed: number } {
-  const laid = launchersOf(world);
-  const missed = laid.reduce(
-    (sum, entity) =>
-      sum + entity.getComponent<PropLauncherComponent>(PropLauncherComponent.componentName).missed,
-    0,
-  );
-  return { count: laid.length, missed };
+/** How many launchers are laid. */
+export function hgrpLaunchers(world: World): number {
+  return launchersOf(world).length;
 }
 
 /** Lays a launcher with `settings` ahead of what the middle of the screen looks at. */
@@ -54,6 +52,7 @@ export function addHGRPLauncher(world: World, settings: LauncherSettings): void 
   if (!ground) return;
   const cubes = hgrpCubeField(world);
   const laid = launchersOf(world).length;
+  const size = settings.launcherSize / CUBE_EDGE;
   const entity = createPropLauncher(
     world,
     [ground[0], ground[1] + settings.launcherHeight * unit, ground[2]],
@@ -64,7 +63,8 @@ export function addHGRPLauncher(world: World, settings: LauncherSettings): void 
       rate: settings.launcherRate,
       speed: settings.launcherSpeed,
       spread: settings.launcherSpread,
-      size: [0.8, 1.2],
+      size: [0.8 * size, 1.2 * size],
+      mass: massOf(settings.launcherDensity),
       seed: 17 + laid,
     },
   );

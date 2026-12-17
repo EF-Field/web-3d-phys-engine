@@ -1,15 +1,14 @@
 // Shared Eye-variant fragment shading (brow + iris), used by the material shader
-// (materials/HGRPEye.wgsl), the eye overlay shader (passes/hgrp_eye_overlay.wgsl) and the
-// brow-through shader. The eye model (hgrp-shading-model.md §4): the card's
-// UV square holds a disc of radius 0.5; inside it the shading normal is a gently domed sphere
-// normal and the matcap normal a full one, outside it both are flat. The iris shades through
-// the same ramp path as everything else — the HDR _EyeHighLightColor multiplies the albedo
-// outside the disc and _EyeScatteringColor where the base alpha is set, under the catchlight
-// gate — with the light flattened to the object's horizontal plane, the hemisphere read
-// through the horizontal normal and the cloth environment color. References the common HGRP
-// bindings, the shading core (hgrp_shade_blend, hgrp_light, hgrp_object_to_world) and the
-// permutation's hooks (hgrp_shadow_color, hgrp_ramp, hgrp_eye_matcap, hgrp_emission — sampled
-// at the iris's parallax-shifted UV, as the base color is).
+// (materials/HGRPEye.wgsl). The eye model (hgrp-shading-model.md §4): a card with a matcap takes
+// its shading normal from the disc in its UV square (eye_matcap.wgsl), one without from the
+// mesh. The iris shades through the same ramp path as everything else — the HDR
+// _EyeHighLightColor multiplies the albedo outside the disc and _EyeScatteringColor where the
+// base alpha is set, under the catchlight gate — with the light flattened to the object's
+// horizontal plane, the hemisphere read through the horizontal normal and the cloth
+// environment color. References the common HGRP bindings, the shading core (hgrp_shade_blend,
+// hgrp_light, hgrp_object_to_world) and the permutation's hooks (hgrp_shadow_color,
+// hgrp_ramp, hgrp_eye_matcap, hgrp_emission — sampled at the iris's parallax-shifted UV, as
+// the base color is).
 
 fn hgrp_shade_eye(
     uv0: vec2<f32>,
@@ -22,21 +21,13 @@ fn hgrp_shade_eye(
     let n = normalize(world_normal);
     let t = normalize(world_tangent);
     let b = normalize(world_bitangent);
-    let tbn = mat3x3<f32>(t, b, n);
     let view_dir = normalize(mvp.camera_pos - world_position);
     let view_tangent = normalize(vec3<f32>(dot(view_dir, t), dot(view_dir, b), dot(view_dir, n)));
 
-    // The UV disc and the two sphere normals derived from it
-    let p = fract(uv0) - 0.5;
-    let r2 = dot(p, p);
-    let outside = step(0.25, r2);
-    let q = p * 2.0;
-    let qz = max(1e-8, sqrt(1.0 - clamp(dot(q, q), 0.0, 1.0)));
-    let s = hgrp_material.matcap_normal_scale;
-    let n_matcap = normalize(tbn * vec3<f32>(-s * q, qz));
-    let n_shade = normalize(tbn * mix(vec3<f32>(0.125 * s * q, qz), vec3<f32>(0.0, 0.0, 1.0), outside));
-
-    let matcap = hgrp_eye_matcap(view_tangent, r2, n_matcap);
+    let disc = fract(uv0) - 0.5;
+    let outside = step(0.25, dot(disc, disc));
+    let matcap = hgrp_eye_matcap(view_tangent, disc, t, b, n);
+    let n_shade = matcap.n_shade;
     let uv = uv0 - matcap.uv_offset;
     let base = hgrp_base_color_sampled(uv, ramp_sampler);
     // The shadow color grades the base color; the HDR multipliers apply to the lit albedo only

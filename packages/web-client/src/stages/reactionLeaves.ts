@@ -11,7 +11,7 @@ import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createRigidProps, scatterProps } from '@ecs/entities/rigidProps';
-import { PropWorldSystem } from '@ecs/systems/physics/props/PropWorldSystem';
+import { PropWorldSystem } from '@ecs/systems/physics/props/main/PropWorldSystem';
 import type { Vec3 } from '@reaction/core/geometry';
 import { hgrpLeafLook } from './hgrp/proceduralLooks';
 

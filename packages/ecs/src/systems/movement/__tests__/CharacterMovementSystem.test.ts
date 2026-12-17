@@ -194,7 +194,7 @@ describe('CharacterMovementSystem', () => {
     const cast = world.createComponent(SkillCastComponent, {}) as SkillCastComponent;
     const moves = world.createComponent(SkillMovesComponent, {
       bySkill: new Map(),
-      dives: new Map([['plunge', { speed: 10 }]]),
+      dives: new Map([['plunge', { start: 0.5, descends: true, speed: 10 }]]),
     }) as SkillMovesComponent;
     const [character] = world.getEntitiesWithComponents([MoveIntentComponent]);
     character.addComponent(cast);
@@ -224,5 +224,32 @@ describe('CharacterMovementSystem', () => {
     await world.updateRender(1);
     expect(movement.jumping).toBe(false);
     expect(feet()[1]).toBe(0);
+  });
+
+  it('drops straight once the start of a dive is over whose clips never bring it down', async () => {
+    movement.tuning = testTuning({ jumpHeight: 1, jumpDelay: 0 });
+    const cast = world.createComponent(SkillCastComponent, {}) as SkillCastComponent;
+    const moves = world.createComponent(SkillMovesComponent, {
+      bySkill: new Map(),
+      dives: new Map([['plunge', { start: 0.5, descends: false, speed: 10 }]]),
+    }) as SkillMovesComponent;
+    const [character] = world.getEntitiesWithComponents([MoveIntentComponent]);
+    character.addComponent(cast);
+    character.addComponent(moves);
+    intent.jump = true;
+    await world.updateRender(0.25);
+    const height = movement.height;
+
+    cast.begin('plunge');
+    vec3.set(motion.translation, 0, 0, 0);
+    curves.values.set(animatorHash('RootMotionWeight'), 1);
+    await world.updateRender(0.1);
+    expect(movement.height).toBe(height);
+
+    cast.elapsed = 0.5;
+    await world.updateRender(0.05);
+    expect(movement.height).toBeCloseTo(height - 0.5, 6);
+    await world.updateRender(1);
+    expect(movement.jumping).toBe(false);
   });
 });
