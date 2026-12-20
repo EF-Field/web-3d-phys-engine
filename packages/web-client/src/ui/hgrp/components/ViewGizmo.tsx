@@ -1,4 +1,4 @@
-import { orbitCameraBy, viewFromAxis } from '../store';
+import { orbitCameraBy, viewFromAxis } from '../../workbench/world';
 import { AxisGizmo } from './AxisGizmo';
 import { useMessages } from './messages';
 import { useViewBasis } from './hooks';

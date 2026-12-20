@@ -2,7 +2,10 @@ import type { ReadonlyQuat, ReadonlyVec3, vec3 } from 'gl-matrix';
 import type { CameraImpulse } from '@animation/camera/impulse';
 import type { Curve } from '@animation/curve';
 import type { AnimParamWrite, AnimProgram } from '@animation/graph/program';
+import type { EntityRenderVfxAsset } from '@renderer/assets/vfx/resources';
+import type { SoundBank } from '../../audio/SoundBank';
 import { Component } from '../../core/ecs/Component';
+import type { CastHitShape } from './CastEffectsComponent';
 import type {
   LoadedSkillEffect,
   SkillEffectAction,
@@ -174,6 +177,14 @@ export interface ProjectileTemplate {
   // The skill the projectile casts while it flies: its main and launch effects
   // (SkillSpawnLibrary.effects)
   skill: string;
+  // Metres about it in which it meets a body
+  radius: number;
+  // Sound events: as it is launched, all along its flight, and as it reaches its target or ends
+  sounds: { launch?: string; loop?: string; reach?: string; finish?: string };
+  // What is heard where it meets a body, the first time it meets each, and where it reaches its
+  // target, which is then the target of the actions
+  onHit: readonly SkillSpawnAction[];
+  onReach: readonly SkillSpawnAction[];
 }
 
 export type SkillSpawnAction =
@@ -182,6 +193,8 @@ export type SkillSpawnAction =
       // Seconds into the cast
       start: number;
       entity: SkillSpawnedEntity;
+      // The name it is kept under for later actions to stand on
+      key?: string;
       // What it casts on being born; undefined, nothing
       skill: string | undefined;
       at: SkillSpawnPoint;
@@ -204,6 +217,16 @@ export type SkillSpawnAction =
       kind: 'finish';
       start: number;
       of: SkillSpawnAnchor;
+    }
+  | {
+      // The renderers of the entities `on` names wear the render VFX of `effect`
+      // (VfxEffect.entityVfx) until `end`, or, left undefined, for as long as the effect runs
+      // (EffectAction on a context target)
+      kind: 'wear';
+      start: number;
+      end: number | undefined;
+      effect: string;
+      on: SkillSpawnAnchor;
     }
   | {
       // Keeps under `key` the targets `finder` picks around `center` (its root or point, put
@@ -240,6 +263,36 @@ export type SkillSpawnAction =
       at: SkillSpawnPoint | 'view';
     }
   | {
+      // A sound event (PlaySoundAction), from the entity or point `at` names. Ended within
+      // `interrupt` seconds of its start it is cut short over `interruptFade`; later, it stops over
+      // `stopFade` as the action ends, or rings out (null)
+      kind: 'sound';
+      start: number;
+      end: number;
+      event: string;
+      at: SkillSpawnAnchor;
+      stopFade: number | null;
+      interrupt: number;
+      interruptFade: number;
+    }
+  | {
+      // The host says something at `trigger` (VoiceTriggerAction, SpeakerComponent); its cast cut
+      // short within `interrupt` seconds of the start cuts that short, too
+      kind: 'voice';
+      start: number;
+      trigger: string;
+      interrupt: number;
+    }
+  | {
+      // The sounds of a hit (DamageAction), on each body that stands in it: within `shapes` on the
+      // root of `around`, or, without shapes, at `around` itself
+      kind: 'hit';
+      start: number;
+      sounds: readonly string[];
+      shapes: readonly CastHitShape[] | undefined;
+      around: SkillSpawnAnchor;
+    }
+  | {
       // Changes a value of the cast (ModifyDynamicBlackboard), which later branches read
       kind: 'value';
       start: number;
@@ -266,11 +319,15 @@ export interface SkillSpawnLibrary {
   spawns: ReadonlyMap<string, readonly SkillSpawnAction[]>;
   effects: ReadonlyMap<string, readonly SkillEffectAction[]>;
   loaded: Map<string, LoadedSkillEffect>;
+  // The render VFX the `wear` actions' effects bring, by name
+  rendererVfx: Map<string, EntityRenderVfxAsset>;
   models: Map<string, SkillSpawnModel>;
   // Seconds
   durations: ReadonlyMap<string, number>;
   // By skill id, the values a cast of it starts with, for the keys its `value` actions write
   values: ReadonlyMap<string, ReadonlyMap<string, number>>;
+  // What the sound events named are; none is heard without
+  sounds?: SoundBank;
 }
 
 export interface SkillSpawnsProps {
@@ -338,5 +395,6 @@ const EMPTY_LIBRARY: SkillSpawnLibrary = {
   loaded: new Map(),
   models: new Map(),
   durations: new Map(),
+  rendererVfx: new Map(),
   values: new Map(),
 };

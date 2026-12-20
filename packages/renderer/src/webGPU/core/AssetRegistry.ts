@@ -149,6 +149,15 @@ export class AssetRegistry {
     this.candidates.add(assetId);
   }
 
+  /**
+   * Whether `assetId` is registered, so that a loader need not load it. One its last user left
+   * is kept then as if just loaded: whoever asked for it uses it later than the next `collect`.
+   */
+  reuse(assetId: string): boolean {
+    this.candidates.delete(assetId);
+    return this.assets.has(assetId);
+  }
+
   /** Keeps `assetId` for the page's lifetime, whoever uses it. */
   persist(assetId: string): void {
     const descriptor = this.assets.get(assetId);

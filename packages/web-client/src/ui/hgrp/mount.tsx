@@ -5,8 +5,9 @@ import { registerShortcut } from '../shortcuts';
 import { installUIVisibility } from '../visibility';
 import { MobileWorkbenchApp } from './components/MobileWorkbenchApp';
 import { WorkbenchApp } from './components/WorkbenchApp';
-import { isMobileDevice } from '@ecs/utils/platform';
+import { usesMobileUI } from '../workbench/mobile/MobileShell';
 import { HGRP_SQUAD_SIZE } from '../../stages/hgrp/control';
+import { connectCutscene } from './cutscene';
 import { connectEditor } from './editor';
 import {
   connectHGRPWorkbench,
@@ -15,6 +16,7 @@ import {
   isLeadingSquad,
   isTimeStopped,
   switchControl,
+  toggleClipPicker,
   toggleFirstPerson,
   toggleFreeCamera,
   toggleInspector,
@@ -28,14 +30,6 @@ import './styles/tokens.css';
 import './styles/workbench.css';
 import './styles/mobile.css';
 
-// `?layout=mobile` / `?layout=desktop` pick a workbench regardless of the device (`ui` is the scene request's)
-function usesMobileUI(): boolean {
-  const layout = new URLSearchParams(location.search).get('layout');
-  if (layout === 'mobile') return true;
-  if (layout === 'desktop') return false;
-  return isMobileDevice();
-}
-
 export function mountHGRPWorkbench(world: World): () => void {
   installUIVisibility();
 
@@ -45,6 +39,7 @@ export function mountHGRPWorkbench(world: World): () => void {
 
   const disconnect = connectHGRPWorkbench(world);
   const disconnectEditor = connectEditor();
+  const disconnectCutscene = connectCutscene();
   const root = createRoot(host);
   root.render(usesMobileUI() ? <MobileWorkbenchApp /> : <WorkbenchApp />);
 
@@ -107,11 +102,23 @@ export function mountHGRPWorkbench(world: World): () => void {
     key: 'V',
     group: 'character',
     description: {
-      en: 'See from the character’s eyes, or leave them (under control the wheel all the way in / out too)',
-      zh: '进入 / 退出第一人称（操控时滚轮推到最近再推一次也可进入，往外拉退出）',
+      en: 'See from the character’s eyes, or leave them',
+      zh: '进入 / 退出第一人称',
     },
     handler: toggleFirstPerson,
     when: canToggleFirstPerson,
+  });
+
+  const offClipPicker = registerShortcut({
+    code: 'KeyN',
+    key: 'N',
+    group: 'character',
+    description: {
+      en: 'Pick a clip for the character to play; moving or acting ends it',
+      zh: '选一个动作播放；移动或出招会打断',
+    },
+    handler: toggleClipPicker,
+    when: isControlling,
   });
 
   const offStateMachine = registerShortcut({
@@ -167,6 +174,7 @@ export function mountHGRPWorkbench(world: World): () => void {
     offInspector();
     offTimeStop();
     offFirstPerson();
+    offClipPicker();
     offStateMachine();
     offSlower();
     offFaster();
@@ -175,6 +183,7 @@ export function mountHGRPWorkbench(world: World): () => void {
     for (const off of offSquad) off();
     for (const off of offSkills) off();
     root.unmount();
+    disconnectCutscene();
     disconnectEditor();
     disconnect();
     host.remove();

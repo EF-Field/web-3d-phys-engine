@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createGltfBox } from '../gltfBox';
+import { GLTF_VERTEX_FLOATS } from '../gltfVertex';
 
-const FLOATS = 26;
+const FLOATS = GLTF_VERTEX_FLOATS;
 
 describe('createGltfBox', () => {
   it('winds every triangle counter-clockwise seen from outside, along its face normal', () => {

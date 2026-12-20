@@ -1,51 +1,17 @@
-import { Loader2 } from 'lucide-react';
-import type { HGRPLoadProgress } from '@hgrp/prefabs/character';
 import type { HGRPControlLoad } from '../../../stages/hgrp/control';
 import { WorkbenchLoad } from '../store';
 import { type Messages, useMessages } from './messages';
 import { useText, useWorkbench } from './hooks';
+import {
+  LoadCard,
+  LoadDetail,
+  LoadStack,
+  loadFraction,
+  loadPhaseText,
+} from '../../workbench/LoadProgress';
 
 export function useLoads(): readonly WorkbenchLoad[] {
   return useWorkbench((state) => state.loads);
-}
-
-function megabytes(bytes: number): string {
-  return (bytes / (1024 * 1024)).toFixed(1);
-}
-
-function fraction(progress: HGRPLoadProgress): number | undefined {
-  if (progress.phase !== 'download') return undefined;
-  return progress.total > 0 ? Math.min(1, progress.loaded / progress.total) : 0;
-}
-
-function phaseText(progress: HGRPLoadProgress, t: Messages['load']): string {
-  switch (progress.phase) {
-    case 'download':
-      return t.download(
-        megabytes(progress.loaded),
-        megabytes(progress.total),
-        progress.filesDone,
-        progress.files,
-      );
-    case 'processing':
-      return t.processing(megabytes(progress.total));
-    case 'setup':
-      return t.setup;
-  }
-}
-
-// Determinate while bytes are counted; once everything is in, the remaining steps have no
-// measurable size and the bar sweeps instead
-export function LoadBar({ progress }: { progress: HGRPLoadProgress }) {
-  const value = fraction(progress);
-  return (
-    <div className={`hgrp-load-bar${value === undefined ? ' indeterminate' : ''}`}>
-      <div
-        className="hgrp-load-bar-fill"
-        style={value === undefined ? undefined : { width: `${value * 100}%` }}
-      />
-    </div>
-  );
 }
 
 function controlLoadText(
@@ -67,27 +33,18 @@ function ControlLoadToast({ members }: { members: readonly HGRPControlLoad[] }) 
   const arriving = total > 0 && done < total;
   const value = arriving ? done / total : undefined;
   return (
-    <div className="hgrp-load-toast hgrp-glass-panel">
-      <div className="hgrp-load-toast-row">
-        <Loader2 size={13} className="hgrp-spin" />
-        <span className="hgrp-load-toast-name">{t.enteringControl}</span>
-        {value !== undefined && (
-          <span className="hgrp-mono hgrp-load-toast-pct">{Math.round(value * 100)}%</span>
-        )}
-      </div>
-      <div className={`hgrp-load-bar${value === undefined ? ' indeterminate' : ''}`}>
-        <div
-          className="hgrp-load-bar-fill"
-          style={value === undefined ? undefined : { width: `${value * 100}%` }}
-        />
-      </div>
-      {/* One record per squad slot, in slot order */}
-      {members.map((member, slot) => (
-        <span key={slot} className="hgrp-mono hgrp-load-toast-detail">
-          {tx(member.name)} · {controlLoadText(member, t)}
-        </span>
-      ))}
-    </div>
+    <LoadCard
+      label={t.enteringControl}
+      value={value}
+      details={
+        // One record per squad slot, in slot order
+        members.map((member, slot) => (
+          <LoadDetail key={slot}>
+            {tx(member.name)} · {controlLoadText(member, t)}
+          </LoadDetail>
+        ))
+      }
+    />
   );
 }
 
@@ -98,24 +55,16 @@ export function LoadToast() {
   const tx = useText();
   if (loads.length === 0 && !control) return null;
   return (
-    <div className="hgrp-load-toast-wrap" role="status" aria-live="polite">
+    <LoadStack>
       {control && <ControlLoadToast members={control} />}
-      {loads.map(({ assetId, name, progress }) => {
-        const value = fraction(progress);
-        return (
-          <div key={assetId} className="hgrp-load-toast hgrp-glass-panel">
-            <div className="hgrp-load-toast-row">
-              <Loader2 size={13} className="hgrp-spin" />
-              <span className="hgrp-load-toast-name">{t.loading(tx(name))}</span>
-              {value !== undefined && (
-                <span className="hgrp-mono hgrp-load-toast-pct">{Math.round(value * 100)}%</span>
-              )}
-            </div>
-            <LoadBar progress={progress} />
-            <span className="hgrp-mono hgrp-load-toast-detail">{phaseText(progress, t)}</span>
-          </div>
-        );
-      })}
-    </div>
+      {loads.map(({ assetId, name, progress }) => (
+        <LoadCard
+          key={assetId}
+          label={t.loading(tx(name))}
+          value={loadFraction(progress)}
+          details={<LoadDetail>{loadPhaseText(progress, t)}</LoadDetail>}
+        />
+      ))}
+    </LoadStack>
   );
 }

@@ -2,6 +2,7 @@
 // result, the one place both sides take their types from.
 
 import type { AnimationClip } from '@animation/clip/types';
+import type { ClipSkeleton } from '@animation/retarget/branch';
 import type { ShardCut, ShardMesh, ShardPattern, ShardTexture } from '../../geometry/shards/types';
 import type { GLTFDocumentEdits } from '../gltfEdits';
 import type { ParsedGLTFModel } from '../gltfParse';
@@ -29,10 +30,15 @@ export interface AssetJobs {
     };
     output: ParsedGLTFModel;
   };
-  // A clip file's animations, addressed to the nodes of the model it is joined onto
+  // A clip file's animations, addressed to the nodes of the model it is joined onto; with
+  // `withSkeleton`, the skeleton it was baked on too
   clip: {
-    input: { bytes: ArrayBuffer; modelPaths: ReadonlyMap<string, number> };
-    output: { animations: AnimationClip[]; droppedChannels: number };
+    input: {
+      bytes: ArrayBuffer;
+      modelPaths: ReadonlyMap<string, number>;
+      withSkeleton?: boolean;
+    };
+    output: { animations: AnimationClip[]; droppedChannels: number; skeleton?: ClipSkeleton };
   };
   // A model at rest cut into boxes (geometry/shards), coloured from its base
   // colour textures: files (KTX2 or an image), or their texels

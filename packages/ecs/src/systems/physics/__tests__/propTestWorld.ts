@@ -1,4 +1,4 @@
-import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import type RAPIER from '@dimforge/rapier3d-simd/rapier.js';
 import { ColliderComponent } from '../../../components/physics/ColliderComponent';
 import type { RigidPropsComponent } from '../../../components/physics/RigidPropsComponent';
 import { WorldActionsComponent } from '../../../components/physics/WorldActionsComponent';

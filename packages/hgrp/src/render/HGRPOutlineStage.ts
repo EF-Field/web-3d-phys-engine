@@ -19,6 +19,7 @@ import { DrawItem, drawBindGroup } from '@renderer/webGPU/renderer/frame/DrawLis
 import { drawGeometryId } from '@renderer/webGPU/core/drawOwnership';
 import { HGRPMaterialBinder } from './HGRPMaterialBinder';
 import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/shadingResources';
+import { sceneDepthCompare } from '@renderer/frame/sceneDepth';
 
 /**
  * Depth comparison of one material's outline hull, from `_OutlineZTest`.
@@ -263,7 +264,7 @@ export class HGRPOutlineStage {
           depthStencil: {
             format: this.context.getDepthStencilFormat(),
             depthWriteEnabled: true,
-            depthCompare,
+            depthCompare: sceneDepthCompare(depthCompare),
             ...(hairHull ? HAIR_HULL_STENCIL : {}),
           },
         };

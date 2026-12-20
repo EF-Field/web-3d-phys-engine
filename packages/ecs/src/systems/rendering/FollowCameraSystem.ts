@@ -2,6 +2,7 @@ import { Physics } from '@physics';
 import { PlayerControlComponent } from '../../components/movement/PlayerControlComponent';
 import { Input3DComponent } from '../../components/interaction/Input3DComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
+import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
 import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
 import { CameraControlComponent } from '../../components/rendering/camera/CameraControlComponent';
@@ -9,16 +10,9 @@ import type { CameraControlState } from '../../components/rendering/camera/Camer
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
-import { isSceneSurfaceEvent } from '../../utils/sceneSurface';
 import { wrapAngle } from '../movement/angles';
 import { withinNeck } from '../movement/facing';
-import {
-  FIRST_PERSON_PITCH,
-  firstPersonOf,
-  firstPersonSettings,
-  headPoints,
-  setFollowView,
-} from './firstPerson';
+import { FIRST_PERSON_PITCH, firstPersonOf, firstPersonSettings, headPoints } from './firstPerson';
 import { wheelZoomFactor } from './wheelZoom';
 import { mat4, vec3 } from 'gl-matrix';
 
@@ -27,9 +21,6 @@ import { mat4, vec3 } from 'gl-matrix';
 const EYE_DAMPING = 0.05;
 // The same for a view the head turns
 const HEAD_DAMPING = 0.12;
-// Wheel events closer together than this, in ms, are one gesture: a trackpad's run-out does not
-// carry a zoom on into the first person
-const WHEEL_GESTURE = 150;
 
 /**
  * Third-person cameras (CameraControlComponent in 'follow' mode): the camera looks at a point
@@ -39,8 +30,7 @@ const WHEEL_GESTURE = 150;
  * the camera eases into a start or a stop instead of being bolted to the character.
  *
  * In first person (the config's `view`, setFollowView) it stands at the target's eyes instead,
- * turned by the mouse alone, with a lens of its own; the wheel turned in again from the nearest
- * distance enters it, turned out leaves it.
+ * turned by the mouse alone, with a lens of its own; the wheel has nothing to zoom there.
  *
  * Runs last among the render systems, on the frame's final transforms: the camera sees the
  * character where it is drawn this frame.
@@ -48,7 +38,6 @@ const WHEEL_GESTURE = 150;
 export class FollowCameraSystem extends System {
   // The fov of each camera in first person, given back when it no longer is
   private readonly lenses = new Map<string, number>();
-  private lastWheel = -Infinity;
   private readonly head = vec3.create();
   private readonly eye = vec3.create();
   private readonly point = vec3.create();
@@ -58,14 +47,6 @@ export class FollowCameraSystem extends System {
     super('FollowCameraSystem', SystemPriorities.FOLLOW_CAMERA, 'render', {
       clock: 'presentation',
     });
-  }
-
-  init(): void {
-    document.addEventListener('wheel', this.handleWheel, { passive: false });
-  }
-
-  destroy(): void {
-    document.removeEventListener('wheel', this.handleWheel);
   }
 
   update(deltaTime: number): void {
@@ -89,6 +70,16 @@ export class FollowCameraSystem extends System {
       if (!followed) continue;
 
       const input = entity.tryGetComponent(Input3DComponent);
+      const wheel = input?.takeWheel();
+      if (wheel && !first) {
+        state.distance = Math.max(
+          config.minDistance,
+          Math.min(
+            config.maxDistance,
+            state.distance * wheelZoomFactor(wheel.deltaY, config.zoomSensitivity),
+          ),
+        );
+      }
       if (input) {
         const [dx, dy] = input.getMouseDelta();
         if (dx !== 0 || dy !== 0) {
@@ -116,7 +107,7 @@ export class FollowCameraSystem extends System {
 
       vec3.transformMat4(this.point, config.offset, followed.getWorldMatrix(this.followedWorld));
       if (first && headPoints(target!, this.head, this.eye)) {
-        if (!target!.tryGetComponent(PlayerControlComponent)) this.turnWithHead(state, deltaTime);
+        this.turnWithHead(state, deltaTime, steered(target!));
         this.placeAtEye(state, deltaTime, entity, camera);
         continue;
       }
@@ -145,13 +136,22 @@ export class FollowCameraSystem extends System {
   }
 
   // The view of a character no one steers: its head turns the view with it, and the mouse looks
-  // about from there as far as the eyes and neck reach. One that is steered turns its body after
-  // the view instead (CharacterMovementSystem).
-  private turnWithHead(state: NonNullable<CameraControlState['follow']>, deltaTime: number): void {
+  // about from there as far as the eyes and neck reach. One that is `steered` turns its body
+  // after the view instead (CharacterMovementSystem); its head is only kept track of, so that the
+  // view goes on from where it is when a clip takes the body over.
+  private turnWithHead(
+    state: NonNullable<CameraControlState['follow']>,
+    deltaTime: number,
+    steered: boolean,
+  ): void {
     const x = this.eye[0] - this.head[0];
     const z = this.eye[2] - this.head[2];
     if (x === 0 && z === 0) return;
     const facing = Math.atan2(-x, -z);
+    if (steered) {
+      state.headYaw = facing;
+      return;
+    }
     if (state.headYaw === undefined) {
       state.headYaw = state.yaw = facing;
       return;
@@ -207,36 +207,12 @@ export class FollowCameraSystem extends System {
       this.lenses.delete(id);
     }
   }
+}
 
-  private handleWheel = (event: WheelEvent): void => {
-    // Over UI overlays the wheel belongs to the panel
-    if (!isSceneSurfaceEvent(event)) return;
-    const fresh = event.timeStamp - this.lastWheel > WHEEL_GESTURE;
-    this.lastWheel = event.timeStamp;
-    for (const entity of this.world.getEntitiesWithComponents([
-      CameraControlComponent,
-      ActiveCameraTag,
-    ])) {
-      const control = entity.getComponent<CameraControlComponent>(
-        CameraControlComponent.componentName,
-      );
-      const config = control.getFollowConfig();
-      const state = control.getFollowState();
-      if (control.getMode() !== 'follow' || !config || !state) continue;
-      event.preventDefault();
-      const factor = wheelZoomFactor(event.deltaY, config.zoomSensitivity);
-      if (firstPersonOf(this.world, control)) {
-        if (factor > 1 && config.wheelChangesView) setFollowView(this.world, entity, 'third');
-        continue;
-      }
-      if (config.wheelChangesView && factor < 1 && fresh && state.distance <= config.minDistance) {
-        setFollowView(this.world, entity, 'first');
-        continue;
-      }
-      state.distance = Math.max(
-        config.minDistance,
-        Math.min(config.maxDistance, state.distance * factor),
-      );
-    }
-  };
+// Whether the player moves the character: not while it plays a clip by hand
+function steered(entity: Entity): boolean {
+  return (
+    entity.tryGetComponent(PlayerControlComponent) !== undefined &&
+    entity.tryGetComponent(AnimGraphComponent)?.over === undefined
+  );
 }

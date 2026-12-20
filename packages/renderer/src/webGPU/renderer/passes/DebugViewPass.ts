@@ -4,6 +4,7 @@ import { WebGPUContext } from '../../core/WebGPUContext';
 import { ActiveDebugView, sceneSettings } from '../sceneSettings';
 import { bloomSettings, packBloomThreshold } from './BloomPass';
 import { GPUPassTimer } from '../../core/GPUPassTimer';
+import { sceneExposure } from '../autoExposure';
 
 // Mode codes of debug_view.wgsl
 const MODE_CODES: Record<Exclude<ActiveDebugView, 'off'>, number> = {
@@ -91,7 +92,7 @@ export class DebugViewPass {
     }
 
     this.settingsData[0] = MODE_CODES[view];
-    this.settingsData[1] = sceneSettings.exposure;
+    this.settingsData[1] = sceneExposure();
     this.settingsData[2] = sceneSettings.debugView.diffGain;
     packBloomThreshold(bloomSettings.threshold, this.settingsData, 4);
     packBloomThreshold(bloomSettings.characterThreshold, this.settingsData, 8);

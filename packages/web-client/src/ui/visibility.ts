@@ -1,19 +1,19 @@
 import { registerShortcut } from './shortcuts';
 
-// One switch hides every overlay — the showcase, the debug panel and its hint, the camera
+// One switch hides every overlay — the showcase, the debug panel and its opener, the camera
 // pane, the key list — so the picture can be looked at and captured bare. CSS does the
 // hiding: each overlay root is listed here, and the body class is the only state.
 const HIDDEN_CLASS = 'ui-hidden';
 
 const STYLE = `
 body.${HIDDEN_CLASS} #hgrp-workbench-root,
+body.${HIDDEN_CLASS} #wuwa-workbench-root,
 body.${HIDDEN_CLASS} #factory-ui-root,
 body.${HIDDEN_CLASS} #showcase-root,
 body.${HIDDEN_CLASS} #reaction-status-root,
 body.${HIDDEN_CLASS} #reaction-ui-root,
-body.${HIDDEN_CLASS} #debug-panel,
-body.${HIDDEN_CLASS} #debug-panel-hint,
-body.${HIDDEN_CLASS} #camera-panel-host,
+body.${HIDDEN_CLASS} #debug-panel-root,
+body.${HIDDEN_CLASS} #camera-panel-root,
 body.${HIDDEN_CLASS} #shortcut-hint,
 body.${HIDDEN_CLASS} #shortcut-list { display: none !important; }
 `;

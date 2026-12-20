@@ -52,6 +52,7 @@ import { hgrpMotionSource } from '@hgrp/physique/physique';
 import { hgrpBody, hgrpMovementTuning } from '@hgrp/readers/movement';
 import { attachHGRPEyes } from '@hgrp/prefabs/eyes';
 import { attachHGRPModeModels } from '@hgrp/prefabs/modeModels';
+import { hgrpModeOpenings } from '@hgrp/readers/combat';
 import { attachHGRPSkillVfx, hasHGRPSkillVfx, setHGRPSkillCamera } from '@hgrp/prefabs/skills';
 import { hgrpCharacterSkills, loadHGRPSkillEffects } from '@hgrp/prefabs/skills';
 import {
@@ -568,7 +569,7 @@ export async function enterHGRPControl(
  * the camera turns to it, and the one let go follows it with the rest. Each keeps where it is
  * and what it plays.
  */
-export function switchHGRPControl(world: World, index: number): void {
+function switchSquad(world: World, index: number): void {
   const next = session?.members[index];
   const entity = next?.character.entity;
   if (!session || !next || !entity || index === session.leader) return;
@@ -591,10 +592,10 @@ export function switchHGRPControl(world: World, index: number): void {
  * where they are and the player's presses are not taken, while the camera stays free to
  * orbit and zoom (World.setTimeStopped). Leaving control mode resumes it.
  */
-export function setHGRPTimeStopped(world: World, stopped: boolean): void {
+function stopTime(world: World, stopped: boolean): void {
   if (!session || world.isTimeStopped() === stopped) return;
   // Time runs only under the follow camera: the player's keys move the character again
-  if (!stopped) setHGRPFreeCamera(world, false);
+  if (!stopped) freeCamera(world, false);
   world.setTimeStopped(stopped);
   emit();
 }
@@ -604,10 +605,49 @@ export function setHGRPTimeStopped(world: World, stopped: boolean): void {
  * movement, skills, effects and particles all run at `scale` times real time, the camera at
  * real time. Leaving control mode puts it back to 1.
  */
-export function setHGRPTimeScale(world: World, scale: number): void {
+function scaleTime(world: World, scale: number): void {
   if (!session || world.getTimeScale() === scale) return;
   world.setTimeScale(scale);
   emit();
+}
+
+// What the player does to the squad and to time in control mode changes the run: each goes
+// through the world's replay commands, so a recorded run logs it where it happened and a played
+// one makes it there (ReplaySession.command)
+const COMMANDS = {
+  'hgrp.squad': switchSquad,
+  'hgrp.timeStopped': stopTime,
+  'hgrp.timeScale': scaleTime,
+  'hgrp.freeCamera': freeCamera,
+  'hgrp.firstPerson': firstPerson,
+} as const;
+
+/** Defines the control mode's replay commands on `world`; returns their removal. */
+export function installHGRPControlCommands(world: World): () => void {
+  const removals = Object.entries(COMMANDS).map(([name, run]) =>
+    world.replay.defineCommand(name, (value: never) => run(world, value)),
+  );
+  return () => removals.forEach((remove) => remove());
+}
+
+/** switchSquad as the player does it: a replay command. */
+export function switchHGRPControl(world: World, index: number): void {
+  world.replay.command('hgrp.squad', index);
+}
+
+/** stopTime as the player does it: a replay command. */
+export function setHGRPTimeStopped(world: World, stopped: boolean): void {
+  world.replay.command('hgrp.timeStopped', stopped);
+}
+
+/** scaleTime as the player does it: a replay command. */
+export function setHGRPTimeScale(world: World, scale: number): void {
+  world.replay.command('hgrp.timeScale', scale);
+}
+
+/** freeCamera as the player does it: a replay command. */
+export function setHGRPFreeCamera(world: World, free: boolean): void {
+  world.replay.command('hgrp.freeCamera', free);
 }
 
 /** Whether the camera has left the character under control for the orbit camera. */
@@ -620,7 +660,7 @@ export function hgrpFreeCamera(): boolean {
  * the view it has, so it can move around the stopped scene on its own; `free` false gives it
  * back to the follow camera where it left it.
  */
-export function setHGRPFreeCamera(world: World, free: boolean): void {
+function freeCamera(world: World, free: boolean): void {
   if (!session || hgrpFreeCamera() === free || (free && !world.isTimeStopped())) return;
   const camera = activeCamera(world);
   if (!camera) return;
@@ -646,9 +686,14 @@ export function hgrpFirstPerson(world: World): boolean {
  * Puts the camera at the eyes of the character under control, or back behind it. A freed camera
  * and one a skill's camera holds stay where they are.
  */
-export function setHGRPFirstPerson(world: World, first: boolean): void {
+function firstPerson(world: World, first: boolean): void {
   const camera = session && activeCamera(world);
   if (camera) setFollowView(world, camera, first ? 'first' : 'third');
+}
+
+/** firstPerson as the player does it: a replay command. */
+export function setHGRPFirstPerson(world: World, first: boolean): void {
+  world.replay.command('hgrp.firstPerson', first);
 }
 
 // World units per metre of the squad's formation led by `character`
@@ -657,8 +702,8 @@ function squadUnit(character: HGRPStageCharacter): number {
 }
 
 /**
- * Gives `character` the effects of the skills its clips play by hand (the preview), once they
- * have loaded; the skills keep the user's camera.
+ * Gives `character` the effects of the skills its clips play by hand (the preview), and the models
+ * the modes they open draw it with, once they have loaded; the skills keep the user's camera.
  */
 export async function previewHGRPSkills(
   world: World,
@@ -670,12 +715,19 @@ export async function previewHGRPSkills(
   // Only the skills the clip casts: a character's whole set of effects is hundreds of textures
   const casts = skills?.byClip[clip];
   if (skills && casts?.length) {
-    await loadHGRPSkillEffects(
-      hgrpContent(),
-      character,
-      skills,
-      casts.map((part) => part.skill),
-    );
+    const battle = await hgrpContent().battle(character.source.battlePath);
+    const openings = battle && hgrpModeOpenings(battle);
+    await Promise.all([
+      loadHGRPSkillEffects(
+        hgrpContent(),
+        character,
+        skills,
+        casts.map((part) => part.skill),
+      ),
+      battle && casts.some((part) => openings?.has(part.skill))
+        ? attachHGRPModeModels(world, character, battle)
+        : undefined,
+    ]);
   }
 }
 

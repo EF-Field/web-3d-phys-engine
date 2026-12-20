@@ -1,0 +1,10 @@
+{
+  "name": "@web-3d-phys-engine/wuwa",
+  "version": "0.1.0",
+  "description": "The Wuthering Waves character set on the engine: the cooked materials' format, the toon material family and the character loader.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "license": "MIT"
+}

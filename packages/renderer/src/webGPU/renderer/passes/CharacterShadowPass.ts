@@ -12,10 +12,11 @@ import { RenderPipelineCache, RenderPipelineRequest } from '../../core/pipeline/
 import { createGltfVertexBufferLayout } from '../../core/pipeline/vertexLayouts';
 import gltfMorphingShader from '../../core/shaders/core/gltf_morphing.wgsl';
 import gltfSkinningShader from '../../core/shaders/core/gltf_skinning.wgsl';
+import unityUvShader from '../../core/shaders/core/unity_uv.wgsl';
 import characterShadowShader from '../../core/shaders/passes/character_shadow.wgsl';
 import { BufferType } from '../../core/types';
 import { BufferManager } from '../../core/BufferManager';
-import { effectiveCharacterLightDirection, sceneSettings } from '../sceneSettings';
+import { sceneSettings } from '../sceneSettings';
 import { GPUPassTimer } from '../../core/GPUPassTimer';
 import { persistent } from '../../core/resourceGraph';
 import { drawGeometryId } from '../../core/drawOwnership';
@@ -172,21 +173,8 @@ export class CharacterShadowPass {
     vec3.sub(extent, max, min);
     this.radius = Math.max(vec3.length(extent) * 0.5 * POSE_PADDING, 1e-3);
 
-    // Look at the volume from the light: when VFXPPCharacterDirectionalLight sets
-    // selfShadowRealisticMode = true (charShadowMode = 0 SceneLight), project from the scene
-    // directional light instead of the stylized virtual character key light.
-    const cdl = frameData.scene.screenEffects?.characterDirectionalLight?.active
-      ? frameData.scene.screenEffects.characterDirectionalLight
-      : undefined;
-    const cv = frameData.scene.screenEffects?.characterVolume?.active
-      ? frameData.scene.screenEffects.characterVolume
-      : undefined;
-    const cdlWins = Boolean(cdl && (!cv || (cdl.priority ?? 0) >= (cv.priority ?? 0)));
-    const rawDir =
-      cdlWins && cdl?.selfShadowRealisticMode
-        ? sceneSettings.lightDirection
-        : effectiveCharacterLightDirection(frameData.scene.screenEffects, frameData.scene.camera);
-    const direction = vec3.normalize(vec3.create(), rawDir);
+    // Look at the volume from the light. `up` is the world up unless the light is vertical.
+    const direction = vec3.normalize(vec3.create(), sceneSettings.lightDirection);
     const eye = vec3.scaleAndAdd(vec3.create(), center, direction, this.radius);
     const up: vec3 = Math.abs(direction[1]) > 0.99 ? [0, 0, 1] : [0, 1, 0];
     const view = mat4.lookAt(mat4.create(), eye, center, up);
@@ -362,7 +350,7 @@ export class CharacterShadowPass {
     if (!shaderModule) {
       shaderModule = this.device.createShaderModule({
         label: 'character_shadow_shader',
-        code: `${gltfMorphingShader}\n${gltfSkinningShader}\n${depth.clipWgsl()}\n${characterShadowShader}`,
+        code: `${gltfMorphingShader}\n${gltfSkinningShader}\n${unityUvShader}\n${depth.clipWgsl()}\n${characterShadowShader}`,
       });
       this.shaderModules.set(family, shaderModule);
     }

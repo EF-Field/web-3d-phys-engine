@@ -47,7 +47,7 @@ export async function spawnHGRPWeaponEffects(
   const placements = refined ? file.refined : file.base;
   const loaded = await Promise.all(
     placements.map((placement) =>
-      content.effects.load(placement.effect).catch((error: unknown) => {
+      content.effects.load(placement.effect, `_weapons/${weapon.model}`).catch((error: unknown) => {
         console.error(`[hgrp] ${weapon.id}: effect ${placement.effect} failed to load`, error);
         return undefined;
       }),

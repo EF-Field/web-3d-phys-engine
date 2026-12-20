@@ -40,11 +40,10 @@ export default defineConfig({
       viewport: { width: 1280, height: 720 },
       provider: playwright({
         launchOptions: {
-          ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}),
           args: [
             '--enable-unsafe-webgpu',
             '--enable-gpu',
-            process.platform === 'win32' ? '--use-angle=d3d11' : '--use-angle=metal',
+            '--use-angle=metal',
             '--ignore-gpu-blocklist',
           ],
         },

@@ -43,6 +43,8 @@ export class SpawnedHostComponent extends Component {
   // Seconds since it was spawned
   age = 0;
   finished = false;
+  // The bodies it has met in its flight
+  readonly met = new Set<string>();
 
   constructor(props: SpawnedHostProps) {
     super(SpawnedHostComponent.componentName);
@@ -65,6 +67,7 @@ export class SpawnedHostComponent extends Component {
     this.follows = undefined;
     this.age = 0;
     this.finished = false;
+    this.met.clear();
   }
 
   private assign(props: SpawnedHostProps): void {

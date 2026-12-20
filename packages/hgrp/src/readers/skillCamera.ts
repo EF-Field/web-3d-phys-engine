@@ -3,10 +3,10 @@
 // `HGRPBattle.cameras` names (hgrp-cook skill-cameras), become its SkillCameraComponent,
 // which SkillCameraSystem plays while the follow camera follows it. A key the export names no
 // clip for, or an inherit type the viewer cannot stand for, is left out and counted.
+import type { CameraTrack } from '@animation/camera/track';
 import type {
   SkillCameraAction,
   SkillCameraMount,
-  SkillCameraTrack,
 } from '@ecs/components/rendering/camera/SkillCameraComponent';
 import type {
   HGRPBattle,
@@ -15,19 +15,7 @@ import type {
   HGRPTimelineAction,
 } from '../formats/battle';
 import type { HGRPAssetSet } from '../assets/assetSet';
-
-export const HGRP_CAMERA_TRACK_SCHEMA_VERSION = 1;
-
-/** `<actor>/cameras/<clip>.json` */
-export interface HGRPCameraTrack {
-  schemaVersion: typeof HGRP_CAMERA_TRACK_SCHEMA_VERSION;
-  clip: string;
-  sampleRate: number;
-  frameCount: number;
-  position: number[];
-  rotation: number[];
-  fov: number[] | null;
-}
+import { readHGRPCameraTrack } from './cameraTrack';
 
 export interface HGRPSkillCameras {
   bySkill: Map<string, SkillCameraAction[]>;
@@ -68,21 +56,6 @@ function cameraActions(
   });
 }
 
-async function loadTrack(assets: HGRPAssetSet, path: string): Promise<SkillCameraTrack> {
-  const file = await assets.json<HGRPCameraTrack>(
-    path,
-    HGRP_CAMERA_TRACK_SCHEMA_VERSION,
-    'hgrp-cook skill-cameras',
-  );
-  return {
-    sampleRate: file.sampleRate,
-    frameCount: file.frameCount,
-    position: Float32Array.from(file.position),
-    rotation: Float32Array.from(file.rotation),
-    fov: file.fov ? Float32Array.from(file.fov) : null,
-  };
-}
-
 /**
  * The camera actions of `skillIds`' timelines, their tracks loaded, on the frame `mount` gives
  * (the character root's, which the clips are authored in). Never rejects: a track that fails
@@ -97,13 +70,13 @@ export async function loadHGRPSkillCameras(
 ): Promise<HGRPSkillCameras> {
   const skips = new Map<string, number>();
   const skip = (reason: string) => skips.set(reason, (skips.get(reason) ?? 0) + 1);
-  const tracks = new Map<string, Promise<SkillCameraTrack | undefined>>();
+  const tracks = new Map<string, Promise<CameraTrack | undefined>>();
   const trackOf = (path: string) => {
     let pending = tracks.get(path);
     if (!pending) {
       const file = `${folder}/${path}`;
       pending = assets.file(file)
-        ? loadTrack(assets, file).catch((error: unknown) => {
+        ? readHGRPCameraTrack(assets, file).catch((error: unknown) => {
             console.error(`[hgrp] ${folder}: skill camera ${path} failed to load`, error);
             return undefined;
           })

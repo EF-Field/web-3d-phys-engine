@@ -59,10 +59,21 @@ export interface GLTFMeshInstance {
   node: number;
 }
 
+/** Which UV set a map is laid out in and how it is tiled there: uv · scale + offset. */
+export interface TextureUv {
+  uvSet: 0 | 1;
+  scale: [number, number];
+  offset: [number, number];
+}
+
 export interface GLTFMaterial extends BaseMaterial {
   // PBR metallic roughness workflow
   baseColorFactor: [number, number, number, number];
   baseColorTexture?: string;
+  // The first set as it is when absent
+  baseColorUv?: TextureUv;
+  // The same of the normal, metallic-roughness and occlusion maps
+  surfaceUv?: TextureUv;
 
   metallicFactor: number;
   roughnessFactor: number;

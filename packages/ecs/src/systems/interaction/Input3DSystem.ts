@@ -7,6 +7,7 @@ import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { Entity } from '@ecs/core/ecs/Entity';
 import { System } from '@ecs/core/ecs/System';
 import { isSceneSurfaceEvent, isTypingTarget } from '../../utils/sceneSurface';
+import type { InputAction } from '../../core/replay/input';
 
 const KEY_MAP_3D = {
   KeyW: 'forward',
@@ -86,6 +87,7 @@ export class Input3DSystem extends System {
     this.rootElement.addEventListener('mousedown', this.handleMouseDown);
     this.rootElement.addEventListener('mouseup', this.handleMouseUp);
     this.rootElement.addEventListener('contextmenu', this.handleContextMenu);
+    document.addEventListener('wheel', this.handleWheel, { passive: false });
 
     // touch and pen events
     this.rootElement.addEventListener('pointerdown', this.handlePointerDown);
@@ -96,6 +98,9 @@ export class Input3DSystem extends System {
     // pointer lock events
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
     document.addEventListener('pointerlockerror', this.handlePointerLockError);
+
+    // A played run delivers its logged actions here
+    this.world.replay.setInputTarget(this.apply);
 
     // initialize input entities
     this.updateInputEntities();
@@ -114,6 +119,7 @@ export class Input3DSystem extends System {
     this.rootElement.removeEventListener('mousedown', this.handleMouseDown);
     this.rootElement.removeEventListener('mouseup', this.handleMouseUp);
     this.rootElement.removeEventListener('contextmenu', this.handleContextMenu);
+    document.removeEventListener('wheel', this.handleWheel);
 
     this.rootElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.rootElement.removeEventListener('pointermove', this.handlePointerMove);
@@ -122,6 +128,8 @@ export class Input3DSystem extends System {
 
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
     document.removeEventListener('pointerlockerror', this.handlePointerLockError);
+
+    this.world.replay.setInputTarget(undefined);
 
     // unsubscribe
     this.world.onEntityAdded.unsubscribe(this.handleEntityAdded);
@@ -150,13 +158,16 @@ export class Input3DSystem extends System {
     }
   }
 
+  // The devices' events become InputActions (core/replay/input.ts), applied by `apply`: what a
+  // recorded run logs and a played one delivers in their place. What the devices themselves
+  // need (taking and giving up the pointer lock, the browser's default actions) stays here, and
+  // happens only while the devices are listened to.
   private handleKeyDown = (event: KeyboardEvent) => {
+    if (!this.world.replay.takesDeviceInput) return;
     if (isTypingTarget(event.target)) return;
     const action = this.claim(event);
     if (action) {
-      this.keyState[action] = true;
-      this.updateKeyboardState();
-      if (!event.repeat) this.addPress(action);
+      this.dispatch({ kind: 'key', action, down: true, repeat: event.repeat });
       event.preventDefault();
       if (action === 'cursor' && this.isPointerLocked) document.exitPointerLock();
     }
@@ -184,11 +195,11 @@ export class Input3DSystem extends System {
   }
 
   private handleKeyUp = (event: KeyboardEvent) => {
+    if (!this.world.replay.takesDeviceInput) return;
     const action = KEY_MAP_3D[event.code as keyof KeyMap3D];
     // Released even when typing, so a key held before a field took focus does not stick
     if (action) {
-      this.keyState[action] = false;
-      this.updateKeyboardState();
+      this.dispatch({ kind: 'key', action, down: false, repeat: false });
       if (!isTypingTarget(event.target)) event.preventDefault();
       // The browser grants the lock only within a short while of a gesture (the key's own
       // press): a cursor held longer than that is locked again by the next press on the scene
@@ -197,17 +208,19 @@ export class Input3DSystem extends System {
   };
 
   private handleMouseMove = (event: MouseEvent) => {
+    if (!this.world.replay.takesDeviceInput) return;
     // Handle mouse movement for different camera modes
     if (this.isPointerLocked) {
       // FPS/Free mode: use locked pointer movement
-      this.updateMouseDelta(event.movementX, event.movementY);
+      this.dispatch({ kind: 'look', dx: event.movementX, dy: event.movementY });
     } else {
       // Orbit mode: use regular mouse movement
-      this.updateMousePosition(event.clientX, event.clientY);
+      this.dispatch({ kind: 'move', x: event.clientX, y: event.clientY });
     }
   };
 
   private handleMouseDown = (event: MouseEvent) => {
+    if (!this.world.replay.takesDeviceInput) return;
     // A camera gesture only starts on the scene surface; presses on UI overlays never
     // register a button, so orbit rotate/pan (gated on mouseButtons) stays inert.
     // mouseup/mousemove stay unfiltered: a drag that started on the surface must keep
@@ -220,17 +233,13 @@ export class Input3DSystem extends System {
       this.requestLock();
       return;
     }
-    if (event.button === 0) {
-      if (this.isPointerLocked) this.addPress('click');
-      else this.pressedAt = [event.clientX, event.clientY];
-    }
-    this.mouseButtons.add(event.button);
-    this.updateMouseButtons();
-
-    // Initialize mouse position for orbit mode
-    if (!this.isPointerLocked) {
-      this.initializeMousePosition(event.clientX, event.clientY);
-    }
+    this.dispatch({
+      kind: 'button',
+      button: event.button,
+      down: true,
+      x: event.clientX,
+      y: event.clientY,
+    });
   };
 
   // The scene's right button is a camera drag: a context menu (shown on press on macOS) would
@@ -239,19 +248,32 @@ export class Input3DSystem extends System {
     if (isSceneSurfaceEvent(event)) event.preventDefault();
   };
 
-  private handleMouseUp = (event: MouseEvent) => {
-    this.release(event.button, event.clientX, event.clientY);
+  // The wheel over the scene zooms the camera (which takes it from the input component); over
+  // UI overlays it belongs to the panel, which keeps its scrolling
+  private handleWheel = (event: WheelEvent) => {
+    if (!this.world.replay.takesDeviceInput) return;
+    if (!isSceneSurfaceEvent(event)) return;
+    event.preventDefault();
+    const surface = event.target instanceof HTMLElement ? event.target : this.rootElement;
+    const rect = surface.getBoundingClientRect();
+    this.dispatch({
+      kind: 'wheel',
+      deltaY: event.deltaY,
+      ndcX: ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      ndcY: 1 - ((event.clientY - rect.top) / rect.height) * 2,
+    });
   };
 
-  private release(button: number, clientX: number, clientY: number): void {
-    if (button === 0 && this.pressedAt) {
-      const [x, y] = this.pressedAt;
-      this.pressedAt = undefined;
-      if (Math.hypot(clientX - x, clientY - y) <= CLICK_SLOP) this.addPress('click');
-    }
-    this.mouseButtons.delete(button);
-    this.updateMouseButtons();
-  }
+  private handleMouseUp = (event: MouseEvent) => {
+    if (!this.world.replay.takesDeviceInput) return;
+    this.dispatch({
+      kind: 'button',
+      button: event.button,
+      down: false,
+      x: event.clientX,
+      y: event.clientY,
+    });
+  };
 
   // A touch or pen press is the left button: a drag turns the camera, a tap clicks. A second
   // finger turns the gesture into a pinch, which zooms and ends the turn. The mouse keeps its
@@ -259,21 +281,20 @@ export class Input3DSystem extends System {
   // pointermove, not a pointerdown.
   private handlePointerDown = (event: PointerEvent) => {
     if (event.pointerType === 'mouse') return;
+    if (!this.world.replay.takesDeviceInput) return;
     if (!isSceneSurfaceEvent(event)) return;
     // Suppresses the compatibility mouse events, which would press the button a second time
     event.preventDefault();
+    const { clientX: x, clientY: y } = event;
     if (event.isPrimary) {
       this.touchPointer = event.pointerId;
-      this.pressedAt = [event.clientX, event.clientY];
-      this.mouseButtons.add(0);
-      this.updateMouseButtons();
-      this.initializeMousePosition(event.clientX, event.clientY);
-      this.primaryAt = [event.clientX, event.clientY];
+      this.primaryAt = [x, y];
+      this.dispatch({ kind: 'button', button: 0, down: true, x, y });
       return;
     }
     if (this.touchPointer === undefined || this.pinch) return;
     const first = this.primaryAt;
-    const second: [number, number] = [event.clientX, event.clientY];
+    const second: [number, number] = [x, y];
     this.pinch = {
       ids: [this.touchPointer, event.pointerId],
       points: [first, second],
@@ -281,9 +302,7 @@ export class Input3DSystem extends System {
     };
     // The turn ends without a click; the primary finger now only pinches
     this.touchPointer = undefined;
-    this.pressedAt = undefined;
-    this.mouseButtons.delete(0);
-    this.updateMouseButtons();
+    this.dispatch({ kind: 'button', button: 0, down: false, x, y, cancelled: true });
   };
 
   private handlePointerMove = (event: PointerEvent) => {
@@ -296,12 +315,15 @@ export class Input3DSystem extends System {
       const [a, b] = pinch.points;
       const spacing = Math.hypot(b[0] - a[0], b[1] - a[1]);
       // Fingers spreading bring the camera closer
-      if (pinch.spacing > 0 && spacing > 0) this.addPinch(pinch.spacing / spacing);
+      if (pinch.spacing > 0 && spacing > 0 && this.world.replay.takesDeviceInput) {
+        this.dispatch({ kind: 'pinch', factor: pinch.spacing / spacing });
+      }
       pinch.spacing = spacing;
       return;
     }
     if (event.pointerId !== this.touchPointer) return;
-    this.updateMousePosition(event.clientX, event.clientY);
+    if (!this.world.replay.takesDeviceInput) return;
+    this.dispatch({ kind: 'move', x: event.clientX, y: event.clientY });
   };
 
   // A cancelled touch (the system took the gesture) releases without clicking. A finger lifted
@@ -313,21 +335,23 @@ export class Input3DSystem extends System {
     }
     if (event.pointerId !== this.touchPointer) return;
     this.touchPointer = undefined;
-    if (event.type === 'pointercancel') this.pressedAt = undefined;
-    this.release(0, event.clientX, event.clientY);
+    if (!this.world.replay.takesDeviceInput) return;
+    this.dispatch({
+      kind: 'button',
+      button: 0,
+      down: false,
+      x: event.clientX,
+      y: event.clientY,
+      cancelled: event.type === 'pointercancel',
+    });
   };
 
-  private addPinch(factor: number): void {
-    for (const entity of this.inputEntities) {
-      entity.tryGetComponent(Input3DComponent)?.addPinch(factor);
-    }
-  }
-
   private handlePointerLockChange = () => {
-    this.isPointerLocked = document.pointerLockElement === this.rootElement;
-    this.updatePointerLockState();
+    if (!this.world.replay.takesDeviceInput) return;
+    const locked = document.pointerLockElement === this.rootElement;
+    this.dispatch({ kind: 'lock', locked });
 
-    if (this.isPointerLocked) {
+    if (locked) {
       console.log('Pointer locked - FPS/Free controls enabled');
     } else {
       console.log('Pointer unlocked - Click canvas to enable FPS/Free controls, or use Orbit mode');
@@ -336,9 +360,81 @@ export class Input3DSystem extends System {
 
   private handlePointerLockError = () => {
     console.error('Pointer lock failed');
-    this.isPointerLocked = false;
-    this.updatePointerLockState();
+    if (!this.world.replay.takesDeviceInput) return;
+    this.dispatch({ kind: 'lock', locked: false });
   };
+
+  private dispatch(action: InputAction): void {
+    this.world.replay.input(action);
+    this.apply(action);
+  }
+
+  // What an action does to the input state: the same whether a device or a log made it
+  private readonly apply = (action: InputAction): void => {
+    switch (action.kind) {
+      case 'key': {
+        const key = action.action as Action3D;
+        if (!(key in this.keyState)) return;
+        this.keyState[key] = action.down;
+        this.updateKeyboardState();
+        if (action.down && !action.repeat) this.addPress(key);
+        return;
+      }
+      case 'look':
+        this.updateMouseDelta(action.dx, action.dy);
+        return;
+      case 'move':
+        this.updateMousePosition(action.x, action.y);
+        return;
+      case 'button':
+        if (action.down) this.pressButton(action.button, action.x, action.y);
+        else {
+          if (action.cancelled) this.pressedAt = undefined;
+          this.releaseButton(action.button, action.x, action.y);
+        }
+        return;
+      case 'lock':
+        this.isPointerLocked = action.locked;
+        this.updatePointerLockState();
+        return;
+      case 'wheel':
+        for (const entity of this.inputEntities) {
+          entity
+            .tryGetComponent(Input3DComponent)
+            ?.addWheel(action.deltaY, action.ndcX, action.ndcY);
+        }
+        return;
+      case 'pinch':
+        for (const entity of this.inputEntities) {
+          entity.tryGetComponent(Input3DComponent)?.addPinch(action.factor);
+        }
+        return;
+    }
+  };
+
+  private pressButton(button: number, x: number, y: number): void {
+    if (button === 0) {
+      if (this.isPointerLocked) this.addPress('click');
+      else this.pressedAt = [x, y];
+    }
+    this.mouseButtons.add(button);
+    this.updateMouseButtons();
+
+    // Initialize mouse position for orbit mode
+    if (!this.isPointerLocked) {
+      this.initializeMousePosition(x, y);
+    }
+  }
+
+  private releaseButton(button: number, x: number, y: number): void {
+    if (button === 0 && this.pressedAt) {
+      const [px, py] = this.pressedAt;
+      this.pressedAt = undefined;
+      if (Math.hypot(x - px, y - py) <= CLICK_SLOP) this.addPress('click');
+    }
+    this.mouseButtons.delete(button);
+    this.updateMouseButtons();
+  }
 
   private updateKeyboardState(): void {
     for (const entity of this.inputEntities) {
@@ -491,6 +587,7 @@ export class Input3DSystem extends System {
     // The lock follows the active camera: given up once it no longer asks for it (a camera
     // mode left), taken as it starts asking. Taking it may be refused without a gesture;
     // then the next press on the scene takes it.
+    if (!this.world.replay.takesDeviceInput) return;
     const wanted = this.wantsLock();
     if (this.isPointerLocked && !wanted) document.exitPointerLock();
     if (wanted && !this.lockWanted && !this.isPointerLocked) this.requestLock();

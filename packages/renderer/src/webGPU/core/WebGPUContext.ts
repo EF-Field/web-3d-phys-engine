@@ -283,16 +283,19 @@ export class WebGPUContext {
    * depth-stencil attachment.
    */
   getPrepassDepthFormat(): GPUTextureFormat {
-    return 'depth24plus';
+    return 'depth32float';
   }
 
   /**
    * Depth-stencil format shared by the depth texture and every pipeline drawing in the
    * forward pass (WebGPU validates exact format equality). Stencil is consumed by the HGRP
    * eye compositing; pipelines that ignore it keep the default keep/always stencil state.
+   * Float where the device has it: the scene's reversed depth needs it (frame/sceneDepth.ts).
    */
   getDepthStencilFormat(): GPUTextureFormat {
-    return 'depth24plus-stencil8';
+    return this.features?.has('depth32float-stencil8')
+      ? 'depth32float-stencil8'
+      : 'depth24plus-stencil8';
   }
 
   /**

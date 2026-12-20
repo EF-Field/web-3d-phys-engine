@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Plugin } from 'vite';
+import type { Plugin, PreviewServer, ViteDevServer } from 'vite';
 
 // Poly Haven (CC0) assets the stages read, mirrored into a gitignored folder of the package on
 // first request. An asset's 1k glTF package is not laid out on the CDN as its glTF's relative
@@ -22,6 +22,29 @@ export function polyHavenAssetsDevPlugin(): Plugin {
   let urlBase = '';
   let root = '';
   const pending = new Map<string, Promise<void>>();
+  // The preview server serves the build as the dev server serves the source: both answer these
+  const install = (server: ViteDevServer | PreviewServer) => {
+    if (!urlBase.startsWith('/')) return;
+    server.middlewares.use((req, res, next) => {
+      const url = req.url?.split('?')[0] ?? '';
+      if (!url.startsWith(urlBase + '/')) return next();
+      const id = url.slice(urlBase.length + 1).split('/')[0];
+      if (!/^[a-z0-9_]+$/.test(id) || fs.existsSync(path.join(root, id))) return next();
+      let mirrored = pending.get(id);
+      if (!mirrored) {
+        mirrored = mirror(root, id).finally(() => pending.delete(id));
+        pending.set(id, mirrored);
+      }
+      mirrored.then(
+        () => next(),
+        (error: Error) => {
+          server.config.logger.error(`[polyhaven] ${id}: ${error.message}`);
+          res.statusCode = 502;
+          res.end(error.message);
+        },
+      );
+    });
+  };
   return {
     name: 'polyhaven-assets-dev',
     apply: 'serve',
@@ -29,28 +52,8 @@ export function polyHavenAssetsDevPlugin(): Plugin {
       urlBase = config.env.VITE_POLYHAVEN_ASSETS_BASE ?? '';
       root = path.join(config.root, urlBase);
     },
-    configureServer(server) {
-      if (!urlBase.startsWith('/')) return;
-      server.middlewares.use((req, res, next) => {
-        const url = req.url?.split('?')[0] ?? '';
-        if (!url.startsWith(urlBase + '/')) return next();
-        const id = url.slice(urlBase.length + 1).split('/')[0];
-        if (!/^[a-z0-9_]+$/.test(id) || fs.existsSync(path.join(root, id))) return next();
-        let mirrored = pending.get(id);
-        if (!mirrored) {
-          mirrored = mirror(root, id).finally(() => pending.delete(id));
-          pending.set(id, mirrored);
-        }
-        mirrored.then(
-          () => next(),
-          (error: Error) => {
-            server.config.logger.error(`[polyhaven] ${id}: ${error.message}`);
-            res.statusCode = 502;
-            res.end(error.message);
-          },
-        );
-      });
-    },
+    configureServer: install,
+    configurePreviewServer: install,
   };
 }
 

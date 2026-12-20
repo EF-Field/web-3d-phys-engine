@@ -49,7 +49,7 @@ export class EffectWindSystem extends System {
           const blowing = simulation.windAt(motor, this.node);
           if (!blowing) return;
           mat4.multiply(this.node, root, this.node);
-          const placed = placedWindMotor(blowing, this.node, unit);
+          const placed = placedMotor(blowing, this.node, unit);
           if (!placed) return;
           const key = `${entity.id}:${index}`;
           const id = carried.get(key);
@@ -79,7 +79,7 @@ export class EffectWindSystem extends System {
 // An effect's motor on its node's world matrix, in SI: its sizes by the node's scale, its forward
 // the node's +z along the ground. None for a box that points straight up or down, which blows
 // along no ground
-export function placedWindMotor(
+function placedMotor(
   motor: VfxWindMotor,
   m: mat4,
   unit: number,

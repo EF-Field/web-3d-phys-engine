@@ -52,6 +52,7 @@ fn fs_main(
         0.0,
         fresnel,
     );
+    inputs.albedo = hgrp_body_rim_tint(inputs.albedo, n, view_dir);
     inputs.albedo = hgrp_snow_albedo(inputs.albedo * wet.shade, snow);
     inputs.shadow_color = hgrp_snow_shadow_color(inputs.shadow_color * wet.shade, snow);
     // The skin variants sample the diffuse ramp ONCE: there is no view ramp on
@@ -74,7 +75,7 @@ fn fs_main(
     surface.b = mix(1.0, character_shadow, inputs.shadow_gate) * wet.occlusion;
     surface.a = 1.0 - hgrp_snow_roughness(wet.roughness, snow);
     surface.r = mix(surface.r, 0.0, snow.coverage);
-    let core = hgrp_shade_lit_skin(inputs, hgrp_horizontal(n), hgrp_ambient_tint(n), surface);
+    let core = hgrp_shade_lit(inputs, hgrp_horizontal(n), hgrp_skin_ambient_tint(n), surface);
 
     // Specular slot (hgrp-shading-model §2): F0 = lerp(0.04 x _Specular x SDF mask G, albedo,
     // _Metallic), no spec ramp; the nose highlight is added into the same slot so it is lit like a
@@ -113,8 +114,6 @@ fn fs_main(
             surface.r,
             hgrp_no_clear_coat(n),
             hgrp_no_anisotropy(n, 0.0),
-            character_shadow,
-            hgrp_sdf_rim_info(input.uv0),
         ),
     );
 

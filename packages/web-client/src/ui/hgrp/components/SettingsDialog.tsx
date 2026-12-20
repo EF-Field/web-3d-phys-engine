@@ -1,41 +1,40 @@
-import { Button, Dialog, IconButton } from '@radix-ui/themes';
-import { Camera, Gauge, RotateCcw, UserCog, X } from 'lucide-react';
+import { Dialog, IconButton } from '@radix-ui/themes';
+import { Camera, Gauge, UserCog, Volume2, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { PROP_RATES, type PropRate } from '@ecs/systems/physics/props/protocol';
 import type { CAMERA_HANDLING_PARAMS } from '../../camera/handling';
 import { PREFERENCES, type PreferenceGroup, resetPreferences, setPreference } from '../preferences';
+import { hasHGRPCutsceneLevels } from '../../../stages/hgrp/scenery';
 import {
-  FRAME_CAPS,
-  type FrameCap,
-  PIXEL_RATIOS,
-  type PixelRatio,
   resetClipCloth,
   resetDisplayLayout,
+  setCutsceneLevels,
   setFpsVisible,
-  setFrameCap,
   setPhysicsRate,
-  setPixelRatio,
   setSettingsOpen,
 } from '../store';
+import { DisplayFields } from '../../workbench/DisplayFields';
+import { MobilePassTimes } from '../../workbench/mobile/MobileShell';
 import { BorrowedClothSwitch, OwnClothSwitch } from './ClothFields';
-import { SelectField, SwitchField } from './ControlFields';
+import { ResetButton, SelectField, SwitchField } from './ControlFields';
 import { usePreferences, useWorkbench } from './hooks';
 import { useMessages } from './messages';
 import { ParamFields } from './ParamFields';
 
-type SettingsGroupId = 'display' | 'camera' | 'characters';
+type SettingsGroupId = 'display' | 'camera' | 'characters' | 'sound';
 
 const GROUP_ICONS: Record<SettingsGroupId, ReactNode> = {
   display: <Gauge size={14} />,
   camera: <Camera size={14} />,
   characters: <UserCog size={14} />,
+  sound: <Volume2 size={14} />,
 };
 
-const GROUPS: readonly SettingsGroupId[] = ['display', 'camera', 'characters'];
+const GROUPS: readonly SettingsGroupId[] = ['display', 'camera', 'characters', 'sound'];
 
 /**
  * What the user has the workbench do on every visit, whatever the scene shows: quality and
- * performance, camera handling, how characters behave. What acts on the scene of the moment is
+ * performance, camera handling, how characters behave, how loud it is. What acts on the scene of the moment is
  * the inspector's.
  */
 export function SettingsDialog() {
@@ -84,9 +83,10 @@ export function SettingsBody({ compact = false }: { compact?: boolean }) {
       </nav>
       <div className="hgrp-settings-content">
         <p className="hgrp-settings-intro">{t.intro}</p>
-        {group === 'display' && <DisplaySettings />}
+        {group === 'display' && <DisplaySettings compact={compact} />}
         {group === 'camera' && <CameraSettings />}
         {group === 'characters' && <CharacterSettings />}
+        {group === 'sound' && <SoundSettings />}
       </div>
     </div>
   );
@@ -121,53 +121,24 @@ function SettingsSection({ title, children }: { title: string; children: ReactNo
   );
 }
 
-function ResetButton({ onClick }: { onClick: () => void }) {
+function ResetGroup({ onClick }: { onClick: () => void }) {
   const t = useMessages().settings;
   return (
     <div className="hgrp-settings-group">
-      <Button size="1" variant="soft" color="gray" onClick={onClick}>
-        <RotateCcw size={12} />
-        {t.reset}
-      </Button>
+      <ResetButton label={t.reset} onClick={onClick} />
     </div>
   );
 }
 
-const SHARPEN_FIELDS = ['sharpenAmount', 'sharpenRadius', 'sharpenThreshold', 'sharpenTaps'];
-
-function DisplaySettings() {
+function DisplaySettings({ compact }: { compact: boolean }) {
   const m = useMessages();
   const t = m.performance;
   const layout = useWorkbench((state) => state.layout);
-  const image = usePreferences((state) => state.image);
-  const ratioLabel = (option: PixelRatio) =>
-    option === 0 ? t.pixelRatioDevice(window.devicePixelRatio || 1) : `${option}×`;
-  const capLabel = (option: FrameCap) => (option === 0 ? t.capDisplayHint : `${option} FPS`);
   return (
     <>
       <SettingsSection title={m.settings.quality}>
-        <SelectField
-          label={t.pixelRatio}
-          value={String(layout.pixelRatio)}
-          options={PIXEL_RATIOS.map((option) => ({
-            value: String(option),
-            label: ratioLabel(option),
-          }))}
-          onValueChange={(value) => setPixelRatio(Number(value) as PixelRatio)}
-        />
+        <DisplayFields fields={['pixelRatio']} />
         <p className="hgrp-settings-hint">{t.pixelRatioHint}</p>
-        <PreferenceFields
-          group="image"
-          labels={m.stage}
-          optionLabels={{ ...m.settings.antiAliasing, ...m.stage.sharpenTapOptions }}
-          // What tunes a filter shows while the filter is on
-          fields={[
-            'antiAliasing',
-            ...(image.antiAliasing.startsWith('taa') ? ['taaBlend'] : []),
-            'sharpen',
-            ...(image.sharpen ? SHARPEN_FIELDS : []),
-          ]}
-        />
       </SettingsSection>
       <SettingsSection title={m.settings.performance}>
         <SwitchField
@@ -175,15 +146,8 @@ function DisplaySettings() {
           checked={layout.fpsVisible}
           onCheckedChange={setFpsVisible}
         />
-        <SelectField
-          label={t.cap}
-          value={String(layout.frameCap)}
-          options={FRAME_CAPS.map((option) => ({
-            value: String(option),
-            label: capLabel(option),
-          }))}
-          onValueChange={(value) => setFrameCap(Number(value) as FrameCap)}
-        />
+        {compact && layout.fpsVisible && <MobilePassTimes />}
+        <DisplayFields fields={['frameCap']} />
         <SelectField
           label={t.physicsRate}
           value={String(layout.physicsRate)}
@@ -191,12 +155,23 @@ function DisplaySettings() {
           onValueChange={(value) => setPhysicsRate(Number(value) as PropRate)}
         />
         <p className="hgrp-settings-hint">{t.physicsRateHint}</p>
+        {hasHGRPCutsceneLevels() && (
+          <>
+            <SwitchField
+              label={m.cutscene.levels}
+              checked={layout.cutsceneLevels}
+              onCheckedChange={setCutsceneLevels}
+            />
+            <p className="hgrp-settings-hint">{m.cutscene.levelsHint}</p>
+          </>
+        )}
         <PreferenceFields group="passes" labels={t.passFields} />
         <p className="hgrp-settings-hint">{t.depthPrepassHint}</p>
       </SettingsSection>
-      <ResetButton
+      <ResetGroup
         onClick={() => {
           resetDisplayLayout();
+          resetPreferences('display');
           resetPreferences('image');
           resetPreferences('passes');
         }}
@@ -222,7 +197,19 @@ function CameraSettings() {
       ])}
       {section(m.settings.gestures, ['enableRotation', 'enableZoom', 'enablePan'])}
       {section(m.settings.limits, ['minDistance', 'maxDistance', 'near', 'far'])}
-      <ResetButton onClick={() => resetPreferences('camera')} />
+      <ResetGroup onClick={() => resetPreferences('camera')} />
+    </>
+  );
+}
+
+function SoundSettings() {
+  const t = useMessages().settings;
+  return (
+    <>
+      <SettingsSection title={t.volume}>
+        <PreferenceFields group="sound" labels={t.volumes} />
+      </SettingsSection>
+      <ResetGroup onClick={() => resetPreferences('sound')} />
     </>
   );
 }
@@ -239,7 +226,7 @@ function CharacterSettings() {
       <SettingsSection title={m.settings.control}>
         <PreferenceFields group="control" labels={m.camera} />
       </SettingsSection>
-      <ResetButton
+      <ResetGroup
         onClick={() => {
           resetClipCloth();
           resetPreferences('control');

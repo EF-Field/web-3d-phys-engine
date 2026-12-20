@@ -1,5 +1,5 @@
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useRef } from 'react';
-import type { ViewBasis } from '../store';
+import type { ViewBasis } from '../../workbench/world';
 
 export type Vec3 = [number, number, number];
 

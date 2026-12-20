@@ -1,10 +1,11 @@
 import { mat4 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../../../types/base';
+import { perspectiveProjection } from '../../../../frame/sceneDepth';
 import { boxInFrustum, frustumPlanes } from '../frustum';
 
 // A camera at the origin looking down -z, 90° vertical field of view, near 1, far 100
-function cameraPlanes(perspective: typeof mat4.perspectiveNO) {
+function cameraPlanes(perspective: typeof mat4.perspectiveZO) {
   const projection = perspective(mat4.create(), Math.PI / 2, 1, 1, 100);
   const view = mat4.lookAt(mat4.create(), [0, 0, 0], [0, 0, -1], [0, 1, 0]);
   return frustumPlanes(mat4.multiply(mat4.create(), projection, view));
@@ -16,8 +17,8 @@ const box = (center: Vec3, half = 0.5): [Vec3, Vec3] => [
 ];
 
 describe.each([
-  ['-1..1 depth', mat4.perspectiveNO],
-  ['0..1 depth', mat4.perspectiveZO],
+  ['reversed depth', perspectiveProjection],
+  ['forward depth', mat4.perspectiveZO],
 ])('boxInFrustum (%s)', (_, perspective) => {
   const planes = cameraPlanes(perspective);
 

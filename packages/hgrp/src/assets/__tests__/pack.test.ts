@@ -1,9 +1,9 @@
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { zstdCompressSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
-import { openHGRPAssetSet } from '../assetSet';
+import { hgrpAssetSet, openHGRPAssetSet } from '../assetSet';
 import type { HGRPAssetManifest } from '../manifest';
-import { HGRP_PACK_CODECS } from '../pack';
+import { HGRP_PACK_CODECS, importHGRPPackKey } from '../pack';
 
 // The writer's side of pack.ts, as a deployment seals a payload (node:crypto's AES-CTR runs its
 // counter over the whole block, as the reader asks WebCrypto to)
@@ -79,5 +79,36 @@ describe('a packed asset set', () => {
   it('refuses a packed manifest without a key', async () => {
     const { fetchFn } = deployment();
     await expect(openHGRPAssetSet(`${BASE}index.bin`, { fetchFn })).rejects.toThrow();
+  });
+
+  it('hands a reader its own copy of a shared file, and anyone else the first', async () => {
+    const key = randomBytes(32);
+    const fetched: string[] = [];
+    const fetchFn = (async (url: string) => {
+      fetched.push(url.split('/').pop()!);
+      return new Response(seal(new Uint8Array([1, 2, 3, 4]), key, false));
+    }) as unknown as typeof fetch;
+    const set = hgrpAssetSet(
+      {
+        files: { '_vfx/textures/a.png': [0, 1, 1, 'a', [1, 2, 2, 3]] },
+        packs: ['0.bin', '1.bin', '2.bin'],
+        readers: { laevat: [0], pelica: [2] },
+        clipIndexes: {},
+      },
+      `${BASE}index.bin`,
+      { fetchFn, packKey: await importHGRPPackKey(key.toString('base64')) },
+    );
+    const read = async (reader?: string) => {
+      const source = set.file('_vfx/textures/a.png', reader)!;
+      expect(source.id).toBe('a');
+      return [...(await source.read())];
+    };
+    expect(await read('pelica')).toEqual([4]);
+    expect(await read('laevat')).toEqual([2]);
+    expect(await read('nobody')).toEqual([2]);
+    expect(await read()).toEqual([2]);
+    expect(fetched).toEqual(['2.bin', '0.bin']);
+    const viaLibrary = set.vfxSource().file('textures/a.png', 'pelica')!;
+    expect([...(await viaLibrary.read())]).toEqual([4]);
   });
 });

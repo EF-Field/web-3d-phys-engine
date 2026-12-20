@@ -23,7 +23,7 @@ export async function hgrpMmdFace(
   const library = await content.emotions();
   if (!library) throw new Error('[hgrp] the asset set has no emotion library');
   const table = hgrpMmdFaceTable(library, rig, hgrpEmotionName(character), part);
-  const { morphs } = readVmd(vmd);
+  const { morphs } = await readVmd(vmd);
   const sample = mmdFacialSampler(morphs, table, rig);
   if (!sample) return undefined;
   let last = 0;

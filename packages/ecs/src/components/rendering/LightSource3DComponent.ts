@@ -11,6 +11,7 @@ export interface LightSource3DComponentProps {
   innerConeAngle?: number;
   outerConeAngle?: number;
   castShadows?: boolean;
+  lightsScenery?: boolean;
   enabled?: boolean;
 }
 
@@ -36,6 +37,8 @@ export class LightSource3DComponent extends Component {
   innerConeAngle = 0;
   outerConeAngle = 45;
   castShadows = false;
+  // Lights the scenery too; otherwise only the characters, whose shading takes the light
+  lightsScenery = false;
   enabled = true;
   // The share of the light that is on, written by LightGroupSystem while its group fades;
   // a consumer scales everything the light contributes by it
@@ -61,6 +64,7 @@ export class LightSource3DComponent extends Component {
     this.innerConeAngle = 0;
     this.outerConeAngle = 45;
     this.castShadows = false;
+    this.lightsScenery = false;
     this.enabled = true;
     this.weight = 1;
   }
@@ -76,6 +80,7 @@ export class LightSource3DComponent extends Component {
     if (props.innerConeAngle !== undefined) this.innerConeAngle = props.innerConeAngle;
     if (props.outerConeAngle !== undefined) this.outerConeAngle = props.outerConeAngle;
     if (props.castShadows !== undefined) this.castShadows = props.castShadows;
+    if (props.lightsScenery !== undefined) this.lightsScenery = props.lightsScenery;
     if (props.enabled !== undefined) this.enabled = props.enabled;
   }
 }

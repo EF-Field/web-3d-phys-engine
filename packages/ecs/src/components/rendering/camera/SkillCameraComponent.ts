@@ -1,20 +1,6 @@
 import type { ReadonlyMat4 } from 'gl-matrix';
+import type { CameraTrack } from '@animation/camera/track';
 import { Component } from '../../../core/ecs/Component';
-
-/**
- * A camera clip: the camera's pose in its host's frame, sampled per frame. Vectors and rotations
- * are in the engine's frame; the camera looks along its local +Z with +Y up.
- */
-export interface SkillCameraTrack {
-  sampleRate: number;
-  frameCount: number;
-  // xyz per frame, in the host's model units
-  position: Float32Array;
-  // Quaternion xyzw per frame
-  rotation: Float32Array;
-  // Vertical field of view in degrees per frame; null where the clip leaves the lens alone
-  fov: Float32Array | null;
-}
 
 /** Where the third-person camera turns to when a skill camera hands the view back. */
 export type SkillCameraYawInherit =
@@ -40,7 +26,8 @@ export interface SkillCameraAction {
   followPosition: boolean;
   followRotation: boolean;
   yaw: SkillCameraYawInherit;
-  track: SkillCameraTrack;
+  // In the host's frame and model units
+  track: CameraTrack;
 }
 
 export interface SkillCameraMount {

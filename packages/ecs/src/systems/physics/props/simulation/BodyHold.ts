@@ -1,4 +1,4 @@
-import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import type RAPIER from '@dimforge/rapier3d-simd/rapier.js';
 import { Physics } from '@physics';
 import type { Vec3 } from '../../../../types/types';
 

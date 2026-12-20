@@ -1,4 +1,4 @@
-import type { MeshoptSimplifier } from 'meshoptimizer';
+import type { MeshoptSimplifier } from 'meshoptimizer/meshopt_simplifier.module.js';
 
 export interface TriangleMesh {
   positions: Float32Array;

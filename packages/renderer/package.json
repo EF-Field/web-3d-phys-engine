@@ -5,6 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
+    "lint": "eslint src --ext .ts,.tsx",
     "test": "vitest run",
     "test:gpu": "vitest run --config vitest.gpu.config.ts"
   },
@@ -12,6 +13,8 @@
     "@gltf-transform/core": "4.2.1",
     "@gltf-transform/extensions": "4.2.1",
     "@gltf-transform/functions": "4.2.1",
+    "@jsquash/webp": "1.5.0",
+    "@jsquash/png": "3.1.1",
     "comlink": "^4.4.2",
     "fast-png": "8.0.0",
     "gl-matrix": "3.4.4",

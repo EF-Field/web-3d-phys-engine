@@ -1,6 +1,8 @@
 import type { FacialRegion, FacialRig } from '@animation/facial/facial';
+import type { Vowel } from '@animation/facial/lipSync';
 import type { MmdFaceTable } from '@animation/mmd/face';
-import { HGRP_LIPS, type HGRPEmotionLibrary, type HGRPFacialPose } from '../formats/emotions';
+import type { HGRPEmotionLibrary, HGRPFacialPose } from '../formats/emotions';
+import { hgrpVowelCtrls } from './speech';
 
 /** The two parts a motion file's expressions split into: the mouth's, and the rest of the face. */
 export type HGRPMmdFacePart = 'face' | 'lip';
@@ -20,7 +22,7 @@ const MOUTH: readonly FacialRegion[] = ['mouth'];
  */
 type Drive =
   | { emotion: string; regions: readonly FacialRegion[] }
-  | { phoneme: 'a' | 'i' | 'u' | 'e' | 'o' }
+  | { phoneme: Vowel }
   | { blink: readonly FacialRegion[] }
   | { ctrls: HGRPFacialPose };
 
@@ -87,7 +89,7 @@ function resolve(
   drive: Drive,
   library: HGRPEmotionLibrary,
   rig: FacialRig,
-  lips: string,
+  vowels: Readonly<Record<Vowel, string>>,
   blink: string,
 ): HGRPFacialPose {
   const within = (pose: HGRPFacialPose, regions: readonly FacialRegion[]) =>
@@ -102,9 +104,7 @@ function resolve(
     if (!emotion) throw new Error(`[hgrp] no emotion ${drive.emotion} in the library`);
     return within(emotion.pose, drive.regions);
   }
-  // The rig has a ctrl per vowel and family. The library's `phonemes_<family>_<vowel>` poses
-  // wrap them one each, but three of them name the wrong ctrl or none (happy e / o, sad e)
-  if ('phoneme' in drive) return { [`mouth_${drive.phoneme}_${lips}_ctrl`]: 1 };
+  if ('phoneme' in drive) return { [vowels[drive.phoneme]]: 1 };
   if ('blink' in drive) return within(blinkPeak(library, blink), drive.blink);
   return drive.ctrls;
 }
@@ -120,12 +120,12 @@ export function hgrpMmdFaceTable(
   part: HGRPMmdFacePart,
 ): MmdFaceTable {
   const emotion = library.emotions[resting ?? ''];
-  const lips = HGRP_LIPS[emotion?.lips ?? 1] ?? HGRP_LIPS[1];
+  const vowels = hgrpVowelCtrls(library, resting);
   const blink = emotion?.blink?.anim ?? library.emotions.idlea?.blink?.anim ?? '';
   return new Map(
     Object.entries(DRIVES[part]).map(([name, drive]) => [
       name,
-      Object.entries(resolve(drive, library, rig, lips, blink)).map(([ctrl, weight]) => ({
+      Object.entries(resolve(drive, library, rig, vowels, blink)).map(([ctrl, weight]) => ({
         ctrl,
         weight,
       })),

@@ -1,6 +1,4 @@
 import { PMXModel } from '../../../assets/PMXModel';
-import { materialFaceCulling } from '../../../material/types';
-import { BindGroupManager } from '../../core/BindGroupManager';
 import { Inject, ServiceTokens } from '../../core/decorators';
 import { FrameData, ParticleBatch, RenderData } from '../../../frame/types';
 import { GeometryManager } from '../../core/GeometryManager';
@@ -13,16 +11,11 @@ import type {
   MaterialFamily,
 } from '../../core/materialFamily';
 import { MVPUniformManager, mvpBindingKey } from '../../core/MVPUniformManager';
-import { RenderPipelineCache, RenderPipelineRequest } from '../../core/pipeline/PipelineCache';
 import { PipelineFactory } from '../../core/pipeline/PipelineFactory';
-import { createGltfVertexBufferLayout } from '../../core/pipeline/vertexLayouts';
 import { PMXAnimationBufferManager } from '../../core/PMXAnimationBufferManager';
 import { PMXMaterialProcessor } from '../../core/PMXMaterialProcessor';
 import { WebGPUResourceManager } from '../../core/ResourceManager';
-import { ShaderManager } from '../../core/shaders/ShaderManager';
-import { getOrCreateShadingFrameBindGroupLayout } from '../../core/shadingResources';
 import { GeometryCacheItem } from '../../core/types';
-import { WebGPUContext } from '../../core/WebGPUContext';
 import {
   buildDrawLists,
   DrawItem,
@@ -41,6 +34,7 @@ import { SkyStage } from './SkyStage';
 import { GPUPassTimer } from '../../core/GPUPassTimer';
 import { drawGeometryId } from '../../core/drawOwnership';
 import { persistent } from '../../core/resourceGraph';
+import { SCENE_DEPTH_CLEAR } from '../../../frame/sceneDepth';
 
 const NO_STAGE_DRAWS: FamilyStageDraws = new Map();
 
@@ -105,10 +99,6 @@ export interface ForwardPassStages {
  * Identity keys and ordering contract: docs/renderer-frame-contract.md.
  */
 export class ForwardPass {
-  @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
-  @Inject(ServiceTokens.WEBGPU_CONTEXT) private accessor context!: WebGPUContext;
-  @Inject(ServiceTokens.SHADER_MANAGER) private accessor shaderManager!: ShaderManager;
-  @Inject(ServiceTokens.BIND_GROUP_MANAGER) private accessor bindGroupManager!: BindGroupManager;
   @Inject(ServiceTokens.PIPELINE_FACTORY) private accessor pipelineFactory!: PipelineFactory;
   @Inject(ServiceTokens.GPU_PASS_TIMER) private accessor gpuPassTimer!: GPUPassTimer;
   @Inject(ServiceTokens.GEOMETRY_MANAGER) private accessor geometryManager!: GeometryManager;
@@ -120,8 +110,6 @@ export class ForwardPass {
   private accessor pmxAnimationBufferManager!: PMXAnimationBufferManager;
   @Inject(ServiceTokens.RESOURCE_MANAGER) private accessor resourceManager!: WebGPUResourceManager;
   @Inject(ServiceTokens.MATERIAL_FAMILIES) private accessor families!: MaterialFamilies;
-
-  private readonly depthOnlyPipelines = new RenderPipelineCache(() => this.device);
 
   constructor(
     private readonly stages: ForwardPassStages,
@@ -161,16 +149,12 @@ export class ForwardPass {
       const { renderable } = item;
       if (renderable.pmxAssetId) continue;
       compiling.push(
-        item.colorWrite === false
-          ? this.depthOnlyPipelines.compile(
-              this.depthOnlyPipelineRequest(renderable, item.pipelineKey),
-            )
-          : this.pipelineFactory.createAutoPipeline(
-              renderable.material,
-              renderable.geometryData,
-              undefined,
-              'async',
-            ),
+        this.pipelineFactory.createAutoPipeline(
+          renderable.material,
+          renderable.geometryData,
+          undefined,
+          'async',
+        ),
       );
       this.geometryManager.drawGeometry(drawGeometryId(renderable), renderable.geometryData);
       await bind(renderable);
@@ -185,11 +169,15 @@ export class ForwardPass {
     await Promise.all(compiling);
   }
 
+  /**
+   * `matte`: the scene is drawn over nothing — no sky, the target cleared to transparent black —
+   * so what the post chain makes of it is the foreground alone (passes/CapturePass.ts).
+   */
   async execute(
     commandEncoder: GPUCommandEncoder,
     frameData: FrameData,
-    options?: { deferLate?: boolean },
-  ): Promise<(() => void) | undefined> {
+    matte: boolean,
+  ): Promise<void> {
     // Prepare phase (async): build the ordered draw lists and resolve every GPU resource up
     // front, so the encode phase below is fully synchronous — no await between beginRenderPass
     // and end.
@@ -227,14 +215,14 @@ export class ForwardPass {
       colorAttachments: [
         {
           view: this.targets.getColorView(),
-          clearValue: [...sceneSettings.clearColor, 1],
+          clearValue: matte ? [0, 0, 0, 0] : [...sceneSettings.clearColor, 1],
           loadOp: 'clear',
           storeOp: 'store',
         },
       ],
       depthStencilAttachment: {
         view: this.targets.getDepthView(),
-        depthClearValue: 1.0,
+        depthClearValue: SCENE_DEPTH_CLEAR,
         depthLoadOp: 'clear',
         depthStoreOp: 'store',
         stencilClearValue: 0,
@@ -266,11 +254,13 @@ export class ForwardPass {
     );
     encodeStages('afterOpaque', renderPass);
     // Behind everything opaque, and darkened with the rest of the scene
-    this.stages.skyStage.encode(
-      renderPass,
-      frameData.scene.camera,
-      this.targets.getShadingFrameBindGroup(),
-    );
+    if (!matte) {
+      this.stages.skyStage.encode(
+        renderPass,
+        frameData.scene.camera,
+        this.targets.getShadingFrameBindGroup(),
+      );
+    }
     // The scene depth takes the whole opaque depth once the opaque walk is done, for what
     // reads it: the aerial perspective measures each surface's distance, a decal reconstructs
     // the surface it projects onto, a soft fade measures its gap to it. The aerial
@@ -320,23 +310,11 @@ export class ForwardPass {
     this.encode(transparentPass, transparent, frameData, frame, {});
     encodeStages('afterTransparent', transparentPass);
 
-    const deferLate = Boolean(options?.deferLate && late.length > 0);
-    const encodeDeferredLate = deferLate
-      ? () => {
-          const latePass = this.beginOverPass(commandEncoder, 'late_transparent_render_pass');
-          this.setFrameBindGroups(latePass);
-          this.encode(latePass, late, frameData, frame, {});
-          latePass.end();
-        }
-      : undefined;
-
     if (distortion.length === 0) {
       this.encode(transparentPass, afterDistortion, frameData, frame, {});
-      if (!deferLate) {
-        this.encode(transparentPass, late, frameData, frame, {});
-      }
+      this.encode(transparentPass, late, frameData, frame, {});
       transparentPass.end();
-      return encodeDeferredLate;
+      return;
     }
     transparentPass.end();
 
@@ -353,11 +331,8 @@ export class ForwardPass {
     this.setFrameBindGroups(distortionPass);
     this.encode(distortionPass, distortion, frameData, frame, {});
     this.encode(distortionPass, afterDistortion, frameData, frame, {});
-    if (!deferLate) {
-      this.encode(distortionPass, late, frameData, frame, {});
-    }
+    this.encode(distortionPass, late, frameData, frame, {});
     distortionPass.end();
-    return encodeDeferredLate;
   }
 
   private copySceneColor(commandEncoder: GPUCommandEncoder): void {
@@ -430,15 +405,10 @@ export class ForwardPass {
       // bind groups below).
       let pipeline = frame.pipelines.get(item.pipelineKey);
       if (!pipeline) {
-        pipeline =
-          item.colorWrite === false
-            ? this.depthOnlyPipelines.get(
-                this.depthOnlyPipelineRequest(renderable, item.pipelineKey),
-              )
-            : await this.pipelineFactory.createAutoPipeline(
-                renderable.material,
-                renderable.geometryData,
-              );
+        pipeline = await this.pipelineFactory.createAutoPipeline(
+          renderable.material,
+          renderable.geometryData,
+        );
         frame.pipelines.set(item.pipelineKey, pipeline);
       }
       item.pipeline = pipeline;
@@ -486,10 +456,15 @@ export class ForwardPass {
       return;
     }
     const bindings = await this.materialBinder.ensureMaterialBindings(source);
-    // Group 3 of a material family's and a glTF material's pipelines is pass-level state (the
-    // shading frame: scene lighting, prepass depth), so the pass completes the binding plan
-    // here — the encode walk below binds whatever prepare resolved, with no per-family knowledge.
-    if (source.material.materialType === 'gltf' || this.families.of(source.material.materialType)) {
+    // Group 3 of a material family's, a glTF material's and a shading-frame shader's pipelines is
+    // pass-level state (the shading frame: scene lighting, prepass depth), so the pass completes
+    // the binding plan here — the encode walk below binds whatever prepare resolved, with no
+    // per-family knowledge.
+    if (
+      bindings.shadingFrame ||
+      source.material.materialType === 'gltf' ||
+      this.families.of(source.material.materialType)
+    ) {
       bindings.group3 = this.targets.getShadingFrameBindGroup();
     }
     frame.materials.set(source.materialKey, bindings);
@@ -547,64 +522,6 @@ export class ForwardPass {
 
       renderPass.drawIndexed(geometry.indexCount);
     }
-  }
-
-  private depthOnlyPipelineRequest(
-    renderable: RenderData,
-    pipelineKey: string,
-  ): RenderPipelineRequest {
-    return {
-      key: pipelineKey,
-      describe: () => {
-        const family = this.families.of(renderable.material.materialType);
-        if (!family) {
-          throw new Error(
-            `Depth-only forward draw (${pipelineKey}) requires a registered material family`,
-          );
-        }
-        const timeLayout = this.bindGroupManager.getBindGroupLayout('timeBindGroupLayout');
-        const mvpLayout = this.bindGroupManager.getBindGroupLayout('mvpBindGroupLayout');
-        if (!timeLayout || !mvpLayout) {
-          throw new Error('Time/MVP bind group layouts not found for depth-only forward pipeline');
-        }
-        const shaderId = renderable.material.customShaderId ?? '';
-        const facts = family.pipelineFacts(renderable.material);
-        const shaderModule = this.shaderManager.getShaderModule(shaderId);
-        return {
-          label: `depth_only_pipeline_${pipelineKey}`,
-          layout: this.device.createPipelineLayout({
-            label: `depth_only_pipeline_layout_${pipelineKey}`,
-            bindGroupLayouts: [
-              timeLayout,
-              mvpLayout,
-              family.materialLayout(shaderId),
-              getOrCreateShadingFrameBindGroupLayout(this.bindGroupManager),
-            ],
-          }),
-          vertex: {
-            module: shaderModule,
-            entryPoint: 'vs_main',
-            buffers: [createGltfVertexBufferLayout()],
-          },
-          fragment: {
-            module: shaderModule,
-            entryPoint: 'fs_main',
-            targets: [{ format: this.context.getSceneColorFormat(), writeMask: 0 }],
-          },
-          primitive: {
-            topology: 'triangle-list',
-            cullMode: materialFaceCulling(renderable.material),
-            frontFace: 'ccw',
-          },
-          depthStencil: {
-            format: this.context.getDepthStencilFormat(),
-            depthWriteEnabled: facts.depthWrite,
-            depthCompare: facts.depthCompare,
-            ...family.stencilState(facts.stencil),
-          },
-        };
-      },
-    };
   }
 
   private bindMaterial(

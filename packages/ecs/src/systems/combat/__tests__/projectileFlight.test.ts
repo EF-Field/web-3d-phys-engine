@@ -20,6 +20,10 @@ function template(overrides: Partial<ProjectileTemplate> = {}): ProjectileTempla
     finishDuration: 0,
     finishDistance: 0,
     skill: 'projectile:shot',
+    radius: 0.2,
+    sounds: {},
+    onHit: [],
+    onReach: [],
     ...overrides,
   };
 }

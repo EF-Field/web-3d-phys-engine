@@ -66,6 +66,8 @@ const scratchBody: HumanoidRoot = { translation: [0, 0, 0], rotation: quat.creat
  * add after the blend is resolved. Objects are active where their weighted activity is above 0.5, morph
  * weights and Animator curves are weighted means (a curve a clip lacks counts as 0, the
  * controller's default); an overlay's own Animator curves are its prop's, not the body's.
+ * An additive contribution adds no morph weights: a layer authored over a body clip may carry a
+ * copy of that clip's face curves (UE ribbon sequences do), which would count them twice.
  */
 export class PoseAccumulator {
   private readonly bind: LocalPose;
@@ -101,6 +103,8 @@ export class PoseAccumulator {
   private readonly morphSum: (Float64Array | undefined)[];
   private readonly morphSample: (Float32Array | undefined)[];
   private readonly morphsOfNode: Map<number, (Float32Array | undefined)[]>;
+  // Whether a channel of the contribution being sampled wrote morphSample
+  private morphsKeyed = false;
 
   private readonly curveSum = new Map<number, number>();
   private readonly curveSample = new Map<number, number>();
@@ -177,6 +181,7 @@ export class PoseAccumulator {
   ): boolean {
     if (!(weight > 0)) return true;
     this.total += weight;
+    this.morphsKeyed = false;
     let solvable = true;
     if (clip.humanoid) {
       const binding = this.model.humanoid;
@@ -400,11 +405,20 @@ export class PoseAccumulator {
     return this.solved;
   }
 
-  // A clip's TRS channels into the sample; `track` records each node-channel they key
+  // A clip's channels into the samples; `track` records each TRS node-channel they key
   private sampleChannels(clip: AnimationClip, time: number, track: boolean): void {
     for (const channel of clip.channels) {
       const sampler = clip.samplers[channel.sampler];
-      if (!sampler || channel.path === 'weights') continue;
+      if (!sampler) continue;
+      if (channel.path === 'weights') {
+        if (!this.morphsKeyed) this.resetMorphSample();
+        this.morphsKeyed = true;
+        // One key holds a value per morph target of the node's mesh (glTF 2.0 §3.11)
+        for (const weights of this.morphsOfNode.get(channel.node) ?? []) {
+          if (weights) sampleAnimationSampler(sampler, time, weights.length, false, weights, 0);
+        }
+        continue;
+      }
       const rotation = channel.path === 'rotation';
       const stride = rotation ? 4 : 3;
       const target = rotation
@@ -447,6 +461,10 @@ export class PoseAccumulator {
     for (let k = node * 3; k < node * 3 + 3; k++) sum[k] += weight * values[k];
   }
 
+  private resetMorphSample(): void {
+    this.morphSample.forEach((sample, i) => sample?.set(this.morphDefaults[i]!));
+  }
+
   private addObjects(
     clip: AnimationClip,
     time: number,
@@ -456,12 +474,12 @@ export class PoseAccumulator {
     const sources = [{ clip, time }, ...overlays].filter(
       (s) => s.clip.objects.activation.length > 0 || s.clip.objects.blendShapes.length > 0,
     );
-    if (sources.length === 0) {
+    if (sources.length === 0 && !this.morphsKeyed) {
       this.defaultObjects += weight;
       return;
     }
     this.activeSample.fill(1);
-    this.morphSample.forEach((sample, i) => sample?.set(this.morphDefaults[i]!));
+    if (!this.morphsKeyed) this.resetMorphSample();
     for (const source of sources) {
       applyClipObjects(
         source.clip.objects,

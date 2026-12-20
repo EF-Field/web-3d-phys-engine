@@ -1,4 +1,4 @@
-import RAPIER from '@dimforge/rapier3d-simd-compat';
+import RAPIER from '@dimforge/rapier3d-simd/rapier.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ParticleRandom } from '../../rendering/particles/random';
 import { hullDistance, segmentDistance } from '../props/facts/hull';
@@ -7,9 +7,7 @@ const ORIGIN = { x: 0, y: 0, z: 0 };
 const UNTURNED = { x: 0, y: 0, z: 0, w: 1 };
 
 describe('the distance to the hull of four points', () => {
-  beforeAll(async () => {
-    await RAPIER.init();
-  });
+  beforeAll(async () => {});
 
   it("is what the physics engine finds, of a blade's twisted sweep", () => {
     const random = new ParticleRandom(7);

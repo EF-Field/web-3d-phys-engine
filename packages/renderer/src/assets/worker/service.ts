@@ -6,7 +6,7 @@
 import { WebIO } from '@gltf-transform/core';
 import { transfer } from 'comlink';
 import { shardPattern } from '../../geometry/shards/pattern';
-import { convertGLTFClipDocument } from '../gltfAnimations';
+import { clipDocumentSkeleton, convertGLTFClipDocument } from '../gltfAnimations';
 import { applyGLTFDocumentEdits } from '../gltfEdits';
 import { decodeImage } from '../image/decode';
 import { withGLTFCodecs } from '../gltfIO';
@@ -56,9 +56,12 @@ export function createAssetService() {
       await generateMissingTangents(doc);
       return parseGLTFDocument(doc, posed);
     },
-    async clip({ bytes, modelPaths }) {
+    async clip({ bytes, modelPaths, withSkeleton }) {
       const doc = await (await gltfIO()).readBinary(new Uint8Array(bytes));
-      return convertGLTFClipDocument(doc, modelPaths);
+      return {
+        ...convertGLTFClipDocument(doc, modelPaths),
+        skeleton: withSkeleton ? clipDocumentSkeleton(doc) : undefined,
+      };
     },
     async shards({ meshes, textures, cut }) {
       const texels = await Promise.all(

@@ -1,6 +1,6 @@
 import * as Accordion from '@radix-ui/react-accordion';
-import { Badge, Popover, Select, Slider, Switch } from '@radix-ui/themes';
-import { ChevronRight } from 'lucide-react';
+import { Badge, Button, Popover, Select, Slider, Switch } from '@radix-ui/themes';
+import { ChevronRight, RotateCcw } from 'lucide-react';
 import { ReactNode, useState } from 'react';
 
 interface SliderFieldProps {
@@ -60,6 +60,38 @@ export function SliderField({
   );
 }
 
+interface NumberFieldProps {
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  onChange: (value: number) => void;
+}
+
+/** A number with no range to slide over. */
+export function NumberField({ label, value, min, max, step = 0.01, onChange }: NumberFieldProps) {
+  return (
+    <label className="hgrp-field-row">
+      <span className="hgrp-field-label" title={label}>
+        {label}
+      </span>
+      <input
+        type="number"
+        className="hgrp-number-input"
+        value={Number(value.toFixed(step >= 1 ? 0 : 3))}
+        min={min}
+        max={max}
+        step={step}
+        onChange={(event) => {
+          const parsed = Number.parseFloat(event.target.value);
+          if (Number.isFinite(parsed)) onChange(parsed);
+        }}
+      />
+    </label>
+  );
+}
+
 interface RangeFieldProps {
   label: string;
   value: readonly [number, number];
@@ -114,15 +146,16 @@ interface SwitchFieldProps {
   label: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
 }
 
-export function SwitchField({ label, checked, onCheckedChange }: SwitchFieldProps) {
+export function SwitchField({ label, checked, onCheckedChange, disabled }: SwitchFieldProps) {
   return (
     <label className="hgrp-field-row">
       <span className="hgrp-field-label" title={label}>
         {label}
       </span>
-      <Switch size="1" checked={checked} onCheckedChange={onCheckedChange} />
+      <Switch size="1" checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
     </label>
   );
 }
@@ -203,7 +236,7 @@ function clamp01(n: number): number {
   return Math.min(1, Math.max(0, Number.isFinite(n) ? n : 0));
 }
 
-function floatToHex(color: readonly number[]): string {
+export function floatToHex(color: readonly number[]): string {
   const hex = (v: number) =>
     Math.round(clamp01(v) * 255)
       .toString(16)
@@ -211,7 +244,7 @@ function floatToHex(color: readonly number[]): string {
   return `#${hex(color[0])}${hex(color[1])}${hex(color[2])}`;
 }
 
-function hexToRgb(hex: string): [number, number, number] {
+export function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
   const r = Number.parseInt(clean.slice(0, 2), 16) / 255;
   const g = Number.parseInt(clean.slice(2, 4), 16) / 255;
@@ -285,6 +318,17 @@ export function ColorField({ label, value, hasAlpha = false, onChange }: ColorFi
           )}
         </Popover.Content>
       </Popover.Root>
+    </div>
+  );
+}
+
+export function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <div>
+      <Button size="1" variant="soft" color="gray" onClick={onClick}>
+        <RotateCcw size={12} />
+        {label}
+      </Button>
     </div>
   );
 }

@@ -34,7 +34,6 @@ export const HGRP_SHADER_ID_BY_VARIANT = {
   VFXDitherAlphaNoLighting: 'hgrp_vfxditheralphanolighting_shader',
   LitEffect: 'hgrp_liteffect_shader',
   VFXWater: 'hgrp_vfxwater_shader',
-  VFXWaterRefract: 'hgrp_vfxwaterrefract_shader',
   VFXRadialBlur: 'hgrp_vfxradialblur_shader',
   VFXAdvance: 'hgrp_vfxadvance_shader',
   VFXCaptureMesh: 'hgrp_vfxcapturemesh_shader',
@@ -69,7 +68,7 @@ export const HGRP_SHADER_ALIASES: Readonly<
 > = {
   VFXWaterDitherAlpha: {
     variant: 'VFXDitherAlpha',
-    unimplementedKeywords: ['_USE_SEQUENCE_FRAME_MV'],
+    unimplementedKeywords: ['_SUBSURFACE', '_USE_SEQUENCE_FRAME_NORMAL', '_USE_SEQUENCE_FRAME_MV'],
   },
 };
 
@@ -86,7 +85,7 @@ export function hgrpVariantForShaderId(shaderId: string): HGRPShaderVariant | un
   );
 }
 
-// The whole family shares the glTF-converted vertex layout; pipeline code gates the 26-float
+// The whole family shares the glTF-converted vertex layout; pipeline code gates the fixed glTF
 // vertex buffer layout on this predicate instead of enumerating variant shader ids.
 export function isHGRPShaderId(shaderId: string | undefined): boolean {
   return !!shaderId && shaderId.startsWith('hgrp_');
@@ -190,6 +189,9 @@ export function hgrpResolvePermutation(
   const dropped: HGRPDroppedSubsystem[] = [];
   for (const subsystem of hgrpApplicableSubsystems(variant)) {
     if (!hgrpSubsystemSwitchedOn(subsystem, floats, keywords)) {
+      continue;
+    }
+    if (subsystem.depthPassesOnly && floats._SurfaceType === 1) {
       continue;
     }
     const missing = hgrpSubsystemMissingTextures(subsystem, variant, textures);

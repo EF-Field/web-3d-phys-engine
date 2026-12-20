@@ -8,8 +8,8 @@ import { AfterImageGhostComponent } from '../../components/rendering/AfterImageG
 import { AnimatedMaterialComponent } from '../../components/rendering/AnimatedMaterialComponent';
 import { EffectMeshComponent } from '../../components/rendering/EffectMeshComponent';
 import { WeatherExposureComponent } from '../../components/environment/WeatherExposureComponent';
+import type { EntityRenderVfxAsset } from '@renderer/assets/vfx/resources';
 import { EntityRenderVfxComponent } from '../../components/rendering/EntityRenderVfxComponent';
-import { LightGroupsComponent } from '../../components/rendering/LightGroupsComponent';
 import { ParticleEffectComponent } from '../../components/rendering/ParticleEffectComponent';
 import { FactoryComponent } from '../../components/factory/FactoryComponent';
 import { FieldSimulationComponent } from '../../components/rendering/FieldSimulationComponent';
@@ -19,6 +19,12 @@ import type { FieldJob, FieldMedium } from '@renderer/frame/fields';
 import { ParticleRenderComponent } from '../../components/rendering/ParticleRenderComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
+import { BackdropTag } from '../../components/rendering/BackdropTag';
+import {
+  type CaptureBackground,
+  type CapturedFrame,
+  isMatteBackground,
+} from '@renderer/frame/capture';
 import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
 import { MaterialComponent } from '../../components/rendering/render/MaterialComponent';
 import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
@@ -57,12 +63,15 @@ import { emptyWrites, mergeWrites } from './entityVfx/writes';
 import { firstPersonCamera, headAround } from './firstPerson';
 import { extractLights } from './lightExtraction';
 import { isDrawn, passesCulling, ultimateShowCasters } from './visibility';
+import { orthographicProjection, perspectiveProjection } from '@renderer/frame/sceneDepth';
 
 /** What WebGPURenderSystem.preload builds the GPU resources of. */
 export interface RenderPreload {
   entities: Entity[];
   // glTF model assets no entity carries yet (an effect's mesh renderers)
   models?: string[];
+  // The render VFX such models will wear once entities show them
+  worn?: { assetId: string; vfx: readonly EntityRenderVfxAsset[] }[];
   // Particle batches that have not emitted yet
   particles?: ParticleBatch[];
 }
@@ -92,6 +101,13 @@ const PMX_GEOMETRY: GeometryData = {
   vertexFormat: 'pmx',
   bounds: { min: [0, 0, 0], max: [0, 0, 0] },
 };
+
+/** A capture as the frame sees it: its background, and whether the backdrop stays in it. */
+export interface RenderCapture {
+  background: CaptureBackground;
+  /** Keep the BackdropTag entities (the floor, a set) under a transparent or keyed background */
+  keepBackdrop: boolean;
+}
 
 export class WebGPURenderSystem extends System {
   static getInstance(): WebGPURenderSystem {
@@ -123,6 +139,10 @@ export class WebGPURenderSystem extends System {
   submitMs = 0;
   // Render pixels per CSS pixel; undefined follows the device's own ratio
   private pixelRatio: number | undefined;
+  // A capture's background drops the backdrop entities from the frame unless it keeps them
+  private capture: RenderCapture | null = null;
+  // The frame in flight, or the last one
+  private frame: Promise<void> = Promise.resolve();
   private resizeObserver?: ResizeObserver;
 
   // New 3D camera system
@@ -385,17 +405,12 @@ export class WebGPURenderSystem extends System {
 
     this.casters = ultimateShowCasters(this.world);
     this.eyeCamera = firstPersonCamera(this.world);
-    const screenEffects = this.screenEffects();
-    const ignoreSceneLights = Boolean(
-      screenEffects?.characterDirectionalLight?.active &&
-      screenEffects.characterDirectionalLight.ignoreSceneAdditionalLights,
-    );
     const frameData = this.frameDataOf(
       this.generateRenderData(),
       this.gatherParticles(),
-      this.gatherLights(ignoreSceneLights),
+      this.gatherLights(),
       this.sceneColorAdjustment(),
-      screenEffects,
+      this.screenEffects(),
       this.gatherCloth(),
       this.gatherInstances(),
       this.gatherFactories(),
@@ -404,9 +419,14 @@ export class WebGPURenderSystem extends System {
 
     // Resolved at submit; render() reports its own errors
     const start = performance.now();
-    void this.renderer
+    this.frame = this.renderer
       .render(deltaTime, frameData)
-      .then(() => (this.submitMs = performance.now() - start));
+      .then(() => void (this.submitMs = performance.now() - start));
+  }
+
+  /** Resolves once no frame is in flight: the next update draws one rather than skipping. */
+  idle(): Promise<void> {
+    return this.frame;
   }
 
   /**
@@ -418,6 +438,7 @@ export class WebGPURenderSystem extends System {
     const renderables = [
       ...request.entities.flatMap((entity) => this.extractEntityRenderData(entity, true)),
       ...(request.models ?? []).flatMap((assetId) => this.modelRenderData(assetId)),
+      ...(request.worn ?? []).flatMap(({ assetId, vfx }) => this.modelRenderData(assetId, vfx)),
     ];
     const cloth = request.entities.flatMap(
       (entity) => entity.tryGetComponent(ClothComponent)?.job ?? [],
@@ -456,10 +477,10 @@ export class WebGPURenderSystem extends System {
       width: this.viewport[2],
       height: this.viewport[3],
     };
-    const camera = this.prepareCameraData();
+    const camera = this.prepareCameraData(); // Pass the camera entity
     return {
       scene: {
-        camera, // Pass the camera entity
+        camera,
         lights,
         environment: {
           ambientColor: [0, 0, 0],
@@ -467,6 +488,7 @@ export class WebGPURenderSystem extends System {
         },
         colorAdjustment,
         screenEffects,
+        cover: this.activeCameraEntity?.tryGetComponent(Camera3DComponent)?.cover,
       },
       renderables, // all renderable entities
       particles,
@@ -487,14 +509,21 @@ export class WebGPURenderSystem extends System {
   }
 
   /** A glTF model no entity carries yet, at the origin: what a preload needs of its draws. */
-  private modelRenderData(assetId: string): RenderData[] {
+  private modelRenderData(
+    assetId: string,
+    worn: readonly EntityRenderVfxAsset[] = [],
+  ): RenderData[] {
     const model = assetRegistry.getAssetDescriptor<'gltf'>(assetId)?.rawData as
       | GLTFModel
       | undefined;
     if (!model) return [];
     const identity = mat4.create() as Float32Array;
-    return model.instances.flatMap((instance, instanceIndex) =>
-      model.meshes[instance.meshIndex].primitives.map((primitive, primitiveIndex): RenderData => ({
+    const vfx = new EntityRenderVfxComponent();
+    for (const asset of worn) vfx.register(asset);
+    const { contributions } = entityVfxPreload(vfx);
+    return model.instances.flatMap((instance, instanceIndex) => {
+      const instanceVfx = instanceEntityVfx(vfx, instanceIndex, contributions);
+      return model.meshes[instance.meshIndex].primitives.map((primitive, primitiveIndex) => ({
         entityId: -1,
         type: 'gltf',
         assetId,
@@ -507,8 +536,12 @@ export class WebGPURenderSystem extends System {
         materialKey: primitive.material.materialKey,
         renderOrder: 0,
         castShadow: true,
-      })),
-    );
+        vfx: instanceVfx && {
+          ...instanceVfx,
+          key: `preload_vfx_${assetId}_i${instanceIndex}_p${primitiveIndex}`,
+        },
+      }));
+    });
   }
 
   private gatherParticles(): ParticleBatch[] {
@@ -563,11 +596,9 @@ export class WebGPURenderSystem extends System {
   }
 
   // The light entities' lights and the effects' own. An effect's light lights what it reaches
-  // whether or not the effect itself is in view. When VFXPPCharacterDirectionalLight sets
-  // ignoreSceneAdditionalLights, scene/rig lights are skipped while VFX prefab lights remain
-  // active (ignoreSceneAdditionalLights + light.lightCharacterOnly).
-  private gatherLights(ignoreSceneLights = false): LightData[] {
-    const lights = ignoreSceneLights ? [] : extractLights(this.world);
+  // whether or not the effect itself is in view
+  private gatherLights(): LightData[] {
+    const lights = extractLights(this.world);
     for (const entity of this.world.getEntitiesWithComponents([ParticleEffectComponent])) {
       const effect = entity.getComponent<ParticleEffectComponent>(
         ParticleEffectComponent.componentName,
@@ -592,7 +623,7 @@ export class WebGPURenderSystem extends System {
   }
 
   // The screen effects of the effects drawn, wherever they are (HGVFXManager: the most intense
-  // of a kind), plus UI showcase / rig volume & DOF defaults when no higher-priority effect overrides them.
+  // of a kind)
   private screenEffects(): SceneScreenEffects {
     const effects = noScreenEffects();
     for (const entity of this.world.getEntitiesWithComponents([ParticleEffectComponent])) {
@@ -603,27 +634,6 @@ export class WebGPURenderSystem extends System {
         continue;
       }
       effect.simulation.screenEffects(effects);
-    }
-    if (!effects.characterVolume?.active || !effects.dof?.active) {
-      for (const entity of this.world.getEntitiesWithComponents([LightGroupsComponent])) {
-        if (!this.shown(entity)) continue;
-        const groups = entity.getComponent<LightGroupsComponent>(
-          LightGroupsComponent.componentName,
-        );
-        if (!effects.characterVolume?.active && groups.activeVolume?.active) {
-          effects.characterVolume = groups.activeVolume;
-        }
-        if (!effects.dof?.active && groups.activeDof?.active) {
-          effects.dof = groups.activeDof;
-        }
-      }
-    }
-    if (effects.screenMaterials && effects.screenMaterials.length > 0) {
-      effects.screenMaterials = effects.screenMaterials
-        .filter((sm) => sm.active)
-        .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
-    } else if (effects.screenMaterial?.active) {
-      effects.screenMaterials = [effects.screenMaterial];
     }
     return effects;
   }
@@ -642,7 +652,34 @@ export class WebGPURenderSystem extends System {
   }
 
   private shown(entity: Entity): boolean {
-    return isDrawn(this.world, entity) && passesCulling(this.world, entity, this.casters);
+    return (
+      isDrawn(this.world, entity) &&
+      passesCulling(this.world, entity, this.casters) &&
+      !(this.dropsBackdrop() && entity.hasComponent(BackdropTag.componentName))
+    );
+  }
+
+  private dropsBackdrop(): boolean {
+    const capture = this.capture;
+    return capture !== null && isMatteBackground(capture.background) && !capture.keepBackdrop;
+  }
+
+  /**
+   * What the frames are drawn against from the next one on, and so what a capture takes
+   * (frame/capture.ts); `null` is the scene as it is. The viewport shows the capture's picture.
+   */
+  setCapture(capture: RenderCapture | null): void {
+    this.capture = capture;
+    this.renderer.setCaptureBackground(capture?.background ?? null);
+  }
+
+  getCapture(): RenderCapture | null {
+    return this.capture;
+  }
+
+  /** The next frame's picture, as setCapture asked for it. */
+  captureFrame(): Promise<CapturedFrame> {
+    return this.renderer.captureFrame();
   }
 
   /**
@@ -667,9 +704,7 @@ export class WebGPURenderSystem extends System {
    * Extract render data from a single entity
    */
   private extractEntityRenderData(entity: Entity, preload = false): RenderData[] {
-    const transformComponent = entity.getComponent<Transform3DComponent>(
-      Transform3DComponent.componentName,
-    );
+    const transformComponent = entity.tryGetComponent(Transform3DComponent);
     const renderComponent = entity.tryGetComponent(MeshRenderComponent);
 
     // MeshRenderComponent.visible gates the whole entity here rather than at any
@@ -774,6 +809,7 @@ export class WebGPURenderSystem extends System {
             vfx ? instanceEntityVfx(vfx, instanceIndex, vfxPreload?.contributions) : undefined,
           );
       mesh.primitives.forEach((primitive, primitiveIndex) => {
+        const material = renderComponent.materialOf(primitive.material);
         const draw: RenderData = {
           entityId: entity.numericId,
           type: 'gltf',
@@ -783,10 +819,10 @@ export class WebGPURenderSystem extends System {
           uniformKey,
           worldMatrix,
           normalMatrix,
-          material: ghost?.material ?? primitive.material,
-          materialKey: ghost?.materialKey ?? primitive.material.materialKey,
+          material: ghost?.material ?? material,
+          materialKey: ghost?.materialKey ?? material.materialKey,
           renderOrder: renderComponent.renderOrder,
-          castShadow: renderComponent.castShadow && !instanceVfx?.suppressShadow,
+          castShadow: renderComponent.castShadow,
           shadowOnly: unseen?.has(instanceIndex),
           skinKey,
           boneMatrices,
@@ -1093,7 +1129,7 @@ export class WebGPURenderSystem extends System {
     // Calculate projection matrix
     const projectionMatrix = mat4.create();
     if (cameraComponent.projectionMode === 'perspective') {
-      mat4.perspective(
+      perspectiveProjection(
         projectionMatrix,
         (cameraComponent.fov * Math.PI) / 180,
         aspectRatio,
@@ -1102,8 +1138,7 @@ export class WebGPURenderSystem extends System {
       );
     } else {
       const bounds = cameraComponent.viewBounds;
-      // WebGPU's clip depth is 0..1 (mat4.ortho maps to -1..1 and would clip the near half)
-      mat4.orthoZO(
+      orthographicProjection(
         projectionMatrix,
         bounds.left,
         bounds.right,
@@ -1170,6 +1205,7 @@ export class WebGPURenderSystem extends System {
       aspect: aspectRatio,
       near: cameraComponent.near,
       far: cameraComponent.far,
+      focus: cameraComponent.projectionMode === 'perspective' ? cameraComponent.focus : undefined,
     };
   }
 }
@@ -1184,9 +1220,5 @@ function drawVfx(
   const override = emptyWrites();
   mergeWrites(override, animated);
   if (vfx?.override) mergeWrites(override, vfx.override);
-  return {
-    ...(vfx?.suppressShadow ? { suppressShadow: true } : {}),
-    override,
-    overlays: vfx?.overlays ?? [],
-  };
+  return { override, overlays: vfx?.overlays ?? [] };
 }

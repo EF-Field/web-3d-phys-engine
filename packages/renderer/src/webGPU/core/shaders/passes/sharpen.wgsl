@@ -50,5 +50,7 @@ fn fs_main(input: SharpenVertexOutput) -> @location(0) vec4<f32> {
         mean = (c + tap(input.uv + 0.707 * step)) * 0.5;
     }
     let d = c - mean;
-    return vec4<f32>(c + max(abs(d) - vec3<f32>(p.z), vec3<f32>(0.0)) * sign(d) * p.x, 1.0);
+    // The coverage in alpha is not sharpened: an overshoot there would ring the matte's edge
+    let alpha = textureSampleLevel(src, src_sampler, input.uv, 0.0).a;
+    return vec4<f32>(c + max(abs(d) - vec3<f32>(p.z), vec3<f32>(0.0)) * sign(d) * p.x, alpha);
 }

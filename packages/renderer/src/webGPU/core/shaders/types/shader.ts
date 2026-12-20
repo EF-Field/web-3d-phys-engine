@@ -54,6 +54,10 @@ export interface ShaderModule {
   // Further parameter blocks the module's WGSL reads, by struct name: each struct is generated
   // from its schema (params/layout.ts), the binding that holds it is the module's own
   paramStructs?: Readonly<Record<string, ParamSchema>>;
+  // A regular-material shader that reads the shading frame (scene lighting, the key light's
+  // shadow maps): the frame takes group 3, and the material group (MaterialUniforms and the
+  // runtimeParams block) moves to group 2, which such a shader gives up its textures for
+  shadingFrame?: boolean;
 
   // Render state requirements (render modules)
   renderState?: RenderStateConfig;

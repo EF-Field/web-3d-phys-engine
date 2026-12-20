@@ -81,7 +81,7 @@ export class SkeletalAnimationSystem extends System {
       const sequence = entity.tryGetComponent(SequenceComponent);
       // A timeline poses the entity in place of its graph, on its own clock
       const clock = sequence?.run ? sequence : animation;
-      const graph: AnimPoseSource | undefined = sequence?.run ?? animation?.graph;
+      const graph: AnimPoseSource | undefined = sequence?.run ?? animation?.posing;
       const motion = entity.tryGetComponent(RootMotionComponent);
       motion?.clear();
       const frame = entity.tryGetComponent(RootFrameComponent);
@@ -100,7 +100,8 @@ export class SkeletalAnimationSystem extends System {
             this.warnUnreferenced(accumulator.addAdditive(clip, time, layer.weight * weight), clip);
           }
         }
-        if (motion && clock.playing) {
+        // A clip played over the graph poses the entity where it stands
+        if (motion && clock.playing && !animation?.over) {
           rootMotionOf(posing, contributions, motion);
           if (proxy) vec3.scale(motion.translation, motion.translation, proxy.transfer.scale);
         }

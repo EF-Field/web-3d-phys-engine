@@ -154,12 +154,12 @@ fn medium_diffuse(depth: f32) -> f32 {
 fn medium_surface(position: vec2<f32>, ndc: vec2<f32>, camera: vec3<f32>) -> f32 {
     let size = vec2<i32>(textureDimensions(scene_depth));
     let base = vec2<i32>(floor(position * vec2<f32>(size) / medium.around.zw));
-    var depth = 1.0;
+    var depth = FAR_DEPTH;
     for (var i = 0; i < 4; i++) {
         let at = min(base + vec2<i32>(i & 1, i >> 1), size - 1);
-        depth = min(depth, textureLoad(scene_depth, at, 0));
+        depth = max(depth, textureLoad(scene_depth, at, 0));
     }
-    if depth >= 1.0 {
+    if depth <= FAR_DEPTH {
         return 1e30;
     }
     let surface = medium.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
@@ -273,7 +273,7 @@ fn march_layer(camera: vec3<f32>, dir: vec3<f32>, span: vec2<f32>, jitter: f32, 
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> FullscreenVertex {
-    return fullscreen_vertex(index, 1.0);
+    return fullscreen_vertex(index, FAR_DEPTH);
 }
 
 @fragment

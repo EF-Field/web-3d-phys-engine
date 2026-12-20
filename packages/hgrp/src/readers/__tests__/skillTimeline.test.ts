@@ -100,7 +100,7 @@ describe('playedHGRPSkill', () => {
       value: 1,
     });
     const actions = (condition: HGRPCondition): HGRPTimelineAction[] => [
-      { kind: 'createBuff', start: 0, end: 3, buffs: ['max'] },
+      { kind: 'createBuff', start: 0, end: 3, buffs: ['max'], held: true },
       animation(0, 80, 'a'),
       jump(30, 80, [condition]),
       jump(37, 215),

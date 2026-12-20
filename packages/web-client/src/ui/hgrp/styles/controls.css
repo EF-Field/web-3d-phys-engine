@@ -488,7 +488,7 @@
   }
 }
 
-/* ---- Readout & Tweakpane host ---- */
+/* ---- Readout & entity inspector ---- */
 
 .hgrp-readout-pill {
   padding: 6px 8px;
@@ -500,9 +500,21 @@
   color: var(--hgrp-text-muted);
 }
 
-.hgrp-tweakpane-host {
+.hgrp-entity-inspector,
+.hgrp-entity-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hgrp-entity-list {
+  border: 1px solid var(--hgrp-border);
   border-radius: 8px;
   overflow: hidden;
+}
+
+.hgrp-entity-list .hgrp-cmdk-list {
+  max-height: 240px;
 }
 
 .hgrp-spin {
@@ -607,4 +619,83 @@
 
 .hgrp-emotion-popover .hgrp-cmdk-list {
   max-height: min(360px, 50vh);
+}
+
+/* ---- Export panel ---- */
+
+.hgrp-capture-error {
+  color: var(--red-11);
+}
+
+.hgrp-capture-run {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hgrp-capture-run-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--hgrp-text-muted);
+}
+
+.hgrp-capture-status {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  pointer-events: auto;
+  z-index: 30;
+}
+
+.hgrp-capture-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--red-9);
+  animation: hgrp-capture-blink 1s step-end infinite;
+}
+
+@keyframes hgrp-capture-blink {
+  50% {
+    opacity: 0.2;
+  }
+}
+
+.hgrp-capture-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 420px;
+}
+
+.hgrp-capture-text > span {
+  font-size: 11px;
+  color: var(--hgrp-text-muted);
+}
+
+/* The viewport framed while a capture runs: what is recorded, or a scene that takes no input */
+.hgrp-capture-frame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.hgrp-capture-frame-record {
+  box-shadow: inset 0 0 0 3px var(--red-9);
+}
+
+.hgrp-capture-frame-replay {
+  box-shadow: inset 0 0 0 3px var(--blue-9);
 }

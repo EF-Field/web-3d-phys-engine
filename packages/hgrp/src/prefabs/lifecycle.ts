@@ -1,13 +1,16 @@
 import type { World } from '@ecs/core/ecs/World';
+import { meterDownloads } from '@renderer/assets/download';
 import type { HGRPContent } from '../content';
 import {
   ensureHGRPClip,
   type HGRPCharacter,
   type HGRPCharacterModelOptions,
+  hgrpCharacterModel,
   loadHGRPCharacterModel,
   preloadHGRPCharacter,
 } from './character';
 import { hgrpEntranceClips } from './animator';
+import { attachHGRPSounds } from './sounds';
 import { equipHGRPWeapon } from './weapon';
 
 export interface HGRPCharacterLoadOptions extends Omit<HGRPCharacterModelOptions, 'onProgress'> {
@@ -38,10 +41,20 @@ export function loadHGRPCharacter(
     character.loadProgress = value;
     options.onProgress?.();
   };
+  // Every step of the load downloads (clips, the weapon, effects), so the figure is the
+  // network's and the phase says whether anything is still on its way
+  const report = () => {
+    const downloads = meter.progress();
+    const waiting = meter.active > 0 || downloads.files === 0;
+    const registered = hgrpCharacterModel(character) !== undefined;
+    progress({ ...downloads, phase: waiting ? 'download' : registered ? 'setup' : 'processing' });
+  };
+  const meter = meterDownloads(report);
+  report();
   const load = (async () => {
     const model = await loadHGRPCharacterModel(world, content, character, {
       ...options,
-      onProgress: progress,
+      onProgress: report,
     });
     character.bodyType ??= (await content.battle(character.source.battlePath))?.clipSet;
     // The entrance is read off the Animator, which the model load attached
@@ -57,6 +70,8 @@ export function loadHGRPCharacter(
       }
     }
     await preloadHGRPCharacter(world, content, character);
+    // Nothing waits for it to be heard
+    void attachHGRPSounds(world, content, character);
 
     const own = character.source.clips.filter((clip) => clip.own);
     console.log(
@@ -73,6 +88,7 @@ export function loadHGRPCharacter(
       throw error;
     })
     .finally(() => {
+      meter.close();
       character.loading = undefined;
       progress(undefined);
     });

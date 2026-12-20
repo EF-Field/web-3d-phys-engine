@@ -25,7 +25,9 @@ fn fs_main(in: StandardVertexOutput) -> @location(0) vec4f {
     // pattern symmetric across the origin instead of doubling one row and column.
     let checker = (grid.x + grid.y) % 2 != 0;
 
-    let cells = select(shader_params.colorA, shader_params.colorB, checker);
+    // The characters' shadow from the key light: the floor is unlit, so it only darkens
+    let shadow = sample_characters_shadow_on_scene(in.world_position, vec3<f32>(0.0, 1.0, 0.0));
+    let cells = select(shader_params.colorA, shader_params.colorB, checker) * shadow;
 
     // A radial fade into the backdrop color hides the plane's edge and the cells' aliasing
     // toward the horizon. It is centred under the camera's target, so the ground around what

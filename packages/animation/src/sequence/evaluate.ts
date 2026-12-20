@@ -1,18 +1,20 @@
 import { quat, vec3 } from 'gl-matrix';
-import { sampleCarriedFrame } from '../locomotion/rootMotion';
+import { sampleCarriedFrame, sampleClipStance } from '../locomotion/rootMotion';
 import type {
   AnimClipSource,
   AnimContribution,
   AnimLayerSample,
   AnimOverlaySample,
   AnimPlayback,
-  ClipOrigin,
+  ClipStance,
 } from '../graph/program';
 import type { AnimPoseSource } from '../graph/source';
 import type { CameraPose, CameraSampler } from '../camera/pose';
-import type { ClipFrame as AnimationClipFrame } from '../clip/types';
+import type { AnimationClip } from '../clip/types';
 import type { FacialRig, FacialSampler } from '../facial/facial';
+import { createFacialLips, type FacialLips, layFacialLips } from '../facial/lips';
 import {
+  runningItem,
   runningItemAt,
   sequenceDuration,
   trackItems,
@@ -22,7 +24,6 @@ import {
 
 const NO_OVERLAYS: AnimOverlaySample[] = [];
 const NO_LAYERS: AnimLayerSample[] = [];
-const FACIAL_TRACKS = ['face', 'lip'] as const;
 // A share below this is dropped: what faded out has no measurable part in the pose
 const NEGLIGIBLE = 1e-4;
 
@@ -34,7 +35,8 @@ export function itemTimeAt(item: SequenceItem, t: number): number {
   return item.in + Math.min(played, length);
 }
 
-function fadeIn(item: SequenceItem, t: number): number {
+/** The share of an item that has faded in over what played before it. */
+export function fadeIn(item: SequenceItem, t: number): number {
   const blend = item.blendIn ?? 0;
   if (!(blend > 0)) return t >= item.start ? 1 : 0;
   const x = Math.min(Math.max((t - item.start) / blend, 0), 1);
@@ -71,51 +73,91 @@ export function sharesAt(sorted: readonly SequenceItem[], t: number, out: Sequen
   }
 }
 
-const atTranslation = vec3.create();
-const atRotation = quat.create();
+/** Writes where a clip stands the character at a time of its own, in the model's space. */
+export type StanceSampler = (clip: AnimationClip, time: number, out: ClipStance) => void;
+
+const carriedStance: StanceSampler = (clip, time, out) =>
+  sampleCarriedFrame(clip.frame, time, out.translation, out.rotation);
+
+const createStance = (): ClipStance => ({ translation: vec3.create(), rotation: quat.create() });
+const at = createStance();
 const turned = vec3.create();
 
-// a ← a · (translation, rotation)
-function compose(a: ClipOrigin, translation: vec3, rotation: quat): void {
-  vec3.add(a.translation, a.translation, vec3.transformQuat(turned, translation, a.rotation));
-  quat.multiply(a.rotation, a.rotation, rotation);
-  quat.normalize(a.rotation, a.rotation);
+// out ← a · b
+function compose(out: ClipStance, a: ClipStance, b: ClipStance): void {
+  vec3.transformQuat(turned, b.translation, a.rotation);
+  vec3.add(out.translation, a.translation, turned);
+  quat.multiply(out.rotation, a.rotation, b.rotation);
+  quat.normalize(out.rotation, out.rotation);
 }
 
 /**
- * Where each item's carried frame (AnimationClip.frame) starts, items by start: the first's in
+ * The transform each item's stances (`stanceOf`) are composed onto, items by start: the first's in
  * point stands at the entity's home, and every later item's in point where the item before it
  * stands when it starts. So a cut picks up where the timeline left the character instead of
  * jumping to wherever its source stood at that moment. `complete` is false while a clip is
- * not attached (its frame counts as standing still).
+ * not attached (it counts as standing still).
  */
 export function sequenceOrigins(
   sorted: readonly SequenceItem[],
-  clipOf: (item: SequenceItem) => { frame?: AnimationClipFrame } | undefined,
-): { origins: ClipOrigin[]; complete: boolean } {
-  const origins: ClipOrigin[] = [];
+  clipOf: (item: SequenceItem) => AnimationClip | undefined,
+  stanceOf: StanceSampler = carriedStance,
+): { origins: ClipStance[]; complete: boolean } {
+  const origins: ClipStance[] = [];
   let complete = true;
   sorted.forEach((item, k) => {
     const clip = clipOf(item);
     if (!clip) complete = false;
-    const origin: ClipOrigin = { translation: vec3.create(), rotation: quat.create() };
+    const origin = createStance();
     if (k > 0) {
       const previous = sorted[k - 1];
-      const before = origins[k - 1];
-      vec3.copy(origin.translation, before.translation);
-      quat.copy(origin.rotation, before.rotation);
-      const time = itemTimeAt(previous, item.start);
-      sampleCarriedFrame(clipOf(previous)?.frame, time, atTranslation, atRotation);
-      compose(origin, atTranslation, atRotation);
+      const before = clipOf(previous);
+      vec3.copy(origin.translation, origins[k - 1].translation);
+      quat.copy(origin.rotation, origins[k - 1].rotation);
+      if (before) {
+        stanceOf(before, itemTimeAt(previous, item.start), at);
+        compose(origin, origin, at);
+      }
     }
-    sampleCarriedFrame(clip?.frame, item.in, atTranslation, atRotation);
-    quat.invert(atRotation, atRotation);
-    vec3.transformQuat(atTranslation, atTranslation, atRotation);
-    vec3.negate(atTranslation, atTranslation);
-    compose(origin, atTranslation, atRotation);
+    if (clip) {
+      stanceOf(clip, item.in, at);
+      quat.invert(at.rotation, at.rotation);
+      vec3.transformQuat(at.translation, at.translation, at.rotation);
+      vec3.negate(at.translation, at.translation);
+      compose(origin, origin, at);
+    }
     origins.push(origin);
   });
   return { origins, complete };
+}
+
+export interface SequenceRunOptions {
+  /**
+   * How one body item follows another: `chained`, each picks up where the one before it left the
+   * character; `staged`, each stands where its clip says, from the entity's home.
+   */
+  placement?: 'chained' | 'staged';
+  // Root motion carries the character as a clip's frame does, a humanoid clip's in units of this
+  // (the Avatar's human scale). Absent, only a frame carries it
+  humanScale?: number;
+  // The timeline's length where it is not its own items' (a track of a longer timeline)
+  duration?: number;
+}
+
+/** What a timeline does with the face now. */
+export interface SequenceFace {
+  pausesBlink: boolean;
+  // Set where the lips play without a face track: the rest of the face is the body clip's
+  lips: FacialLips | undefined;
+}
+
+interface FacialCut {
+  sampler: FacialSampler;
+  time: number;
+}
+
+function clearRegions(rig: FacialRig, { regions }: FacialSampler, out: Float32Array): void {
+  for (let c = 0; c < out.length; c++) if (regions.has(rig.ctrlRegion[c])) out[c] = 0;
 }
 
 /**
@@ -136,17 +178,22 @@ export class SequenceRun implements AnimPoseSource {
   cameraOf: ((source: string) => CameraSampler | undefined) | undefined;
   // The ctrl weights a face or lip source plays, on the character's rig
   facialOf: ((source: string) => FacialSampler | undefined) | undefined;
-  private readonly facialItems: SequenceItem[] = [];
-  private readonly facialSamplers: FacialSampler[] = [];
+  // The lip items in place of the track's, where the timeline went back but the voices did not
+  lipItems: readonly SequenceItem[] | undefined;
+  private readonly faceCut = {} as FacialCut;
+  private readonly lipCut = {} as FacialCut;
+  private readonly lips = createFacialLips();
+  private readonly faceNow: SequenceFace = { pausesBlink: false, lips: undefined };
   private from = 0;
   private cut: number | undefined;
   private sorted: SequenceItem[] = [];
   private sortedOf: Sequence | undefined;
-  private origins: Map<SequenceItem, ClipOrigin> | undefined;
-  private originsNow: Map<SequenceItem, ClipOrigin> | undefined;
+  private origins: Map<SequenceItem, ClipStance> | undefined;
+  private originsNow: Map<SequenceItem, ClipStance> | undefined;
+  private readonly stanceOf: StanceSampler;
   private readonly shares: SequenceShare[] = [];
   private readonly output: AnimContribution[] = [];
-  private readonly pool: AnimContribution[] = [];
+  private readonly pool: (AnimContribution & { stance: ClipStance })[] = [];
   private readonly playback: AnimPlayback = {
     clip: undefined as never,
     time: 0,
@@ -159,10 +206,17 @@ export class SequenceRun implements AnimPoseSource {
   constructor(
     public sequence: Sequence,
     private readonly clipOf: (source: string) => string,
-  ) {}
+    private readonly options: SequenceRunOptions = {},
+  ) {
+    const { humanScale } = options;
+    this.stanceOf =
+      humanScale === undefined
+        ? carriedStance
+        : (clip, time, out) => sampleClipStance(clip, time, humanScale, out);
+  }
 
   get duration(): number {
-    return sequenceDuration(this.sequence);
+    return this.options.duration ?? sequenceDuration(this.sequence);
   }
 
   seek(seconds: number): void {
@@ -195,9 +249,11 @@ export class SequenceRun implements AnimPoseSource {
       this.sortedOf = this.sequence;
       this.origins = undefined;
     }
-    if (!this.origins) {
-      const { origins, complete } = sequenceOrigins(this.sorted, (item) =>
-        clips(this.clipOf(item.source)),
+    if (!this.origins && this.options.placement !== 'staged') {
+      const { origins, complete } = sequenceOrigins(
+        this.sorted,
+        (item) => clips(this.clipOf(item.source)),
+        this.stanceOf,
       );
       const byItem = new Map(this.sorted.map((item, k) => [item, origins[k]]));
       // A clip attached later moves the origins after it: worked out again next frame
@@ -217,13 +273,16 @@ export class SequenceRun implements AnimPoseSource {
         overlays: NO_OVERLAYS,
         state: undefined,
         elapsed: 0,
+        stance: createStance(),
       });
       contribution.clip = clip;
       contribution.time = itemTimeAt(item, this.time);
       contribution.previous = itemTimeAt(item, this.from);
       contribution.weight = weight;
       contribution.elapsed = Math.max(0, this.time - item.start);
-      contribution.origin = this.originsNow?.get(item);
+      this.stanceOf(clip, contribution.time, contribution.stance);
+      const origin = this.originsNow?.get(item);
+      if (origin) compose(contribution.stance, origin, contribution.stance);
       this.output.push(contribution);
       total += weight;
     }
@@ -257,32 +316,34 @@ export class SequenceRun implements AnimPoseSource {
   }
 
   /**
-   * The face and lip tracks' ctrl weights now, into `out` over the resting `pose`: the
-   * regions they key give the resting pose up, and the two tracks add. Undefined where neither
-   * has a running item (the face is the character's own); else whether they pause the blink.
+   * Lays the face and lip tracks over the ctrl weights in `out`, the face the body clip gives. A
+   * face track takes the whole face: the regions neither track keys fall back to the resting
+   * `pose`, and the two tracks add. Lips alone take only the mouth. Undefined where neither has a
+   * running item, `out` untouched.
    */
-  facial(rig: FacialRig, pose: Float32Array, out: Float32Array): boolean | undefined {
-    let running = 0;
-    for (const kind of FACIAL_TRACKS) {
-      const item = runningItemAt(this.sequence, kind, this.time);
-      const sampler = item && this.facialOf?.(item.source);
-      if (item && sampler) {
-        this.facialItems[running] = item;
-        this.facialSamplers[running++] = sampler;
-      }
-    }
-    if (running === 0) return undefined;
-    out.set(pose);
-    let pausesBlink = false;
-    for (let k = 0; k < running; k++) {
-      const { regions } = this.facialSamplers[k];
-      for (let c = 0; c < out.length; c++) if (regions.has(rig.ctrlRegion[c])) out[c] = 0;
-      pausesBlink ||= this.facialSamplers[k].pausesBlink;
-    }
-    for (let k = 0; k < running; k++) {
-      this.facialSamplers[k].add(itemTimeAt(this.facialItems[k], this.time), out);
-    }
-    return pausesBlink;
+  facial(rig: FacialRig, pose: Float32Array, out: Float32Array): SequenceFace | undefined {
+    const face = this.facialCut('face', this.faceCut);
+    const lip = this.facialCut('lip', this.lipCut);
+    if (!face && !lip) return undefined;
+    const result = this.faceNow;
+    result.pausesBlink = Boolean(face?.sampler.pausesBlink || lip?.sampler.pausesBlink);
+    result.lips = undefined;
+    if (face) out.set(pose);
+    else if (lip) result.lips = layFacialLips(rig, lip.sampler, lip.time, this.lips);
+    for (const cut of [face, lip]) if (cut) clearRegions(rig, cut.sampler, out);
+    face?.sampler.add(face.time, out);
+    lip?.sampler.add(lip.time, out);
+    return result;
+  }
+
+  private facialCut(kind: 'face' | 'lip', cut: FacialCut): FacialCut | undefined {
+    const items = (kind === 'lip' && this.lipItems) || trackItems(this.sequence, kind);
+    const item = runningItem(items, this.time);
+    const sampler = item && this.facialOf?.(item.source);
+    if (!item || !sampler) return undefined;
+    cut.sampler = sampler;
+    cut.time = itemTimeAt(item, this.time);
+    return cut;
   }
 
   takeInertialization(): number | undefined {

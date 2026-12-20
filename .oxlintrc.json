@@ -26,5 +26,11 @@
     // see their default export.
     "import/default": "off"
   },
-  "ignorePatterns": ["dist", "node_modules", "documents", "packages/gltf-samples", "packages/renderer/src/assets/ktx2/basis"]
+  "ignorePatterns": [
+    "dist",
+    "node_modules",
+    "documents",
+    "packages/gltf-samples",
+    "packages/renderer/src/assets/ktx2/basis"
+  ]
 }

@@ -163,6 +163,37 @@ describe('PoseAccumulator', () => {
     }
   });
 
+  it('samples the morph weights a clip keys, blended with the defaults of one that does not', () => {
+    const model = fixtureModel();
+    const accumulator = new PoseAccumulator(model);
+    const target = targetOf(model);
+    const smile = clip('smile', {
+      channels: [{ node: 2, path: 'weights', sampler: 0 }],
+      samplers: [linear([0, 2], [0, 1, 1, -0.5])],
+    });
+    const weightsAre = (expected: number[]) =>
+      expected.forEach((w, k) => expect(target.weights[0]![k]).toBeCloseTo(w, 6));
+
+    accumulator.begin();
+    accumulator.add(smile, 1, 1);
+    accumulator.finalize(target);
+    weightsAre([0.5, 0.25]);
+    expect([...target.active]).toEqual([1, 1, 1]);
+
+    accumulator.begin();
+    accumulator.add(smile, 1, 0.5);
+    accumulator.add(wave, 1, 0.5);
+    accumulator.finalize(target);
+    weightsAre([0.35, 0.325]);
+
+    // A layer authored over a body clip may carry that clip's own face curves: not added again
+    accumulator.begin();
+    accumulator.add(smile, 1, 1);
+    accumulator.addAdditive({ ...smile, additiveReference: { nodes: new Map() } }, 1, 1);
+    accumulator.finalize(target);
+    weightsAre([0.5, 0.25]);
+  });
+
   it('lets an overlay override what it keys within its contribution', () => {
     const model = fixtureModel();
     const accumulator = new PoseAccumulator(model);

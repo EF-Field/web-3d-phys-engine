@@ -1,29 +1,11 @@
-// Shared vertex stage body for every HGRP variant shader (glTF 26-float vertex layout). Lives
+// Shared vertex stage body for every HGRP variant shader (glTF vertex layout). Lives
 // in one include so skeletal skinning lands here once instead of in four copies; the entry
 // point wrapping it is core/hgrp_npr_vertex_main.wgsl for the CharacterNPR shading family
 // (base-map tiling, fur extrusion) and core/hgrp_vertex_main.wgsl for the rest. The pass
 // shaders with their own vertex stage (outline, depth prepass) must apply the
 // same skin matrix — a hull or prepass depth left in bind pose tears away from the body.
 
-struct HGRPVertexSkinned {
-    base: GLTFVertexOutput,
-    skin: mat4x4<f32>,
-}
-
-fn hgrp_vfx_model_matrix() -> mat4x4<f32> {
-    return mvp.model_matrix;
-}
-
-fn hgrp_model_mirror_sign() -> f32 {
-    let model = mat3x3<f32>(
-        mvp.model_matrix[0].xyz,
-        mvp.model_matrix[1].xyz,
-        mvp.model_matrix[2].xyz,
-    );
-    return select(1.0, -1.0, determinant(model) < 0.0);
-}
-
-fn hgrp_vertex_output_skinned(input: GLTFVertexInput) -> HGRPVertexSkinned {
+fn hgrp_vertex_output(input: GLTFVertexInput) -> GLTFVertexOutput {
     var output: GLTFVertexOutput;
 
     let morphed = gltf_morph(input.vertex_index, input.position, input.normal);
@@ -53,9 +35,5 @@ fn hgrp_vertex_output_skinned(input: GLTFVertexInput) -> HGRPVertexSkinned {
     output.rest_normal = morphed.normal;
     output.rest_tangent = input.tangent;
 
-    return HGRPVertexSkinned(output, skin);
-}
-
-fn hgrp_vertex_output(input: GLTFVertexInput) -> GLTFVertexOutput {
-    return hgrp_vertex_output_skinned(input).base;
+    return output;
 }

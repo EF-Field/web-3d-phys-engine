@@ -58,6 +58,14 @@ const GROUPS: Readonly<Record<string, Text>> = {
   movement: { en: 'Movement', zh: '移动' },
   // Reference poses
   tPose: { en: 'T-pose', zh: 'T 姿势' },
+  // Character Info pages and kinds only the wuwa set has
+  attributes: { en: 'Attributes', zh: '属性' },
+  resonance: { en: 'Resonance', zh: '共鸣' },
+  echo: { en: 'Echo', zh: '声骸' },
+  common: { en: 'Common', zh: '通用' },
+  roguelike: { en: 'Roguelike', zh: '肉鸽' },
+  outfit: { en: 'Outfit', zh: '服装' },
+  layer: { en: 'Layer', zh: '叠加层' },
   other: OTHER,
 };
 

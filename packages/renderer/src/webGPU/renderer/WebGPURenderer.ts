@@ -1,96 +1,72 @@
-import { mat4 } from 'gl-matrix';
 import { COMPRESSED_TEXTURE_FEATURES, compressedTextureTarget } from '../../assets/ktx2/types';
+import { type CaptureBackground, type CapturedFrame, isMatteBackground } from '../../frame/capture';
 import { notifyFramePresented } from '../../frame/presented';
-import { CameraData, FrameData, RenderData, SceneScreenMaterial } from '../../frame/types';
-import { GeometryData } from '../../geometry/GeometryFactory';
-import { createGltfScreenGrid } from '../../geometry/gltfGrid';
+import { FrameData } from '../../frame/types';
 import { RectArea } from '../../types/base';
 import { MVPUniformManager, TimeManager, WebGPUContext, WebGPUResourceManager } from '../core';
-import { drawGeometryId } from '../core/drawOwnership';
+import { AssetLoader } from '../core/AssetLoader';
+import { assetRegistry } from '../core/AssetRegistry';
 import { BindGroupManager } from '../core/BindGroupManager';
 import { BufferManager } from '../core/BufferManager';
 import { DIContainer, Inject, ServiceTokens, validateDependencies } from '../core/decorators';
-import type {
-  FamilyForwardStage,
-  MaterialFamilies,
-  MaterialFamily,
-  RendererExtensions,
-} from '../core/materialFamily';
-import { initializeRendererServices, provideRendererServices } from '../core/services';
-import { GeometryManager } from '../core/GeometryManager';
 import { GPUPassTimer } from '../core/GPUPassTimer';
-import { GPUResourceCoordinator } from '../core/GPUResourceCoordinator';
+import { InstanceManager } from '../core/InstanceManager';
+import type { FamilyForwardStage, MaterialFamilies, MaterialFamily, RendererExtensions } from '../core/materialFamily';
+import { assetRoot, entityRoot, persistent } from '../core/resourceGraph';
+import { initializeRendererServices, provideRendererServices } from '../core/services';
+import { SHADER_PARAMS_BINDING } from '../core/shaders/params';
+import { getOrCreateShadingFrameBindGroupLayout } from '../core/shadingResources';
 import {
-  SCENE_LIGHT_BYTE_SIZE,
-  SCENE_LIGHT_CAPACITY,
-  SCENE_LIGHT_FLOATS,
-  packSceneLights,
-} from './sceneLights';
+  MATERIAL_BIND_GROUP_LAYOUT_ENTRIES,
+  MATERIAL_BIND_GROUP_LAYOUT_ID,
+  createEmptyShaderParamsBuffer,
+} from '../core/standardMaterialLayout';
+import { DEFAULT_CUBE_TEXTURE_ID, TextureManager } from '../core/TextureManager';
+import { BindGroupLayoutVisibility, BufferType, RenderBatch } from '../core/types';
+import type { GlobalUniforms } from '../types';
+import { advanceExposure } from './autoExposure';
+import { ClothStage } from './compute/cloth/ClothStage';
+import { ComputePass } from './compute/ComputePass';
+import { CullView, InstanceCullStage } from './compute/cull/InstanceCullStage';
+import { FactoryStage } from './compute/factory/FactoryStage';
+import { FieldStage } from './compute/fields/FieldStage';
+import { EntityVfxResolver } from './frame/EntityVfxResolver';
+import { InstanceStage } from './instancing/InstanceStage';
+import { ParticleStage } from './particles/ParticleStage';
+import { AerialPerspectiveStage } from './passes/AerialPerspectiveStage';
+import { BlitPass } from './passes/BlitPass';
+import { BloomPass } from './passes/BloomPass';
+import { CapturePass, type CaptureReadback } from './passes/CapturePass';
+import { CharacterShadowPass } from './passes/CharacterShadowPass';
+import { CloudNoise } from './passes/CloudNoise';
+import { CloudStage } from './passes/CloudStage';
+import { DebugViewPass } from './passes/DebugViewPass';
+import { DepthOfFieldPass } from './passes/DepthOfFieldPass';
+import { DepthPrepass, VELOCITY_FORMAT } from './passes/DepthPrepass';
+import { EnvironmentBakePass } from './passes/EnvironmentBakePass';
+import { ExposureMeterPass } from './passes/ExposureMeterPass';
+import { FieldMediumStage } from './passes/FieldMediumStage';
+import { ForwardPass } from './passes/ForwardPass';
+import { FXAAPass } from './passes/FXAAPass';
+import { SceneColorAdjustmentStage } from './passes/SceneColorAdjustmentStage';
+import { SceneDepthResolvePass } from './passes/SceneDepthResolvePass';
+import { SceneShadowPass } from './passes/SceneShadowPass';
+import { ScreenCoverPass } from './passes/ScreenCoverPass';
+import { SharpenPass, sharpenSettings } from './passes/SharpenPass';
+import { SkyStage } from './passes/SkyStage';
+import { TAAPass, taaFrameIndex, taaJitterPixels } from './passes/TAAPass';
+import { TonemapPass } from './passes/TonemapPass';
+import { UpscalePass } from './passes/UpscalePass';
+import { SCENE_LIGHT_BYTE_SIZE, SCENE_LIGHT_CAPACITY, SCENE_LIGHT_FLOATS, packSceneLights } from './sceneLights';
 import {
   MATERIAL_DEBUG_VIEW_BYTE_SIZE,
   SCENE_LIGHTING_BYTE_SIZE,
   activeDebugView,
-  collectSortedScreenMaterials,
   packMaterialDebugView,
   packSceneLighting,
   sceneSettings,
 } from './sceneSettings';
-import { MaterialBinder } from '../core/MaterialBinder';
-import { MaterialManager } from '../core/MaterialManager';
-import { PipelineFactory } from '../core/pipeline/PipelineFactory';
-import { PipelineManager } from '../core/pipeline/PipelineManager';
-import { generateSemanticPipelineKey } from '../core/pipeline/types';
-import { PMXAnimationBufferManager } from '../core/PMXAnimationBufferManager';
-import { PMXMaterialProcessor } from '../core/PMXMaterialProcessor';
-import { SHADER_PARAMS_BINDING } from '../core/shaders/params';
-import { ShaderManager } from '../core/shaders/ShaderManager';
-import {
-  createEmptyShaderParamsBuffer,
-  MATERIAL_BIND_GROUP_LAYOUT_ENTRIES,
-  MATERIAL_BIND_GROUP_LAYOUT_ID,
-} from '../core/standardMaterialLayout';
-import { ShadingParamsManager } from '../core/ShadingParamsManager';
-import { TextureManager } from '../core/TextureManager';
-import { BindGroupLayoutVisibility, BufferType } from '../core/types';
-import type { GlobalUniforms } from '../types';
-import { BlitPass } from './passes/BlitPass';
-import { BloomPass } from './passes/BloomPass';
-import { CutsceneEffectPass } from './passes/CutsceneEffectPass';
-import { DebugViewPass } from './passes/DebugViewPass';
-import { DofPass } from './passes/DofPass';
-import { CharacterShadowPass } from './passes/CharacterShadowPass';
-import { SceneShadowPass } from './passes/SceneShadowPass';
-import { ClothStage } from './compute/cloth/ClothStage';
-import { CullView, InstanceCullStage } from './compute/cull/InstanceCullStage';
-import { FactoryStage } from './compute/factory/FactoryStage';
-import { FieldStage } from './compute/fields/FieldStage';
-import { ComputePass } from './compute/ComputePass';
-import { EnvironmentBakePass } from './passes/EnvironmentBakePass';
-import { SharpenPass, sharpenSettings } from './passes/SharpenPass';
-import { UpscalePass } from './passes/UpscalePass';
-import {
-  CHARACTER_RAIN_TEXTURE_LAYERS,
-  type CharacterRainTextures,
-  sceneWeather,
-} from './sceneWeather';
-import { DepthPrepass } from './passes/DepthPrepass';
-import { EntityVfxResolver } from './frame/EntityVfxResolver';
-import { assetRoot, entityRoot, persistent } from '../core/resourceGraph';
-import { AssetLoader } from '../core/AssetLoader';
-import { assetRegistry } from '../core/AssetRegistry';
-import { SceneColorAdjustmentStage } from './passes/SceneColorAdjustmentStage';
-import { AerialPerspectiveStage } from './passes/AerialPerspectiveStage';
-import { CloudNoise } from './passes/CloudNoise';
-import { FieldMediumStage } from './passes/FieldMediumStage';
-import { CloudStage } from './passes/CloudStage';
-import { SkyStage } from './passes/SkyStage';
-import { SceneDepthResolvePass } from './passes/SceneDepthResolvePass';
-import { ForwardPass } from './passes/ForwardPass';
-import { FXAAPass } from './passes/FXAAPass';
-import { InstanceStage } from './instancing/InstanceStage';
-import { ParticleStage } from './particles/ParticleStage';
-import { TAAPass, taaFrameIndex, taaJitterPixels } from './passes/TAAPass';
-import { TonemapPass } from './passes/TonemapPass';
+import { CHARACTER_RAIN_TEXTURE_LAYERS, type CharacterRainTextures, sceneWeather } from './sceneWeather';
 import {
   BindGroup,
   ContextConfig,
@@ -99,7 +75,6 @@ import {
   RenderPassDescriptor,
   RenderPipeline,
 } from './types/IWebGPURenderer';
-import { getOrCreateShadingFrameBindGroupLayout } from '../core/shadingResources';
 
 /** The frame's pass chain, in execution order. */
 interface FramePasses {
@@ -114,14 +89,16 @@ interface FramePasses {
   sceneShadowPass: SceneShadowPass;
   depthPrepass: DepthPrepass;
   forwardPass: ForwardPass;
-  dofPass: DofPass;
-  cutsceneEffectPass: CutsceneEffectPass;
+  depthOfFieldPass: DepthOfFieldPass;
+  exposureMeterPass: ExposureMeterPass;
   bloomPass: BloomPass;
   tonemapPass: TonemapPass;
   taaPass: TAAPass;
   fxaaPass: FXAAPass;
   debugViewPass: DebugViewPass;
+  capturePass: CapturePass;
   blitPass: BlitPass;
+  screenCoverPass: ScreenCoverPass;
 }
 
 // The key light's shadow maps, one layer each (lighting/character_shadow.wgsl and
@@ -149,6 +126,9 @@ interface SizedTextures {
    *  desaturating scene colour adjustment before the transparents, then the distortion objects
    *  after the transparent walk */
   sceneColorCopy: GPUTexture;
+  /** The characters' screen motion since the previous frame, written by the depth prepass and
+   *  read by the TAA (passes/depth_prepass.wgsl) */
+  velocity: GPUTexture;
 }
 
 /**
@@ -161,8 +141,6 @@ interface SizedTextures {
  * - Management of render pipelines and shaders
  */
 export class WebGPURenderer implements IWebGPURenderer {
-  private readonly canvas: HTMLCanvasElement;
-  private readonly context: WebGPUContext;
   private aspectRatio = 1;
 
   private readonly viewport: RectArea;
@@ -172,25 +150,11 @@ export class WebGPURenderer implements IWebGPURenderer {
 
   // resource managers
   @Inject(ServiceTokens.BUFFER_MANAGER) private accessor bufferManager!: BufferManager;
-  @Inject(ServiceTokens.SHADER_MANAGER) private accessor shaderManager!: ShaderManager;
   @Inject(ServiceTokens.TEXTURE_MANAGER) private accessor textureManager!: TextureManager;
   @Inject(ServiceTokens.RESOURCE_MANAGER) private accessor resourceManager!: WebGPUResourceManager;
-  @Inject(ServiceTokens.GPU_RESOURCE_COORDINATOR)
-  private accessor gpuResourceCoordinator!: GPUResourceCoordinator;
   @Inject(ServiceTokens.TIME_MANAGER) private accessor timeManager!: TimeManager;
   @Inject(ServiceTokens.MVP_UNIFORM_MANAGER) private accessor mvpUniformManager!: MVPUniformManager;
-  @Inject(ServiceTokens.GEOMETRY_MANAGER) private accessor geometryManager!: GeometryManager;
-  @Inject(ServiceTokens.MATERIAL_MANAGER) private accessor materialManager!: MaterialManager;
-  @Inject(ServiceTokens.PIPELINE_MANAGER) private accessor pipelineManager!: PipelineManager;
   @Inject(ServiceTokens.BIND_GROUP_MANAGER) private accessor bindGroupManager!: BindGroupManager;
-  @Inject(ServiceTokens.PIPELINE_FACTORY) private accessor pipelineFactory!: PipelineFactory;
-  @Inject(ServiceTokens.PMX_MATERIAL_PROCESSOR)
-  private accessor pmxMaterialProcessor!: PMXMaterialProcessor;
-  @Inject(ServiceTokens.PMX_ANIMATION_BUFFER_MANAGER)
-  private accessor pmxAnimationBufferManager!: PMXAnimationBufferManager;
-  @Inject(ServiceTokens.SHADING_PARAMS_MANAGER)
-  private accessor shadingParamsManager!: ShadingParamsManager;
-  @Inject(ServiceTokens.MATERIAL_BINDER) private accessor materialBinder!: MaterialBinder;
   @Inject(ServiceTokens.GPU_PASS_TIMER) private accessor gpuPassTimer!: GPUPassTimer;
   @Inject(ServiceTokens.MATERIAL_FAMILIES) private accessor materialFamilies!: MaterialFamilies;
 
@@ -212,14 +176,21 @@ export class WebGPURenderer implements IWebGPURenderer {
   private framePending = false;
   private readonly stopAssetEvictions: () => void;
   private readonly forwardPass: ForwardPass;
-  private readonly dofPass: DofPass;
-  private readonly cutsceneEffectPass: CutsceneEffectPass;
+  private readonly depthOfFieldPass: DepthOfFieldPass;
+  private readonly exposureMeterPass: ExposureMeterPass;
   private readonly bloomPass: BloomPass;
   private readonly tonemapPass: TonemapPass;
   private readonly taaPass: TAAPass;
   private readonly fxaaPass: FXAAPass;
   private readonly debugViewPass: DebugViewPass;
+  private readonly capturePass: CapturePass;
   private readonly blitPass: BlitPass;
+  private readonly screenCoverPass: ScreenCoverPass;
+  // What the frames are drawn against (setCaptureBackground), and the captures waiting for the
+  // next frame's picture
+  private captureBackground: CaptureBackground | null = null;
+  private captureWaiters: { resolve(frame: CapturedFrame): void; reject(error: unknown): void }[] =
+    [];
   // Per-frame shading globals (group 3): rebuilt when the scene depth texture is recreated
   private shadingFrameBindGroup?: GPUBindGroup;
   private shadingFrameBindGroupTargets?: SizedTextures;
@@ -247,6 +218,10 @@ export class WebGPURenderer implements IWebGPURenderer {
   // Character snow texture (group 3 binding 13), built from sceneWeather.snowTexture
   private characterSnowTexture?: GPUTexture;
   private characterSnowSource?: ImageData;
+
+  // batch rendering
+  private readonly renderBatches: Map<string, RenderBatch>;
+  private readonly instanceManager: InstanceManager;
 
   // The render targets whose size follows the canvas. They are grouped because they share one
   // lifetime: every one of them is recreated together on resize, and nothing recreates one
@@ -279,7 +254,7 @@ export class WebGPURenderer implements IWebGPURenderer {
     await context.initialize(canvas, {
       powerPreference: 'high-performance',
       requiredFeatures: ['timestamp-query'],
-      optionalFeatures: COMPRESSED_TEXTURE_FEATURES,
+      optionalFeatures: [...COMPRESSED_TEXTURE_FEATURES, 'depth32float-stencil8'],
       requiredLimits: {
         maxStorageBufferBindingSize: 1024 * 1024 * 64, // 64MB
         maxComputeWorkgroupStorageSize: 32768,
@@ -305,8 +280,8 @@ export class WebGPURenderer implements IWebGPURenderer {
   private constructor(
     protected rootElement: HTMLElement,
     private name: string,
-    canvas: HTMLCanvasElement,
-    context: WebGPUContext,
+    private canvas: HTMLCanvasElement,
+    private context: WebGPUContext,
     extensions: RendererExtensions,
   ) {
     const width = rootElement.clientWidth;
@@ -314,8 +289,6 @@ export class WebGPURenderer implements IWebGPURenderer {
     const dpr = this.getDPR();
     this.viewport = [0, 0, width * dpr, height * dpr];
     this.aspectRatio = width / height;
-    this.canvas = canvas;
-    this.context = context;
 
     // Pass the already initialized context so every service shares one device instance
     this.diContainer = provideRendererServices(context.getDevice(), context, extensions);
@@ -324,6 +297,9 @@ export class WebGPURenderer implements IWebGPURenderer {
     // above; the @Inject fields on this class resolve them on access. The renderer used to
     // `new` them here as well, which quietly produced a second, unregistered set: injection
     // saw the container's copy while create() initialised the renderer's own.
+
+    this.renderBatches = new Map<string, RenderBatch>();
+    this.instanceManager = new InstanceManager();
 
     this.entityVfxResolver = new EntityVfxResolver(
       {
@@ -354,14 +330,16 @@ export class WebGPURenderer implements IWebGPURenderer {
     this.sceneShadowPass = passes.sceneShadowPass;
     this.depthPrepass = passes.depthPrepass;
     this.forwardPass = passes.forwardPass;
-    this.dofPass = passes.dofPass;
-    this.cutsceneEffectPass = passes.cutsceneEffectPass;
+    this.depthOfFieldPass = passes.depthOfFieldPass;
+    this.exposureMeterPass = passes.exposureMeterPass;
     this.bloomPass = passes.bloomPass;
     this.tonemapPass = passes.tonemapPass;
     this.debugViewPass = passes.debugViewPass;
     this.taaPass = passes.taaPass;
     this.fxaaPass = passes.fxaaPass;
+    this.capturePass = passes.capturePass;
     this.blitPass = passes.blitPass;
+    this.screenCoverPass = passes.screenCoverPass;
   }
 
   destroy(): void {
@@ -484,6 +462,7 @@ export class WebGPURenderer implements IWebGPURenderer {
     );
     const depthPrepass = new DepthPrepass({
       getDepthView: () => this.sizedTextures.sceneDepth.createView(),
+      getVelocityView: () => this.sizedTextures.velocity.createView(),
     });
     // Not a sized target: the shadow map's resolution is the volume's, not the canvas's
     const characterShadowPass = new CharacterShadowPass({
@@ -499,14 +478,13 @@ export class WebGPURenderer implements IWebGPURenderer {
       },
       instanceStage,
     );
-    const dofPass = new DofPass(this.context.getSceneColorFormat(), {
+    const depthOfFieldPass = new DepthOfFieldPass({
       getSceneColorTexture: () => this.sizedTextures.sceneColor,
-      getSceneColorCopyTexture: () => this.sizedTextures.sceneColorCopy,
-      getSceneDepthTexture: () => this.sizedTextures.sceneDepth,
+      getDepthTexture: () => this.sizedTextures.depth,
     });
-    const cutsceneEffectPass = new CutsceneEffectPass(this.context.getSceneColorFormat(), {
+    const exposureMeterPass = new ExposureMeterPass({
       getSceneColorTexture: () => this.sizedTextures.sceneColor,
-      getSceneDepthTexture: () => this.sizedTextures.sceneDepth,
+      getDepthTexture: () => this.sizedTextures.depth,
     });
     const bloomPass = new BloomPass({
       getInputTexture: () => this.sizedTextures.sceneColor,
@@ -514,12 +492,14 @@ export class WebGPURenderer implements IWebGPURenderer {
     });
     const tonemapPass = new TonemapPass('rgba8unorm', {
       getInputTexture: () => this.sizedTextures.sceneColor,
+      getDepthTexture: () => this.sizedTextures.depth,
       getBloomView: () => bloomPass.getBloomView(),
       getOutputView: () => this.sizedTextures.ldr.createView(),
     });
     const taaPass = new TAAPass({
       getInputTexture: () => this.sizedTextures.ldr,
       getDepthTexture: () => this.sizedTextures.depth,
+      getVelocityTexture: () => this.sizedTextures.velocity,
     });
     const fxaaPass = new FXAAPass();
     const debugViewPass = new DebugViewPass({
@@ -535,12 +515,7 @@ export class WebGPURenderer implements IWebGPURenderer {
 
     return {
       // In dependency order: a stage reading another's output comes after it
-      computePass: new ComputePass([
-        new ClothStage(),
-        new FactoryStage(),
-        fieldStage,
-        new InstanceCullStage(),
-      ]),
+      computePass: new ComputePass([new ClothStage(), new FactoryStage(), fieldStage, new InstanceCullStage()]),
       environmentBakePass,
       aerialPerspective,
       clouds,
@@ -551,14 +526,16 @@ export class WebGPURenderer implements IWebGPURenderer {
       sceneShadowPass,
       depthPrepass,
       forwardPass,
-      dofPass,
-      cutsceneEffectPass,
+      depthOfFieldPass,
+      exposureMeterPass,
       bloomPass,
       tonemapPass,
       debugViewPass,
       taaPass,
       fxaaPass,
+      capturePass: new CapturePass(),
       blitPass,
+      screenCoverPass: new ScreenCoverPass(),
     };
   }
 
@@ -602,10 +579,7 @@ export class WebGPURenderer implements IWebGPURenderer {
       },
       format: 'rgba8unorm',
       // COPY_SRC: the tonemap pass's diff debug view holds a copy of it
-      usage:
-        GPUTextureUsage.RENDER_ATTACHMENT |
-        GPUTextureUsage.TEXTURE_BINDING |
-        GPUTextureUsage.COPY_SRC,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
       label: 'LDR Texture',
     });
     console.log('[WebGPURenderer] Created LDR texture');
@@ -618,10 +592,7 @@ export class WebGPURenderer implements IWebGPURenderer {
       },
       format: this.context.getSceneColorFormat(),
       // COPY_SRC: the distortion phase samples a copy of it (sceneColorCopy)
-      usage:
-        GPUTextureUsage.RENDER_ATTACHMENT |
-        GPUTextureUsage.TEXTURE_BINDING |
-        GPUTextureUsage.COPY_SRC,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
       label: 'Scene Color Texture',
     });
     console.log('[WebGPURenderer] Created HDR scene color texture');
@@ -636,7 +607,17 @@ export class WebGPURenderer implements IWebGPURenderer {
       label: 'Scene Color Copy Texture',
     });
 
-    return { depth, sceneDepth, ldr, sceneColor, sceneColorCopy };
+    const velocity = this.device.createTexture({
+      size: {
+        width: canvas.width,
+        height: canvas.height,
+      },
+      format: VELOCITY_FORMAT,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      label: 'Velocity Texture',
+    });
+
+    return { depth, sceneDepth, ldr, sceneColor, sceneColorCopy, velocity };
   }
 
   /**
@@ -645,19 +626,16 @@ export class WebGPURenderer implements IWebGPURenderer {
    */
   private ensureEssentialResources(): void {
     // Create TimeBindGroup layout using shader manager
-    const timeBindGroupLayout = this.bindGroupManager.createBindGroupLayout(
-      persistent('timeBindGroupLayout'),
-      {
-        entries: [
-          {
-            binding: 0,
-            visibility: BindGroupLayoutVisibility.VERTEX_FRAGMENT,
-            buffer: { type: 'uniform' },
-          },
-        ],
-        label: 'TimeBindGroup Layout',
-      },
-    );
+    const timeBindGroupLayout = this.bindGroupManager.createBindGroupLayout(persistent('timeBindGroupLayout'), {
+      entries: [
+        {
+          binding: 0,
+          visibility: BindGroupLayoutVisibility.VERTEX_FRAGMENT,
+          buffer: { type: 'uniform' },
+        },
+      ],
+      label: 'TimeBindGroup Layout',
+    });
 
     this.bindGroupManager.createBindGroup(persistent('timeBindGroup'), {
       layout: timeBindGroupLayout,
@@ -679,51 +657,47 @@ export class WebGPURenderer implements IWebGPURenderer {
     });
     console.log('[WebGPURenderer] Created material bind group layout for PipelineManager');
 
-    // Ensure default GLTF textures exist and have pixel data uploaded before binding them
-    this.createDefaultGLTFTextures();
-
-    const whiteTexture = this.textureManager.getTexture('gltf_default_white')!;
+    const texture = this.textureManager.createTexture(persistent('default_white_texture'), {
+      id: 'default_white_texture',
+      width: 1,
+      height: 1,
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
     const sampler = this.textureManager.createSampler(persistent('clamp'), {
       id: 'default_white_sampler',
       addressMode: 'clamp-to-edge',
       magFilter: 'linear',
       minFilter: 'linear',
     });
+    console.log('[WebGPURenderer] Created default white texture');
 
-    const textureBindGroupLayout = this.bindGroupManager.createBindGroupLayout(
-      persistent('textureBindGroupLayout'),
-      {
-        entries: [
-          { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-          { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
-        ],
-        label: 'TextureBindGroup Layout',
-      },
-    );
+    const textureBindGroupLayout = this.bindGroupManager.createBindGroupLayout(persistent('textureBindGroupLayout'), {
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      ],
+      label: 'TextureBindGroup Layout',
+    });
     this.bindGroupManager.createBindGroup(persistent('textureBindGroup'), {
       layout: textureBindGroupLayout,
       entries: [
-        { binding: 0, resource: whiteTexture.createView() },
+        { binding: 0, resource: texture.createView() },
         { binding: 1, resource: sampler },
       ],
       label: 'textureBindGroup',
     });
     console.log('[WebGPURenderer] Created texture bind group');
 
-    const materialBuffer = this.bufferManager.createCustomBuffer(
-      persistent('default_material_buffer'),
-      {
-        type: BufferType.UNIFORM,
-        size: 32,
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      },
-    );
+    const materialBuffer = this.bufferManager.createCustomBuffer(persistent('default_material_buffer'), {
+      type: BufferType.UNIFORM,
+      size: 32,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
     const emptyShaderParams = createEmptyShaderParamsBuffer(this.bufferManager);
 
     // Get the existing material bind group layout (created earlier)
-    const materialBindGroupLayout = this.bindGroupManager.getBindGroupLayout(
-      MATERIAL_BIND_GROUP_LAYOUT_ID,
-    );
+    const materialBindGroupLayout = this.bindGroupManager.getBindGroupLayout(MATERIAL_BIND_GROUP_LAYOUT_ID);
     if (!materialBindGroupLayout) {
       throw new Error('Material bind group layout not found');
     }
@@ -738,13 +712,44 @@ export class WebGPURenderer implements IWebGPURenderer {
     });
     console.log('[WebGPURenderer] Created material bind group');
 
+    // Create lighting bind group layout and bind group
+    const lightingBindGroupLayout = this.bindGroupManager.createBindGroupLayout(persistent('lightingBindGroupLayout'), {
+      entries: [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.FRAGMENT,
+          buffer: { type: 'uniform' },
+        },
+      ],
+      label: 'LightingBindGroup Layout',
+    });
+
+    // Create a default lighting buffer (can be expanded later for actual lighting data)
+    const lightingBuffer = this.bufferManager.createCustomBuffer(persistent('default_lighting_buffer'), {
+      type: BufferType.UNIFORM,
+      size: 64, // Space for basic lighting data (direction, color, etc.)
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+
+    this.bindGroupManager.createBindGroup(persistent('lightingBindGroup'), {
+      layout: lightingBindGroupLayout,
+      entries: [
+        {
+          binding: 0,
+          resource: { buffer: lightingBuffer },
+        },
+      ],
+      label: 'lightingBindGroup',
+    });
+    console.log('[WebGPURenderer] Created lighting bind group');
+
     // Create GLTF PBR material bind group layout
     this.bindGroupManager.createBindGroupLayout(persistent('gltfPbrMaterialBindGroupLayout'), {
       entries: [
         // Material uniforms
         {
           binding: 0,
-          visibility: GPUShaderStage.FRAGMENT,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
           buffer: { type: 'uniform' },
         },
         // Base color texture and sampler
@@ -806,6 +811,9 @@ export class WebGPURenderer implements IWebGPURenderer {
       label: 'GLTF PBR Material Bind Group Layout',
     });
     console.log('[WebGPURenderer] Created GLTF PBR material bind group layout');
+
+    // Create default GLTF textures
+    this.createDefaultGLTFTextures();
   }
 
   /**
@@ -882,6 +890,16 @@ export class WebGPURenderer implements IWebGPURenderer {
     // Upload default texture data
     this.uploadDefaultGLTFTextureData();
 
+    this.textureManager.createRawTexture(persistent(DEFAULT_CUBE_TEXTURE_ID), {
+      kind: 'raw',
+      format: 'rgba8unorm',
+      width: 1,
+      height: 1,
+      bytesPerTexel: 4,
+      cube: true,
+      data: new Uint8Array(6 * 4),
+    });
+
     console.log('[WebGPURenderer] Created default GLTF textures and samplers');
   }
 
@@ -893,12 +911,7 @@ export class WebGPURenderer implements IWebGPURenderer {
     const whiteData = new Uint8Array([255, 255, 255, 255]);
     const whiteTexture = this.textureManager.getTexture('gltf_default_white');
     if (whiteTexture) {
-      this.device.queue.writeTexture(
-        { texture: whiteTexture },
-        whiteData,
-        { bytesPerRow: 4 },
-        { width: 1, height: 1 },
-      );
+      this.device.queue.writeTexture({ texture: whiteTexture }, whiteData, { bytesPerRow: 4 }, { width: 1, height: 1 });
     }
 
     // Upload black texture data (0, 0, 0, 1)
@@ -936,9 +949,7 @@ export class WebGPURenderer implements IWebGPURenderer {
 
     // Upload metallic roughness texture data (0, 1, 0, 1) -> (0, 255, 0, 255)
     const metallicRoughnessData = new Uint8Array([0, 255, 0, 255]);
-    const metallicRoughnessTexture = this.textureManager.getTexture(
-      'gltf_default_metallic_roughness',
-    );
+    const metallicRoughnessTexture = this.textureManager.getTexture('gltf_default_metallic_roughness');
     if (metallicRoughnessTexture) {
       this.device.queue.writeTexture(
         { texture: metallicRoughnessTexture },
@@ -1033,6 +1044,8 @@ export class WebGPURenderer implements IWebGPURenderer {
         this.sceneShadowPass.preload(frameData),
         this.depthPrepass.preload(frameData),
         this.forwardPass.preload(frameData),
+        this.depthOfFieldPass.preload(frameData.scene.camera),
+        this.screenCoverPass.preload(frameData.scene.cover, this.context.getPreferredFormat()),
       ]);
     } finally {
       this.encodingDone();
@@ -1059,15 +1072,17 @@ export class WebGPURenderer implements IWebGPURenderer {
   private async renderTick(deltaTime: number, sourceFrame: FrameData): Promise<void> {
     // Entity VFX become plain draws first, so every pass reads the same draw list
     const frameData = await this.entityVfxResolver.resolve(sourceFrame);
-    const preparedScreenMaterials = await this.prepareScreenMaterials(frameData);
     // create command encoder
     const commandEncoder = this.device.createCommandEncoder();
     this.gpuPassTimer.beginFrame(commandEncoder);
+    advanceExposure(deltaTime);
 
     // pass sequence: depth prepass (sampleable scene depth for screen-space effects),
-    // forward shading into the HDR scene-color target, bloom chain over it, tonemap
+    // forward shading into the HDR scene-color target, the lens' blur when the camera has a
+    // focus, bloom chain over it, tonemap
     // composite+resolve to encoded LDR, then the anti-aliasing stages the scene settings
-    // select (TAA accumulating into its history, FXAA), the sharpen, and the blit that presents.
+    // select (TAA accumulating into its history, FXAA), the sharpen, the blit that presents, and
+    // the fade and bars over it when there are any.
     // While a debug view is selected the debug view pass presents instead of the
     // anti-aliasing stages, and only the passes whose output it shows run.
     const debugView = activeDebugView();
@@ -1077,13 +1092,8 @@ export class WebGPURenderer implements IWebGPURenderer {
 
     // TAA jitter: sub-pixel offsets in NDC, applied to every draw's projection this frame
     const canvas = this.renderSize();
-    const [jitterX, jitterY] = useTaa
-      ? taaJitterPixels(frameData.globalUniforms.frameCount)
-      : [0, 0];
-    this.mvpUniformManager.setProjectionJitter(
-      (2 * jitterX) / canvas.width,
-      (2 * jitterY) / canvas.height,
-    );
+    const [jitterX, jitterY] = useTaa ? taaJitterPixels(frameData.globalUniforms.frameCount) : [0, 0];
+    this.mvpUniformManager.setProjectionJitter((2 * jitterX) / canvas.width, (2 * jitterY) / canvas.height);
 
     // The shadow volume ahead of compute: the cull sets' casters are culled against its light.
     this.sceneShadowPass.prepare(frameData);
@@ -1092,13 +1102,10 @@ export class WebGPURenderer implements IWebGPURenderer {
     this.computePass.prepare({ ...frameData, cullViews: this.cullViews(frameData) });
     // The light rig first: the SceneLighting uniform carries the rig's count and the shadow
     // map's light camera to the shading.
-    const lightCount = packSceneLights(
-      this.punctualLightData,
-      frameData.scene.lights,
-      this.materialFamilies,
-    );
+    const lightCounts = packSceneLights(this.punctualLightData, frameData.scene.lights, this.materialFamilies);
     const casters = await this.characterShadowPass.prepare(frameData, this.sceneShadowPass.active);
     const prepassDraws = await this.depthPrepass.prepare(frameData);
+    const lightCount = lightCounts.family + lightCounts.scenery;
     if (lightCount > 0) {
       this.device.queue.writeBuffer(
         this.getPunctualLightBuffer(),
@@ -1113,7 +1120,7 @@ export class WebGPURenderer implements IWebGPURenderer {
       0,
       packSceneLighting(
         this.sceneLightingData,
-        lightCount,
+        lightCounts,
         {
           lightViewProj: this.characterShadowPass.lightViewProj,
           params: this.characterShadowPass.shadowParams(),
@@ -1121,16 +1128,10 @@ export class WebGPURenderer implements IWebGPURenderer {
         },
         useTaa ? taaFrameIndex(frameData.globalUniforms.frameCount) : 0,
         this.sceneShadowPass.lookup(this.characterShadowPass.active),
-        frameData.scene.screenEffects,
-        frameData.scene.camera,
         this.environmentBakePass.getKeyLight(),
       ),
     );
-    this.device.queue.writeBuffer(
-      this.getDebugViewBuffer(),
-      0,
-      packMaterialDebugView(this.debugViewData),
-    );
+    this.device.queue.writeBuffer(this.getDebugViewBuffer(), 0, packMaterialDebugView(this.debugViewData));
     this.computePass.encode(commandEncoder);
     this.environmentBakePass.execute(commandEncoder);
     this.aerialPerspective.compute(commandEncoder, frameData.scene.camera);
@@ -1153,42 +1154,24 @@ export class WebGPURenderer implements IWebGPURenderer {
     this.characterShadowPass.execute(commandEncoder, frameData, casters);
     this.sceneShadowPass.execute(commandEncoder, frameData);
     this.depthPrepass.execute(commandEncoder, frameData, prepassDraws);
-    const runPostScreenEffects =
-      debugView === 'off' || debugView === 'diff' || debugView === 'bloom';
-    const deferLate = Boolean(runPostScreenEffects && frameData.scene.screenEffects.dof?.active);
-    const encodeLate = await this.forwardPass.execute(commandEncoder, frameData, { deferLate });
-    if (runPostScreenEffects) {
-      this.dofPass.execute(
-        commandEncoder,
-        frameData.scene.screenEffects.dof,
-        frameData.scene.camera,
-      );
-      encodeLate?.();
-      this.encodeScreenMaterials(commandEncoder, preparedScreenMaterials, frameData);
-      this.cutsceneEffectPass.execute(
-        commandEncoder,
-        frameData.scene.screenEffects.cutsceneEffect,
-        frameData.scene.camera,
-      );
+    const background = this.captureBackground;
+    const matte = background !== null && isMatteBackground(background);
+    await this.forwardPass.execute(commandEncoder, frameData, matte);
+    this.exposureMeterPass.execute(commandEncoder);
+    // A matte's background is nothing to blur, and a blurred edge would not match its coverage
+    if (debugView === 'off' && !matte) {
+      this.depthOfFieldPass.execute(commandEncoder, frameData.scene.camera);
     }
     if (debugView === 'off' || debugView === 'diff') {
-      this.bloomPass.execute(
-        commandEncoder,
-        frameData.scene.screenEffects.characterBloom,
-        frameData.scene.screenEffects.bloom,
-      );
+      this.bloomPass.execute(commandEncoder);
       this.tonemapPass.execute(
         commandEncoder,
         frameData.scene.screenEffects,
         frameData.scene.camera,
-        sceneSettings.shaderClock ?? frameData.globalUniforms.time,
+        matte,
       );
     } else if (debugView === 'bloom') {
-      this.bloomPass.execute(
-        commandEncoder,
-        frameData.scene.screenEffects.characterBloom,
-        frameData.scene.screenEffects.bloom,
-      );
+      this.bloomPass.execute(commandEncoder);
     }
 
     if (debugView !== 'off') {
@@ -1220,107 +1203,61 @@ export class WebGPURenderer implements IWebGPURenderer {
     if (sharpenSettings.enabled && sharpenSettings.amount > 0) {
       presented = this.sharpenPass.execute(commandEncoder, presented);
     }
+    // The capture's picture is what the viewport shows while one is set up, so what is seen is
+    // what is exported
+    const waiters = this.captureWaiters;
+    let readback: CaptureReadback | undefined;
+    const captured = background !== null || waiters.length > 0;
+    if (captured) {
+      presented = this.capturePass.execute(
+        commandEncoder,
+        presented,
+        background ?? { kind: 'scene' },
+      );
+      // A matte is the foreground alone: the fade and bars belong to the picture behind it
+      if (!matte) {
+        this.screenCoverPass.execute(commandEncoder, frameData.scene.cover, presented);
+      }
+      if (waiters.length > 0) {
+        this.captureWaiters = [];
+        readback = this.capturePass.copyOut(commandEncoder, presented);
+      }
+    }
     this.blitPass.execute(commandEncoder, presented);
+    if (!captured) {
+      this.screenCoverPass.execute(
+        commandEncoder,
+        frameData.scene.cover,
+        this.context.getContext().getCurrentTexture(),
+      );
+    }
 
     this.submitFrame(commandEncoder);
+    if (readback) {
+      readback.read().then(
+        (frame) => {
+          for (const waiter of waiters) waiter.resolve(frame);
+        },
+        (error: unknown) => {
+          for (const waiter of waiters) waiter.reject(error);
+        },
+      );
+    }
   }
 
-  private async prepareScreenMaterials(frameData: FrameData): Promise<PreparedScreenMaterial[]> {
-    const active = collectSortedScreenMaterials(frameData.scene.screenEffects);
-    if (active.length === 0) return [];
-
-    const rawRenderables = active.map((sm, index) =>
-      buildScreenMaterialRenderable(sm, frameData.scene.camera, index),
-    );
-    const resolved = await this.entityVfxResolver.resolve({
-      ...frameData,
-      renderables: rawRenderables,
-      particles: [],
-    });
-    const frameBindGroup = this.getShadingFrameBindGroup();
-    const prepared: PreparedScreenMaterial[] = [];
-    for (const renderable of resolved.renderables) {
-      const family = this.materialFamilies.of(renderable.material.materialType);
-      const semanticKey = generateSemanticPipelineKey(
-        renderable.material,
-        renderable.geometryData,
-        {},
-        family,
-      );
-      // Post-forward overlay pass: disable depth rejection/writes so foreground near-plane
-      // geometry never clips fullscreen VFX, while group 3 still binds scene_depth.
-      semanticKey.depthWrite = false;
-      semanticKey.depthCompare = 'always';
-      const pipeline = await this.pipelineManager.getPipeline(semanticKey);
-      const geometry = this.geometryManager.createGeometryFromData(drawGeometryId(renderable), {
-        geometryData: renderable.geometryData,
-      });
-      const bindings = await this.materialBinder.ensureMaterialBindings(renderable);
-      if (renderable.material.materialType === 'gltf' || family) {
-        bindings.group3 = frameBindGroup;
-      }
-      prepared.push({
-        renderable,
-        pipeline,
-        geometry,
-        group2: bindings.group2,
-        group3: bindings.group3,
-      });
-    }
-    return prepared;
+  setCaptureBackground(background: CaptureBackground | null): void {
+    this.captureBackground = background;
   }
 
-  private encodeScreenMaterials(
-    commandEncoder: GPUCommandEncoder,
-    prepared: readonly PreparedScreenMaterial[],
-    frameData: FrameData,
-  ): void {
-    if (prepared.length === 0) return;
-
-    const timeBindGroup = this.resourceManager.getBindGroupResource('timeBindGroup');
-    if (!timeBindGroup) return;
-
-    // Update _SceneColorTexture in case a screen material samples the resolved forward color
-    commandEncoder.copyTextureToTexture(
-      { texture: this.sizedTextures.sceneColor },
-      { texture: this.sizedTextures.sceneColorCopy },
-      [this.sizedTextures.sceneColor.width, this.sizedTextures.sceneColor.height],
-    );
-
-    const pass = commandEncoder.beginRenderPass({
-      label: 'screen_material_overlay_pass',
-      timestampWrites: this.gpuPassTimer.timestampWrites(commandEncoder, 'screenMaterial'),
-      colorAttachments: [
-        { view: this.sizedTextures.sceneColor.createView(), loadOp: 'load', storeOp: 'store' },
-      ],
-      depthStencilAttachment: {
-        view: this.sizedTextures.depth.createView(),
-        depthLoadOp: 'load',
-        depthStoreOp: 'store',
-        stencilLoadOp: 'load',
-        stencilStoreOp: 'store',
-      },
-    });
-    pass.setBindGroup(0, timeBindGroup.bindGroup);
-    for (const item of prepared) {
-      pass.setPipeline(item.pipeline);
-      if (item.group2) pass.setBindGroup(2, item.group2);
-      if (item.group3) pass.setBindGroup(3, item.group3);
-      pass.setBindGroup(
-        1,
-        this.mvpUniformManager.updateMVPUniforms(item.renderable, item.geometry, frameData),
-      );
-      pass.setVertexBuffer(0, item.geometry.vertexBuffer);
-      pass.setIndexBuffer(item.geometry.indexBuffer, item.geometry.indexFormat);
-      pass.drawIndexed(item.geometry.indexCount);
-    }
-    pass.end();
+  captureFrame(): Promise<CapturedFrame> {
+    return new Promise((resolve, reject) => this.captureWaiters.push({ resolve, reject }));
   }
 
   private submitFrame(commandEncoder: GPUCommandEncoder): void {
     this.gpuPassTimer.endFrame(commandEncoder);
     this.device.queue.submit([commandEncoder.finish()]);
     this.gpuPassTimer.collect(commandEncoder);
+    this.exposureMeterPass.collect();
   }
 
   /**
@@ -1564,69 +1501,4 @@ export class WebGPURenderer implements IWebGPURenderer {
       height: Math.max(Math.round(canvas.height * this.renderScale), 1),
     };
   }
-}
-
-interface PreparedScreenMaterial {
-  renderable: RenderData;
-  pipeline: GPURenderPipeline;
-  geometry: ReturnType<GeometryManager['createGeometryFromData']>;
-  group2?: GPUBindGroup;
-  group3?: GPUBindGroup;
-}
-
-const screenMaterialGeometries = new Map<string, GeometryData>();
-
-function getScreenMaterialGeometry(
-  meshMode: 'triangle' | 'grid6x6',
-  gridMask?: number[],
-): { geometryId: string; geometry: GeometryData } {
-  const cols = meshMode === 'grid6x6' ? 6 : 1;
-  const rows = meshMode === 'grid6x6' ? 6 : 1;
-  const hasMask = meshMode === 'grid6x6' && gridMask?.length === cols * rows;
-  const maskKey = hasMask ? gridMask.map((v) => (v ? '1' : '0')).join('') : 'full';
-  const geometryId = `vfxpp_screen_${meshMode}_${maskKey}`;
-  const cached = screenMaterialGeometries.get(geometryId);
-  if (cached) return { geometryId, geometry: cached };
-
-  const geometry = createGltfScreenGrid(cols, rows, hasMask ? gridMask : undefined);
-  screenMaterialGeometries.set(geometryId, geometry);
-  return { geometryId, geometry };
-}
-
-function buildScreenMaterialRenderable(
-  sm: SceneScreenMaterial,
-  camera: CameraData,
-  layerIndex: number,
-): RenderData {
-  const { geometryId, geometry } = getScreenMaterialGeometry(sm.meshMode, sm.gridMask);
-  const P = camera.projectionMatrix;
-  const isOrtho = Math.abs(P[15] - 1) < 1e-4;
-  const dist = isOrtho ? Math.max(camera.near + 0.01, 0.01) : Math.max(camera.near * 1.02, 0.01);
-  const halfW = isOrtho
-    ? 1 / Math.max(Math.abs(P[0]), 1e-6)
-    : dist / Math.max(Math.abs(P[0]), 1e-6);
-  const halfH = isOrtho
-    ? 1 / Math.max(Math.abs(P[5]), 1e-6)
-    : dist / Math.max(Math.abs(P[5]), 1e-6);
-  const local = mat4.fromValues(halfW, 0, 0, 0, 0, halfH, 0, 0, 0, 0, 1, 0, 0, 0, -dist, 1);
-  const worldMatrix = mat4.multiply(mat4.create(), camera.inverseViewMatrix, local);
-  const normalMatrix = mat4.clone(camera.inverseViewMatrix);
-  normalMatrix[12] = 0;
-  normalMatrix[13] = 0;
-  normalMatrix[14] = 0;
-  const key = `vfxpp_screen_material_${sm.entityId}_${layerIndex}`;
-  return {
-    entityId: sm.entityId,
-    type: 'gltf',
-    geometryId,
-    geometryData: geometry,
-    uniformKey: key,
-    worldMatrix,
-    normalMatrix,
-    material: sm.material,
-    materialKey: sm.materialKey,
-    renderOrder: 10000 + layerIndex,
-    castShadow: false,
-    vfx: sm.override ? { key, override: sm.override, overlays: [] } : undefined,
-  };
 }

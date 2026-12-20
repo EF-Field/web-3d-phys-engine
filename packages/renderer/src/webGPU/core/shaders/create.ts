@@ -174,7 +174,11 @@ export function createCheckerboardShaderModule(): CheckerboardShaderModule {
       'core/uniforms.wgsl',
       'core/vertex_types.wgsl',
       'bindings/simple_bindings.wgsl',
+      'bindings/shading_frame_bindings.wgsl',
+      'lighting/scene_light.wgsl',
+      'lighting/scene_shadow.wgsl',
     ],
+    shadingFrame: true,
     compilationOptions: {
       vertexFormat: ['full'],
       defines: {
@@ -448,7 +452,10 @@ export function createGLTFMaterialShaderModule(): GLTFMaterialShaderModule {
       'core/constants.wgsl',
       'core/uniforms.wgsl',
       'core/gltf_types.wgsl',
+      'core/gltf_morphing.wgsl',
+      'core/gltf_skinning.wgsl',
       'bindings/gltf_bindings.wgsl',
+      'bindings/gltf_skin_bindings.wgsl',
       'bindings/shading_frame_bindings.wgsl',
       'lighting/scene_light.wgsl',
       'lighting/scene_shadow.wgsl',
@@ -490,9 +497,12 @@ export function createGLTFInstancedShaderModule(): GLTFInstancedShaderModule {
       'core/gltf_types.wgsl',
       'bindings/gltf_bindings.wgsl',
       'bindings/shading_frame_bindings.wgsl',
+      'core/surroundings_types.wgsl',
+      'bindings/surroundings_bindings.wgsl',
       'lighting/scene_light.wgsl',
       'lighting/scene_shadow.wgsl',
       'lighting/default_lit.wgsl',
+      'lighting/surroundings.wgsl',
       'core/unity_uv.wgsl',
       'core/post_exposure.wgsl',
     ],
@@ -772,6 +782,17 @@ export function createCloudNoiseShaderModule(): ShaderModule {
   );
 }
 
+export const EXPOSURE_METER_SHADER = 'exposure_meter';
+
+export function createExposureMeterShaderModule(): ShaderModule {
+  return createComputeShaderModule(
+    EXPOSURE_METER_SHADER,
+    'compute/exposure_meter.wgsl',
+    ['math/color.wgsl', 'core/exposure_meter_types.wgsl', 'bindings/exposure_meter_bindings.wgsl'],
+    "The scene's luminance in stops, which the auto exposure meters",
+  );
+}
+
 export const CLOUDS_SHADER = 'clouds';
 
 export function createCloudsShaderModule(): ShaderModule {
@@ -828,6 +849,45 @@ export function createFieldMediumCompositeShaderModule(): ShaderModule {
     fileName: 'passes/field_medium_composite.wgsl',
     sourceCode: shaderFragmentRegistry.get('passes/field_medium_composite.wgsl') || '',
     includes: ['core/fullscreen.wgsl', 'bindings/field_medium_composite_bindings.wgsl'],
+    compilationOptions: { vertexFormat: [] },
+  };
+}
+
+export const DEPTH_OF_FIELD_SHADER = 'depth_of_field';
+
+export function createDepthOfFieldShaderModule(): ShaderModule {
+  return {
+    id: DEPTH_OF_FIELD_SHADER,
+    name: 'Depth of field',
+    description: 'What lies off the focus of the lens, blurred over its circle of confusion',
+    type: 'render',
+    fileName: 'passes/depth_of_field.wgsl',
+    sourceCode: shaderFragmentRegistry.get('passes/depth_of_field.wgsl') || '',
+    includes: [
+      'core/constants.wgsl',
+      'core/fullscreen.wgsl',
+      'core/depth_of_field_types.wgsl',
+      'bindings/depth_of_field_bindings.wgsl',
+    ],
+    compilationOptions: { vertexFormat: [] },
+  };
+}
+
+export const SCREEN_COVER_SHADER = 'screen_cover';
+
+export function createScreenCoverShaderModule(): ShaderModule {
+  return {
+    id: SCREEN_COVER_SHADER,
+    name: 'Screen cover',
+    description: 'A fade and black bars over the finished picture',
+    type: 'render',
+    fileName: 'passes/screen_cover.wgsl',
+    sourceCode: shaderFragmentRegistry.get('passes/screen_cover.wgsl') || '',
+    includes: [
+      'core/fullscreen.wgsl',
+      'core/screen_cover_types.wgsl',
+      'bindings/screen_cover_bindings.wgsl',
+    ],
     compilationOptions: { vertexFormat: [] },
   };
 }
@@ -928,12 +988,15 @@ export function createShaderModules(): ShaderModule[] {
     createAtmosphereLUTsShaderModule(),
     createAerialPerspectiveVolumeShaderModule(),
     createCloudNoiseShaderModule(),
+    createExposureMeterShaderModule(),
     createCloudsShaderModule(),
     createAerialPerspectiveShaderModule(),
     createFieldMediumShaderModule(),
     createFieldMediumVolumeShaderModule(),
     createFieldMediumLightShaderModule(),
     createFieldMediumCompositeShaderModule(),
+    createDepthOfFieldShaderModule(),
+    createScreenCoverShaderModule(),
     createEnvironmentBakeShaderModule(),
   ];
 }

@@ -60,16 +60,21 @@ fn scene_shadow_point(at: vec4<f32>, layer: i32) -> f32 {
     return dot(step(vec4<f32>(at.z), depths), vec4<f32>(0.25));
 }
 
+// The receiver moved along its normal and toward the light, more toward grazing incidence
+fn scene_shadow_offset(world_position: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let to_light = key_light_dir();
+    let slope = 1.0 - clamp(dot(n, to_light), 0.0, 0.9);
+    return world_position +
+        n * (slope * scene_lighting.scene_shadow_params2.x) +
+        to_light * (slope * scene_lighting.scene_shadow_params2.y);
+}
+
 fn sample_scene_shadow(world_position: vec3<f32>, n: vec3<f32>) -> f32 {
     let params = scene_lighting.scene_shadow_params;
     if params.w < 0.5 {
         return 1.0;
     }
-    let to_light = key_light_dir();
-    let slope = 1.0 - clamp(dot(n, to_light), 0.0, 0.9);
-    let offset_position = world_position +
-        n * (slope * scene_lighting.scene_shadow_params2.x) +
-        to_light * (slope * scene_lighting.scene_shadow_params2.y);
+    let offset_position = scene_shadow_offset(world_position, n);
     let scene = scene_shadow_box(
         scene_shadow_lookup(offset_position),
         params.x,
@@ -81,6 +86,17 @@ fn sample_scene_shadow(world_position: vec3<f32>, n: vec3<f32>) -> f32 {
         SCENE_SHADOW_CHARACTERS_LAYER,
     );
     return mix(1.0, min(scene, characters), params.z);
+}
+
+// The characters' shadow alone, at the scene's strength: for a receiver no scene map covers (the
+// bare stage's floor)
+fn sample_characters_shadow_on_scene(world_position: vec3<f32>, n: vec3<f32>) -> f32 {
+    let characters = scene_shadow_box(
+        scene_shadow_character_lookup(scene_shadow_offset(world_position, n)),
+        scene_lighting.shadow_params.x,
+        SCENE_SHADOW_CHARACTERS_LAYER,
+    );
+    return mix(1.0, characters, scene_lighting.scene_shadow_params.z);
 }
 
 // The scene shadow at a point inside a medium, with no surface to offset from: one gather of each

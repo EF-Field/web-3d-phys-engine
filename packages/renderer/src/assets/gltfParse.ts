@@ -17,7 +17,7 @@ import {
   type GLTFMeshInstance,
   type GLTFModel,
 } from './GltfModel';
-import { GLTF_VERTEX_ATTRIBUTES } from '../geometry/gltfVertex';
+import { GLTF_VERTEX_ATTRIBUTES, GLTF_VERTEX_FLOATS } from '../geometry/gltfVertex';
 
 export type GLTFTextureSlot = (typeof GLTF_TEXTURE_SLOTS)[number];
 
@@ -167,6 +167,8 @@ function convertGLTFPrimitiveToGeometry(primitive: Primitive): GeometryData {
   const normal = primitive.getAttribute('NORMAL');
   const uv0 = primitive.getAttribute('TEXCOORD_0');
   const uv1 = primitive.getAttribute('TEXCOORD_1');
+  const uv2 = primitive.getAttribute('TEXCOORD_2');
+  const uv3 = primitive.getAttribute('TEXCOORD_3');
   const color = primitive.getAttribute('COLOR_0');
   const joints = primitive.getAttribute('JOINTS_0');
   const weights = primitive.getAttribute('WEIGHTS_0');
@@ -182,6 +184,8 @@ function convertGLTFPrimitiveToGeometry(primitive: Primitive): GeometryData {
   const normalArr = normal ? readAccessorFloats(normal) : null;
   const uv0Arr = uv0 ? readAccessorFloats(uv0) : null;
   const uv1Arr = uv1 ? readAccessorFloats(uv1) : null;
+  const uv2Arr = uv2 ? readAccessorFloats(uv2) : null;
+  const uv3Arr = uv3 ? readAccessorFloats(uv3) : null;
   const colorArr = color ? readAccessorFloats(color) : null;
   const jointsArr = joints ? new Uint32Array(joints.getArray() as ArrayLike<number>) : null;
   const weightsArr = weights ? readAccessorFloats(weights) : null;
@@ -206,9 +210,9 @@ function convertGLTFPrimitiveToGeometry(primitive: Primitive): GeometryData {
   }
 
   // Calculate vertex stride for GLTF format
-  // GLTF vertex layout: pos(3) + normal(3) + uv0(2) + uv1(2) + color(4) + joints(4) + weights(4) + tangent(4)
+  // GLTF vertex layout: pos(3) + normal(3) + uv0(2) + uv1(2) + color(4) + joints(4) + weights(4) + tangent(4) + uv2(2) + uv3(2)
   // All attributes must be present with default values if not provided
-  const stride = 3 + 3 + 2 + 2 + 4 + 4 + 4 + 4; // Total: 26 floats per vertex
+  const stride = GLTF_VERTEX_FLOATS;
 
   const vertices = new Float32Array(vertexCount * stride);
   // JOINTS_0 is declared uint32x4 in the vertex layout, so its four slots must carry the
@@ -320,6 +324,12 @@ function convertGLTFPrimitiveToGeometry(primitive: Primitive): GeometryData {
       vertices[vi++] = 0.0;
       vertices[vi++] = 1.0;
     }
+
+    // UV2 and UV3 (2 floats each) - use actual data or default (0, 0)
+    vertices[vi++] = uv2Arr ? uv2Arr[ui] : 0.0;
+    vertices[vi++] = uv2Arr ? uv2Arr[ui + 1] : 0.0;
+    vertices[vi++] = uv3Arr ? uv3Arr[ui] : 0.0;
+    vertices[vi++] = uv3Arr ? uv3Arr[ui + 1] : 0.0;
   }
 
   // Calculate bounds

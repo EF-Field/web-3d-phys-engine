@@ -113,6 +113,11 @@ export class ShaderManager {
    * The params a shader module declares, for the binder that packs a material's overrides over
    * their defaults. Same resolution as compilation, so a derived module's declaration is found.
    */
+  /** Whether a regular-material shader reads the shading frame (ShaderModule.shadingFrame). */
+  readsShadingFrame(id?: string): boolean {
+    return this.resolveModule(id ?? 'default_shader')?.shadingFrame === true;
+  }
+
   getRuntimeParams(id?: string): Record<string, ShaderParamDefinition> | undefined {
     const params = this.resolveModule(id ?? 'default_shader')?.runtimeParams;
     return params && Object.keys(params).length > 0 ? params : undefined;

@@ -9,8 +9,6 @@ import {
   HGRP_STATIC_SUBSYSTEMS,
   HGRP_TEXTURE_SLOTS,
   HGRP_TEXTURE_SLOTS_BY_VARIANT,
-  HGRP_TRANSPARENT_DEPTH_ONLY_SHADER,
-  HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID,
   HGRP_TUNABLE_COLORS,
   HGRP_TUNABLE_FLOATS,
   HGRP_VFX_PARAMS_LAYOUT,
@@ -40,7 +38,6 @@ import {
   hgrpPermutationForShaderId,
   hgrpPermutationShaderId,
   hgrpRefreshPermutation,
-  hgrpRenderPhase,
   hgrpResolveObjectFrame,
   hgrpResolvePermutation,
   HGRPShaderVariant,
@@ -50,21 +47,13 @@ import {
   hgrpSubsystemIncludes,
   hgrpTextureBindings,
   hgrpTextureWgslName,
-  hgrpUndrawnReason,
-  isAfterDistortionRenderQueue,
   packHGRPParams,
   unityGammaToLinear,
   validateHGRPContract,
   vector,
   WHITE,
 } from '..';
-import { hgrpStencilState } from '../../HGRPMaterialResources';
 import { layoutUniformStruct } from '@renderer/material/uniformStruct';
-
-// HGRPMaterialResources reads GPUShaderStage constants at module evaluation.
-vi.hoisted(() => {
-  Object.assign(globalThis, { GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 } });
-});
 
 // The uniform byte layout (param ledger, "uniform 布局速查"). Pinned so a reordered or
 // removed field is a conscious change, not a drift. The ten static gates (use_diff_ramp,
@@ -96,6 +85,7 @@ const MATERIAL_PARAMS_F32_INDEX: Record<string, number> = {
   outline_color_saturation: 27,
   eye_highlight: 28,
   outline_offset_z: 29,
+  outline_average_normal: 30,
   matcap_color: 32,
   eye_highlight_color: 36,
   eye_scattering_color: 40,
@@ -283,24 +273,6 @@ const VFX_PARAMS_F32_INDEX: Record<string, number> = {
   in_particle: 128,
   disable_vert_color: 129,
   blend_disable_vert_color: 130,
-  vert_camera_offset: 131,
-  normal_uv_speed: 132,
-  normal_uv_weights: 136,
-  normal_uv_rotate: 140,
-  normal_st: 144,
-  normal_scale: 148,
-  emission_color: 152,
-  emission_st: 156,
-  offset_dir: 160,
-  offset_speed: 164,
-  offset_tex_st: 168,
-  offset_intensity: 172,
-  offset_switch_dir: 173,
-  offset_uv_set: 174,
-  bi_offset: 175,
-  offset_mask_speed: 176,
-  offset_mask_st: 180,
-  offset_mask_power: 184,
 };
 
 function material(
@@ -386,8 +358,8 @@ describe('HGRP material contract', () => {
     ).toEqual({ base_color: 0, use_gray_as_alpha: 4 });
   });
 
-  it('keeps the HGRPVfxParams byte layout (752 bytes)', () => {
-    expect(HGRP_VFX_PARAMS_LAYOUT.byteSize).toBe(752);
+  it('keeps the HGRPVfxParams byte layout (528 bytes)', () => {
+    expect(HGRP_VFX_PARAMS_LAYOUT.byteSize).toBe(528);
     const actual = Object.fromEntries(
       HGRP_VFX_PARAMS_LAYOUT.fields.map((f) => [f.name, f.offset / 4]),
     );
@@ -444,10 +416,6 @@ describe('HGRP material contract', () => {
       '_DisturbTex1',
       '_MaskTex',
       '_DissolveTex',
-      '_NormalMap',
-      '_EmissionTex',
-      '_OffsetTex',
-      '_OffsetMaskTex',
     ]);
   });
 
@@ -504,7 +472,7 @@ describe('HGRP material contract', () => {
     expect(new Set(Object.values(names)).size).toBe(Object.keys(names).length);
   });
 
-  it('exposes the calibration GUI schema (140 floats, 6 colors)', () => {
+  it('exposes the calibration GUI schema (134 floats, 6 colors)', () => {
     expect(HGRP_TUNABLE_FLOATS.map((d) => d.key).sort()).toEqual(
       [
         '_UseGrayAsAlpha',
@@ -554,7 +522,6 @@ describe('HGRP material contract', () => {
         '_UseParallax',
         '_ParallaxMarchNum',
         '_ParallaxUseNormal',
-        '_SequenceUseNormal',
         '_UseMatcap',
         '_UseUV2Color',
         '_ViewFade',
@@ -622,10 +589,6 @@ describe('HGRP material contract', () => {
         '_UseSampleTex4',
         '_UseSampleTex5',
         '_UseSoftBlend',
-        '_UseBright',
-        '_UseFog',
-        '_UseLighting',
-        '_UseSubsurface',
         '_UseFresnel',
         '_UseEdgeColor',
         '_UseSaturation',
@@ -774,13 +737,7 @@ describe('permutations', () => {
       'characterDissolve',
     ]);
     expect(ids('CharacterNPR_Hair')).toContain('browThrough');
-    expect(ids('CharacterNPR_VFX')).toEqual([
-      'vfxNormalMap',
-      'vfxEmission',
-      'vfxVertexOffset',
-      'vfxVertexOffsetMask',
-      'characterDissolve',
-    ]);
+    expect(ids('CharacterNPR_VFX')).toEqual(['characterDissolve']);
     expect(ids('VFXBaseV2')).toEqual([
       'sampleTex0',
       'sampleTex1',
@@ -796,12 +753,6 @@ describe('permutations', () => {
       'vertexOffset',
       'vertexOffsetMask',
       'houdiniVat',
-      'houdiniVatRigid',
-      'houdiniVatFluid',
-      'houdiniVatParticle',
-      'vfxFog',
-      'vfxLighting',
-      'vfxBright',
     ]);
     // outline's mask lives in the outline pass's private layout: never in a permutation
     for (const variant of Object.keys(HGRP_TEXTURE_SLOTS_BY_VARIANT) as HGRPShaderVariant[]) {
@@ -1005,34 +956,6 @@ describe('permutations', () => {
     ).toBe(52);
     const glass = material('CharacterNPR', { alphaMode: 'blend' });
     expect(hgrpStencilRole(glass)).toBe('none');
-
-    // Transparent VFX shaders clear the character bloom stencil bit when depth passes
-    for (const variant of [
-      'VFXBaseV2',
-      'VFXCaptureMesh',
-      'VFXRefract',
-      'VFXRadialBlur',
-      'VFXWater',
-      'VFXIce',
-      'CharacterNPR_VFX',
-    ] as const) {
-      const fx = material(variant, { alphaMode: 'blend' });
-      expect(hgrpStencilRole(fx), variant).toBe('vfxClear');
-      expect(hgrpStencilRef(fx), variant).toBe(0);
-    }
-    expect(hgrpStencilRole(material('VFXBaseV2', { alphaMode: 'opaque' }))).toBe('vfxClear');
-    const depthOnly = createHGRPMaterialFromPreset(
-      'fx',
-      'depthOnly',
-      { ...preset(HGRP_TRANSPARENT_DEPTH_ONLY_SHADER, { _ZWrite: 0, _ZTest: 4 }), renderQueue: 3000 },
-      (file) => file,
-    );
-    expect(hgrpStencilRole(depthOnly)).toBe('none');
-    expect(hgrpStencilState('vfxClear')).toEqual({
-      stencilFront: { compare: 'always', passOp: 'zero', depthFailOp: 'keep', failOp: 'keep' },
-      stencilBack: { compare: 'always', passOp: 'zero', depthFailOp: 'keep', failOp: 'keep' },
-      stencilWriteMask: 0xff,
-    });
   });
 
   it('re-resolves after a gate edit (the calibration GUI path)', () => {
@@ -1266,6 +1189,32 @@ describe('packHGRPParams', () => {
     expect(packed[MATERIAL_PARAMS_F32_INDEX.face_rim_off_scale]).toBeCloseTo(0.5);
   });
 
+  it('packs the alpha clip of a transparent material that tests alpha, but of no fur shell', () => {
+    const cutoff = (overrides: Partial<HGRPMaterialDescriptor>) =>
+      packHGRPParams(
+        HGRP_MATERIAL_PARAMS_LAYOUT,
+        material('CharacterNPR', { alphaMode: 'blend', alphaCutoff: 0.1, ...overrides }),
+      )[MATERIAL_PARAMS_F32_INDEX.alpha_cutoff];
+    expect(cutoff({ floats: { _SurfaceType: 1 } })).toBe(0);
+    expect(cutoff({ floats: { _SurfaceType: 1, _EnableAlphaTest: 1 } })).toBeCloseTo(0.1);
+    expect(cutoff({ floats: { _SurfaceType: 1, _AlphaClip: 1 } })).toBeCloseTo(0.1);
+    expect(
+      cutoff({
+        floats: { _SurfaceType: 1, _EnableAlphaTest: 1 },
+        permutation: { variant: 'CharacterNPR', enabled: ['fur'] },
+      }),
+    ).toBe(0);
+  });
+
+  it('packs whether the outline hull moves along the smooth normal, on unless the material says otherwise', () => {
+    const smooth = (floats: Record<string, number>) =>
+      packHGRPParams(HGRP_MATERIAL_PARAMS_LAYOUT, material('CharacterNPR', { floats }))[
+        MATERIAL_PARAMS_F32_INDEX.outline_average_normal
+      ];
+    expect(smooth({})).toBe(1);
+    expect(smooth({ _OutlineAverageNormal: 0 })).toBe(0);
+  });
+
   it('decodes stored colors per the Unity color-space rule and leaves vectors and [HDR] colors alone', () => {
     // Mathf.GammaToLinearSpace: sRGB curve below 1, pow 2.2 above it (an HDR [Gamma] tint)
     expect(unityGammaToLinear(0.04045)).toBeCloseTo(0.04045 / 12.92, 6);
@@ -1287,21 +1236,15 @@ describe('packHGRPParams', () => {
         for (const param of field.params) {
           if (param.kind !== 'color') continue;
           const isVector =
-            /_ST$|UVSpeed|UVWeights|UVRotateMat|Vector|_VFXSpecialParam|^_Offset(Mask)?(Dir|Speed)$|^_(TilingOffset|DissolveDir|RefractDir|RBOffset|CanterOffset|EmissiveSpeed|CrackNoiseSpeed|DissolveCustomData|LightMapControls|OverrideLocalPos|BrightCenter|VFXParams1|SequenceFrameSize)$|Direction$/.test(
+            /_ST$|UVSpeed|UVWeights|UVRotateMat|Vector|_VFXSpecialParam|^_Offset(Mask)?(Dir|Speed)$|^_(TilingOffset|DissolveDir|RefractDir|RBOffset|CanterOffset|EmissiveSpeed|CrackNoiseSpeed|DissolveCustomData|LightMapControls)$|Direction$/.test(
               param.key,
             );
-          // Unity [HDR] (non-[Gamma]) colors are stored and uploaded linear: eye matcap/highlight/
-          // scattering, character dissolve, LitEffect parallax/dissolve, VFXWater tint, FogSimple base
+          // The character dissolve's edge color is [HDR] only (CharacterNPR and
+          // CharacterNPR_VFX); VFXBaseV2's is [HDR] [Gamma]
           const isHdr =
             ['_MatcapColor', '_EyeHighLightColor', '_EyeScatteringColor'].includes(param.key) ||
             (param.key === '_DissolveEmissiveColor' &&
-              ['HGRPMaterialParams', 'HGRPVfxParams', 'HGRPLitEffectParams'].includes(
-                struct.structName,
-              )) ||
-            (struct.structName === 'HGRPLitEffectParams' &&
-              ['_ParallaxColor', '_ParallaxColorDark'].includes(param.key)) ||
-            (struct.structName === 'HGRPVfxWaterParams' && param.key === '_TintColor') ||
-            (struct.structName === 'HGRPFogSimpleParams' && param.key === '_BaseColor');
+              ['HGRPMaterialParams', 'HGRPVfxParams'].includes(struct.structName));
           expect(param.space, param.key).toBe(isVector || isHdr ? 'linear' : 'srgb');
         }
       }
@@ -1373,8 +1316,6 @@ describe('VFXBaseV2', () => {
       _OffsetTex: 'white',
       _OffsetMaskTex: 'white',
       _PositionTexture: 'white',
-      _RotationTexture: 'white',
-      _LookupTable: 'white',
     };
     expect([...HGRP_TEXTURE_SLOTS_BY_VARIANT.VFXBaseV2].sort()).toEqual(
       Object.keys(PROPERTIES_DEFAULT).sort(),
@@ -1522,9 +1463,8 @@ describe('VFXBaseV2 particle path', () => {
     expect(hgrpParticleVariantForShader('HGRP/Effect/VFXRefract')).toBe('VFXRefract');
     expect(hgrpParticleVariantForShader('HGRP/Effect/VFXRadialBlur')).toBe('VFXRadialBlur');
     expect(hgrpParticleVariantForShader('HGRP/Effect/VFXDecal')).toBe('VFXDecal');
-    expect(hgrpParticleVariantForShader('HGRP/Effect/VFXIce')).toBe('VFXIce');
-    expect(hgrpParticleVariantForShader('HGRP/Effect/VFXWaterDitherAlpha')).toBe('VFXDitherAlpha');
-    expect(hgrpParticleVariantForShader('HGRP/CharacterNPR')).toBe('CharacterNPR');
+    expect(hgrpParticleVariantForShader('HGRP/Effect/VFXIce')).toBeUndefined();
+    expect(hgrpParticleVariantForShader('HGRP/CharacterNPR')).toBeUndefined();
   });
 
   it('packs the TEXCOORD streams in list order across TEXCOORD boundaries', () => {
@@ -1592,10 +1532,7 @@ describe('VFXBaseV2 particle path', () => {
       'hgrp_vfxbase_particle_shader@none',
     );
     expect(hgrpParticleShaderForId(sheet)).toBeUndefined();
-    expect(hgrpParticleShaderId('hgrp_npr_shader+normal', ['uv'])).toBe(
-      'hgrp_npr_particle_shader@uv+normal',
-    );
-    expect(() => hgrpParticleShaderId('hgrp_hair_shader+normal', ['uv'])).toThrow(/particle path/);
+    expect(() => hgrpParticleShaderId('hgrp_npr_shader+normal', ['uv'])).toThrow(/particle path/);
     expect(() =>
       hgrpParticleShaderForId('hgrp_vfxbase_particle_shader@uv-custom1-custom2-uv2'),
     ).toThrow(/canonical/);
@@ -1693,46 +1630,5 @@ describe('VFXAdvance', () => {
     expect(
       Array.from(packed.subarray(field('cut_off_direction'), field('cut_off_direction') + 4)),
     ).toEqual([0, 0, 1, 0]);
-  });
-
-  it('routes 3460..3640 and 3660..3740 renderQueues into afterDistortion and keeps distortion shaders in distortion', () => {
-    expect(isAfterDistortionRenderQueue(3000)).toBe(false);
-    expect(isAfterDistortionRenderQueue(3460)).toBe(true);
-    expect(isAfterDistortionRenderQueue(3640)).toBe(true);
-    expect(isAfterDistortionRenderQueue(3650)).toBe(false);
-    expect(isAfterDistortionRenderQueue(3660)).toBe(true);
-    expect(isAfterDistortionRenderQueue(3740)).toBe(true);
-
-    const lateFx = createHGRPMaterialFromPreset(
-      'fx',
-      'late',
-      { ...preset('HGRP/Effect/VFXBaseV2', { _SurfaceType: 1 }), renderQueue: 3500 },
-      (file) => file,
-    );
-    expect(lateFx.renderQueue).toBe(3500);
-    expect(hgrpRenderPhase(lateFx)).toBe('afterDistortion');
-
-    const refractLate = createHGRPMaterialFromPreset(
-      'fx',
-      'refractLate',
-      { ...preset('HGRP/Effect/VFXRefract', { _SurfaceType: 1 }), renderQueue: 3500 },
-      (file) => file,
-    );
-    expect(hgrpRenderPhase(refractLate)).toBe('distortion');
-  });
-
-  it('loads HGRP/Effect/VFXTransparentDepthOnly as an active depth-only transparent material', () => {
-    expect(hgrpUndrawnReason(HGRP_TRANSPARENT_DEPTH_ONLY_SHADER)).toBeUndefined();
-    const depthOnly = createHGRPMaterialFromPreset(
-      'fx',
-      'depthOnly',
-      { ...preset(HGRP_TRANSPARENT_DEPTH_ONLY_SHADER, { _ZWrite: 0, _ZTest: 4 }), renderQueue: 2995 },
-      (file) => file,
-    );
-    expect(depthOnly.customShaderId).toBe(HGRP_TRANSPARENT_DEPTH_ONLY_SHADER_ID);
-    expect(depthOnly.alphaMode).toBe('blend');
-    expect(depthOnly.colorWrite).toBe(false);
-    expect(depthOnly.renderQueue).toBe(2995);
-    expect(depthOnly.variant).toBe('VFXFakeVolumeFog');
   });
 });

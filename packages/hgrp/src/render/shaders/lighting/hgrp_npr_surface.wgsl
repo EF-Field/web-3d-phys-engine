@@ -205,8 +205,6 @@ fn hgrp_npr_surface(raw: GLTFVertexOutput, front_facing: bool) -> vec4<f32> {
             metallic,
             coat,
             aniso,
-            character_shadow,
-            hgrp_no_sdf_rim(),
         ),
     );
 

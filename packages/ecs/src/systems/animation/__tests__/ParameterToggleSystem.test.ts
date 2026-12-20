@@ -6,6 +6,7 @@ import { AnimGraphComponent } from '../../../components/rendering/AnimGraphCompo
 import { EntityRenderVfxComponent } from '../../../components/rendering/EntityRenderVfxComponent';
 import { ParameterToggleComponent } from '../../../components/rendering/ParameterToggleComponent';
 import { SkeletonComponent } from '../../../components/rendering/SkeletonComponent';
+import { SocketComponent } from '../../../components/rendering/SocketComponent';
 import { MeshRenderComponent } from '../../../components/rendering/render/MeshRenderComponent';
 import { Entity } from '../../../core/ecs/Entity';
 import { World } from '../../../core/ecs/World';
@@ -130,5 +131,25 @@ describe('ParameterToggleSystem', () => {
       false;
     await world.updateRender(1 / 60);
     expect(visible()).toBe(false);
+  });
+
+  it('rests at its stow place while it does not show, but for the clips it is absent in', async () => {
+    const socket = world.createComponent(SocketComponent, {
+      host: playback.entity!.id,
+      local: new Float32Array(16),
+      stow: { node: 0, local: new Float32Array(16) },
+    }) as SocketComponent;
+    prop.addComponent(socket);
+    const toggle = prop.getComponent<ParameterToggleComponent>(
+      ParameterToggleComponent.componentName,
+    );
+    toggle.shownUndrivenIn = [];
+    play(1, 0);
+    await world.updateRender(1 / 60);
+    expect([visible(), socket.stowed]).toEqual([true, true]);
+
+    toggle.absentIn = ['battle'];
+    await world.updateRender(1 / 60);
+    expect([visible(), socket.stowed]).toEqual([false, false]);
   });
 });

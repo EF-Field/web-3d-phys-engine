@@ -1,10 +1,5 @@
-import type { VfxCharacterVolumeData } from '@renderer/assets/vfx/types';
-import type { SceneDofSettings } from '@renderer/frame/types';
-
 // lighting.json, the character's Character Info light prefab as the asset set has it, copied
 // through by the converter (hgrp-cook convert writeLighting)
-export type HGRPRigVolume = VfxCharacterVolumeData & { tweenDuration?: number };
-
 export interface HGRPRigLight {
   // Unity Light.type: 0 spot, 2 point (the rig has no others)
   type: number;
@@ -54,12 +49,6 @@ export interface HGRPLightRigFile {
   groups: HGRPRigGroup[];
   lights: HGRPRigLight[];
   followAnchors?: { nodes: Record<string, string> };
-  // Per-page HGCharacterVolume overrides (CharInfoVolumeCameraBiasModifier)
-  volumes?: Record<string, HGRPRigVolume>;
-  // Global CharInfo override volume (charoverridevolume.prefab)
-  overrideVolume?: VfxCharacterVolumeData;
-  // Optional camera Depth-of-Field settings for showcase/cutscene rigs
-  dof?: SceneDofSettings;
 }
 
 // The converter's lighting.binding.json: per follower anchor, the fixed rotation from the node's

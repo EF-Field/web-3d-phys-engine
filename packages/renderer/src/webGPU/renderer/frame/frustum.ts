@@ -5,9 +5,8 @@ const PLANES = 6;
 
 /**
  * The six planes of a view-projection matrix's frustum (Gribb & Hartmann), four floats each
- * (normal xyz, distance w), facing inward. The near plane is taken from the -1..1 depth range,
- * which is no tighter than the 0..1 one WebGPU clips at: the test stays conservative under
- * either projection convention.
+ * (normal xyz, distance w), facing inward. The last two bound the 0..1 depth WebGPU clips at,
+ * whichever way it runs: a camera's is reversed (frame/sceneDepth.ts), a shadow light's is not.
  */
 export function frustumPlanes(viewProjection: ReadonlyMat4, out = new Float32Array(PLANES * 4)) {
   const m = viewProjection;
@@ -22,8 +21,8 @@ export function frustumPlanes(viewProjection: ReadonlyMat4, out = new Float32Arr
   row(0, -1, 1); // right
   row(1, 1, 2); // bottom
   row(1, -1, 3); // top
-  row(2, 1, 4); // near
-  row(2, -1, 5); // far
+  out.set([m[2], m[6], m[10], m[14]], 16); // depth 0
+  row(2, -1, 5); // depth 1
   return out;
 }
 

@@ -1,4 +1,3 @@
-import { MMDParser } from '@noname0310/mmd-parser';
 import { vmdCameraTrack, type VmdCameraTrack } from './camera';
 
 /** MMD motion runs at a fixed 30 keyframes per second. */
@@ -44,8 +43,12 @@ export const VMD_CHANNEL_Y = 1;
 export const VMD_CHANNEL_Z = 2;
 export const VMD_CHANNEL_ROTATION = 3;
 
-/** Reads a VMD file's bone, morph, IK and camera tracks. */
-export function readVmd(buffer: ArrayBuffer): VmdMotion {
+/**
+ * Reads a VMD file's bone, morph, IK and camera tracks. The parser carries a Shift-JIS table of
+ * 150 KB, so it is loaded with the first file read.
+ */
+export async function readVmd(buffer: ArrayBuffer): Promise<VmdMotion> {
+  const { MMDParser } = await import('@noname0310/mmd-parser');
   const vmd = MMDParser.parseVmd(buffer, false);
   let frameCount = 0;
 

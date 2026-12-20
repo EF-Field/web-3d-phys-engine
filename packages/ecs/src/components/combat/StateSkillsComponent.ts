@@ -1,3 +1,4 @@
+import type { AnimGraphInstance } from '@animation/graph/program';
 import { Component } from '../../core/ecs/Component';
 
 // A state of the character's animation graph that plays (part of) a skill's cast
@@ -47,6 +48,8 @@ export class StateSkillsComponent extends Component {
   played: string | undefined = undefined;
   // The cast that played, when it was one
   playedCast: string | undefined = undefined;
+  // The graph of a clip played by hand, and its seeks when last seen
+  sought: { graph: AnimGraphInstance; seeks: number } | undefined = undefined;
 
   constructor(props: StateSkillsProps) {
     super(StateSkillsComponent.componentName);
@@ -66,5 +69,6 @@ export class StateSkillsComponent extends Component {
     this.byClip = {};
     this.played = undefined;
     this.playedCast = undefined;
+    this.sought = undefined;
   }
 }

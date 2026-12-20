@@ -120,9 +120,18 @@ export function hgrpHairYieldsWhole(material: HGRPMaterialDescriptor): boolean {
   );
 }
 
-// alpha_cutoff doubles as the clip switch: 0 disables the discard in the shader.
+// alpha_cutoff doubles as the clip switch: 0 disables the discard in the shader. The clip is the
+// alpha test's own switch, whatever the surface type: a transparent material that also tests
+// alpha discards below the threshold in its blended draw, so the texels it leaves out write no
+// depth over what is drawn after it. A fur shell is the exception: what it leaves out is its
+// coverage's to say, and its base alpha is tested nowhere.
 function packAlphaCutoff(material: HGRPMaterialDescriptor): number {
-  return material.alphaMode === 'mask' ? material.alphaCutoff : 0;
+  if (hgrpPermutationEnables(material.permutation, 'fur')) return 0;
+  const tests =
+    material.alphaMode === 'mask' ||
+    (material.alphaMode === 'blend' &&
+      (material.floats._AlphaClip === 1 || material.floats._EnableAlphaTest === 1));
+  return tests ? material.alphaCutoff : 0;
 }
 
 // VFX_CHARACTER_DISSOLVE's properties, declared alike by the CharacterNPR family and
@@ -190,7 +199,7 @@ export const HGRP_MATERIAL_PARAMS: HGRPParamsStruct = {
       subsystem: 'surface',
       params: [],
       pack: packAlphaCutoff,
-      comment: '_AlphaClipThreshold when alphaMode is mask; 0.0 = alpha clip disabled',
+      comment: '_AlphaClipThreshold when the material tests alpha; 0.0 = alpha clip disabled',
     },
     f32(
       'shadow_color_brightness',
@@ -263,6 +272,12 @@ export const HGRP_MATERIAL_PARAMS: HGRPParamsStruct = {
       'outline',
       float('_OutlineOffsetZ', 0, { min: 0, max: 1, step: 0.01 }),
       'pushes the hull 0.1 m per unit down the view ray (depth only) so inner lines recede',
+    ),
+    f32(
+      'outline_average_normal',
+      'outline',
+      float('_OutlineAverageNormal', 1),
+      'the hull moves along the baked smooth normal; 0 = along the shading normal',
     ),
     // The three eye colors are the shader's [HDR] properties: stored linear, read as stored
     // (the iris matched the reference renders that way; primitives.ts HGRPColorSpace).
@@ -384,7 +399,7 @@ export const HGRP_MATERIAL_PARAMS: HGRPParamsStruct = {
       'skin_rim_off_scale',
       'sdf',
       float('_SkinRimOffScale', 0.5, { min: 0, max: 2, step: 0.01 }),
-      '_SDFRimColor weight where _SDFMask.b = 1',
+      '_SDFRimColor weight where _SDFMask.b = 1, and on skin without the SDF field',
     ),
     f32(
       'face_rim_off_scale',
@@ -904,28 +919,27 @@ function vfxLayer(
   speedKey: string,
   weightsKey: string,
   rotateKey: string,
-  subsystem: HGRPSubsystemId = 'vfx',
 ): HGRPUniformField[] {
   return [
     vec4(
       `${name}_uv_speed`,
-      subsystem,
+      'vfx',
       vector(speedKey, ZERO4),
-      'xy scroll per second (zw: particle custom data)',
+      'xy scroll per second (zw: particle custom data, unused)',
     ),
     vec4(
       `${name}_uv_weights`,
-      subsystem,
+      'vfx',
       vector(weightsKey, [1, 0, 0, 0]),
-      'x uv0, y uv1, z polar uv, w screen uv',
+      'x uv0, y uv1, w screen uv',
     ),
     vec4(
       `${name}_uv_rotate`,
-      subsystem,
+      'vfx',
       vector(rotateKey, IDENTITY_ROTATION),
       '2x2 rotation about the UV centre, rows xy / zw',
     ),
-    vec4(`${name}_st`, subsystem, vector(`${slot}_ST`, IDENTITY_ST), 'tiling xy, offset zw'),
+    vec4(`${name}_st`, 'vfx', vector(`${slot}_ST`, IDENTITY_ST), 'tiling xy, offset zw'),
   ];
 }
 
@@ -1065,38 +1079,6 @@ export const HGRP_VFX_PARAMS: HGRPParamsStruct = {
     ),
     f32('disable_vert_color', 'vfx', float('_DisableVertColor', 0)),
     f32('blend_disable_vert_color', 'vfx', float('_BlendDisableVertColor', 0)),
-    f32('vert_camera_offset', 'vfx', float('_VertCameraOffset', 0)),
-    ...vfxLayer(
-      'normal',
-      '_NormalMap',
-      '_NormalMapUVSpeed',
-      '_NormalMapUVWeights',
-      '_NormalMapUVRotateMat',
-      'vfxNormalMap',
-    ),
-    f32('normal_scale', 'vfxNormalMap', float('_NormalScale', 1)),
-    vec4('emission_color', 'vfxEmission', color('_EmissionColor', WHITE), '[HDR|Gamma]'),
-    vec4('emission_st', 'vfxEmission', vector('_EmissionTex_ST', IDENTITY_ST)),
-    vec4(
-      'offset_dir',
-      'vfxVertexOffset',
-      vector('_OffsetDir', ZERO4),
-      'xyz axis, w custom1.y scale',
-    ),
-    vec4('offset_speed', 'vfxVertexOffset', vector('_OffsetSpeed', ZERO4)),
-    vec4('offset_tex_st', 'vfxVertexOffset', vector('_OffsetTex_ST', IDENTITY_ST)),
-    f32('offset_intensity', 'vfxVertexOffset', float('_OffsetIntensity', 0)),
-    f32(
-      'offset_switch_dir',
-      'vfxVertexOffset',
-      float('_OffsetSwitchDir', 0),
-      '0 object, 1 world, 2 normal',
-    ),
-    f32('offset_uv_set', 'vfxVertexOffset', float('_OffsetUVSet', 0), '0 uv0, 1 uv1'),
-    f32('bi_offset', 'vfxVertexOffset', float('_Bi_Offset', 0)),
-    vec4('offset_mask_speed', 'vfxVertexOffsetMask', vector('_OffsetMaskSpeed', ZERO4)),
-    vec4('offset_mask_st', 'vfxVertexOffsetMask', vector('_OffsetMaskTex_ST', IDENTITY_ST)),
-    f32('offset_mask_power', 'vfxVertexOffsetMask', float('_OffsetMaskPower', 0)),
   ],
 };
 
@@ -1272,15 +1254,6 @@ const HOUDINI_VAT_FIELDS = [
     float('_TextureFormat', 0),
     '1: texels are the offsets, 0: fractions of the bounds',
   ),
-  f32('vat_max_piece_scale', 'houdiniVatRigid', float('_VATMaxPieceScale', 1)),
-  f32('vat_scale_in_pos_a', 'houdiniVatRigid', float('_pScaleInPosA', 0)),
-];
-
-const HOUDINI_VAT_PARTICLE_FIELDS = [
-  f32('vat_width_scale', 'houdiniVatParticle', float('_widthBaseScale', 0.2)),
-  f32('vat_height_scale', 'houdiniVatParticle', float('_heightBaseScale', 0.2)),
-  f32('vat_particle_u_scale', 'houdiniVatParticle', float('_particleTexUScale', 1)),
-  f32('vat_particle_v_scale', 'houdiniVatParticle', float('_particleTexVScale', 1)),
 ];
 
 export const HGRP_VFXBASE_PARAMS: HGRPParamsStruct = {
@@ -1541,29 +1514,6 @@ export const HGRP_VFXBASE_PARAMS: HGRPParamsStruct = {
     vec4('offset_mask_st', 'vertexOffsetMask', vector('_OffsetMaskTex_ST', IDENTITY_ST)),
     f32('offset_mask_power', 'vertexOffsetMask', float('_OffsetMaskPower', 0)),
     ...HOUDINI_VAT_FIELDS,
-    ...HOUDINI_VAT_PARTICLE_FIELDS,
-    f32('is_scene_effect', 'vfxBase', float('_IsSceneEffect', 0)),
-    vec4('vfx_params1', 'vfxBase', vector('_VFXParams1', [1, 1, 1, 1])),
-    f32('fog_intensity', 'vfxFog', float('_FogIntensity', 1)),
-    f32('fog_fade_out_distance', 'vfxFog', float('_FogIntensityFadeOutDistance', 2000)),
-    f32('rotate_normal_to_up', 'vfxLighting', float('_RotateNormalToWorldUp', 1)),
-    f32('subsurface_intensity', 'vfxLighting', float('_SubsurfaceIntensity', 0)),
-    f32('env_light_strength', 'vfxLighting', float('_EnvLightStrength', 0)),
-    vec4('bright_color', 'vfxBright', color('_BrightColor', WHITE)),
-    vec4('scan_fill_color', 'vfxBright', color('_ScanFillColor', WHITE)),
-    vec4('bright_center', 'vfxBright', vector('_BrightCenter', ZERO4)),
-    f32('bright_type', 'vfxBright', float('_BrightType', 0), '0 Spot, 1 ScanLine, 2 Sector'),
-    f32('scan_line_schedule', 'vfxBright', float('_ScanLineSchedule', 0)),
-    f32('scan_line_width', 'vfxBright', float('_ScanLineWidth', 0)),
-    f32('bright_use_vert_color', 'vfxBright', float('_BrightUseVertColor', 0)),
-    f32('sector_angle', 'vfxBright', float('_SectorAngle', 0)),
-    f32('sector_radius', 'vfxBright', float('_SectorRadius', 2)),
-    f32('sector_center_radius', 'vfxBright', float('_SectorCenterRadius', 2)),
-    f32('bright_distort_scale', 'vfxBright', float('_DistortScale', 5)),
-    f32('bright_distort_speed', 'vfxBright', float('_DistortSpeed', 1)),
-    f32('bright_distort_intensity', 'vfxBright', float('_DistortIntensity', 0)),
-    f32('bright_distort_alpha', 'vfxBright', float('_DistortAlpha', 1)),
-    f32('bright_distort_on_edge', 'vfxBright', float('_DistortOnEdge', 0)),
     ...VFXBASE_SLOTS.flatMap(vfxBaseSampleTexFields),
   ],
 };
@@ -1652,7 +1602,6 @@ export const HGRP_VFXICE_PARAMS: HGRPParamsStruct = {
     f32('fresnel_flip', 'iceFresnel', float('_FresnelFlip', 0.001)),
     f32('fresnel_affect_opacity', 'iceFresnel', float('_FresnelAffectOpacity', 1)),
     vec4('dissolve_st', 'iceDissolveTex', vector('_DissolveTex_ST', IDENTITY_ST)),
-    ...HOUDINI_VAT_FIELDS,
   ],
 };
 
@@ -1752,9 +1701,6 @@ export const HGRP_VFXREFRACT_PARAMS: HGRPParamsStruct = {
       float('_ColorBlendIntensity', 0),
       'how far the color moves to the ramp',
     ),
-    f32('fresnel_bias', 'refractFresnelMask', float('_FresnelBias', 0)),
-    f32('fresnel_power', 'refractFresnelMask', float('_FresnelPower', 1)),
-    f32('fresnel_flip', 'refractFresnelMask', float('_FresnelFlip', 1)),
   ],
 };
 
@@ -1978,18 +1924,6 @@ export const HGRP_VFXDITHERALPHA_PARAMS: HGRPParamsStruct = {
       'lerp between 1 - f (edges) and f (facing)',
     ),
     f32('fresnel_affect_opacity', 'fresnel', float('_FresnelAffectOpacity', 1)),
-    vec4('subsurface_color', 'ditherSubsurface', color('_SubsurfaceColor', WHITE)),
-    f32('subsurface_indirect', 'ditherSubsurface', float('_SubsurfaceIndirect', 1)),
-    f32('subsurface_hue', 'ditherSubsurface', float('_SubsurfaceHue', 1)),
-    f32('subsurface_saturation', 'ditherSubsurface', float('_SubsurfaceSaturation', 1)),
-    f32('subsurface_value', 'ditherSubsurface', float('_SubsurfaceValue', 1)),
-    vec4(
-      'sequence_frame_size',
-      'ditherSequenceFrameNormal',
-      vector('_SequenceFrameSize', [1, 1, 0, 0]),
-    ),
-    f32('playback_speed', 'ditherSequenceFrameNormal', float('_PlaybackSpeed', 0)),
-    f32('frame_normal_scale', 'ditherSequenceFrameNormal', float('_FrameNormalScale', 1)),
   ],
 };
 
@@ -2068,13 +2002,8 @@ export const HGRP_LITEFFECT_PARAMS: HGRPParamsStruct = {
     f32('detail_pbr_intensity', 'litDetail', float('_DetailPBRIntensity', 1)),
     f32('detail_falloff_start', 'litDetail', float('_DetailFalloffStart', 750), 'view metres'),
     f32('detail_falloff_end', 'litDetail', float('_DetailFalloffEnd', 800), 'view metres'),
-    vec4('parallax_color', 'litParallax', color('_ParallaxColor', WHITE, false, 'linear'), 'HDR'),
-    vec4(
-      'parallax_color_dark',
-      'litParallax',
-      color('_ParallaxColorDark', BLACK_OPAQUE, false, 'linear'),
-      'HDR',
-    ),
+    vec4('parallax_color', 'litParallax', color('_ParallaxColor', WHITE), 'HDR'),
+    vec4('parallax_color_dark', 'litParallax', color('_ParallaxColorDark', BLACK_OPAQUE), 'HDR'),
     f32('parallax_strength', 'litParallax', float('_ParallaxStrength', 0)),
     f32('parallax_march_num', 'litParallax', float('_ParallaxMarchNum', 2), 'steps, at most 20'),
     f32('parallax_tiling', 'litParallax', float('_ParallaxTilling', 1)),
@@ -2095,7 +2024,7 @@ export const HGRP_LITEFFECT_PARAMS: HGRPParamsStruct = {
     vec4(
       'dissolve_emissive_color',
       'litDissolve',
-      color('_DissolveEmissiveColor', BLACK_OPAQUE, false, 'linear'),
+      color('_DissolveEmissiveColor', BLACK_OPAQUE),
       'HDR',
     ),
     rotationField('dissolve_uv_rotate', 'litDissolve', '_DissolveUVRotate'),
@@ -2309,12 +2238,6 @@ export const HGRP_VFXADVANCE_PARAMS: HGRPParamsStruct = {
     f32('fresnel_affect_opacity', 'fresnel', float('_FresnelAffectOpacity', 1)),
     f32('screen_uv_use_depth', 'screenUv', float('_ScreenUVUseDepth', 1)),
     f32('pos_y_as_screen_v', 'screenUv', float('_UsePosYAsScreenV', 0)),
-    vec4(
-      'override_local_pos',
-      'screenUv',
-      vector('_OverrideLocalPos', ZERO4),
-      'afterimage vertical screen-V shift subtracted on VFXCaptureMesh',
-    ),
   ],
 };
 
@@ -2352,13 +2275,13 @@ export const HGRP_OVERLAY_SHADOW_PARAMS: HGRPParamsStruct = {
 export const HGRP_VFXWATER_PARAMS: HGRPParamsStruct = {
   structName: 'HGRPVfxWaterParams',
   uniformVar: 'hgrp_vfxwater',
-  variants: ['VFXWater', 'VFXWaterRefract'],
+  variants: ['VFXWater'],
   header:
-    'Uniform block for HGRP/Effect/VFXWater and VFXWaterRefract (materials/HGRPVfxWater.wgsl,\n' +
-    'materials/HGRPVfxWaterRefract.wgsl): the tinted main map, the opacity terms, the surface\n' +
-    'light, the disturb map, vertex offset, refraction, normal, mask, dissolve and VAT.',
+    'Uniform block for HGRP/Effect/VFXWater (materials/HGRPVfxWater.wgsl,\n' +
+    'its vfxwater ForwardLit pass): the tinted main map, the opacity terms, the surface its\n' +
+    'forward model lights, the disturb map and the vertex offset.',
   fields: [
-    vec4('tint_color', 'vfxWater', color('_TintColor', WHITE, false, 'linear')),
+    vec4('tint_color', 'vfxWater', color('_TintColor', WHITE)),
     ...effectLayerFields('main', 'vfxWater', {
       weights: '_MainTexUVWeights',
       speed: '_MainTexUVSpeed',
@@ -2431,48 +2354,6 @@ export const HGRP_VFXWATER_PARAMS: HGRPParamsStruct = {
     ),
     f32('offset_uv_set', 'waterVertexOffset', float('_OffsetUVSet', 0), '0 uv0, 1 uv1'),
     f32('bi_offset', 'waterVertexOffset', float('_Bi_Offset', 0), 'the map read as signed'),
-    f32('exp_threshold', 'vfxWaterRefract', float('_ExpThreshold', 1)),
-    f32('exp_intensity', 'vfxWaterRefract', float('_ExpIntensity', 0)),
-    f32('use_refract', 'vfxWaterRefract', float('_UseRefract', 0)),
-    vec4('refract_tint', 'vfxWaterRefract', color('_RefractTint', WHITE)),
-    f32('refract_thickness', 'vfxWaterRefract', float('_RefractThickness', 0.01)),
-    f32('ior', 'vfxWaterRefract', float('_IoR', 0.8)),
-    f32('refract_brightness', 'vfxWaterRefract', float('_RefractBrightness', 1)),
-    f32('refraction_contribution', 'vfxWaterRefract', float('_RefractionContribution', 1)),
-    f32('is_scene_effect', 'vfxWaterRefract', float('_IsSceneEffect', 0)),
-    vec4('vfx_params1', 'vfxWaterRefract', vector('_VFXParams1', [1, 1, 1, 1])),
-    ...effectLayerFields('normal', 'waterRefractNormal', {
-      weights: '_NormalMapUVWeights',
-      speed: '_NormalMapUVSpeed',
-      rotate: '_NormalMapUVRotateMat',
-      st: '_NormalMap_ST',
-    }),
-    f32('normal_scale', 'waterRefractNormal', float('_NormalScale', 1)),
-    f32('normal_use_disturb', 'waterRefractNormal', float('_NormalMapUseDisturb', 1)),
-    ...effectLayerFields('mask', 'waterRefractMask', {
-      weights: '_MaskTexUVWeights',
-      speed: '_MaskTexUVSpeed',
-      rotate: '_MaskTexUVRotateMat',
-      st: '_MaskTex_ST',
-    }),
-    f32('mask_as_alpha', 'waterRefractMask', float('_UseMaskTexAsAlpha', 1)),
-    f32('mask_use_disturb', 'waterRefractMask', float('_MaskTexUseDisturb', 0)),
-    ...effectLayerFields('dissolve', 'waterRefractDissolve', {
-      weights: '_DissolveUVWeights',
-      speed: '_DissolveUVSpeed',
-      rotate: '_DissolveUVRotateMat',
-      st: '_DissolveTex_ST',
-    }),
-    f32('dissolve_schedule_offset', 'waterRefractDissolve', float('_DissolveScheduleOffset', 0)),
-    f32('dissolve_edge_sharp', 'waterRefractDissolve', float('_DissolveEdgeSharp', 1)),
-    f32('soft_distance', 'waterRefractSoftBlend', float('_SoftDistance', 0.001)),
-    f32('soft_bias', 'waterRefractSoftBlend', float('_SoftBias', 0)),
-    vec4('subsurface_color', 'waterRefractSubsurface', color('_SubsurfaceColor', WHITE)),
-    f32('subsurface_indirect', 'waterRefractSubsurface', float('_SubsurfaceIndirect', 1)),
-    f32('subsurface_hue', 'waterRefractSubsurface', float('_SubsurfaceHue', 1)),
-    f32('subsurface_saturation', 'waterRefractSubsurface', float('_SubsurfaceSaturation', 1)),
-    f32('subsurface_value', 'waterRefractSubsurface', float('_SubsurfaceValue', 1)),
-    ...HOUDINI_VAT_FIELDS,
   ],
 };
 
@@ -2708,8 +2589,6 @@ export const HGRP_VFXDECAL_PARAMS: HGRPParamsStruct = {
     f32('dissolve_emissive_edge', 'decalDissolve', float('_DissolveEmissiveEdge', 0)),
     vec4('dissolve_emissive_color', 'decalDissolve', color('_DissolveEmissiveColor', ZERO4)),
     f32('angle_falloff', 'decalNormalBlend', float('_AngleBlendFallOff', 1)),
-    f32('fog_intensity', 'decalFog', float('_FogIntensity', 1)),
-    f32('fog_fade_out_distance', 'decalFog', float('_FogIntensityFadeOutDistance', 2000)),
   ],
 };
 
@@ -2726,12 +2605,7 @@ export const HGRP_FOGSIMPLE_PARAMS: HGRPParamsStruct = {
     'ForwardOnly pass): the base color over the shape mask and noise, the wind scroll, the\n' +
     'fresnel, the distance, top and soft fades.',
   fields: [
-    vec4(
-      'base_color',
-      'fogSimple',
-      color('_BaseColor', WHITE, false, 'linear'),
-      'HDR; a scales the opacity',
-    ),
+    vec4('base_color', 'fogSimple', color('_BaseColor', WHITE), 'HDR; a scales the opacity'),
     vec4('main_st', 'fogSimple', vector('_MainTex_ST', IDENTITY_ST)),
     vec4('noise_st', 'fogSimple', vector('_NoiseTex_ST', IDENTITY_ST)),
     f32('base_alpha_intensity', 'fogSimple', float('_BaseAlphaIntensity', 1)),

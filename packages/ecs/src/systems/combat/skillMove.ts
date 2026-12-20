@@ -14,7 +14,7 @@ export function skillMoveOf(
   entity: Entity,
 ): { window: SkillMoveWindow; share: number } | undefined {
   const cast = entity.tryGetComponent(SkillCastComponent);
-  const skill = cast?.skill;
+  const skill = cast?.acting;
   if (skill === undefined) return undefined;
   const windows = entity.tryGetComponent(SkillMovesComponent)?.bySkill.get(skill);
   const window = windows?.find(({ start, end }) => start <= cast!.elapsed && cast!.elapsed < end);
@@ -28,7 +28,7 @@ export function skillMoveOf(
  * nothing down.
  */
 export function skillDiveOf(entity: Entity): SkillDive | undefined {
-  const skill = entity.tryGetComponent(SkillCastComponent)?.skill;
+  const skill = entity.tryGetComponent(SkillCastComponent)?.acting;
   if (skill === undefined) return undefined;
   return entity.tryGetComponent(SkillMovesComponent)?.dives.get(skill);
 }

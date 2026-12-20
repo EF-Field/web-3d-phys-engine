@@ -19,8 +19,17 @@ import { importHGRPPackKey, unsealHGRP } from './pack';
 
 export interface HGRPAssetSet {
   readonly manifest: HGRPAssetManifest;
-  /** A file of the set by its path under the hgrp root; undefined when the set does not publish it. */
-  file(path: string): ByteSource | undefined;
+  /**
+   * A file of the set by its path under the hgrp root; undefined when the set does not publish it.
+   * `reader`: who asks (HGRPAssetManifest.readers), to read its own copy of a shared file, which
+   * lies with the rest of what it reads.
+   */
+  file(path: string, reader?: string): ByteSource | undefined;
+  /**
+   * What fetching the files takes, each pack that holds some of them counted once; undefined when the
+   * manifest does not say.
+   */
+  downloadBytes(paths: Iterable<string>): number | undefined;
   /** Every URL the set is served from (manifest, packs, loose files), the manifest's first. */
   urls(): string[];
   /** The files of a kind, path -> source, in manifest order; `folder` narrows to one folder. */
@@ -147,7 +156,23 @@ export function hgrpAssetSet(
       return urlByteSource(new URL(location, manifestUrl).href, fetchFn);
     }
     if (!packs) throw new Error(`[hgrp] ${path} is packed, and the set was opened without a key`);
-    return packs.source(...location);
+    const [pack, offset, length, id] = location;
+    return packs.source(pack, offset, length, id);
+  };
+  const readerPacks = new Map(
+    Object.entries(manifest.readers ?? {}).map(([reader, own]) => [reader, new Set(own)]),
+  );
+  // Where `reader`'s own copy of a file is; undefined when the file's first place serves it
+  const copyOf = (path: string, reader: string): HGRPFileLocation | undefined => {
+    const location = manifest.files[path];
+    const own = readerPacks.get(reader);
+    if (!own || location === undefined || typeof location === 'string') return undefined;
+    const [first, , length, id, copies = []] = location;
+    if (own.has(first)) return undefined;
+    for (let k = 0; k < copies.length; k += 2) {
+      if (own.has(copies[k])) return [copies[k], copies[k + 1], length, id];
+    }
+    return undefined;
   };
   const files = new Map<string, ByteSource>();
   const byKind = new Map<HGRPAssetKind, Map<string, ByteSource>>();
@@ -164,10 +189,28 @@ export function hgrpAssetSet(
     typeof location === 'string' ? [new URL(location, manifestUrl).href] : [],
   );
   const reads = new Map<string, Promise<unknown>>();
+  const order = new Map(Object.keys(manifest.files).map((path, k) => [path, k]));
 
-  return {
+  const set: HGRPAssetSet = {
     manifest,
-    file: (path) => files.get(path),
+    file(path, reader) {
+      const copy = reader === undefined ? undefined : copyOf(path, reader);
+      return copy ? sourceOf(path, copy) : files.get(path);
+    },
+    downloadBytes(paths) {
+      const { bytes } = manifest;
+      if (!bytes) return undefined;
+      let total = 0;
+      const fetched = new Set<number>();
+      for (const path of paths) {
+        const location = manifest.files[path];
+        if (location === undefined) continue;
+        const at = typeof location === 'string' ? order.get(path)! : location[0];
+        if (!fetched.has(at)) total += bytes[at];
+        fetched.add(at);
+      }
+      return total;
+    },
     urls: () => [manifestUrl, ...packUrls, ...looseUrls],
     filesOf(kind, folder) {
       const ofKind = byKind.get(kind) ?? new Map<string, ByteSource>();
@@ -176,7 +219,7 @@ export function hgrpAssetSet(
       return new Map([...ofKind].filter(([path]) => path.startsWith(prefix)));
     },
     vfxSource: () => ({
-      file: (path) => files.get(VFX_ROOT + path),
+      file: (path, reader) => set.file(VFX_ROOT + path, reader),
       paths: () =>
         [...files.keys()].flatMap((path) =>
           path.startsWith(VFX_ROOT) ? [path.slice(VFX_ROOT.length)] : [],
@@ -202,4 +245,5 @@ export function hgrpAssetSet(
       return read;
     },
   };
+  return set;
 }

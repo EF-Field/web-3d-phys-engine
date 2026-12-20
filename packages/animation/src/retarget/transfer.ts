@@ -114,10 +114,7 @@ export class PoseTransfer {
 
     const height = (rest: Float32Array, [hip, end]: [number, number]) =>
       rest[hip * 16 + 13] - rest[end * 16 + 13];
-    const srcHeight = height(sourceRest, spec.legs.source);
-    const tgtHeight = height(targetRest, spec.legs.target);
-    this.scale =
-      Math.abs(srcHeight) > 1e-6 && tgtHeight * srcHeight > 0 ? tgtHeight / srcHeight : 1;
+    this.scale = height(targetRest, spec.legs.target) / height(sourceRest, spec.legs.source);
 
     this.parents = parentsOf(target);
     this.restLocal = new Float32Array(n * 4);
@@ -189,18 +186,12 @@ export class PoseTransfer {
 
     this.order = [];
     const placed = new Uint8Array(n);
-    const visiting = new Uint8Array(n);
     const place = (i: number) => {
       if (placed[i]) return;
-      if (visiting[i]) {
-        throw new Error(`PoseTransfer: cycle detected in hierarchy/appends at node ${i}`);
-      }
-      visiting[i] = 1;
+      placed[i] = 1;
       if (this.parents[i] >= 0) place(this.parents[i]);
       const append = this.appends.get(i);
       if (append) place(append.source);
-      visiting[i] = 0;
-      placed[i] = 1;
       this.order.push(i);
     };
     for (let i = 0; i < n; i++) place(i);

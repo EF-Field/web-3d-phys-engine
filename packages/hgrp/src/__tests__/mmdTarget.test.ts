@@ -80,8 +80,8 @@ describe.skipIf(!present)('MMD motion on a character', () => {
     expect(foot[0]).toBeGreaterThan(0);
   });
 
-  it('bakes a pose: each arm and leg segment points where the motion turns the reference rest', () => {
-    const motion = readVmd(new Uint8Array(readFileSync(VMD)).buffer);
+  it('bakes a pose: each arm and leg segment points where the motion turns the reference rest', async () => {
+    const motion = await readVmd(new Uint8Array(readFileSync(VMD)).buffer);
     const clip = bakeMmdClip(target!, motion, { name: 'pose' });
     const bind = bindPoseOf(model);
     const pose = {
@@ -135,8 +135,10 @@ describe.skipIf(!present)('MMD motion on a character', () => {
     for (const value of pose.rotations) expect(Number.isFinite(value)).toBe(true);
   });
 
-  it('carries the travel in the frame: the frame and the skeleton in it put the root where the motion does', () => {
-    const motion = readVmd(new Uint8Array(readFileSync(existsSync(DANCE) ? DANCE : VMD)).buffer);
+  it('carries the travel in the frame: the frame and the skeleton in it put the root where the motion does', async () => {
+    const motion = await readVmd(
+      new Uint8Array(readFileSync(existsSync(DANCE) ? DANCE : VMD)).buffer,
+    );
     const clip = bakeMmdClip(target!, motion, { name: 'travel' });
     if (existsSync(DANCE)) {
       const travel = clip.frame!.translation.output;
@@ -165,8 +167,10 @@ describe.skipIf(!present)('MMD motion on a character', () => {
     }
   });
 
-  it('spreads a limb segment roll over its twist links: 1/3 and 2/3 of the way', () => {
-    const motion = readVmd(new Uint8Array(readFileSync(existsSync(DANCE) ? DANCE : VMD)).buffer);
+  it('spreads a limb segment roll over its twist links: 1/3 and 2/3 of the way', async () => {
+    const motion = await readVmd(
+      new Uint8Array(readFileSync(existsSync(DANCE) ? DANCE : VMD)).buffer,
+    );
     const clip = bakeMmdClip(target!, motion, { name: 'twist' });
     const bind = bindPoseOf(model);
     const rest = worlds(model);

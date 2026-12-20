@@ -54,6 +54,7 @@ const UNTINTED = encodeInstanceEmission(0, 0, 0);
 // A result that wrote more than one prop in this many has its poses taken as whole arrays: a
 // prop's pose copied by itself costs what tens of them cost copied in one block
 const WHOLE = 16;
+const PROPS_CHANNEL = 'props';
 
 /**
  * The main thread's side of the loose props' simulation, which runs elsewhere (PropBackend: a
@@ -83,6 +84,7 @@ export class PropWorldSystem extends System {
   private airFlow: AirFlowField | undefined;
   private flowBuffer: { buffer: SharedArrayBuffer; views: FlowViews; size: string } | undefined;
   private result: PropOutput | undefined;
+  private releaseChannel: (() => void) | undefined;
   /**
    * Simulated seconds the props moved on by in the result taken this frame: a long call is
    * stepped only so far, so whatever feeds props in at a rate goes by it.
@@ -124,6 +126,10 @@ export class PropWorldSystem extends System {
     const backend = this.make();
     await backend.init();
     this.backend = backend;
+    this.releaseChannel = this.world.replay.defineChannel(
+      PROPS_CHANNEL,
+      () => this.running ?? Promise.resolve(),
+    );
   }
 
   /** The backend the simulation runs on; undefined until init. */
@@ -132,7 +138,10 @@ export class PropWorldSystem extends System {
   }
 
   update(deltaTime: number): void {
-    const fresh = this.take();
+    // The result is taken in the step it was taken in when recorded (replay: the props channel)
+    const arrived = this.world.replay.arrived(PROPS_CHANNEL, this.result !== undefined);
+    const fresh = arrived && this.take();
+    if (!arrived) this.stepped = 0;
     this.draw(deltaTime, fresh);
     const collision = this.world.getSystem<CollisionWorldSystem>(
       CollisionWorldSystem.systemName,
@@ -222,6 +231,8 @@ export class PropWorldSystem extends System {
     for (const entity of this.world.getEntitiesWithComponents([RigidPropsComponent])) {
       entity.getComponent<RigidPropsComponent>(RigidPropsComponent.componentName).field = undefined;
     }
+    this.releaseChannel?.();
+    this.releaseChannel = undefined;
     this.backend?.dispose();
     this.backend = undefined;
   }
@@ -286,10 +297,11 @@ export class PropWorldSystem extends System {
     return field;
   }
 
-  // Sends what has gathered, with the ticks come due, when the simulation is free
+  // Sends what has gathered, with the ticks come due, when the simulation is free and its last
+  // result taken
   private send(): void {
     const backend = this.backend;
-    if (!backend || this.running) return;
+    if (!backend || this.running || this.result) return;
     const tick = 1 / this.rate;
     const due = Math.floor(this.owed / tick + 1e-6);
     if (due === 0) return;

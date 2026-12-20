@@ -11,6 +11,9 @@ import type { RawTexture } from '../../assets/rawTexture';
 
 type SamplerId = 'linear' | 'nearest' | 'clamp';
 
+/** A black cubemap, for what samples one a draw does not have. */
+export const DEFAULT_CUBE_TEXTURE_ID = 'default_black_cube';
+
 // A texture's own sampler state, as Unity's importer stores it (Texture2D m_TextureSettings):
 // wrapU / wrapV are TextureWrapMode (0 repeat, 1 clamp, 2 mirror, 3 mirror once), filterMode is
 // FilterMode (0 point, 1 bilinear, 2 trilinear), aniso the anisotropic level.
@@ -118,8 +121,8 @@ export class TextureManager {
   }
 
   /** A view of `texture` that a bind group needing it records as needing the texture. */
-  viewOf(texture: GPUTexture): GPUTextureView {
-    const view = texture.createView();
+  viewOf(texture: GPUTexture, dimension?: GPUTextureViewDimension): GPUTextureView {
+    const view = texture.createView({ dimension });
     const id = this.resourceManager.graph.idOf(texture);
     if (id !== undefined) this.resourceManager.graph.alias(view, id);
     return view;
@@ -198,18 +201,28 @@ export class TextureManager {
     cache: true,
   })
   createRawTexture(id: ResourceId, source: RawTexture): GPUTexture {
+    const depthOrArrayLayers = source.cube ? 6 : 1;
+    const mipLevelCount = source.levels ?? 1;
     const texture = this.device.createTexture({
-      size: { width: source.width, height: source.height },
+      size: { width: source.width, height: source.height, depthOrArrayLayers },
       format: source.format,
+      mipLevelCount,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
       label: id.id,
     });
-    this.device.queue.writeTexture(
-      { texture },
-      source.data,
-      { bytesPerRow: source.width * source.bytesPerTexel, rowsPerImage: source.height },
-      { width: source.width, height: source.height },
-    );
+    let offset = 0;
+    for (let mipLevel = 0; mipLevel < mipLevelCount; mipLevel++) {
+      const width = Math.max(1, source.width >> mipLevel);
+      const height = Math.max(1, source.height >> mipLevel);
+      const bytesPerRow = width * source.bytesPerTexel;
+      this.device.queue.writeTexture(
+        { texture, mipLevel },
+        source.data,
+        { offset, bytesPerRow, rowsPerImage: height },
+        { width, height, depthOrArrayLayers },
+      );
+      offset += bytesPerRow * height * depthOrArrayLayers;
+    }
     return texture;
   }
 

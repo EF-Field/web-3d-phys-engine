@@ -27,9 +27,12 @@ export class ParameterVisibilitySystem extends System {
         ParameterVisibilityComponent.componentName,
       );
       const render = entity.getComponent<MeshRenderComponent>(MeshRenderComponent.componentName);
-      const gate = !visibility.animatorStatesOnly || playsAnimatorState(entity);
       const curves = entity.tryGetComponent(AnimCurvesComponent)?.values;
       const clip = entity.tryGetComponent(AnimGraphComponent)?.current?.clip;
+      const gate =
+        !visibility.animatorStatesOnly ||
+        playsAnimatorState(entity) ||
+        clipTagged(clip, visibility.alsoIn);
       const own = visibility.bindings.map(
         ({ parameter, shownIn }) =>
           gate &&

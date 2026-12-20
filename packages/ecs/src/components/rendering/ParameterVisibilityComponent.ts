@@ -20,6 +20,8 @@ export interface ParameterVisibilityComponentProps {
   defaultValue?: number;
   // Parts show only while the playing clip is a state of the entity's AnimatorStateComponent
   animatorStatesOnly?: boolean;
+  // Clip tags whose clips count as such a state
+  alsoIn?: readonly string[];
 }
 
 /**
@@ -35,6 +37,7 @@ export class ParameterVisibilityComponent extends Component {
   hiddenFrom = 0;
   defaultValue = 0;
   animatorStatesOnly = false;
+  alsoIn: readonly string[] = [];
   // Per binding, whether the part is drawn this frame, its carriers' visibility included
   shown: boolean[] = [];
 
@@ -54,6 +57,7 @@ export class ParameterVisibilityComponent extends Component {
     this.hiddenFrom = 0;
     this.defaultValue = 0;
     this.animatorStatesOnly = false;
+    this.alsoIn = [];
     this.shown = [];
   }
 
@@ -62,6 +66,7 @@ export class ParameterVisibilityComponent extends Component {
     this.hiddenFrom = props.hiddenFrom;
     this.defaultValue = props.defaultValue ?? 0;
     this.animatorStatesOnly = props.animatorStatesOnly ?? false;
+    this.alsoIn = props.alsoIn ?? [];
     this.shown = props.bindings.map(() => false);
   }
 }

@@ -1,5 +1,6 @@
 import { mat4 } from 'gl-matrix';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { perspectiveProjection } from '../../../../../frame/sceneDepth';
 import { buildInstanceCullSet } from '../../../../../frame/instanceCull';
 import {
   type InstanceBatch,
@@ -44,7 +45,7 @@ function batch(set: InstanceCullSet, draw: number, indexCount: number): Instance
 
 // From the origin down -z, 60° tall, on a 720 pixel high target
 function cameraView(): CullView {
-  const projection = mat4.perspective(mat4.create(), Math.PI / 3, 16 / 9, 0.1, 1000);
+  const projection = perspectiveProjection(mat4.create(), Math.PI / 3, 16 / 9, 0.1, 1000);
   const view = mat4.lookAt(mat4.create(), [0, 0, 0], [0, 0, -1], [0, 1, 0]);
   return {
     name: 'camera',

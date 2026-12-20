@@ -1,3 +1,4 @@
+import type { CaptureBackground, CapturedFrame } from '../../../frame/capture';
 import { FrameData } from '@renderer/frame/types';
 import type { GlobalUniforms } from '../../types';
 
@@ -203,6 +204,16 @@ export abstract class IWebGPURenderer implements IRenderer, IRenderBackend {
 
   /** Whether a render() has not yet submitted its frame. */
   abstract readonly frameInFlight: boolean;
+
+  // ===== Capture =====
+  /**
+   * What the frames are drawn against from the next one on (frame/capture.ts); the viewport
+   * shows the picture a capture takes. `null` is the scene as it is, with no capture pass.
+   */
+  abstract setCaptureBackground(background: CaptureBackground | null): void;
+
+  /** The next frame's picture as `setCaptureBackground` asked for, resolved once read back. */
+  abstract captureFrame(): Promise<CapturedFrame>;
 
   /**
    * Builds every GPU resource drawing `frameData` needs — geometry, material bindings and the

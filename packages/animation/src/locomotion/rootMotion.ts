@@ -115,7 +115,8 @@ export function rootRiseOf(clip: AnimationClip): number {
  * Where the frame's clips carry the character's own frame (AnimationClip.frame), blended by
  * weight: a clip without one stands the character where the entity is (identity), so a
  * transition into or out of a carried clip carries it back gradually. Identity for a frame of
- * no clips. A contribution's `origin` places where its clip's frame starts.
+ * no clips. A contribution that says where its clip stands the character (`stance`) is taken at
+ * its word.
  */
 export function rootFrameOf(
   contributions: readonly AnimContribution[],
@@ -124,14 +125,14 @@ export function rootFrameOf(
   vec3.set(out.translation, 0, 0, 0);
   quat.identity(out.rotation);
   let total = 0;
-  for (const { clip, time, weight, origin } of contributions) {
+  for (const { clip, time, weight, stance } of contributions) {
     if (weight <= 0) continue;
     total += weight;
-    sampleCarriedFrame(clip.frame, time, moved, carried);
-    if (origin) {
-      vec3.transformQuat(moved, moved, origin.rotation);
-      vec3.add(moved, moved, origin.translation);
-      quat.multiply(carried, origin.rotation, carried);
+    if (stance) {
+      vec3.copy(moved, stance.translation);
+      quat.copy(carried, stance.rotation);
+    } else {
+      sampleCarriedFrame(clip.frame, time, moved, carried);
     }
     vec3.scaleAndAdd(out.translation, out.translation, moved, weight);
     quat.slerp(out.rotation, out.rotation, carried, weight / total);
@@ -157,4 +158,28 @@ export function sampleCarriedFrame(
   sampleAnimationSampler(frame.rotation, time, 4, true, sampled, 0);
   quat.set(rotation, sampled[0], sampled[1], sampled[2], sampled[3]);
   quat.normalize(rotation, rotation);
+}
+
+/**
+ * Where a clip stands the character at `time`, in the model's space: its carried frame, else the
+ * root motion its pose leaves out — a humanoid clip's as it was authored, in its scene, in units
+ * of `humanScale` (the Avatar's); a generic clip's, of which only the way counts, from its start.
+ */
+export function sampleClipStance(
+  { frame, humanoid, motion }: AnimationClip,
+  time: number,
+  humanScale: number,
+  out: HumanoidRoot,
+): void {
+  if (!frame && humanoid) {
+    sampleHumanoidMotion(humanoid, time, out);
+    vec3.scale(out.translation, out.translation, humanScale);
+    unityToModelSpace(out);
+  } else if (!frame && motion) {
+    sampleClipMotion(motion, 0, from);
+    sampleClipMotion(motion, time, to);
+    relative(out, from, to);
+  } else {
+    sampleCarriedFrame(frame, time, out.translation, out.rotation);
+  }
 }

@@ -108,6 +108,64 @@ html.hgrp-mobile-page body {
   gap: 10px;
 }
 
+/* Bottom right, clear of the transport on the left and of the right rail above */
+.hgrp-mobile-move-pad {
+  position: fixed;
+  z-index: 2;
+  right: calc(var(--hgrp-mobile-safe-right) + 12px);
+  bottom: calc(var(--hgrp-mobile-safe-bottom) + 16px);
+  display: flex;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 20px;
+}
+
+.hgrp-mobile-move-cross {
+  display: grid;
+  grid-template-columns: repeat(3, 44px);
+  grid-template-areas:
+    '. fwd .'
+    'left . right'
+    '. back .';
+  gap: 4px;
+  justify-items: center;
+  align-items: center;
+}
+
+.hgrp-mobile-move-cross > :nth-child(1) {
+  grid-area: fwd;
+}
+.hgrp-mobile-move-cross > :nth-child(2) {
+  grid-area: left;
+}
+.hgrp-mobile-move-cross > :nth-child(3) {
+  grid-area: right;
+}
+.hgrp-mobile-move-cross > :nth-child(4) {
+  grid-area: back;
+}
+
+.hgrp-mobile-move-vertical {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* Held buttons repeat: no text selection, no long-press menu, no scroll gesture */
+.hgrp-mobile-move {
+  --hgrp-mobile-round: 44px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.hgrp-mobile-move:active {
+  background: var(--hgrp-accent-soft);
+  border-color: var(--hgrp-accent);
+}
+
 .hgrp-mobile-speed {
   display: flex;
   flex-direction: column;
@@ -414,4 +472,33 @@ html.hgrp-mobile-page body {
   .hgrp-mobile-sheet-header {
     padding-top: 10px;
   }
+}
+
+/* ---- The advice a phone's user is given once ---- */
+
+.hgrp-mobile-advice {
+  color: var(--hgrp-text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.hgrp-mobile-advice-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* ---- GPU time by pass (the settings sheet, with the performance panel on) ---- */
+
+.hgrp-mobile-pass-times {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--hgrp-text-muted);
+  font-size: 12px;
+}
+
+.hgrp-mobile-pass-time {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
 }

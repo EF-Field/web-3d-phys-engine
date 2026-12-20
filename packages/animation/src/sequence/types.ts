@@ -109,22 +109,23 @@ export interface AudioCue {
   speed: number;
 }
 
+/** An item's sound when the timeline is at `from`; undefined once its cut is over. */
+export function soundCue(item: SequenceItem, from: number): AudioCue | undefined {
+  const speed = item.speed ?? 1;
+  const offset = item.in + Math.max(0, from - item.start) * speed;
+  if (offset >= item.out) return undefined;
+  return {
+    source: item.source,
+    delay: Math.max(0, item.start - from),
+    offset,
+    duration: item.out - offset,
+    speed,
+  };
+}
+
 /** The sounds of the audio track still to play, or playing, when the timeline is at `from`. */
 export function audioCues(sequence: Sequence, from: number): AudioCue[] {
-  const cues: AudioCue[] = [];
-  for (const item of trackItems(sequence, 'audio')) {
-    const speed = item.speed ?? 1;
-    const offset = item.in + Math.max(0, from - item.start) * speed;
-    if (offset >= item.out) continue;
-    cues.push({
-      source: item.source,
-      delay: Math.max(0, item.start - from),
-      offset,
-      duration: item.out - offset,
-      speed,
-    });
-  }
-  return cues;
+  return trackItems(sequence, 'audio').flatMap((item) => soundCue(item, from) ?? []);
 }
 
 /**
@@ -137,8 +138,13 @@ export function runningItemAt(
   kind: SequenceTrackKind,
   t: number,
 ): SequenceItem | undefined {
+  return runningItem(trackItems(sequence, kind), t);
+}
+
+/** The one of `items` whose cut is running at `t`, as `runningItemAt` has it. */
+export function runningItem(items: readonly SequenceItem[], t: number): SequenceItem | undefined {
   let found: SequenceItem | undefined;
-  for (const item of trackItems(sequence, kind)) {
+  for (const item of items) {
     const running = item.start <= t && t < item.start + itemLength(item);
     if (running && (!found || item.start >= found.start)) found = item;
   }

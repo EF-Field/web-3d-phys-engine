@@ -40,17 +40,17 @@ export function hgrpMmdClipName(motion: string, settings: HGRPMmdBakeSettings): 
  * again (`bakeMs` 0). `id` identifies the motion (its file's content hash). Throws when the
  * character is not loaded or its skeleton is not one a motion can drive.
  */
-export function attachHGRPMmdMotion(
+export async function attachHGRPMmdMotion(
   character: HGRPCharacter,
   vmd: ArrayBuffer,
   id: string,
   settings: HGRPMmdBakeSettings = HGRP_MMD_BAKE_DEFAULTS,
-): HGRPMmdMotion {
+): Promise<HGRPMmdMotion> {
+  const motion = await readVmd(vmd);
   const model = hgrpCharacterModel(character);
   if (!model) throw new Error(`${character.assetId}: not loaded`);
   const target = hgrpMmdTarget(model);
   if (!target) throw new Error(`${character.assetId}: no humanoid skeleton to drive`);
-  const motion = readVmd(vmd);
   const name = hgrpMmdClipName(id, settings);
   const animations = (model.animations ??= []);
   const started = performance.now();
@@ -76,15 +76,15 @@ export function attachHGRPMmdMotion(
  * authored on is the one the character's motion stands on. Undefined for a file without camera
  * keys; throws as `attachHGRPMmdMotion` does.
  */
-export function hgrpMmdCamera(
+export async function hgrpMmdCamera(
   character: HGRPCharacter,
   vmd: ArrayBuffer,
-): { sample: CameraSampler; duration: number } | undefined {
+): Promise<{ sample: CameraSampler; duration: number } | undefined> {
+  const track = (await readVmd(vmd)).camera;
   const model = hgrpCharacterModel(character);
   if (!model) throw new Error(`${character.assetId}: not loaded`);
   const target = hgrpMmdTarget(model);
   if (!target) throw new Error(`${character.assetId}: no humanoid skeleton to scale to`);
-  const track = readVmd(vmd).camera;
   if (!track) return undefined;
   return {
     sample: mmdCameraSampler(track, new MmdRetarget(target).proxy.unit),

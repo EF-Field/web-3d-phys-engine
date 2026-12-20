@@ -1,4 +1,4 @@
-import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import type RAPIER from '@dimforge/rapier3d-simd/rapier.js';
 import type { Collider3DShape } from '../../components/physics/ColliderComponent';
 import type { Entity } from '../../core/ecs/Entity';
 import type { quat, vec3 } from 'gl-matrix';

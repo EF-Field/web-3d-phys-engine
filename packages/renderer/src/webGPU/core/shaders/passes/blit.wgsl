@@ -19,7 +19,15 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> BlitVertexOutput {
     return output;
 }
 
+// What the source leaves transparent (a captured picture with a transparent background,
+// CapturePass.ts) shows over a checkerboard, the usual sign of "nothing here"; everything else
+// is opaque and copied as it is.
+const CHECKER_CELL: f32 = 12.0;
+
 @fragment
 fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    return vec4<f32>(textureLoad(src, vec2<i32>(position.xy), 0).rgb, 1.0);
+    let texel = textureLoad(src, vec2<i32>(position.xy), 0);
+    let cell = vec2<i32>(floor(position.xy / CHECKER_CELL));
+    let checker = select(0.42, 0.58, ((cell.x + cell.y) & 1) == 0);
+    return vec4<f32>(mix(vec3<f32>(checker), texel.rgb, texel.a), 1.0);
 }

@@ -62,8 +62,6 @@ fn fs_main(input: HGRPEffectVaryings) -> @location(0) vec4<f32> {
     let custom1 = input.texcoord1;
     let screen_uv = input.position.xy / vec2<f32>(textureDimensions(scene_color_copy));
 
-    let fresnel_mask = hgrp_vfxrefract_fresnel_mask(input.world_position);
-
     let k = p.intensity * p.tint_alpha * input.color.a;
     let r = textureSample(
         refract_tex,
@@ -73,7 +71,7 @@ fn fs_main(input: HGRPEffectVaryings) -> @location(0) vec4<f32> {
     let h = r.x * (1.0 + p.bi_refract) - p.bi_refract;
     let normal_offset = ((vec2<f32>(r.w * h, r.y) * 2.0 - vec2<f32>(1.0)) * k) * p.refract_dir.xy;
     let dissolve = hgrp_vfxrefract_dissolve(uv, custom1.z);
-    let offset = mix(p.refract_dir.xy * h * k, normal_offset, p.refract_is_normal) * dissolve * fresnel_mask;
+    let offset = mix(p.refract_dir.xy * h * k, normal_offset, p.refract_is_normal) * dissolve;
 
     let refracted_uv = screen_uv + offset;
     let base = hgrp_vfxrefract_scene(refracted_uv);

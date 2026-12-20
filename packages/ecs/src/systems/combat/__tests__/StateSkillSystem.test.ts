@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { SkillCastComponent } from '../../../components/combat/SkillCastComponent';
+import { SpawnedHostComponent } from '../../../components/combat/SpawnedHostComponent';
 import { StateSkillsComponent } from '../../../components/combat/StateSkillsComponent';
 import { AnimGraphComponent } from '../../../components/rendering/AnimGraphComponent';
 import { World } from '../../../core/ecs/World';
@@ -47,6 +48,26 @@ describe('StateSkillSystem, a clip played by hand', () => {
     await at(1.5);
     await at(2.5);
     expect(await at(1.25)).toEqual({ skill: 'ultimate', elapsed: 1, cast: 2 });
+  });
+
+  it('casts afresh from where the clip is sought, without what its casts had spawned', async () => {
+    const graph = { seeks: 0 };
+    anim.graph = graph as unknown as AnimGraphComponent['graph'];
+    await at(1.5);
+    const source = world.getEntitiesWithComponents([StateSkillsComponent])[0].id;
+    const props = { owner: source, tags: [], lifetime: Infinity, unit: 1 };
+    for (const of of [source, 'another']) {
+      const double = world.createEntity('object');
+      double.addComponent(new SpawnedHostComponent({ ...props, source: of }));
+      world.addEntity(double);
+    }
+    graph.seeks++;
+    expect(await at(2)).toEqual({ skill: 'ultimate', elapsed: 2.5, cast: 2 });
+    const left = world.getEntitiesWithComponents([SpawnedHostComponent]);
+    expect(left.map((host) => host.tryGetComponent(SpawnedHostComponent)!.source)).toEqual([
+      'another',
+    ]);
+    expect((await at(2.1)).cast).toBe(2);
   });
 });
 

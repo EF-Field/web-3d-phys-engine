@@ -6,6 +6,7 @@ import {
 } from '../../components/movement/CharacterMovementComponent';
 import { MoveIntentComponent } from '../../components/movement/MoveIntentComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
+import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { AnimCurvesComponent } from '../../components/rendering/AnimCurvesComponent';
 import { RootMotionComponent } from '../../components/rendering/RootMotionComponent';
 import { SkillCameraComponent } from '../../components/rendering/camera/SkillCameraComponent';
@@ -299,11 +300,14 @@ export class CharacterMovementSystem extends System {
     deltaTime: number,
   ): void {
     const cast = entity.tryGetComponent(SkillCastComponent);
-    const casting = cast?.skill !== undefined;
+    const casting = cast?.acting !== undefined;
     const swung =
       aim === undefined || movement.aimYaw === undefined ? 0 : wrapAngle(aim - movement.aimYaw);
     movement.aimYaw = aim;
-    const watched = entity.tryGetComponent(SkillCameraComponent)?.playing !== undefined;
+    // A clip played by hand has the body to itself, and turns the view instead (FollowCameraSystem)
+    const watched =
+      entity.tryGetComponent(SkillCameraComponent)?.playing !== undefined ||
+      entity.tryGetComponent(AnimGraphComponent)?.over !== undefined;
     if (cast && cast.cast !== movement.aimedCast) {
       movement.aimedCast = cast.cast;
       movement.aimTurn = casting && aim !== undefined ? wrapAngle(aim - movement.yaw) : 0;

@@ -1,6 +1,7 @@
 import { type ByteSource, readJson } from '@renderer/assets/download';
 import type { SkillSpawnModel } from '@ecs/components/combat/SkillSpawnsComponent';
 import { compileAnimGraph } from '@animation/graph/program';
+import { attachHumanoidRig } from '@animation/humanoid/binding';
 import type { HGRPPreset } from '../formats/preset';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
@@ -22,8 +23,11 @@ export type HGRPEntityModel = Omit<SkillSpawnModel, 'scale'>;
 /** The entity library of an asset set. */
 export interface HGRPEntityLibrary {
   readonly file: HGRPEntityLibraryFile;
-  /** Loads `model` (a key of `file.models`) once; rejects when it fails. */
-  model(model: string): Promise<HGRPEntityModel>;
+  /**
+   * Loads `model` (a key of `file.models`) once, for `reader` (HGRPAssetSet.file); rejects when
+   * it fails.
+   */
+  model(model: string, reader?: string): Promise<HGRPEntityModel>;
 }
 
 /** The set's entity library; undefined when the set has none or it is from another cook. */
@@ -41,17 +45,13 @@ export async function openHGRPEntityLibrary(
     );
     return undefined;
   }
-  const textures: Record<string, ByteSource> = {};
-  for (const [path, source] of assets.filesOf('entityTexture')) {
-    textures[path.split('/').pop()!] = source;
-  }
   const loads = new Map<string, Promise<HGRPEntityModel>>();
   return {
     file,
-    model(id) {
+    model(id, reader) {
       let load = loads.get(id);
       if (!load) {
-        load = loadEntityModel(assets, file, id, textures);
+        load = loadEntityModel(assets, file, id, reader);
         load.catch(() => loads.delete(id));
         loads.set(id, load);
       }
@@ -64,19 +64,29 @@ async function loadEntityModel(
   assets: HGRPAssetSet,
   file: HGRPEntityLibraryFile,
   id: string,
-  textures: Record<string, ByteSource>,
+  reader: string | undefined,
 ): Promise<HGRPEntityModel> {
   const row = file.models[id];
   if (!row) throw new Error(`[hgrp] entity model ${id} is not in _entities/index.json`);
-  const model = assets.file(`_entities/${row.model}`);
-  const presetFile = assets.file(`_entities/${row.preset}`);
+  const library = (rel: string) => assets.file(`_entities/${rel}`, reader);
+  const model = library(row.model);
+  const presetFile = library(row.preset);
   if (!model || !presetFile) throw new Error(`[hgrp] entity model ${id} is not in the asset set`);
+  const avatar = row.avatar && library(row.avatar);
+  const avatarBinding = row.avatarBinding && library(row.avatarBinding);
+  if (row.avatar && !(avatar && avatarBinding)) {
+    throw new Error(`[hgrp] entity model ${id}: its Avatar is not in the asset set`);
+  }
   const assetId = `_entities/${id}`;
   if (!assetRegistry.getAssetDescriptor(assetId)) {
     const clips = (row.animator?.states ?? []).flatMap((state) => {
-      const source = state.clip && assets.file(`_entities/${state.clip}`);
+      const source = state.clip && library(state.clip);
       return source && state.clipName ? [{ name: state.clipName, source }] : [];
     });
+    const textures: Record<string, ByteSource> = {};
+    for (const path of assets.filesOf('entityTexture').keys()) {
+      textures[path.split('/').pop()!] = assets.file(path, reader)!;
+    }
     await loadHGRPModel({
       model,
       assetId,
@@ -85,6 +95,11 @@ async function loadEntityModel(
       flags: {},
       posed: clips.length > 0,
     });
+    if (avatar && avatarBinding) {
+      // Before any clip is attached: a humanoid clip's body is solved against it at play time
+      const model = assetRegistry.getAssetDescriptor<'gltf'>(assetId)?.rawData as GLTFModel;
+      attachHumanoidRig(model, await readJson(avatar), await readJson(avatarBinding));
+    }
     await AssetLoader.loadGLTFClips(assetId, clips);
     // The library hands the model out again after its last spawned entity goes
     assetRegistry.persist(assetId);

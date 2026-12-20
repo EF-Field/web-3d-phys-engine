@@ -16,6 +16,9 @@ export class SkillCastComponent extends Component {
 
   // The skill id (HGRP battle.json `skills` key); undefined between casts
   skill: string | undefined = undefined;
+  // The cast is played for its look: its effects show, but it is no act of the character's (a
+  // clip played by hand over the graph of one under control)
+  shown = false;
   // Counts the casts begun, so a recast of the same skill is told from its going on
   cast = 0;
   // Seconds the current cast has played
@@ -30,12 +33,18 @@ export class SkillCastComponent extends Component {
     super(SkillCastComponent.componentName);
   }
 
-  begin(skill: string, elapsed = 0): void {
+  begin(skill: string, elapsed = 0, shown = false): void {
     this.end('interrupted');
+    this.shown = shown;
     this.skill = skill;
     this.cast++;
     this.elapsed = elapsed;
     this.skips = [];
+  }
+
+  /** The skill the character acts on: none for a cast that is only shown. */
+  get acting(): string | undefined {
+    return this.shown ? undefined : this.skill;
   }
 
   /** The cast goes on from `elapsed`, ahead of where it was, passing over what lies between. */
@@ -65,6 +74,7 @@ export class SkillCastComponent extends Component {
   reset(): void {
     super.reset();
     this.skill = undefined;
+    this.shown = false;
     this.cast = 0;
     this.elapsed = 0;
     this.skips = [];

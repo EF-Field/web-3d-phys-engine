@@ -61,6 +61,8 @@ export interface HGRPCharacterSource {
   // Its world side: skills and their timelines, where their effects mount, body type, movement
   // data (formats/battle.ts); the characters the export gives a world template
   battlePath?: string;
+  // What it sounds like (formats/sounds.ts), its files in `audio/` beside
+  soundsPath?: string;
   // The props' own clips, by attached animation name (`props/<mount>/<clip>`)
   propClips: Record<string, ByteSource>;
   // Its world weapons (prefabs/worldWeapons.ts), by path in the folder (`world/index.json`, ...)
@@ -206,6 +208,7 @@ export function readHGRPCharacterSources(
       vfxPath: pathIn(folder, 'vfx.json'),
       animator: fileIn(folder, 'animator.json'),
       battlePath: pathIn(folder, 'battle.json'),
+      soundsPath: pathIn(folder, 'sounds.json'),
       propClips: propClipsByFolder.get(folder) ?? {},
       worldFiles: worldFilesByFolder.get(folder) ?? {},
       modeFiles: modeFilesByFolder.get(folder) ?? {},
@@ -216,10 +219,20 @@ export function readHGRPCharacterSources(
 
 /** The weapon library: every weapon of _weapons/index.json, with the files of its model. */
 export async function readHGRPWeaponLibrary(assets: HGRPAssetSet): Promise<HGRPWeaponSource[]> {
-  const textures: Record<string, ByteSource> = {};
-  for (const [path, source] of assets.filesOf('weaponTexture')) {
-    textures[path.split('/').pop()!] = source;
-  }
+  const texturePaths = [...assets.filesOf('weaponTexture').keys()];
+  // The shared textures as one model's reader reads them, the same for every weapon of the model
+  const texturesOf = new Map<string, Record<string, ByteSource>>();
+  const texturesFor = (model: string) => {
+    let textures = texturesOf.get(model);
+    if (!textures) {
+      textures = {};
+      for (const path of texturePaths) {
+        textures[path.split('/').pop()!] = assets.file(path, `_weapons/${model}`)!;
+      }
+      texturesOf.set(model, textures);
+    }
+    return textures;
+  };
   const indexFile = assets.file('_weapons/index.json');
   if (!indexFile) return [];
   const index = await readJson<HGRPWeaponIndex>(indexFile);
@@ -242,7 +255,7 @@ export async function readHGRPWeaponLibrary(assets: HGRPAssetSet): Promise<HGRPW
         preset,
         refined,
         effectsPath,
-        textures,
+        textures: texturesFor(weapon.model),
       },
     ];
   });

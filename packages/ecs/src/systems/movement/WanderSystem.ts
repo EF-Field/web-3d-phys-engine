@@ -30,6 +30,7 @@ export class WanderSystem extends System {
   }
 
   update(deltaTime: number): void {
+    const random = () => this.world.replay.random();
     for (const entity of this.world.getEntitiesWithComponents([
       WanderComponent,
       MoveIntentComponent,
@@ -49,7 +50,7 @@ export class WanderSystem extends System {
       intent.direction[1] = 0;
       // Not placed yet: it stands
       if (!ground) continue;
-      wander.left -= deltaTime;
+      wander.left = (wander.left ?? wander.pause(random)) - deltaTime;
       if (wander.goal) {
         const x = wander.goal[0] - ground[0];
         const z = wander.goal[1] - ground[2];
@@ -59,22 +60,22 @@ export class WanderSystem extends System {
           intent.direction[1] = z / distance;
           continue;
         }
-        wander.stand(wander.pause());
+        wander.stand(wander.pause(random));
         wander.acted = false;
       } else if (wander.left <= 0) {
         const graph = entity.tryGetComponent(AnimGraphComponent)?.graph;
         const act =
-          graph && !wander.acted && Math.random() < ACTS
-            ? actFrom(wander, ground, yaw, scale)
+          graph && !wander.acted && random() < ACTS
+            ? actFrom(wander, ground, yaw, scale, random)
             : undefined;
         if (graph && act) {
           graph.trigger(act.trigger);
-          wander.stand(act.seconds + wander.pause());
+          wander.stand(act.seconds + wander.pause(random));
           wander.acted = true;
           continue;
         }
-        const angle = 2 * Math.PI * Math.random();
-        const out = wander.radius * Math.sqrt(Math.random());
+        const angle = 2 * Math.PI * random();
+        const out = wander.radius * Math.sqrt(random());
         const goal: [number, number] = [
           wander.home[0] + out * Math.cos(angle),
           wander.home[1] + out * Math.sin(angle),
@@ -83,7 +84,7 @@ export class WanderSystem extends System {
         intent.steer = true;
         const distance = Math.hypot(goal[0] - ground[0], goal[1] - ground[2]);
         const far = distance > RUN_AT_LEAST * tuning.gaitSpeeds.run * scale;
-        wander.gait = far && Math.random() < wander.runs ? 'run' : 'walk';
+        wander.gait = far && random() < wander.runs ? 'run' : 'walk';
         intent.gait = wander.gait;
         wander.left = (PATIENCE * distance) / (tuning.gaitSpeeds[wander.gait] * scale) + 1;
       }
@@ -97,6 +98,7 @@ function actFrom(
   ground: ArrayLike<number>,
   yaw: number,
   scale: number,
+  random: () => number,
 ): WanderAct | undefined {
   const [sin, cos] = [Math.sin(yaw), Math.cos(yaw)];
   const near = acts.filter(({ travel: [x, z] }) => {
@@ -104,5 +106,5 @@ function actFrom(
     const toZ = ground[2] + scale * (z * cos - x * sin) - home[1];
     return Math.hypot(toX, toZ) <= STRAY * radius;
   });
-  return near[Math.floor(Math.random() * near.length)];
+  return near[Math.floor(random() * near.length)];
 }

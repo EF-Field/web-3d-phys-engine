@@ -5,12 +5,11 @@ import type { EntityRenderVfxAsset, ParticleEffectResources } from '@renderer/as
 import type { VfxEffect } from '@renderer/assets/vfx/types';
 import {
   createHGRPMaterialFromPreset,
+  type HGRPMaterialDescriptor,
   hgrpUndrawnReason,
   hgrpVariantForShader,
   unityFaceCulling,
-  type HGRPMaterialDescriptor,
 } from '../render/material/descriptor';
-import { hgrpCurvedMaterialAlpha } from '../render/material/override';
 import type { HGRPPreset, HGRPPresetMaterial, HGRPPresetRawTexture } from '../formats/preset';
 import type { RawTexture } from '@renderer/assets/rawTexture';
 import { hgrpParticleVariantForShader } from '../render/material/particle';
@@ -40,8 +39,9 @@ import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
  * to its URL, and every published path, to list the entity render VFX.
  */
 export interface VfxLibrarySource {
-  // A file of the library by its path under the library root; undefined when not published
-  file(path: string): ByteSource | undefined;
+  // A file of the library by its path under the library root; undefined when not published.
+  // `reader`: whose copy of it (HGRPAssetSet.file)
+  file(path: string, reader?: string): ByteSource | undefined;
   paths(): Iterable<string>;
 }
 
@@ -144,17 +144,35 @@ export async function listVfxEffects(library: VfxLibrary): Promise<string[]> {
   return Object.keys((await packIndex(library)).packs).sort();
 }
 
-/** `name` with its resources, loaded on first use. A failed load is retried on the next ask. */
-export function loadVfxEffect(library: VfxLibrary, name: string): Promise<LoadedVfxEffect> {
+// The library with its files read from `reader`'s copies; what is loaded is shared all the same
+function readBy(library: VfxLibrary, reader: string | undefined): VfxLibrary {
+  if (reader === undefined) return library;
+  const { source } = library;
+  return {
+    ...library,
+    source: { file: (path) => source.file(path, reader), paths: () => source.paths() },
+  };
+}
+
+/**
+ * `name` with its resources, loaded on first use, from the copies of `reader` (HGRPAssetSet.file)
+ * when the first to ask names itself. A failed load is retried on the next ask.
+ */
+export function loadVfxEffect(
+  library: VfxLibrary,
+  name: string,
+  reader?: string,
+): Promise<LoadedVfxEffect> {
   let load = library.loads.get(name);
   if (!load) {
     load = (async () => {
       const pack = (await packIndex(library)).packs[name];
       if (!pack) throw new Error(`effect ${name} is not in the effect library`);
-      const { effects, presets } = await loadPack(library, pack);
+      const files = readBy(library, reader);
+      const { effects, presets } = await loadPack(files, pack);
       const effect = effects[name];
       const preset = presets[effect.preset];
-      const { resources, materials } = await resolveResources(library, effect, preset);
+      const { resources, materials } = await resolveResources(files, effect, preset);
       return { effect, resources, materials };
     })();
     load.catch(() => library.loads.delete(name));
@@ -168,11 +186,16 @@ export function loadVfxEffect(library: VfxLibrary, name: string): Promise<Loaded
  * EntityRenderVfxComponent: an additive effect's overlay material built from its preset on the
  * character material path (a shader the HGRP family does not implement is reported and the
  * effect draws no overlay), a dissolve effect's texture resolved to its texture id. Loaded on first
- * use; a failed load is retried on the next ask.
+ * use, as loadVfxEffect; a failed load is retried on the next ask.
  */
-export function loadEntityVfx(library: VfxLibrary, name: string): Promise<LoadedEntityVfx> {
-  let load = library.entityLoads.get(name);
+export function loadEntityVfx(
+  shared: VfxLibrary,
+  name: string,
+  reader?: string,
+): Promise<LoadedEntityVfx> {
+  let load = shared.entityLoads.get(name);
   if (!load) {
+    const library = readBy(shared, reader);
     load = (async () => {
       const { effect } = await readJson<EntityVfxFile>(
         vfxFile(library, `entity/${name}.entity.json`),
@@ -195,48 +218,22 @@ export function loadEntityVfx(library: VfxLibrary, name: string): Promise<Loaded
         );
         if (material && effect.kind === 'additive') {
           asset.overlay = { materialKey: material.materialKey, material };
-        } else if (effect.kind === 'afterImage') {
-          if (material) {
-            asset.capture = { materialKey: material.materialKey, material };
-          }
-          if (effect.depthOnlyMaterial) {
-            const depthOnly = await presetMaterial(
-              library,
-              preset,
-              effect.depthOnlyMaterial,
-              materials,
-              materials.unmappedMaterials,
-            );
-            if (depthOnly) {
-              asset.captureDepthOnly = { materialKey: depthOnly.materialKey, material: depthOnly };
-            }
-          }
-          if (effect.materialOutline) {
-            const outline = await presetMaterial(
-              library,
-              preset,
-              effect.materialOutline,
-              materials,
-              materials.unmappedMaterials,
-            );
-            if (outline) {
-              asset.captureOutline = { materialKey: outline.materialKey, material: outline };
-            }
-          }
+        } else if (material) {
+          asset.capture = { materialKey: material.materialKey, material };
         }
       } else if (effect.kind === 'dissolve' && effect.dissolveTexture) {
         const texture = library.source.file(`textures/${effect.dissolveTexture}`);
         if (texture) {
           await AssetLoader.loadTexture(texture);
-          asset.dissolveTexture = texture.id;
+          asset.dissolveTexture = { id: texture.id, srgb: effect.dissolveTextureSrgb ?? false };
         } else {
           materials.missingTextures.push(effect.dissolveTexture);
         }
       }
       return { asset, materials };
     })();
-    load.catch(() => library.entityLoads.delete(name));
-    library.entityLoads.set(name, load);
+    load.catch(() => shared.entityLoads.delete(name));
+    shared.entityLoads.set(name, load);
   }
   return load;
 }
@@ -253,73 +250,26 @@ async function resolveResources(
   preset: HGRPPreset,
 ): Promise<{ resources: ParticleEffectResources; materials: VfxMaterialReport }> {
   const used = new Set<string>();
-  const screenMaterials = new Set<string>();
   const meshes = new Set<string>();
   const shapeMeshes = new Set<string>();
-  const shapeTextures = new Set<string>();
   for (const system of effect.systems) {
     if (system.renderer.material) used.add(system.renderer.material);
     for (const name of system.renderer.submeshMaterials ?? []) if (name) used.add(name);
     if (system.trails && system.renderer.trailMaterial) used.add(system.renderer.trailMaterial);
-    if (system.renderer.mode === 'mesh') {
-      if (system.renderer.mesh) meshes.add(system.renderer.mesh);
-      for (const entry of system.renderer.meshes ?? []) {
-        if (entry.mesh) meshes.add(entry.mesh);
-      }
-    }
+    if (system.renderer.mode === 'mesh' && system.renderer.mesh) meshes.add(system.renderer.mesh);
     if (system.shape?.type === 'mesh' && system.shape.mesh) shapeMeshes.add(system.shape.mesh);
-    if (system.shape?.texture) shapeTextures.add(system.shape.texture);
   }
   for (const trail of effect.trailRenderers ?? []) {
     if (trail.material) used.add(trail.material);
   }
-  for (const line of effect.lineRenderers ?? []) {
-    if (line.material) used.add(line.material);
-  }
-  const playEntityVfx = new Set<string>();
-  for (const asset of effect.playVfxAssets ?? []) {
-    for (const name of asset.entityVfx) {
-      if (name) playEntityVfx.add(name);
-    }
-  }
-  const extraTextures = new Set<string>();
-  for (const se of effect.screenEffects ?? []) {
-    if (se.kind === 'screenMaterial' && se.material) {
-      used.add(se.material);
-      screenMaterials.add(se.material);
-    }
-    if (se.kind === 'bwFlash') {
-      if (se.useFlashTex && se.flashTexture) extraTextures.add(se.flashTexture);
-      if (se.useMaskTex && se.maskTexture) extraTextures.add(se.maskTexture);
-    }
-  }
 
-  const resources: ParticleEffectResources = {
-    materials: {},
-    fadeAlpha: hgrpCurvedMaterialAlpha,
-    meshes: {},
-    shapeMeshes: {},
-  };
+  const resources: ParticleEffectResources = { materials: {}, meshes: {}, shapeMeshes: {} };
   const report: VfxMaterialReport = {
     standInMaterials: [],
     unmappedMaterials: [],
     missingTextures: [],
     undrawnMeshRenderers: [],
   };
-  if (extraTextures.size > 0) {
-    resources.textures = {};
-    await Promise.all(
-      [...extraTextures].map(async (file) => {
-        const texture = library.source.file(`textures/${file}`);
-        if (!texture) {
-          report.missingTextures.push(file);
-          return;
-        }
-        await AssetLoader.loadTexture(texture);
-        resources.textures![file] = texture.id;
-      }),
-    );
-  }
   await Promise.all(
     [...used].map(async (name) => {
       const source = preset.materials[name];
@@ -328,10 +278,7 @@ async function resolveResources(
         return;
       }
       const textures = await loadMaterialTextures(library, source, report);
-      const isHgrp =
-        Boolean(hgrpParticleVariantForShader(source.shader)) ||
-        (screenMaterials.has(name) && Boolean(hgrpVariantForShader(source.shader)));
-      if (isHgrp) {
+      if (hgrpParticleVariantForShader(source.shader)) {
         const material = createHGRPMaterialFromPreset(
           preset.character,
           name,
@@ -366,54 +313,15 @@ async function resolveResources(
     [...shapeMeshes].map(async (file) => {
       const geometry = (await loadVfxMesh(library, file)).meshes[0]?.primitives[0]?.geometry;
       if (!geometry) return;
-      const count = geometry.vertexCount;
-      const stride = count > 0 ? geometry.vertices.length / count : 0;
-      const positions = new Float32Array(count * 3);
-      const hasNormals = stride >= 6;
-      const hasColors = stride >= 14;
-      const normals = hasNormals ? new Float32Array(count * 3) : undefined;
-      const colors = hasColors ? new Float32Array(count * 4) : undefined;
-      for (let i = 0; i < count; i++) {
-        const base = i * stride;
-        positions.set(geometry.vertices.subarray(base, base + 3), i * 3);
-        if (normals) normals.set(geometry.vertices.subarray(base + 3, base + 6), i * 3);
-        if (colors) colors.set(geometry.vertices.subarray(base + 10, base + 14), i * 4);
+      const stride = geometry.vertices.length / geometry.vertexCount;
+      const positions = new Float32Array(geometry.vertexCount * 3);
+      for (let i = 0; i < geometry.vertexCount; i++) {
+        positions.set(geometry.vertices.subarray(i * stride, i * stride + 3), i * 3);
       }
-      resources.shapeMeshes![file] = {
-        positions,
-        ...(normals ? { normals } : {}),
-        ...(colors ? { colors } : {}),
-        indices: geometry.indices,
-      };
+      resources.shapeMeshes![file] = { positions, indices: geometry.indices };
     }),
   );
-  if (shapeTextures.size > 0) {
-    resources.shapeTextures = {};
-    await Promise.all(
-      [...shapeTextures].map(async (file) => {
-        const texture = library.source.file(`textures/${file}`);
-        if (!texture) {
-          report.missingTextures.push(file);
-          return;
-        }
-        await AssetLoader.loadTexture(texture);
-        const decoded = decodeShapeTexture(texture.id);
-        if (decoded) resources.shapeTextures![file] = decoded;
-      }),
-    );
-  }
   resources.meshRenderers = await resolveMeshRenderers(library, effect, preset, report);
-  if (playEntityVfx.size > 0) {
-    // Pre-load VFXPlayVFXAsset entity render VFX dependencies published in the library so their
-    // materials and textures are ready when ParticleSimulationSystem triggers playback.
-    await Promise.all(
-      [...playEntityVfx].map((name) =>
-        library.source.file(`entity/${name}.entity.json`)
-          ? loadEntityVfx(library, name).catch(() => undefined)
-          : Promise.resolve(undefined),
-      ),
-    );
-  }
   report.standInMaterials.sort();
   report.unmappedMaterials.sort();
   report.missingTextures = [...new Set(report.missingTextures)].sort();
@@ -639,12 +547,6 @@ function vfxStandInMaterial(
       frameBlending: 0,
     },
   };
-}
-
-// Share the loader's straight-alpha pixels. A canvas round trip loses RGB at low alpha.
-function decodeShapeTexture(assetId: string): ImageData | undefined {
-  const raw = assetRegistry.getAssetDescriptor<'texture'>(assetId)?.rawData;
-  return typeof ImageData !== 'undefined' && raw instanceof ImageData ? raw : undefined;
 }
 
 // Meshes are registered assets, global to the page: loaded once whichever effect asks first,

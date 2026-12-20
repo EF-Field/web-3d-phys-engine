@@ -91,7 +91,7 @@ async function spawn(
   if (!host) return [];
   const loaded = await Promise.all(
     placed.map((entry) =>
-      content.effects.load(entry.effect).catch((error: unknown) => {
+      content.effects.load(entry.effect, character.label).catch((error: unknown) => {
         console.error(`[hgrp] ${character.label}: effect ${entry.effect} failed to load`, error);
         return undefined;
       }),
@@ -163,7 +163,7 @@ export async function hgrpDisplayEffects(
   if (!effects) return [];
   const loaded = await Promise.all(
     [...effects.weaponChange, ...effects.potential].map((entry) =>
-      content.effects.load(entry.effect).catch(() => undefined),
+      content.effects.load(entry.effect, character.label).catch(() => undefined),
     ),
   );
   return loaded.filter((effect) => effect !== undefined);
@@ -190,7 +190,7 @@ export async function attachHGRPWeaponVfx(
   const names = [...config.weaponAppear.effects, ...config.weaponDisappear.effects];
   const loaded = await Promise.all(
     names.map((name) =>
-      content.effects.loadEntity(name).catch((error: unknown) => {
+      content.effects.loadEntity(name, character.label).catch((error: unknown) => {
         console.error(`[hgrp] ${character.label}: entity effect ${name} failed to load`, error);
         return undefined;
       }),

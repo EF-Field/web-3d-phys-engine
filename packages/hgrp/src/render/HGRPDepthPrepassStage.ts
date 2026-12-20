@@ -18,6 +18,7 @@ import { DrawItem, drawBindGroup } from '@renderer/webGPU/renderer/frame/DrawLis
 import type { ForwardStageGlobals } from '@renderer/webGPU/core/materialFamily';
 import { drawGeometryId } from '@renderer/webGPU/core/drawOwnership';
 import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/shadingResources';
+import { sceneDepthCompare } from '@renderer/frame/sceneDepth';
 
 /**
  * HGRP Depth Prepass Stage
@@ -189,7 +190,7 @@ export class HGRPDepthPrepassStage {
           depthStencil: {
             format: this.context.getDepthStencilFormat(),
             depthWriteEnabled: true,
-            depthCompare: 'less',
+            depthCompare: sceneDepthCompare('less'),
           },
         };
       },

@@ -1,8 +1,10 @@
 import { type ParamLayout, packParams, paramLayout, paramStructWGSL } from '../../../params/layout';
 import type { ParamSchema } from '../../../params/schema';
 
-// Group 3 is the regular material family's material group; binding 0 is MaterialUniforms.
+// Group 3 is the regular material family's material group; binding 0 is MaterialUniforms. A
+// shader that reads the shading frame has it at group 2 (ShaderModule.shadingFrame).
 export const SHADER_PARAMS_GROUP = 3;
+export const SHADING_FRAME_SHADER_PARAMS_GROUP = 2;
 export const SHADER_PARAMS_BINDING = 1;
 
 /**
@@ -31,13 +33,13 @@ export function packShaderParams(
  * The WGSL the shader sees: `shader_params.<declared name>`. Field names are emitted verbatim,
  * so the declaration key is the name in both languages and there is no mapping to get wrong.
  */
-export function shaderParamsWGSL(layout: ParamLayout): string {
+export function shaderParamsWGSL(layout: ParamLayout, group = SHADER_PARAMS_GROUP): string {
   if (layout.fields.length === 0) {
     return '';
   }
   return [
     paramStructWGSL('ShaderParams', layout),
     '',
-    `@group(${SHADER_PARAMS_GROUP}) @binding(${SHADER_PARAMS_BINDING}) var<uniform> shader_params: ShaderParams;`,
+    `@group(${group}) @binding(${SHADER_PARAMS_BINDING}) var<uniform> shader_params: ShaderParams;`,
   ].join('\n');
 }

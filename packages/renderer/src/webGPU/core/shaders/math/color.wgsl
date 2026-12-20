@@ -81,3 +81,8 @@ fn srgb_to_linear(srgb: vec3<f32>) -> vec3<f32> {
         srgb > vec3<f32>(0.04045)
     );
 }
+
+// Relative luminance of a linear Rec.709 color
+fn luminance(linear: vec3<f32>) -> f32 {
+    return dot(linear, vec3<f32>(0.2126729, 0.7151522, 0.0721750));
+}

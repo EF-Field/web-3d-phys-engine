@@ -1,8 +1,8 @@
 // Makes an element draggable by a handle (or by itself). Shaped as a Svelte action, but it
-// is a plain function — call it directly on any element, including a tweakpane container.
+// is a plain function — call it directly on any element, including a React-rendered panel.
 // Usage: draggable(node, { handle: '.header' })
 //
-// A handle that is itself a button (tweakpane's title bar folds the pane when clicked) would
+// A handle that holds a button (a panel header's close button) would
 // fire that click at the end of a drag, so a drag that actually moved swallows the next
 // click on the way out.
 export interface DraggableParams {

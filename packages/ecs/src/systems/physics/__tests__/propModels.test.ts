@@ -1,10 +1,11 @@
 import { loadKernels } from '@kernels/load';
 import type { KernelModule } from '@kernels/module';
 import { GLTF_DEFAULT_MATERIAL } from '@renderer/assets/GltfModel';
-import RAPIER from '@dimforge/rapier3d-simd-compat';
+import RAPIER from '@dimforge/rapier3d-simd/rapier.js';
 import { vec3 } from 'gl-matrix';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { AirFlowComponent } from '../../../components/physics/AirFlowComponent';
+import type { AirFlowGrid } from '../airFlow';
 import { PhysicsZoneComponent } from '../../../components/physics/PhysicsZoneComponent';
 import { SIMPLE_PHYSICS } from '../../../components/physics/SimplePhysicsComponent';
 import {
@@ -13,7 +14,13 @@ import {
 } from '../../../components/physics/RigidPropsComponent';
 import { createRigidProps } from '../../../entities/rigidProps';
 import { PropFacts, type PropSweep } from '../props/facts/facts';
-import { type PropModel, SimplePropModel, SimulatedPropModel } from '../props/models/models';
+import {
+  type PropModel,
+  PropModels,
+  SimplePropModel,
+  SimulatedPropModel,
+} from '../props/models/models';
+import { flowBytes, type FlowInput, type PropInput } from '../props/protocol';
 import { type PropTestWorld, propTestWorld } from './propTestWorld';
 
 const UNIT = 4;
@@ -43,7 +50,6 @@ describe('the levels of physics, one prop at a time', () => {
   let kernels: KernelModule;
 
   beforeAll(async () => {
-    await RAPIER.init();
     facts = new PropFacts(RAPIER);
     kernels = await loadKernels();
   });
@@ -110,6 +116,46 @@ describe('the levels of physics, one prop at a time', () => {
     expect(new SimplePropModel(facts, kernels).frees([8, 0, 0], g)).toBe(false);
     expect(new SimulatedPropModel(facts, kernels).frees([8, 0, 0], g)).toBe(true);
     expect(new SimulatedPropModel(facts, kernels).frees([4, 0, 0], g)).toBe(false);
+  });
+
+  it('the simulated air going gives back all the kernel memory it took', async () => {
+    const own = await loadKernels();
+    const held = new Set<unknown>();
+    const take = own.take.bind(own);
+    const release = own.release.bind(own);
+    vi.spyOn(own, 'take').mockImplementation((bytes) => {
+      const block = take(bytes);
+      held.add(block);
+      return block;
+    });
+    vi.spyOn(own, 'release').mockImplementation((block) => {
+      // No block goes back twice
+      expect(held.delete(block)).toBe(true);
+      release(block);
+    });
+    const models = new PropModels(facts, own);
+    const before = held.size;
+    const grid: AirFlowGrid = { unit: UNIT, origin: [0, 0, 0], cellSize: 0.5, nx: 4, ny: 4, nz: 4 };
+    const flow: FlowInput = {
+      ...grid,
+      buffer: new SharedArrayBuffer(flowBytes(grid)),
+      wind: [2, 0, 0],
+      ambientDensity: 1.2,
+    };
+    const call = (air: FlowInput | undefined) =>
+      models.take({ simple: SIMPLE_PHYSICS, zones: [], flow: air } as unknown as PropInput);
+    const points = new Float64Array(96).fill(-1);
+    const slots = Int32Array.from({ length: 32 }, (_, i) => i);
+    for (let round = 0; round < 2; round++) {
+      call(flow);
+      const out = new Float32Array(96);
+      // More rows than it began with
+      models.simulated!.air.velocities(out, points, slots, 32, 0, facts.eddies(UNIT));
+      expect(out[0]).toBeCloseTo(2 * UNIT, 5);
+      expect(held.size).toBeGreaterThan(before);
+      call(undefined);
+      expect(held.size).toBe(before);
+    }
   });
 });
 

@@ -10,10 +10,12 @@ export interface TAATargets {
   getInputTexture(): GPUTexture;
   /** The forward pass depth attachment (depth-stencil); sampled through a depth-only view */
   getDepthTexture(): GPUTexture;
+  /** The characters' screen motion, written by the depth prepass */
+  getVelocityTexture(): GPUTexture;
 }
 
 // TAA controls, mutated by the calibration GUI (module singleton, same rule as
-// tonemapSettings). `blend` is the weight of the current frame: lower = more history, more
+// gradingSettings). `blend` is the weight of the current frame: lower = more history, more
 // stable and softer; higher = crisper and more aliased.
 export const taaSettings = {
   blend: 0.1,
@@ -64,9 +66,10 @@ export function taaFrameIndex(frameIndex: number): number {
  * Temporal anti-aliasing over the encoded LDR image: the geometry passes are rendered with a
  * per-frame sub-pixel projection jitter (MVPUniformManager.setProjectionJitter, fed by
  * taaJitterPixels), and this pass accumulates them into a history texture, reprojecting the
- * previous frame through the depth buffer with the unjittered view-projection matrices.
- * There is no velocity buffer: object motion is handled only by clamping the history to the
- * current frame's neighbourhood, which is why the blend weight is a calibration knob. Owns
+ * previous frame by the velocity the depth prepass wrote where a character is the visible
+ * surface, and elsewhere through the depth buffer with the unjittered view-projection
+ * matrices (what does not move but with the camera). The history is clamped to the current
+ * frame's neighbourhood for what neither describes (transparent hair, morphs). Owns
  * two history textures (ping-pong); the resolve of frame N is both the presented image and
  * frame N+1's history. Fixed post-process pass, builds its shader/pipeline directly — same
  * rules as TonemapPass. Renderer-private, constructor-wired.
@@ -85,6 +88,7 @@ export class TAAPass {
   private readonly bindGroups: (GPUBindGroup | undefined)[] = [undefined, undefined];
   private bindGroupInput?: GPUTexture;
   private bindGroupDepth?: GPUTexture;
+  private bindGroupVelocity?: GPUTexture;
 
   private readonly prevViewProj = mat4.create();
   private readonly invViewProj = mat4.create();
@@ -93,8 +97,8 @@ export class TAAPass {
   @Inject(ServiceTokens.GPU_PASS_TIMER) private accessor gpuPassTimer!: GPUPassTimer;
 
   /**
-   * Both targets are renderer-owned and recreated on resize: the tonemap's LDR output for this
-   * frame, and the forward pass depth attachment it reprojects through.
+   * The targets are renderer-owned and recreated on resize: the tonemap's LDR output for this
+   * frame, the forward pass depth attachment and the prepass velocity it reprojects through.
    */
   constructor(private readonly targets: TAATargets) {}
 
@@ -198,6 +202,11 @@ export class TAAPass {
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
         { binding: 4, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        {
+          binding: 5,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { sampleType: 'unfilterable-float' },
+        },
       ],
     });
     this.pipeline = this.device.createRenderPipeline({
@@ -218,15 +227,21 @@ export class TAAPass {
   }
 
   // One bind group per history parity (reads the other history texture); rebuilt when the
-  // input or depth texture is recreated.
+  // input, depth or velocity texture is recreated.
   private ensureBindGroup(current: number, previous: number): GPUBindGroup {
     const input = this.targets.getInputTexture();
     const depth = this.targets.getDepthTexture();
-    if (this.bindGroupInput !== input || this.bindGroupDepth !== depth) {
+    const velocity = this.targets.getVelocityTexture();
+    if (
+      this.bindGroupInput !== input ||
+      this.bindGroupDepth !== depth ||
+      this.bindGroupVelocity !== velocity
+    ) {
       this.bindGroups[0] = undefined;
       this.bindGroups[1] = undefined;
       this.bindGroupInput = input;
       this.bindGroupDepth = depth;
+      this.bindGroupVelocity = velocity;
     }
     const cached = this.bindGroups[current];
     if (cached) {
@@ -241,6 +256,7 @@ export class TAAPass {
         { binding: 2, resource: this.sampler! },
         { binding: 3, resource: depth.createView({ aspect: 'depth-only' }) },
         { binding: 4, resource: { buffer: this.paramsBuffer! } },
+        { binding: 5, resource: velocity.createView() },
       ],
     });
     this.bindGroups[current] = bindGroup;

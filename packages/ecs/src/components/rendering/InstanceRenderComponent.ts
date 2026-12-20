@@ -18,6 +18,7 @@ export class InstanceRenderComponent extends Component {
   static componentName = 'InstanceRender';
 
   batches: InstanceBatch[] = [];
+  visible = true;
   // The registered assets the batches draw from, kept loaded while the component is attached.
   // A producer that manages its assets' lifetime itself (the factory) leaves this empty.
   assets: readonly string[] = [];
@@ -49,6 +50,7 @@ export class InstanceRenderComponent extends Component {
 
   reset(): void {
     super.reset();
+    this.visible = true;
     this.batches = [];
     this.assets = [];
   }

@@ -107,8 +107,7 @@ describe('trails', () => {
   it('textures a tiled trail by distance', () => {
     const sim = run(simulate(effect(mover(trails({ textureMode: 'tile' })))), 1, 60);
     const { count, read } = segments(sim);
-    // width = 0.5, distance = 1 - 1/60 -> U = distance / width
-    expect(read(count - 1, TRAIL_SEGMENT.endU)).toBeCloseTo((1 - 1 / 60) / 0.5, 3);
+    expect(read(count - 1, TRAIL_SEGMENT.endU)).toBeCloseTo(1 - 1 / 60, 3);
   });
 
   it('lets a trail outlive its particle only when it does not die with it', () => {

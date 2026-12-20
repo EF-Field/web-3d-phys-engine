@@ -3,7 +3,7 @@
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> FullscreenVertex {
-    return fullscreen_vertex(index, 1.0);
+    return fullscreen_vertex(index, FAR_DEPTH);
 }
 
 @fragment

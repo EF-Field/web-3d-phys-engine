@@ -18,20 +18,22 @@ import {
   createGltfVertexBufferLayout,
   createMeshInstanceBufferLayout,
 } from '../../core/pipeline/vertexLayouts';
-import { scoped } from '../../core/resourceGraph';
+import { persistent, scoped } from '../../core/resourceGraph';
 import {
   FLOW_INSTANCED_SHADER_ID,
   GLTF_INSTANCED_SHADER_ID,
   ICON_INSTANCED_SHADER_ID,
 } from '../../core/shaders/create';
 import { ShaderManager } from '../../core/shaders/ShaderManager';
-import { TextureManager } from '../../core/TextureManager';
+import { DEFAULT_CUBE_TEXTURE_ID, TextureManager } from '../../core/TextureManager';
 import { BufferType } from '../../core/types';
 import { WebGPUContext } from '../../core/WebGPUContext';
-import { InstanceDrawItem } from '../frame/DrawListBuilder';
+import { InstanceDrawItem, isBlended } from '../frame/DrawListBuilder';
 import { cullViewDraw } from '../compute/cull/InstanceCullStage';
 import { growCapacity, INDIRECT_DRAW_BYTES, instanceStreamBuffers } from './instanceStream';
+import { packSurroundings, SURROUNDINGS_FLOATS } from './surroundings';
 import { getOrCreateShadingFrameBindGroupLayout } from '../../core/shadingResources';
+import { sceneDepthCompare } from '../../../frame/sceneDepth';
 
 const TRANSFORM_LAYOUT_ID = 'instanceTransformBindGroupLayout';
 export const GLTF_MATERIAL_LAYOUT_ID = 'gltfPbrMaterialBindGroupLayout';
@@ -43,9 +45,9 @@ const BATCH_UNIFORM_FLOATS = 40;
  *
  * Draws FrameData.instances: one instanced draw per batch, after the opaque walk, in the same
  * pass, the solid glTF-material batches first, then the blended ones testing depth without
- * writing it: flow and icon materials, then ghosts. Buffer 0 is the batch's glTF primitive, buffer 1 its
- * instance records; group 1 the world-space camera and the batch's uniforms, atlas and vertex
- * animation texture, group 2
+ * writing it: glTF materials that blend, flow and icon materials, then ghosts. Buffer 0 is the batch's glTF primitive, buffer 1 its
+ * instance records; group 1 the world-space camera and the batch's uniforms, atlas, vertex
+ * animation texture and surroundings, group 2
  * the material as MaterialBinder builds it for a single draw, group 3 (glTF materials) the
  * shading frame globals their scene lighting reads. The pipelines are the stage's own: an instance
  * buffer is what the semantic mesh key cannot express.
@@ -66,6 +68,7 @@ export class InstanceStage {
 
   private readonly pipelines = new RenderPipelineCache(() => this.device);
   private readonly batchUniformData = new Float32Array(BATCH_UNIFORM_FLOATS);
+  private readonly surroundingsData = new Float32Array(SURROUNDINGS_FLOATS);
   // An indirect indexed draw's index count, and its first index, base vertex and first instance
   private readonly indirectHead = new Uint32Array(1);
   private readonly indirectTail = new Uint32Array(3);
@@ -265,6 +268,7 @@ export class InstanceStage {
       12,
     );
     data.set(emission?.green ?? [0, 0, 0], 16);
+    data[19] = emission?.falloff ?? 0;
     data.set(emission?.blue ?? [0, 0, 0], 20);
     const { position, target } = frameData.scene.camera;
     data[24] = batch.cameraClearance ?? 0;
@@ -301,6 +305,10 @@ export class InstanceStage {
       true,
     );
     const vat = this.materialBinder.resolveTexture(batch.vat, 'gltf_default_white');
+    const reflection = this.materialBinder.resolveTexture(
+      batch.surroundings?.reflection,
+      DEFAULT_CUBE_TEXTURE_ID,
+    );
     const id = scoped(batchKey(batch), 'group1');
     return this.bindGroupManager.createBindGroup(id, {
       layout: this.transformLayout(),
@@ -313,9 +321,30 @@ export class InstanceStage {
         { binding: 2, resource: this.textureManager.viewOf(atlas) },
         { binding: 3, resource: this.textureManager.getSampler('linear') },
         { binding: 4, resource: this.textureManager.viewOf(vat) },
+        { binding: 5, resource: { buffer: this.surroundingsBuffer(batch) } },
+        { binding: 6, resource: this.textureManager.viewOf(reflection, 'cube') },
+        { binding: 7, resource: this.textureManager.getSampler('linear') },
       ],
       label: id.id,
     });
+  }
+
+  // The batches without surroundings share one empty block
+  private surroundingsBuffer(batch: InstanceBatch): GPUBuffer {
+    const { surroundings } = batch;
+    const buffer = this.bufferManager.createCustomBuffer(
+      surroundings ? scoped(batchKey(batch), 'surroundings') : persistent('no_surroundings'),
+      {
+        type: BufferType.UNIFORM,
+        size: SURROUNDINGS_FLOATS * 4,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      },
+    );
+    if (surroundings) {
+      packSurroundings(this.surroundingsData, surroundings);
+      this.device.queue.writeBuffer(buffer, 0, this.surroundingsData);
+    }
+    return buffer;
   }
 
   private transformLayout(): GPUBindGroupLayout {
@@ -331,6 +360,13 @@ export class InstanceStage {
           visibility: GPUShaderStage.VERTEX,
           texture: { sampleType: 'unfilterable-float' },
         },
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        {
+          binding: 6,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { sampleType: 'float', viewDimension: 'cube' },
+        },
+        { binding: 7, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
       ],
       label: 'Instance Transform Bind Group Layout',
     });
@@ -345,7 +381,7 @@ export class InstanceStage {
     const { material } = batch;
     const family = material.materialType;
     const lit = family === 'gltf' || family === 'procedural';
-    const blended = !lit || batch.ghost !== undefined;
+    const blended = isBlended(batch);
     const materialLayout =
       family === 'flow'
         ? this.materialBinder.flowMaterialLayout()
@@ -369,7 +405,7 @@ export class InstanceStage {
             : GLTF_INSTANCED_SHADER_ID,
     );
     const culling = materialFaceCulling(material);
-    const label = `instance_pipeline_${material.materialType === 'procedural' ? `procedural_${material.shape}` : family}${batch.ghost ? '_ghost' : ''}_${culling}`;
+    const label = `instance_pipeline_${material.materialType === 'procedural' ? `procedural_${material.shape}` : family}${batch.ghost ? '_ghost' : blended ? '_blend' : ''}_${culling}`;
     return {
       label,
       layout: this.device.createPipelineLayout({
@@ -403,7 +439,7 @@ export class InstanceStage {
         depthWriteEnabled: !blended,
         // A ghost may lie exactly over a drawn instance of the same mesh (a highlight): equal
         // depth must pass
-        depthCompare: batch.ghost ? 'less-equal' : 'less',
+        depthCompare: sceneDepthCompare(batch.ghost ? 'less-equal' : 'less'),
       },
     };
   }

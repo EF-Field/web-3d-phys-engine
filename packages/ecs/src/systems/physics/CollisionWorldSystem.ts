@@ -1,6 +1,6 @@
-import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import type RAPIER from '@dimforge/rapier3d-simd/rapier.js';
 import { mat4, quat, vec3 } from 'gl-matrix';
-import type { MeshoptSimplifier } from 'meshoptimizer';
+import type { MeshoptSimplifier } from 'meshoptimizer/meshopt_simplifier.module.js';
 import {
   ColliderComponent,
   type Collider3DShape,
@@ -99,11 +99,11 @@ export class CollisionWorldSystem extends System {
   }
 
   async init(): Promise<void> {
-    const rapier = (await import('@dimforge/rapier3d-simd-compat')).default;
-    await rapier.init();
+    const rapier = (await import('@dimforge/rapier3d-simd/rapier.js')).default;
     this.rapier = rapier;
     this.physics = new rapier.World({ x: 0, y: 0, z: 0 });
-    const { MeshoptSimplifier: simplifier } = await import('meshoptimizer');
+    const { MeshoptSimplifier: simplifier } =
+      await import('meshoptimizer/meshopt_simplifier.module.js');
     await simplifier.ready;
     this.simplifier = simplifier;
   }

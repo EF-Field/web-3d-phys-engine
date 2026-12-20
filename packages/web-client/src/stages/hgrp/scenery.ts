@@ -1,16 +1,29 @@
 import { mat4, quat } from 'gl-matrix';
+import { ColliderComponent } from '@ecs/components/physics/ColliderComponent';
 import { InstanceRenderComponent } from '@ecs/components/rendering/InstanceRenderComponent';
+import { LightSource3DComponent } from '@ecs/components/rendering/LightSource3DComponent';
+import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createScenery, createSceneryPieces, type SceneryGround } from '@ecs/entities/scenery';
+import { preloadEntities } from '@ecs/systems/rendering/preload';
 import { createTerrain, type TerrainParams } from '@ecs/entities/terrain';
-import { loadHGRPScene, readHGRPSceneList } from '@hgrp/prefabs/scene';
+import { srgbToLinear } from '@hgrp/frames';
+import { HGRP_CUTSCENE_SCENE, type HGRPScene } from '@hgrp/formats/scene';
+import {
+  addHGRPSceneLights,
+  type HGRPLoadedScene,
+  type HGRPSceneProgress,
+  loadHGRPScene,
+  readHGRPSceneList,
+} from '@hgrp/prefabs/scene';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
+import { bloomSettings } from '@renderer/webGPU/renderer/passes/BloomPass';
 import { createStore } from 'zustand/vanilla';
 
 import { applyFloorSettings, floorSettings } from '../backdrop';
 import { hgrpContent, hgrpStage } from './characters';
-import { setHGRPSky } from './environment';
+import { hgrpEnvironment, setHGRPSky } from './environment';
 import { groundTileGLB } from './groundTile';
 
 // The sets a character can stand in: static glTF models authored in metres with their floor at
@@ -167,14 +180,31 @@ function stageSceneryProps(globalScale: number) {
 export interface HGRPSceneryState {
   // The set last asked for
   selected: HGRPSceneryId | 'none';
+  // The state of the set last asked for, its default once loaded where none was named, and the
+  // states the set shown has (a room's star ratings)
+  variant: string | undefined;
+  variants: readonly string[];
   // The set whose parts are being fetched
   loading: HGRPSceneryId | undefined;
   // The asset set's static scenes, listed once it is open
   scenes: readonly HGRPSceneEntry[];
 }
 
+// The levels cut for one cutscene each, full of gaps from anywhere but its cameras: never offered
+// as a set to stand in
+let cutsceneScenes: readonly HGRPSceneEntry[] = [];
+
+/**
+ * Whether the story's cutscenes can play in their levels: a level is around a gigabyte, far too much
+ * to send anyone, so only a local page has them, of a set that holds some.
+ */
+export const hasHGRPCutsceneLevels = (): boolean =>
+  import.meta.env.DEV && cutsceneScenes.length > 0;
+
 export const hgrpScenery = createStore<HGRPSceneryState>()(() => ({
   selected: 'none',
+  variant: undefined,
+  variants: [],
   loading: undefined,
   scenes: [],
 }));
@@ -182,9 +212,12 @@ export const hgrpScenery = createStore<HGRPSceneryState>()(() => ({
 /** Lists the open asset set's static scenes beside the catalog sets. */
 export async function listHGRPScenes(): Promise<void> {
   const scenes = await readHGRPSceneList(hgrpContent().assets);
-  hgrpScenery.setState({
-    scenes: scenes.map(({ id, name, file }) => ({ id: `scene:${id}`, name, file })),
-  });
+  const entries = (cut: boolean) =>
+    scenes
+      .filter(({ kind }) => (kind === HGRP_CUTSCENE_SCENE) === cut)
+      .map(({ id, name, file }): HGRPSceneEntry => ({ id: `scene:${id}`, name, file }));
+  cutsceneScenes = entries(true);
+  hgrpScenery.setState({ scenes: entries(false) });
 }
 
 // Selections run one after another, so a set is only ever removed once it is built: a set built
@@ -197,26 +230,58 @@ let selections: Promise<void> = Promise.resolve();
  * Shows one set (replacing the one shown), or none. The replaced set leaves with its entities:
  * removing them releases their instance buffers (the entity's resource root) and their models,
  * whose textures and GPU copies are evicted with their last user at the renderer's next collect.
- * A selection that a newer one overtakes while it waits for its turn is skipped.
+ * A selection that a newer one overtakes while it waits for its turn is skipped. `variant` is the
+ * state of a set that has several; absent, the set's first.
  */
-export function selectHGRPScenery(world: World, id: HGRPSceneryId | 'none'): Promise<void> {
-  hgrpScenery.setState({ selected: id });
-  const run = selections.then(() => {
-    if (hgrpScenery.getState().selected === id) return showHGRPScenery(world, id);
+export function selectHGRPScenery(
+  world: World,
+  id: HGRPSceneryId | 'none',
+  variant?: string,
+): Promise<void> {
+  const { selected, variants } = hgrpScenery.getState();
+  hgrpScenery.setState({ selected: id, variant, variants: selected === id ? variants : [] });
+  return inTurn(async () => {
+    const asked = hgrpScenery.getState();
+    if (asked.selected === id && asked.variant === variant) {
+      await showHGRPScenery(world, id, variant);
+    }
   });
-  selections = run.catch(() => {});
+}
+
+function inTurn<T>(task: () => Promise<T>): Promise<T> {
+  const run = selections.then(task);
+  selections = run.then(
+    () => {},
+    () => {},
+  );
   return run;
 }
 
-async function showHGRPScenery(world: World, id: HGRPSceneryId | 'none'): Promise<void> {
-  const shown = [...world.getEntitiesWithComponents([InstanceRenderComponent])].filter((entity) =>
-    entity.getLabel().startsWith(LABEL_PREFIX),
+// What the set shown changed of the picture, to put back when it leaves
+let leaveRoom = () => {};
+
+function shownSet(world: World): Entity[] {
+  return [InstanceRenderComponent, LightSource3DComponent].flatMap((component) =>
+    [...world.getEntitiesWithComponents([component])].filter((entity) =>
+      entity.getLabel().startsWith(LABEL_PREFIX),
+    ),
   );
-  if (shown.some((entity) => entity.getLabel() === LABEL_PREFIX + id)) return;
+}
+
+async function showHGRPScenery(
+  world: World,
+  id: HGRPSceneryId | 'none',
+  variant: string | undefined,
+): Promise<void> {
+  const shown = shownSet(world);
+  const label = setLabel(id, variant);
+  if (shown.some((entity) => entity.getLabel() === label)) return;
   for (const entity of shown) world.removeEntity(entity);
+  leaveRoom();
+  leaveRoom = () => {};
 
   const scene = hgrpScenery.getState().scenes.find((entry) => entry.id === id);
-  if (scene) return showHGRPScene(world, scene);
+  if (scene) return showHGRPScene(world, scene, variant);
   const scenery = HGRP_SCENERY.find((entry) => entry.id === id);
   if (scenery) floorSettings.mode = 'hidden';
   else if (shown.length > 0 && floorSettings.mode === 'hidden') floorSettings.mode = 'checker';
@@ -260,31 +325,193 @@ async function showHGRPScenery(world: World, id: HGRPSceneryId | 'none'): Promis
   }
 }
 
-// A published scene is placed with its spawn point on the stage's ground at the origin. It is
-// open to the sky (its windows and open courts show the environment) and declares no ground: the
-// cooked scene carries nothing that tells a floor from a wall.
-async function showHGRPScene(world: World, entry: HGRPSceneEntry): Promise<void> {
+const setLabel = (id: string, variant: string | undefined) =>
+  LABEL_PREFIX + id + (variant === undefined ? '' : `@${variant}`);
+
+// A published scene is placed with its spawn point on the stage's ground at the origin. One
+// without lights of its own is open to the sky (its windows and open courts show the
+// environment); a room is closed. It declares no ground: the cooked scene carries nothing that
+// tells a floor from a wall.
+async function showHGRPScene(
+  world: World,
+  entry: HGRPSceneEntry,
+  variant: string | undefined,
+): Promise<void> {
   floorSettings.mode = 'hidden';
   applyFloorSettings();
-  setHGRPSky({ openAir: true });
-  const { globalScale, groundY } = hgrpStage;
   hgrpScenery.setState({ loading: entry.id });
   try {
-    const loaded = await loadHGRPScene(hgrpContent().assets, entry.file, ({ spawn }) => {
-      const placement = mat4.fromTranslation(mat4.create(), [0, groundY, 0]);
-      mat4.scale(placement, placement, [globalScale, globalScale, globalScale]);
-      const [x, y, z] = spawn.position;
-      return mat4.translate(placement, placement, [-x, -y, -z]);
+    const loaded = await loadHGRPScene(hgrpContent().assets, entry.file, {
+      variant,
+      placement: ({ spawn: { position: at } }) => stageFrame([-at[0], -at[1], -at[2]]),
     });
+    setHGRPSky({ openAir: !loaded.scene.lights });
+    const label = setLabel(entry.id, loaded.variant);
     createSceneryPieces(world, {
-      label: LABEL_PREFIX + entry.id,
+      label,
       pieces: loaded.pieces,
       assets: loaded.assets,
-      ...stageSceneryProps(globalScale),
+      ...stageSceneryProps(hgrpStage.globalScale),
+      // A room is wide enough to orbit in, and its floor, not told from its walls, would be
+      // cleared with them
+      ...(loaded.scene.lights && { cameraClearance: undefined }),
     });
+    addHGRPSceneLights(world, loaded, label);
+    leaveRoom = applyRoomBloom(loaded.scene);
+    const { selected, variant: asked } = hgrpScenery.getState();
+    if (selected === entry.id) {
+      hgrpScenery.setState({
+        variants: loaded.scene.variants ?? [],
+        // One asked for meanwhile waits its turn
+        variant: asked === variant ? loaded.variant : asked,
+      });
+    }
   } finally {
     hgrpScenery.setState({ loading: undefined });
   }
+}
+
+/** Layout metres, from a point of them, to the world: the stage's scale on its ground. */
+function stageFrame(origin: [number, number, number]): mat4 {
+  const { globalScale, groundY } = hgrpStage;
+  const frame = mat4.fromTranslation(mat4.create(), [0, groundY, 0]);
+  mat4.scale(frame, frame, [globalScale, globalScale, globalScale]);
+  return mat4.translate(frame, frame, origin);
+}
+
+// Blooms as a room's volume has it. Returns what puts the look's own bloom back, leaving alone
+// what was changed since.
+function applyRoomBloom({ bloom }: HGRPScene): () => void {
+  if (!bloom) return () => {};
+  const room = {
+    threshold: srgbToLinear(bloom.threshold),
+    intensity: bloom.intensity,
+    // URP's slider (BloomPass bloomSettings.scatter)
+    scatter: 0.05 + 0.9 * bloom.scatter,
+  };
+  const { threshold, intensity, scatter } = bloomSettings;
+  const before = { threshold, intensity, scatter };
+  Object.assign(bloomSettings, room);
+  return () => {
+    for (const key of ['threshold', 'intensity', 'scatter'] as const) {
+      if (bloomSettings[key] === room[key]) bloomSettings[key] = before[key];
+    }
+  };
+}
+
+/** A scene standing by for a cutscene, the set on the stage kept behind it. */
+export interface HGRPCutsceneSet {
+  /** Puts it up in place of the stage's set, floor and sky. */
+  show(): void;
+  /** Takes it off the world, and what it stood in for is there again if it was up. */
+  remove(): void;
+}
+
+/**
+ * Loads a published scene for a cutscene to play in, its spawn point where the cutscene has its
+ * origin. Undefined when the asset set does not have it.
+ */
+export async function loadHGRPCutsceneSet(
+  world: World,
+  id: string,
+  variant: string | undefined,
+  onProgress?: (progress: HGRPSceneProgress) => void,
+): Promise<HGRPCutsceneSet | undefined> {
+  const entry = [...hgrpScenery.getState().scenes, ...cutsceneScenes].find(
+    (scene) => scene.id === `scene:${id}`,
+  );
+  if (!entry) return undefined;
+  // In turn with the selections, whose set it hides
+  const loaded = await inTurn(() =>
+    loadHGRPScene(hgrpContent().assets, entry.file, {
+      variant,
+      onProgress,
+      placement: ({ spawn: { position: at } }) => stageFrame([-at[0], -at[1], -at[2]]),
+    }),
+  );
+  const pieces = standBy(world, loaded);
+  const standing = switchOf(pieces);
+  standing.off();
+  try {
+    await preloadEntities([pieces]);
+  } catch (error) {
+    world.removeEntity(pieces);
+    throw error;
+  }
+  return cutsceneSet(world, loaded, pieces, standing);
+}
+
+const cutsceneSetLabel = ({ scene }: HGRPLoadedScene) => `cutscene set ${scene.id}`;
+
+// On the world, so that its assets have a user to release them
+function standBy(world: World, loaded: HGRPLoadedScene): Entity {
+  return createSceneryPieces(world, {
+    label: cutsceneSetLabel(loaded),
+    pieces: loaded.pieces,
+    assets: loaded.assets,
+    ...stageSceneryProps(hgrpStage.globalScale),
+    // The camera's path through it is the cutscene's own, as is everyone's who acts in it
+    cameraClearance: undefined,
+    solid: false,
+  });
+}
+
+function cutsceneSet(
+  world: World,
+  loaded: HGRPLoadedScene,
+  pieces: Entity,
+  standing: EntitySwitch,
+): HGRPCutsceneSet {
+  let lights: Entity[] = [];
+  let giveBack = () => {};
+  return {
+    show() {
+      const stage = shownSet(world).map(switchOf);
+      const { mode } = floorSettings;
+      const { openAir } = hgrpEnvironment;
+      for (const set of stage) set.off();
+      floorSettings.mode = 'hidden';
+      applyFloorSettings();
+      setHGRPSky({ openAir: !loaded.scene.lights });
+      const unbloom = applyRoomBloom(loaded.scene);
+      lights = addHGRPSceneLights(world, loaded, cutsceneSetLabel(loaded));
+      standing.back();
+      giveBack = () => {
+        unbloom();
+        setHGRPSky({ openAir });
+        floorSettings.mode = mode;
+        applyFloorSettings();
+        for (const set of stage) set.back();
+      };
+    },
+    remove() {
+      for (const light of lights) world.removeEntity(light);
+      world.removeEntity(pieces);
+      giveBack();
+      giveBack = () => {};
+    },
+  };
+}
+
+interface EntitySwitch {
+  off(): void;
+  back(): void;
+}
+
+// Takes an entity of a set out of the picture and puts it back as it was
+function switchOf(entity: Entity): EntitySwitch {
+  const render = entity.tryGetComponent(InstanceRenderComponent);
+  const light = entity.tryGetComponent(LightSource3DComponent);
+  const collider = entity.tryGetComponent(ColliderComponent);
+  const visible = render?.visible ?? true;
+  const enabled = light?.enabled ?? true;
+  const solid = collider?.enabled ?? true;
+  const put = (shown: boolean, lit: boolean, stood: boolean) => {
+    if (render) render.visible = shown;
+    if (light) light.enabled = lit;
+    if (collider) collider.enabled = stood;
+  };
+  return { off: () => put(false, false, false), back: () => put(visible, enabled, solid) };
 }
 
 function scenePartAssetId(part: ScenePart): string {
@@ -293,7 +520,7 @@ function scenePartAssetId(part: ScenePart): string {
 
 async function loadScenePart(part: ScenePart): Promise<void> {
   const assetId = scenePartAssetId(part);
-  if (assetRegistry.getAssetDescriptor(assetId)) return;
+  if (assetRegistry.reuse(assetId)) return;
   const { source } = part;
   if (source.kind === 'gltf') {
     await AssetLoader.loadAssets([

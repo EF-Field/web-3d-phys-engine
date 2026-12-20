@@ -1,6 +1,6 @@
-import { Badge, Button, Text, TextField } from '@radix-ui/themes';
-import { Download, RotateCcw, Save, Search, Upload } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Button, Text } from '@radix-ui/themes';
+import { RotateCcw } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import {
   hgrpCharacterName,
   hgrpContent,
@@ -48,12 +48,19 @@ import {
   SelectField,
   SliderField,
   SwitchField,
-  Vec3Field,
 } from './ControlFields';
 import { hgrpGatedLayers } from '@hgrp/render/material/shadingState';
 import { gameText } from '../../i18n/text';
+import { CharacterLightFields, LightRigFields, lightRigBadge } from './LightRigFields';
 import { ParamFields } from './ParamFields';
 import { useMessages } from './messages';
+import {
+  type MaterialSection,
+  MaterialList,
+  OverrideActions,
+  PlacementFields,
+  SubjectBadge,
+} from '../../workbench/CharacterFields';
 import { useText, useWorkbench } from './hooks';
 
 // The character blackboard values the user switches, where a character holds them: values its
@@ -67,7 +74,6 @@ interface CharacterInspectorProps {
 function CharacterInspector({ character }: CharacterInspectorProps) {
   const [, setTick] = useState(0);
   const bump = () => setTick((n) => n + 1);
-  const [materialFilter, setMaterialFilter] = useState('');
   const m = useMessages();
   const t = m.character;
   const tx = useText();
@@ -79,16 +85,14 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
   );
   const gatedLayers = useMemo(() => hgrpGatedLayers(materials), [materials]);
 
-  const normalizedFilter = materialFilter.trim().toLowerCase();
-  const visibleMaterials = materials.filter((material) => {
+  const tunableMaterials = materials.filter((material) => {
     const initial = hgrpMaterialTunables(material);
-    if (initial.floats.length === 0 && initial.colors.length === 0) return false;
-    if (!normalizedFilter) return true;
-    return material.materialName.toLowerCase().includes(normalizedFilter);
+    return initial.floats.length > 0 || initial.colors.length > 0;
   });
 
-  const materialSections: SectionDefinition[] = visibleMaterials.map((material) => ({
+  const materialSections: MaterialSection[] = tunableMaterials.map((material) => ({
     id: material.materialKey,
+    name: material.materialName,
     title: `${material.materialName} · ${material.variant.replace('CharacterNPR', 'NPR')}`,
     render: () => {
       const { floats: allFloats, colors: colorDefs } = hgrpMaterialTunables(material);
@@ -146,11 +150,39 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
   }));
 
   const subSections: SectionDefinition[] = [
+    ...(character.lights > 0
+      ? [
+          {
+            id: `${character.assetId}:lights`,
+            title: m.stage.characterLights,
+            render: () => <CharacterLightFields character={character} />,
+          },
+        ]
+      : []),
     {
       id: `${character.assetId}:transform`,
       title: t.placement,
       render: () => (
-        <div className="hgrp-field-list">
+        <PlacementFields
+          placement={{
+            offset: [character.offset.x, character.offset.y, character.offset.z],
+            rotation: [character.rotation.x, character.rotation.y, character.rotation.z],
+            scale: character.scale,
+          }}
+          onChange={({ offset, rotation, scale }) => {
+            if (offset) [character.offset.x, character.offset.y, character.offset.z] = offset;
+            if (rotation) {
+              [character.rotation.x, character.rotation.y, character.rotation.z] = rotation;
+            }
+            if (scale !== undefined) character.scale = scale;
+            applyHGRPPlacement(character);
+            bump();
+          }}
+          onReset={() => {
+            resetHGRPPlacement(character);
+            bump();
+          }}
+        >
           {character.weapon && (
             <SwitchField
               label={t.showWeapon}
@@ -209,59 +241,7 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
                 }}
               />
             )}
-          <Vec3Field
-            label={t.offset}
-            value={[character.offset.x, character.offset.y, character.offset.z]}
-            step={0.05}
-            onChange={([x, y, z]) => {
-              character.offset.x = x;
-              character.offset.y = y;
-              character.offset.z = z;
-              applyHGRPPlacement(character);
-              bump();
-            }}
-          />
-          <Vec3Field
-            label={t.rotation}
-            value={[character.rotation.x, character.rotation.y, character.rotation.z]}
-            min={-180}
-            max={180}
-            step={1}
-            onChange={([x, y, z]) => {
-              character.rotation.x = x;
-              character.rotation.y = y;
-              character.rotation.z = z;
-              applyHGRPPlacement(character);
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.scale}
-            value={character.scale}
-            min={0.1}
-            max={10}
-            step={0.05}
-            onChange={(next) => {
-              character.scale = next;
-              applyHGRPPlacement(character);
-              bump();
-            }}
-          />
-          <div className="hgrp-action-grid">
-            <Button
-              size="1"
-              variant="soft"
-              color="gray"
-              onClick={() => {
-                resetHGRPPlacement(character);
-                bump();
-              }}
-            >
-              <RotateCcw size={12} />
-              {t.resetPlacement}
-            </Button>
-          </div>
-        </div>
+        </PlacementFields>
       ),
     },
     {
@@ -328,49 +308,18 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
       defaultOpen: true,
       render: () => (
         <div className="hgrp-section-stack">
-          <div className="hgrp-action-grid">
-            <Button
-              size="1"
-              variant="soft"
-              onClick={() => {
-                saveCharacterOverrides(character, materials);
-                bump();
-              }}
-            >
-              <Save size={12} />
-              {m.common.save}
-            </Button>
-            <Button
-              size="1"
-              variant="soft"
-              color="gray"
-              onClick={() => exportCharacterOverrides(character, materials)}
-            >
-              <Download size={12} />
-              {m.common.export}
-            </Button>
-            <Button
-              size="1"
-              variant="soft"
-              color="gray"
-              onClick={() => importCharacterOverrides(materials, bump)}
-            >
-              <Upload size={12} />
-              {m.common.import}
-            </Button>
-            <Button
-              size="1"
-              variant="soft"
-              color="red"
-              onClick={() => {
-                resetCharacterOverrides(character, materials, pristine);
-                bump();
-              }}
-            >
-              <RotateCcw size={12} />
-              {m.common.reset}
-            </Button>
-          </div>
+          <OverrideActions
+            onSave={() => {
+              saveCharacterOverrides(character, materials);
+              bump();
+            }}
+            onExport={() => exportCharacterOverrides(character, materials)}
+            onImport={() => importCharacterOverrides(materials, bump)}
+            onReset={() => {
+              resetCharacterOverrides(character, materials, pristine);
+              bump();
+            }}
+          />
 
           {(gatedLayers.some(([flag]) => flag === 'maxPotential') ||
             hgrpHasPotentialEffects(character)) && (
@@ -396,18 +345,7 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
               />
             ))}
 
-          <TextField.Root
-            size="1"
-            placeholder={t.filterMaterials}
-            value={materialFilter}
-            onChange={(event) => setMaterialFilter(event.target.value)}
-          >
-            <TextField.Slot>
-              <Search size={12} />
-            </TextField.Slot>
-          </TextField.Root>
-
-          <LazyAccordion sections={materialSections} />
+          <MaterialList materials={materialSections} />
         </div>
       ),
     });
@@ -422,7 +360,8 @@ export function CharacterTab() {
   // Subscribed for re-renders only: the tab reads the stage and the materials directly
   useWorkbench((state) => state.characters);
   useWorkbench((state) => state.materialEdits);
-  const t = useMessages().character;
+  const messages = useMessages();
+  const t = messages.character;
   const tx = useText();
   const loadedCharacters = hgrpStage.characters.filter((c) => Boolean(c.entity));
 
@@ -430,7 +369,7 @@ export function CharacterTab() {
     return <div className="hgrp-readout-pill">{t.none}</div>;
   }
 
-  const sections: SectionDefinition[] = loadedCharacters.map((character) => {
+  const characterSections: SectionDefinition[] = loadedCharacters.map((character) => {
     const materials = collectHGRPMaterials(character.assetId);
     const pristine = ensureCharacterBaseline(character, materials);
     const modified = hasMaterialOverrides(pristine, materials);
@@ -443,17 +382,19 @@ export function CharacterTab() {
       render: () => <CharacterInspector character={character} />,
     };
   });
+  const sections: SectionDefinition[] = [
+    {
+      id: 'light-rig',
+      title: messages.stage.lightRigShared,
+      badge: lightRigBadge(),
+      render: () => <LightRigFields />,
+    },
+    ...characterSections,
+  ];
 
   return (
     <div className="hgrp-section-stack">
-      {subjectName && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span className="hgrp-field-label-muted">{t.activeSubject}</span>
-          <Badge size="1" color="amber" variant="soft">
-            {tx(subjectName)}
-          </Badge>
-        </div>
-      )}
+      {subjectName && <SubjectBadge name={tx(subjectName)} />}
       <LazyAccordion sections={sections} />
     </div>
   );

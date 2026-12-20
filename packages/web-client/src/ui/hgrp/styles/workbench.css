@@ -27,16 +27,7 @@
   border-radius: 999px;
 }
 
-/* ---- Top floating compact island ---- */
-
-.hgrp-topbar-wrap {
-  position: fixed;
-  top: var(--hgrp-edge);
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: calc(100vw - 28px);
-  z-index: 920;
-}
+/* ---- Tool pills of the top line ---- */
 
 .hgrp-topbar {
   display: flex;
@@ -45,32 +36,6 @@
   padding: 5px 10px;
   border-radius: 999px;
   white-space: nowrap;
-}
-
-.hgrp-topbar-collapsed {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-}
-
-.hgrp-brand {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.hgrp-brand-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--hgrp-accent);
-  box-shadow: 0 0 8px rgba(242, 194, 27, 0.75);
 }
 
 .hgrp-topbar-group {
@@ -316,6 +281,90 @@
   margin-left: auto;
 }
 
+.hgrp-cutscene-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hgrp-cutscene-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px 5px 4px;
+  border: none;
+  border-radius: var(--hgrp-radius-sm);
+  background: none;
+  color: var(--hgrp-text-muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hgrp-cutscene-group-head:enabled:hover {
+  background: var(--hgrp-surface-hover);
+}
+
+.hgrp-cutscene-group-head .hgrp-cmdk-meta {
+  margin-left: auto;
+}
+
+.hgrp-cutscene-item {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hgrp-cutscene-item .hgrp-cmdk-meta {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.hgrp-cutscene-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.hgrp-cutscene-detail {
+  font-size: 10px;
+  color: var(--hgrp-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.hgrp-cutscene-no-portrait {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background-color: rgba(255, 255, 255, 0.05);
+  color: var(--hgrp-text-muted);
+}
+
+.hgrp-cutscene-play {
+  flex-shrink: 0;
+  color: var(--hgrp-accent);
+}
+
+.hgrp-cutscene-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* The lines stand clear of the cutscene's transport while it shows */
+body:not(.ui-hidden):has(.hgrp-cutscene-bar) {
+  --cutscene-subtitles-bottom: 110px;
+}
+
 .hgrp-timeline-row {
   display: flex;
   align-items: center;
@@ -525,26 +574,164 @@
 }
 
 @media (max-width: 920px) {
-  .hgrp-topbar {
-    flex-wrap: wrap;
-    border-radius: var(--hgrp-radius);
-    justify-content: center;
-  }
   .hgrp-roster {
-    top: 62px;
     width: 216px;
     bottom: auto;
     max-height: 45vh;
   }
-  .hgrp-site-corner {
-    top: 62px;
-  }
-  .hgrp-viewport-corner {
-    top: calc(62px + var(--hgrp-corner-row));
-  }
   .hgrp-inspector {
-    top: calc(62px + var(--hgrp-corner-row));
     width: 340px;
+  }
+}
+
+/* ---- The top line: scene tools, the characters on stage, camera tools and the corner ---- */
+
+.hgrp-topline {
+  /* The folded roster's pill, which the scene tools sit beside */
+  --roster-room: 104px;
+  position: fixed;
+  top: var(--hgrp-edge);
+  left: var(--hgrp-edge);
+  right: var(--hgrp-edge);
+  z-index: 920;
+  display: grid;
+  /* The sides share what the characters leave, so the characters stay centred; short of room,
+     the characters' strip gives way and scrolls */
+  grid-template-columns: minmax(max-content, 1fr) fit-content(100%) minmax(max-content, 1fr);
+  align-items: start;
+  column-gap: 12px;
+  row-gap: 8px;
+}
+
+/* The line spans the canvas: only what stands on it takes the pointer */
+.hgrp-workbench > .hgrp-topline {
+  pointer-events: none;
+}
+
+.hgrp-topline .hgrp-glass-panel,
+.hgrp-character-strip-item {
+  pointer-events: auto;
+}
+
+.hgrp-topline-left {
+  grid-column: 1;
+  display: flex;
+  margin-left: var(--roster-room);
+}
+
+.hgrp-workbench:has(.hgrp-roster-card) .hgrp-topline {
+  --roster-room: 254px;
+}
+
+.hgrp-topline-right {
+  grid-column: 3;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.hgrp-topline .hgrp-site-corner {
+  position: static;
+}
+
+.hgrp-topline .hgrp-glass-panel,
+.hgrp-workbench:has(.hgrp-topline) .hgrp-roster-collapsed {
+  box-sizing: border-box;
+  height: 32px;
+}
+
+.hgrp-character-strip {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  gap: 8px;
+  /* Room for the current character's ring and name, which the scroll box would cut */
+  padding: 3px 28px 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.hgrp-character-strip-item {
+  position: relative;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  border-radius: 50%;
+  background: rgba(20, 20, 24, 0.7);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  color: var(--hgrp-text);
+  cursor: pointer;
+  transition:
+    border-color 120ms,
+    box-shadow 120ms;
+}
+
+.hgrp-character-strip-item:hover {
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+.hgrp-character-strip-item.current {
+  border-color: var(--hgrp-accent);
+  box-shadow: 0 0 0 2px var(--hgrp-accent-soft);
+}
+
+.hgrp-character-strip-item:disabled {
+  cursor: progress;
+}
+
+.hgrp-character-strip-item:disabled .hgrp-portrait {
+  opacity: 0.4;
+}
+
+.hgrp-character-strip-portrait {
+  --portrait-size: 36px;
+  border-radius: 50%;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.hgrp-character-strip-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--hgrp-accent);
+}
+
+.hgrp-character-strip-name {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 15px;
+  font-weight: 600;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.hgrp-workbench:has(.hgrp-character-strip) .hgrp-load-toast-wrap {
+  top: calc(var(--hgrp-edge) + 72px);
+}
+
+@media (max-width: 1320px) {
+  /* The open roster hangs under the line here, which leaves its tools the corner */
+  .hgrp-workbench:has(.hgrp-roster-card) .hgrp-topline {
+    --roster-room: 0px;
+  }
+  .hgrp-character-strip {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .hgrp-workbench:has(.hgrp-character-strip) .hgrp-load-toast-wrap {
+    top: calc(var(--hgrp-edge) + 114px);
   }
 }
 
@@ -1453,7 +1640,7 @@
   margin: 0;
 }
 
-.hgrp-shortcuts-button {
+.hgrp-bottom-corner {
   position: fixed;
   right: var(--hgrp-edge);
   bottom: var(--hgrp-edge);
@@ -1462,13 +1649,13 @@
 
 /* Where the bar along the bottom reaches into the corner, the bar has it; `?` still opens the list */
 @media (max-width: 740px) {
-  .hgrp-shortcuts-button {
+  .hgrp-bottom-corner {
     display: none;
   }
 }
 
 @media (max-width: 1220px) {
-  .hgrp-workbench:has(.hgrp-seq) .hgrp-shortcuts-button {
+  .hgrp-workbench:has(.hgrp-seq) .hgrp-bottom-corner {
     display: none;
   }
 }

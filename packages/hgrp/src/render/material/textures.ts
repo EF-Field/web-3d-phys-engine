@@ -66,9 +66,6 @@ export type HGRPUnsetTexture = 'white' | 'black' | 'bump';
 export interface HGRPTextureSlot {
   srgb: boolean;
   unset?: HGRPUnsetTexture;
-  // Point-sampled integer LUTs read with textureLoad rather than a sampler, keeping the group
-  // within WebGPU's 16-sampler limit.
-  noSampler?: boolean;
 }
 
 export const HGRP_TEXTURE_SLOTS: Readonly<Record<string, HGRPTextureSlot>> = {
@@ -81,7 +78,6 @@ export const HGRP_TEXTURE_SLOTS: Readonly<Record<string, HGRPTextureSlot>> = {
   _HighlightMap: { srgb: false },
   _EmotionMap: { srgb: true },
   _EmissionMap: { srgb: true },
-  _EmissionTex: { srgb: true, unset: 'black' },
   // The coat's coverage in .r; the shader's Properties default is white (full coat)
   _ClearCoatMask: { srgb: false, unset: 'white' },
   // The silk lobe's scale (.r) and anisotropy (.g) in the advanced mode; white by default
@@ -151,11 +147,9 @@ export const HGRP_TEXTURE_SLOTS: Readonly<Record<string, HGRPTextureSlot>> = {
   // or −x, −y, −z (negative) of the tangent frame, positive a the opacity
   _PositiveAxesLightmap: { srgb: false, unset: 'white' },
   _NegativeAxesLightmap: { srgb: false, unset: 'white' },
-  // The Houdini VAT of VFXBaseV2, VFXIce and LitEffect: one row of point positions per frame,
-  // plus integer-indexed rotation quaternions and fluid lookup coordinates read via textureLoad.
+  // The Houdini VAT of VFXBaseV2 and LitEffect: one row of point positions per frame, in the
+  // animation's bounds
   _PositionTexture: { srgb: false, unset: 'white' },
-  _RotationTexture: { srgb: false, unset: 'white', noSampler: true },
-  _LookupTable: { srgb: false, unset: 'white', noSampler: true },
   // VFXIce: normal xy, roughness z (unread), emissive mask w; Properties default "bump"
   _NREMap: { srgb: false, unset: 'bump' },
   // The dissolve noise (.r) of VFXIce, VFXRefract, VFXAdvance and the character dissolve;
@@ -165,7 +159,6 @@ export const HGRP_TEXTURE_SLOTS: Readonly<Record<string, HGRPTextureSlot>> = {
   // VFXDitherAlpha's and LitEffect's tangent normal map (AG-packed, as DXT5nm); Leaf's packs
   // the normal in rg, the roughness in b and the inverse transmission in a
   _NormalMap: { srgb: false, unset: 'bump' },
-  _SequenceNormalMap: { srgb: false, unset: 'bump' },
   // LitEffect: albedo (a = parallax mask), metallic / roughness / occlusion (/ parallax mask),
   // the emissive channel weights, the parallax color lookup (.g) and its height field (.r,
   // Properties default "black": no preset assigns it)
@@ -258,17 +251,7 @@ export const HGRP_TEXTURE_SLOTS_BY_VARIANT: Readonly<Record<HGRPShaderVariant, r
     // the white default leaves it a no-op), _BlendTex the emissive flow, _DisturbTex1 the noise
     // that warps the others, _MaskTex the alpha stencil. No _BaseMap/_DiffRampMap: the effect
     // shader has no base color and no ramp.
-    CharacterNPR_VFX: [
-      '_MainTex',
-      '_BlendTex',
-      '_DisturbTex1',
-      '_MaskTex',
-      '_DissolveTex',
-      '_NormalMap',
-      '_EmissionTex',
-      '_OffsetTex',
-      '_OffsetMaskTex',
-    ],
+    CharacterNPR_VFX: ['_MainTex', '_BlendTex', '_DisturbTex1', '_MaskTex', '_DissolveTex'],
     // The shadow shells: one mask, read as the multiply density (materials/HGRPOverlayShadow.wgsl)
     CharacterNPR_OverlayShadow: ['_BaseMap'],
     // The general effect shader binds no role texture by name: the material's _SAMPLE_TEXn
@@ -284,17 +267,8 @@ export const HGRP_TEXTURE_SLOTS_BY_VARIANT: Readonly<Record<HGRPShaderVariant, r
       '_OffsetTex',
       '_OffsetMaskTex',
       '_PositionTexture',
-      '_RotationTexture',
-      '_LookupTable',
     ],
-    VFXIce: [
-      '_MainTex',
-      '_NREMap',
-      '_ParallaxTex',
-      '_DissolveTex',
-      '_PositionTexture',
-      '_RotationTexture',
-    ],
+    VFXIce: ['_MainTex', '_NREMap', '_ParallaxTex', '_DissolveTex'],
     VFXRefract: ['_RefractTex', '_MaskTex', '_BlendTex', '_DissolveTex', '_ColorRamp'],
     VFXRadialBlur: ['_MaskTex'],
     VFXDitherAlpha: [
@@ -306,7 +280,6 @@ export const HGRP_TEXTURE_SLOTS_BY_VARIANT: Readonly<Record<HGRPShaderVariant, r
       '_MainTex2',
       '_OffsetTex',
       '_OffsetMaskTex',
-      '_SequenceNormalMap',
     ],
     VFXDitherAlphaNoLighting: [
       '_MainTex',
@@ -327,22 +300,12 @@ export const HGRP_TEXTURE_SLOTS_BY_VARIANT: Readonly<Record<HGRPShaderVariant, r
       '_DissolveTex',
       '_DetailMap',
       '_PositionTexture',
-      '_RotationTexture',
     ],
     // The main map under the tint, and the layers of the features the entity effects use: the
     // mask (alpha), the blend (additive color flow) and the dissolve noise
     VFXAdvance: ['_MainTex', '_BlendTex', '_MaskTex', '_DissolveTex'],
     VFXCaptureMesh: ['_MainTex', '_MaskTex', '_DissolveTex'],
     VFXWater: ['_MainTex', '_DisturbTex1', '_OffsetTex'],
-    VFXWaterRefract: [
-      '_MainTex',
-      '_NormalMap',
-      '_MaskTex',
-      '_DisturbTex1',
-      '_DissolveTex',
-      '_OffsetTex',
-      '_PositionTexture',
-    ],
     VFXCharacterOutline: [],
     VFXCharacterGrowing: [],
     // The shape mask (.r) and the noise
@@ -452,7 +415,6 @@ export const HGRP_DEFAULT_SAMPLER_STATE: Readonly<UnitySamplerState> = {
 // 16 samplers per stage beside the two shared ones and the frame groups' four, so a variant here
 // must list at most 10 slots (the shader catalog test checks it).
 export const HGRP_TEXTURE_SAMPLED_VARIANTS: ReadonlySet<HGRPShaderVariant> = new Set([
-  'CharacterNPR_VFX',
   'VFXBaseV2',
   'VFXIce',
   'VFXRefract',
@@ -463,7 +425,6 @@ export const HGRP_TEXTURE_SAMPLED_VARIANTS: ReadonlySet<HGRPShaderVariant> = new
   'VFXAdvance',
   'VFXCaptureMesh',
   'VFXWater',
-  'VFXWaterRefract',
   'VFXDecal',
   'FogSimple',
   'VFXSmoke_SixWay',
@@ -496,18 +457,17 @@ export interface HGRPTextureBinding {
 // Every slot of a variant's table with its binding number (the all-on permutation).
 export function hgrpAllTextureBindings(variant: HGRPShaderVariant): HGRPTextureBinding[] {
   return HGRP_TEXTURE_SLOTS_BY_VARIANT[variant].map((slot, i) => {
-    const slotDef = hgrpVariantSlot(variant, slot);
+    const { unset } = hgrpVariantSlot(variant, slot);
     const binding = HGRP_TEXTURE_BINDING_START + i;
     const wgslName = hgrpTextureWgslName(slot);
     return {
       binding,
       slot,
       wgslName,
-      unset: slotDef.unset,
-      sampler:
-        HGRP_TEXTURE_SAMPLED_VARIANTS.has(variant) && !slotDef.noSampler
-          ? { binding: binding + HGRP_SLOT_SAMPLER_BINDING_OFFSET, wgslName: `${wgslName}_sampler` }
-          : undefined,
+      unset,
+      sampler: HGRP_TEXTURE_SAMPLED_VARIANTS.has(variant)
+        ? { binding: binding + HGRP_SLOT_SAMPLER_BINDING_OFFSET, wgslName: `${wgslName}_sampler` }
+        : undefined,
     };
   });
 }

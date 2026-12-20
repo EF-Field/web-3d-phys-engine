@@ -1,3 +1,4 @@
+import { BackdropTag } from '@ecs/components/rendering/BackdropTag';
 import { ColliderComponent } from '@ecs/components/physics/ColliderComponent';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import { Mesh3DComponent } from '@ecs/components/physics/mesh/Mesh3DComponent';
@@ -110,6 +111,7 @@ function createFloor(world: World): void {
   );
   // What figures stand on wherever no scenery covers the floor
   plane.addComponent(world.createComponent(ColliderComponent, { shape3D: { kind: 'plane' } }));
+  plane.addComponent(world.createComponent(BackdropTag, {}));
   floorTransform = plane.tryGetComponent(Transform3DComponent);
   floorCollider = plane.tryGetComponent(ColliderComponent);
   floorRender = plane.tryGetComponent(MeshRenderComponent);

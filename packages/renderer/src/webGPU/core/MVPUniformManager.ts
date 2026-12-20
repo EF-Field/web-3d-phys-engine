@@ -11,6 +11,13 @@ import { GeometryCacheItem } from './types/geometry';
 
 const IDENTITY = mat4.create();
 
+// What a skin's palette held in the frame it was last uploaded: its two buffers alternate
+// between this frame's palette and the previous frame's, which the velocity of a skinned
+// vertex reads (passes/depth_prepass.wgsl)
+interface PaletteHistory {
+  current: 0 | 1;
+}
+
 /**
  * MVP Uniform Manager
  *
@@ -55,12 +62,24 @@ export class MVPUniformManager {
   // reprojection.
   private projectionJitter: [number, number] = [0, 0];
 
+  // The previous frame's unjittered view-projection and each draw instance's model matrix in
+  // it, for the clip position a vertex had one frame ago (the TAA velocity). Kept for one
+  // frame only: a draw absent last frame has no motion to report and reuses this frame's.
+  private readonly viewProjection = mat4.create();
+  private readonly previousViewProjection = mat4.create();
+  private viewProjectionFrame = -1;
+  private models = new Map<string, mat4>();
+  private previousModels = new Map<string, mat4>();
+  private readonly spareMatrices: mat4[] = [];
+  private palettes = new Map<string, PaletteHistory>();
+  private previousPalettes = new Map<string, PaletteHistory>();
+
   private worldSpaceBuffer?: GPUBuffer;
   private worldSpaceUploadFrame?: number;
   private readonly jitteredProjection = mat4.create();
 
   // Constants for uniform buffer layout
-  private readonly MVP_BUFFER_SIZE = 416; // 104 floats × 4 bytes
+  private readonly MVP_BUFFER_SIZE = 544; // 136 floats × 4 bytes
   private readonly uniformData = new Float32Array(this.MVP_BUFFER_SIZE / 4);
   private readonly scratchMVP = mat4.create();
   private readonly FLOATS_PER_MATRIX = 16;
@@ -105,6 +124,13 @@ export class MVPUniformManager {
         },
         {
           binding: 3,
+          visibility: GPUShaderStage.VERTEX,
+          buffer: { type: 'read-only-storage' },
+        },
+        // The joint palette of the previous frame (the same skin's other buffer), for the
+        // velocity of a skinned vertex
+        {
+          binding: 4,
           visibility: GPUShaderStage.VERTEX,
           buffer: { type: 'read-only-storage' },
         },
@@ -166,8 +192,8 @@ export class MVPUniformManager {
    * Get or create the joint palette buffer for a skin instance. Sized from the first upload:
    * a skeleton's joint count is fixed by its asset, so growth would mean a different skin.
    */
-  private getOrCreateJointBuffer(skinKey: OwnedKey, byteLength: number): GPUBuffer {
-    return this.bufferManager.createCustomBuffer(scoped(skinKey, 'palette'), {
+  private getOrCreateJointBuffer(skinKey: OwnedKey, byteLength: number, slot: 0 | 1): GPUBuffer {
+    return this.bufferManager.createCustomBuffer(scoped(skinKey, `palette${slot}`), {
       type: BufferType.STORAGE,
       size: byteLength,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
@@ -189,6 +215,19 @@ export class MVPUniformManager {
   private firstUpload(key: string, frameData: Pick<FrameData, 'globalUniforms'>): boolean {
     const frame = frameData.globalUniforms.frameCount;
     if (frame !== this.uploadFrame) {
+      // What the frame just finished drew becomes the previous frame's; what the frame
+      // before it drew is forgotten
+      const continuous = this.uploadFrame === frame - 1;
+      for (const matrix of this.previousModels.values()) this.spareMatrices.push(matrix);
+      this.previousModels.clear();
+      [this.models, this.previousModels] = [this.previousModels, this.models];
+      this.previousPalettes.clear();
+      [this.palettes, this.previousPalettes] = [this.previousPalettes, this.palettes];
+      if (!continuous) {
+        for (const matrix of this.previousModels.values()) this.spareMatrices.push(matrix);
+        this.previousModels.clear();
+        this.previousPalettes.clear();
+      }
       this.uploadFrame = frame;
       this.uploaded.clear();
     }
@@ -206,10 +245,12 @@ export class MVPUniformManager {
     renderable: RenderData,
     geometry: GeometryCacheItem,
     jointBuffer: GPUBuffer,
+    previousJointBuffer: GPUBuffer,
     morphWeightBuffer: GPUBuffer,
   ): GPUBindGroup {
     const uniformKey = instanceKey(renderable, renderable.uniformKey);
-    const cacheKey = `${mvpBindingKey(renderable, geometry)}|${renderable.skinKey ?? ''}`;
+    // The skin's two palette buffers swap roles every frame: one group per arrangement
+    const cacheKey = `${mvpBindingKey(renderable, geometry)}|${renderable.skinKey ?? ''}|${jointBuffer.label}`;
     const id = scoped(uniformKey, `bind:${cacheKey}`);
     return this.bindGroupManager.ensureBindGroup(id, () => {
       const mvpBuffer = this.getOrCreateMVPBuffer(uniformKey);
@@ -235,6 +276,10 @@ export class MVPUniformManager {
           {
             binding: 3,
             resource: { buffer: morphWeightBuffer },
+          },
+          {
+            binding: 4,
+            resource: { buffer: previousJointBuffer },
           },
         ],
         label: id.id,
@@ -274,11 +319,13 @@ export class MVPUniformManager {
     const uniformKey = instanceKey(renderable, renderable.uniformKey);
     const mvpBuffer = this.getOrCreateMVPBuffer(uniformKey);
     const jointBuffer = this.updateJointPalette(renderable, frameData);
+    const previousJointBuffer = this.previousJointPalette(renderable);
     const morphWeightBuffer = this.updateMorphWeights(renderable, geometry, frameData);
     const mvpBindGroup = this.getOrCreateMVPBindGroup(
       renderable,
       geometry,
       jointBuffer,
+      previousJointBuffer,
       morphWeightBuffer,
     );
 
@@ -288,6 +335,7 @@ export class MVPUniformManager {
         renderable.normalMatrix,
         frameData,
         renderable.environmentEffect,
+        this.previousModel(uniformKey.key, renderable.worldMatrix),
       );
       this.device.queue.writeBuffer(mvpBuffer, 0, uniformData.buffer);
     }
@@ -317,11 +365,73 @@ export class MVPUniformManager {
     matrices: Float32Array,
     frameData: Pick<FrameData, 'globalUniforms'>,
   ): GPUBuffer {
-    const buffer = this.getOrCreateJointBuffer(instanceKey(owner, skinKey), matrices.byteLength);
+    const key = instanceKey(owner, skinKey);
     if (this.firstUpload(`palette:${skinKey}`, frameData)) {
+      const last = this.previousPalettes.get(skinKey);
+      if (last) {
+        // Last frame's buffer, edits by compute stages included, is now the previous palette
+        this.palettes.set(skinKey, { current: last.current === 0 ? 1 : 0 });
+      } else {
+        // No palette last frame: the skin did not move, both buffers hold this frame's
+        this.palettes.set(skinKey, { current: 0 });
+        this.device.queue.writeBuffer(
+          this.getOrCreateJointBuffer(key, matrices.byteLength, 1),
+          0,
+          matrices,
+        );
+      }
+      const buffer = this.getOrCreateJointBuffer(
+        key,
+        matrices.byteLength,
+        this.palettes.get(skinKey)!.current,
+      );
       this.device.queue.writeBuffer(buffer, 0, matrices);
+      return buffer;
     }
-    return buffer;
+    return this.getOrCreateJointBuffer(
+      key,
+      matrices.byteLength,
+      this.palettes.get(skinKey)!.current,
+    );
+  }
+
+  // The palette a skinned draw's vertices had last frame: the skin's other buffer, which
+  // jointPalette has already arranged for this frame
+  private previousJointPalette(renderable: RenderData): GPUBuffer {
+    const { skinKey, boneMatrices } = renderable;
+    const history = skinKey && this.palettes.get(skinKey);
+    if (!history || !boneMatrices) {
+      return this.getIdentityJointBuffer();
+    }
+    return this.getOrCreateJointBuffer(
+      instanceKey(renderable, skinKey),
+      boneMatrices.byteLength,
+      history.current === 0 ? 1 : 0,
+    );
+  }
+
+  // Records this frame's model matrix of a draw instance; returns last frame's, or this one
+  // when the instance was not drawn last frame
+  private previousModel(key: string, model: mat4): mat4 {
+    let stored = this.models.get(key);
+    if (!stored) {
+      stored = this.spareMatrices.pop() ?? mat4.create();
+      this.models.set(key, stored);
+    }
+    mat4.copy(stored, model);
+    return this.previousModels.get(key) ?? stored;
+  }
+
+  // This frame's and the previous frame's unjittered view-projection
+  private cameraViewProjections(frameData: FrameData): void {
+    const frame = frameData.globalUniforms.frameCount;
+    if (frame === this.viewProjectionFrame) return;
+    const camera = frameData.scene.camera;
+    const continuous = this.viewProjectionFrame === frame - 1;
+    if (continuous) mat4.copy(this.previousViewProjection, this.viewProjection);
+    mat4.multiply(this.viewProjection, camera.projectionMatrix, camera.viewMatrix);
+    if (!continuous) mat4.copy(this.previousViewProjection, this.viewProjection);
+    this.viewProjectionFrame = frame;
   }
 
   /**
@@ -383,6 +493,7 @@ export class MVPUniformManager {
     normalMatrix: mat4,
     frameData: FrameData,
     environmentEffect?: RenderEnvironmentEffect,
+    previousModelMatrix: mat4 = modelMatrix,
   ): Float32Array {
     const camera = frameData.scene.camera;
     const projectionMatrix = this.projectionFor(camera);
@@ -452,9 +563,20 @@ export class MVPUniformManager {
       uniformData[offset + 2] = environmentEffect.wetGlobal;
       uniformData[offset + 3] = environmentEffect.snow;
       uniformData[offset + 4] = environmentEffect.waterlineY;
+      uniformData.fill(0, offset + 5, offset + 8);
     } else {
-      uniformData.fill(0, offset);
+      uniformData.fill(0, offset, offset + 8);
     }
+    offset += 2 * this.FLOATS_PER_VECTOR;
+
+    // This frame's and the previous frame's model-view-projection without the jitter (2 × 16
+    // floats): where a vertex is and was on screen, the TAA velocity
+    this.cameraViewProjections(frameData);
+    mat4.multiply(mvpMatrix, this.viewProjection, modelMatrix);
+    uniformData.set(mvpMatrix, offset);
+    offset += this.FLOATS_PER_MATRIX;
+    mat4.multiply(mvpMatrix, this.previousViewProjection, previousModelMatrix);
+    uniformData.set(mvpMatrix, offset);
 
     return uniformData;
   }

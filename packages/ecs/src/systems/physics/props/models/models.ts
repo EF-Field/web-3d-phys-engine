@@ -236,6 +236,7 @@ export class PropModels {
       this.simulated ??= new SimulatedPropModel(this.facts, this.kernels);
       this.simulated.air.renew(input.flow);
     } else {
+      this.simulated?.air.release();
       this.simulated = undefined;
     }
     this.zones = input.zones.filter((zone) => zone.level === 'simple' || this.simulated);

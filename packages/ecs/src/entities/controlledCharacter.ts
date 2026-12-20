@@ -124,7 +124,10 @@ export interface ControlledCharacterOptions {
 }
 
 /** What the entity played before it was put under control. */
-export type ControlledPlayback = Pick<AnimGraphComponent, 'graph' | 'pick' | 'playing' | 'speed'>;
+export type ControlledPlayback = Pick<
+  AnimGraphComponent,
+  'graph' | 'over' | 'pick' | 'playing' | 'speed'
+>;
 
 // The components control adds, and takes away again
 const CONTROL_COMPONENTS = [
@@ -188,11 +191,13 @@ export function takeCharacterControl(
   const anim = entity.getComponent<AnimGraphComponent>(AnimGraphComponent.componentName);
   const previous: ControlledPlayback = {
     graph: anim.graph,
+    over: anim.over,
     pick: anim.pick,
     playing: anim.playing,
     speed: anim.speed,
   };
   anim.graph = new AnimGraphInstance(program);
+  anim.over = undefined;
   anim.pick = undefined;
   anim.playing = true;
   anim.speed = 1;

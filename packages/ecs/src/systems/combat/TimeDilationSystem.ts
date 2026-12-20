@@ -3,6 +3,7 @@ import {
   type TimeDilationInstance,
   TimeDilationComponent,
 } from '../../components/combat/TimeDilationComponent';
+import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { VisibilityParentComponent } from '../../components/rendering/VisibilityParentComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
@@ -89,15 +90,19 @@ function scaleOf({ window, elapsed }: TimeDilationInstance): number {
 /**
  * The scale an entity's time runs at this frame: that of the host it is drawn with
  * (VisibilityParentComponent), up the chain, that has a TimeDilationComponent; 1 for one with
- * none.
+ * none. What hangs on a host playing a clip by hand also keeps that playback's pace: it holds
+ * while the clip is paused and runs at the clip's speed.
  */
 export function entityTimeScale(world: World, entity: Entity): number {
+  let pace = 1;
   for (let current: Entity | undefined = entity; current;) {
+    const playback = current === entity ? undefined : current.tryGetComponent(AnimGraphComponent);
+    if (playback?.pick) pace *= playback.playing ? playback.speed : 0;
     const dilation = current.tryGetComponent(TimeDilationComponent);
-    if (dilation) return dilation.scale;
+    if (dilation) return dilation.scale * pace;
     const link = current.tryGetComponent(VisibilityParentComponent);
-    if (!link) return 1;
+    if (!link) return pace;
     current = world.getEntityById(link.parent);
   }
-  return 1;
+  return pace;
 }

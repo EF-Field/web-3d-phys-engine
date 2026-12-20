@@ -9,6 +9,10 @@ export interface HGRPEntityModelRow {
   // Paths below `_entities/`
   model: string;
   preset: string;
+  // The Avatar its humanoid clips are solved against and that Avatar's binding to the model,
+  // present together on a model with such clips
+  avatar?: string;
+  avatarBinding?: string;
   animator: HGRPModelAnimator | null;
 }
 

@@ -36,7 +36,7 @@ describe('the HGRP light rig in the punctual light buffer', () => {
     const out = new Float32Array(SCENE_LIGHT_FLOATS * 4);
     const plain: LightData = { ...light(0, 1), hgrp: undefined };
     const lights = [light(1, 0.5), plain, light(4, 0.5)];
-    expect(packSceneLights(out, lights, families)).toBe(2);
+    expect(packSceneLights(out, lights, families)).toEqual({ family: 2, scenery: 0 });
     expect(countHGRPLights(settings.lights, lights)).toBe(2);
     expect(Array.from(out.subarray(0, 7))).toEqual([1, 2, 3, 4, 1, 0.5, 0.25]);
     expect(out[7]).toBeCloseTo(1 / (Math.cos(Math.PI / 6) - 0.5));
@@ -47,10 +47,30 @@ describe('the HGRP light rig in the punctual light buffer', () => {
     expect(out[SCENE_LIGHT_FLOATS + 16]).toBeCloseTo(0.4);
   });
 
+  it('packs a light of the scenery after the rig, at its own level', () => {
+    const settings = createHGRPRenderSettings();
+    settings.lights.enabled = true;
+    settings.lights.intensityScale = 0.5;
+    const families = new MaterialFamilies([createHGRPMaterialFamily(settings)]);
+    const out = new Float32Array(SCENE_LIGHT_FLOATS * 4);
+    const room: LightData = { ...light(0, 1), lightsScenery: true };
+    const lamp: LightData = { ...room, hgrp: undefined };
+    const counts = packSceneLights(out, [room, light(1, 1), lamp], families);
+    expect(counts).toEqual({ family: 2, scenery: 2 });
+    // The room's light once under the rig's scale, once as it is
+    expect(out[4]).toBeCloseTo(1);
+    expect(out[SCENE_LIGHT_FLOATS * 2 + 4]).toBeCloseTo(2);
+    expect(out[SCENE_LIGHT_FLOATS * 3 + 4]).toBeCloseTo(2);
+    settings.lights.enabled = false;
+    expect(packSceneLights(out, [room], families)).toEqual({ family: 0, scenery: 1 });
+  });
+
   it('packs nothing while the rig is off', () => {
     const settings = createHGRPRenderSettings();
     const families = new MaterialFamilies([createHGRPMaterialFamily(settings)]);
-    expect(packSceneLights(new Float32Array(SCENE_LIGHT_FLOATS), [light(1, 1)], families)).toBe(0);
+    const out = new Float32Array(SCENE_LIGHT_FLOATS);
+    const none = { family: 0, scenery: 0 };
+    expect(packSceneLights(out, [light(1, 1)], families)).toEqual(none);
     expect(countHGRPLights(settings.lights, [light(1, 1)])).toBe(0);
   });
 });

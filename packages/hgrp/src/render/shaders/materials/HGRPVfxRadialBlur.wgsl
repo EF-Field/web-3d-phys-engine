@@ -68,7 +68,7 @@ fn fs_main(input: HGRPEffectVaryings) -> @location(0) vec4<f32> {
         outside,
     );
     let v = screen_uv - (clamped_centre + p.canter_offset.xy);
-    let near = mvp.projection_matrix[3][2] / mvp.projection_matrix[2][2] / hgrp_vfx_units_per_metre();
+    let near = hgrp_vfx_view_depth(1.0);
     let dz = select(
         1.0,
         max(0.01, hgrp_vfx_view_metres(centre) - near),

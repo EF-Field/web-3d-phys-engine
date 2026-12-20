@@ -14,7 +14,7 @@ import { Entity } from '@ecs/core/ecs/Entity';
 import { System } from '@ecs/core/ecs/System';
 import { CameraTargetIndicator } from '@ecs/helpers/CameraTargetIndicator';
 import { Vec3 } from '@ecs/types/types';
-import { isSceneSurfaceEvent, isTypingTarget } from '../../utils/sceneSurface';
+import { isTypingTarget } from '../../utils/sceneSurface';
 import { wheelZoomFactor } from './wheelZoom';
 
 /**
@@ -57,8 +57,6 @@ export class OrbitCameraControlSystem extends System {
   }
 
   init(): void {
-    // Add mouse wheel event listener for zoom
-    document.addEventListener('wheel', this.handleMouseWheel, { passive: false });
     if (!this.targetIndicatorEnabled) return;
     document.addEventListener('keydown', this.handleKeyDown, { passive: false });
 
@@ -68,8 +66,6 @@ export class OrbitCameraControlSystem extends System {
   }
 
   destroy(): void {
-    // Remove mouse wheel event listener
-    document.removeEventListener('wheel', this.handleMouseWheel);
     document.removeEventListener('keydown', this.handleKeyDown);
     this.targetLocks.clear();
     // Destroy target indicator
@@ -115,6 +111,7 @@ export class OrbitCameraControlSystem extends System {
     const input = entity.getComponent<Input3DComponent>(Input3DComponent.componentName);
 
     if (!transform || !camera || !control || !input) return;
+    this.zoom(entity, input);
 
     const config = control.getOrbitConfig();
     const state = control.getOrbitState();
@@ -507,73 +504,48 @@ export class OrbitCameraControlSystem extends System {
     }
   };
 
-  /**
-   * Handle mouse wheel zoom
-   */
-  private handleMouseWheel = (event: WheelEvent): void => {
-    // Zoom only when scrolling the scene surface: over UI overlays the wheel belongs to the
-    // panel (no zoom, no preventDefault, so panel scrolling keeps working).
-    if (!isSceneSurfaceEvent(event)) return;
+  // The wheel the input took since the last step: a zoom, toward the cursor when the config
+  // says so
+  private zoom(entity: Entity, input: Input3DComponent): void {
+    const wheel = input.takeWheel();
+    if (!wheel) return;
+    const control = entity.getComponent<CameraControlComponent>(
+      CameraControlComponent.componentName,
+    );
+    const config = control.getOrbitConfig();
+    const state = control.getOrbitState();
+    if (!config || !state || !config.enableZoom) return;
 
-    // Find active orbit cameras
-    const cameraEntities = this.world.getEntitiesWithComponents([
-      Camera3DComponent,
-      CameraControlComponent,
-      ActiveCameraTag,
-    ]);
+    // Positive deltaY = scroll down = zoom out (increase distance)
+    const zoomFactor = wheelZoomFactor(wheel.deltaY, config.zoomSensitivity);
+    const previous = state.goalDistance;
+    state.goalDistance = Math.max(
+      config.minDistance,
+      Math.min(config.maxDistance, state.goalDistance * zoomFactor),
+    );
 
-    for (const entity of cameraEntities) {
-      const control = entity.getComponent<CameraControlComponent>(
-        CameraControlComponent.componentName,
+    // Dolly toward the cursor: the point under the cursor on the target's plane keeps its
+    // place on screen when the target slides toward it by the share of the distance that
+    // was removed (a focal-plane dolly, which needs no depth).
+    if (config.zoomToCursor && previous > 0 && !this.targetLocks.has(entity)) {
+      const camera = entity.getComponent<Camera3DComponent>(Camera3DComponent.componentName);
+      if (!camera) return;
+      const underCursor = pointOnTargetPlane(
+        state.goalTarget,
+        state.goalAzimuth,
+        state.goalElevation,
+        previous,
+        camera.fov,
+        camera.getAspectRatio(),
+        wheel.ndcX,
+        wheel.ndcY,
       );
-      if (!control || !control.isOrbitMode()) continue;
-
-      const config = control.getOrbitConfig();
-      const state = control.getOrbitState();
-
-      if (!config || !state || !config.enableZoom) continue;
-
-      // Prevent default scrolling behavior
-      event.preventDefault();
-
-      // Calculate zoom factor based on wheel delta
-      // Positive deltaY = scroll down = zoom out (increase distance)
-      // Negative deltaY = scroll up = zoom in (decrease distance)
-      const zoomFactor = wheelZoomFactor(event.deltaY, config.zoomSensitivity);
-      const previous = state.goalDistance;
-      state.goalDistance = Math.max(
-        config.minDistance,
-        Math.min(config.maxDistance, state.goalDistance * zoomFactor),
-      );
-
-      // Dolly toward the cursor: the point under the cursor on the target's plane keeps its
-      // place on screen when the target slides toward it by the share of the distance that
-      // was removed (a focal-plane dolly, which needs no depth).
-      if (config.zoomToCursor && previous > 0 && !this.targetLocks.has(entity)) {
-        const camera = entity.getComponent<Camera3DComponent>(Camera3DComponent.componentName);
-        const surface = event.target as HTMLElement;
-        if (camera && surface.getBoundingClientRect) {
-          const rect = surface.getBoundingClientRect();
-          const ndcX = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-          const ndcY = 1 - ((event.clientY - rect.top) / rect.height) * 2;
-          const underCursor = pointOnTargetPlane(
-            state.goalTarget,
-            state.goalAzimuth,
-            state.goalElevation,
-            previous,
-            camera.fov,
-            camera.getAspectRatio(),
-            ndcX,
-            ndcY,
-          );
-          const share = 1 - state.goalDistance / previous;
-          for (let i = 0; i < 3; i++) {
-            state.goalTarget[i] += (underCursor[i] - state.goalTarget[i]) * share;
-          }
-        }
+      const share = 1 - state.goalDistance / previous;
+      for (let i = 0; i < 3; i++) {
+        state.goalTarget[i] += (underCursor[i] - state.goalTarget[i]) * share;
       }
     }
-  };
+  }
 
   /**
    * Handle mouse wheel zoom for specific entity (legacy method)

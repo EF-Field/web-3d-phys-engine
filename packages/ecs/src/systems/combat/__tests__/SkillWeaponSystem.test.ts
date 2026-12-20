@@ -138,6 +138,18 @@ describe('SkillWeaponSystem', () => {
     expect(render.visible).toBe(false);
   });
 
+  it('keeps it out of the clips it is absent in, whatever its rule', async () => {
+    skillWeapon.shown = { idle: true, fight: true };
+    skillWeapon.absentIn = ['cutscene'];
+    const playing = world.createComponent(AnimGraphComponent, {}) as AnimGraphComponent;
+    world.getEntityById(skillWeapon.host)!.addComponent(playing);
+    for (const tag of ['cutscene', 'world']) {
+      playing.current = { clip: { tags: new Set([tag]) } } as never;
+      await world.updateRender(1 / 60);
+      expect(render.visible).toBe(tag === 'world');
+    }
+  });
+
   it('shows it and plays its triggers as the cast passes their frames', async () => {
     cast.begin('ultimate');
     await step(0);

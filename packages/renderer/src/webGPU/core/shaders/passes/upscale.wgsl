@@ -2,7 +2,8 @@
 // (UpscalePass.ts): Catmull-Rom over the 4x4 texels around each output pixel, taken as five
 // bilinear taps, its overshoot clamped to the 2x2 texels nearest so edges ring no halo. A
 // browser stretching a smaller canvas filters bilinearly, which at a non-integer ratio turns
-// one-pixel strokes into a line of uneven dashes.
+// one-pixel strokes into a line of uneven dashes. Alpha, the frame's coverage (tonemap.wgsl), goes
+// with the colour.
 
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var src_sampler: sampler;
@@ -26,8 +27,8 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> UpscaleVertexOutput {
     return output;
 }
 
-fn tap(uv: vec2<f32>) -> vec3<f32> {
-    return textureSampleLevel(src, src_sampler, uv, 0.0).rgb;
+fn tap(uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(src, src_sampler, uv, 0.0);
 }
 
 @fragment
@@ -54,11 +55,11 @@ fn fs_main(input: UpscaleVertexOutput) -> @location(0) vec4<f32> {
 
     let last = vec2<i32>(size) - 1;
     let base = vec2<i32>(centre - 0.5);
-    let a = textureLoad(src, clamp(base, vec2<i32>(0), last), 0).rgb;
-    let b = textureLoad(src, clamp(base + vec2<i32>(1, 0), vec2<i32>(0), last), 0).rgb;
-    let c = textureLoad(src, clamp(base + vec2<i32>(0, 1), vec2<i32>(0), last), 0).rgb;
-    let d = textureLoad(src, clamp(base + vec2<i32>(1, 1), vec2<i32>(0), last), 0).rgb;
+    let a = textureLoad(src, clamp(base, vec2<i32>(0), last), 0);
+    let b = textureLoad(src, clamp(base + vec2<i32>(1, 0), vec2<i32>(0), last), 0);
+    let c = textureLoad(src, clamp(base + vec2<i32>(0, 1), vec2<i32>(0), last), 0);
+    let d = textureLoad(src, clamp(base + vec2<i32>(1, 1), vec2<i32>(0), last), 0);
     let lo = min(min(a, b), min(c, d));
     let hi = max(max(a, b), max(c, d));
-    return vec4<f32>(clamp(sum / weight, lo, hi), 1.0);
+    return clamp(sum / weight, lo, hi);
 }

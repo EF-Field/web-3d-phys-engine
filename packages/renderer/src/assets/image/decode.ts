@@ -1,11 +1,13 @@
 // An image file decoded to its texels exactly as authored: RGBA8, straight alpha, no color
 // conversion. A data texture (a ramp, a mask, a surface map) is read by a shader as numbers, so
-// its RGB must survive its alpha bit for bit. The browser's decoders do not guarantee that:
-// WebKit's ImageBitmap stores premultiplied texels whatever `premultiplyAlpha` asks for, so an
-// RGB under a low alpha comes back quantized (200,100,50 at alpha 3 reads 170,85,85). PNG, the
-// format every alpha-carrying texture of ours is in, is therefore decoded here.
+// its RGB must survive its alpha bit for bit. The browser does not guarantee that: a 2D canvas
+// premultiplies, and so does WebKit's ImageBitmap whatever `premultiplyAlpha` asks for, so an RGB
+// under a low alpha comes back quantized (133,51,50 at alpha 1 reads 255,0,0). The formats that
+// carry alpha are therefore decoded here: PNG, and the lossless WebP a deployed asset set
+// publishes its PNGs as.
 
 import { convertIndexedToRgb, decode, hasPngSignature } from 'fast-png';
+import { decodeWebP, isWebP } from './webp';
 
 /** Texels of an image: rows top to bottom, RGBA8, straight alpha. */
 export interface DecodedImage {
@@ -15,11 +17,15 @@ export interface DecodedImage {
 }
 
 /**
- * A PNG or, for a format without alpha such as JPEG, the browser's decode, which nothing
- * premultiplies away. Runs where `OffscreenCanvas` does: a window or a worker.
+ * The texels of a PNG, a WebP or a format without alpha, which alone is left to the browser.
+ * Runs where `OffscreenCanvas` does: a window or a worker.
  */
 export async function decodeImage(bytes: Uint8Array): Promise<DecodedImage> {
   if (hasPngSignature(bytes)) return decodePNG(bytes);
+  if (isWebP(bytes)) return decodeWebP(bytes);
+  if (!isOpaqueFormat(bytes)) {
+    throw new Error('[decodeImage] neither PNG, WebP, JPEG nor BMP');
+  }
   const bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>]), {
     premultiplyAlpha: 'none',
     colorSpaceConversion: 'none',
@@ -31,6 +37,14 @@ export async function decodeImage(bytes: Uint8Array): Promise<DecodedImage> {
   bitmap.close();
   const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
   return { width: canvas.width, height: canvas.height, data: new Uint8Array(data.buffer) };
+}
+
+// JPEG (FF D8 FF) or BMP ("BM")
+function isOpaqueFormat(bytes: Uint8Array): boolean {
+  return (
+    (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) ||
+    (bytes[0] === 0x42 && bytes[1] === 0x4d)
+  );
 }
 
 export function decodePNG(bytes: Uint8Array): DecodedImage {

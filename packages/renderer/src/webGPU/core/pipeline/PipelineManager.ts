@@ -21,6 +21,7 @@ import {
 } from './types';
 import { persistent } from '../resourceGraph';
 import { getOrCreateShadingFrameBindGroupLayout } from '../shadingResources';
+import { sceneDepthCompare } from '../../../frame/sceneDepth';
 
 // Simple cache entry for dual-layer cache
 interface SimpleCacheEntry {
@@ -316,6 +317,10 @@ export class PipelineManager {
           break;
 
         default:
+          if (this.shaderManager.readsShadingFrame(gpuKey.customShaderId)) {
+            await this.addShadingFrameBindGroups(bindGroupLayouts, gpuKey);
+            break;
+          }
           // Standard Pipeline: TIME + MVP + TEXTURE + MATERIAL + optional groups
           await this.addStandardBindGroups(bindGroupLayouts, gpuKey, semanticKey);
           break;
@@ -402,6 +407,25 @@ export class PipelineManager {
     bindGroupLayouts.push(gltfMaterialLayout);
 
     // Group 3: the shading frame (scene lighting, environment, key light shadows)
+    bindGroupLayouts.push(getOrCreateShadingFrameBindGroupLayout(this.bindGroupManager));
+  }
+
+  /**
+   * A regular-material shader that reads the shading frame: TIME + MVP + MATERIAL (in the
+   * texture group's place) + the shading frame
+   */
+  private async addShadingFrameBindGroups(
+    bindGroupLayouts: GPUBindGroupLayout[],
+    gpuKey: GpuPipelineKey,
+  ): Promise<void> {
+    for (const order of [
+      BindGroupLayoutOrder.TIME,
+      BindGroupLayoutOrder.MVP,
+      BindGroupLayoutOrder.MATERIAL,
+    ]) {
+      const layout = await this.getOrCreateBindGroupLayoutByOrder(order, gpuKey);
+      if (layout) bindGroupLayouts.push(layout);
+    }
     bindGroupLayouts.push(getOrCreateShadingFrameBindGroupLayout(this.bindGroupManager));
   }
 
@@ -745,7 +769,7 @@ export class PipelineManager {
    */
   private createVertexBufferLayoutsFromGpuKey(gpuKey: GpuPipelineKey): GPUVertexBufferLayout[] {
     // Handle GLTF vertex layout (a material family renders glTF-converted geometry, so it
-    // shares the same fixed 26-float layout)
+    // shares the same fixed glTF layout)
     if (
       gpuKey.customShaderId === 'gltf_material_shader' ||
       this.families.forShaderId(gpuKey.customShaderId)
@@ -880,7 +904,7 @@ export class PipelineManager {
     return {
       format: this.context.getDepthStencilFormat(),
       depthWriteEnabled: gpuKey.depthWrite,
-      depthCompare: gpuKey.depthCompare,
+      depthCompare: sceneDepthCompare(gpuKey.depthCompare),
       ...this.families.forShaderId(gpuKey.customShaderId)?.stencilState(gpuKey.stencil),
     };
   }

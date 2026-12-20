@@ -6,7 +6,7 @@ import { AnimGraphComponent } from '@ecs/components/rendering/AnimGraphComponent
 import { ClothComponent } from '@ecs/components/rendering/ClothComponent';
 import { ClipEffectsComponent } from '@ecs/components/rendering/ClipEffectsComponent';
 import { World } from '@ecs/core/ecs/World';
-import { clipPickOf, playClip, playGraph } from '@ecs/entities/clipPlayback';
+import { clipPickOf, playClip, playClipOver, playGraph } from '@ecs/entities/clipPlayback';
 import type { AnimGraphDef } from '@animation/graph/graph';
 import { HGRP_ANIMATOR_SCHEMA_VERSION, type HGRPAnimatorFile } from '../formats/animator';
 import { animatorGraph, characterInfoController, hgrpAnimatorStates } from '../readers/animator';
@@ -77,7 +77,7 @@ function playbackOf(character: HGRPCharacter): AnimGraphComponent | undefined {
  * too, which AnimGraphComponent.current reports only once the frame has evaluated it.
  */
 export function hgrpPlayingNow(character: HGRPCharacter): AnimPlayback | undefined {
-  const graph = playbackOf(character)?.graph;
+  const graph = playbackOf(character)?.posing;
   const model = assetRegistry.getAssetDescriptor<'gltf'>(character.assetId)?.rawData as
     | GLTFModel
     | undefined;
@@ -146,9 +146,21 @@ export function playHGRPClip(
 }
 
 /**
+ * Plays `clip` over the locomotion of a character under control, once or looped, until it is
+ * asked to do something (playClipOver). The bone cloth stays as it is.
+ */
+export function playHGRPClipOver(character: HGRPCharacter, clip: string, loop: boolean): boolean {
+  const entity = character.entity;
+  if (!entity) return false;
+  const state = animatorOf(character)?.statesOf(clip)[0];
+  return playClipOver(entity, pickedGraph(clip, state, loop), { clip, state: state?.path, loop });
+}
+
+/**
  * Turns the bone cloth on or off for the clip the character plays: under its own clips as
  * `ownClipCloth` says, under any other as `borrowedClipCloth` does. With no clip picked the
- * character moves under its own animator (its states, its locomotion), which counts as its own.
+ * character moves under its own animator (its states, its locomotion), which counts as its own,
+ * as does a clip played over it.
  */
 export function applyHGRPClipCloth(character: HGRPCharacter): void {
   const entity = character.entity;
@@ -157,6 +169,7 @@ export function applyHGRPClipCloth(character: HGRPCharacter): void {
   const clip = clipPickOf(entity)?.clip;
   const own =
     clip === undefined ||
+    entity.tryGetComponent(AnimGraphComponent)?.over !== undefined ||
     character.source.clips.some((source) => source.own && source.name === clip);
   cloth.enabled = own ? character.ownClipCloth : character.borrowedClipCloth;
 }

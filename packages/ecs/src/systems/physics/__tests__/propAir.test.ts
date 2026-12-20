@@ -398,6 +398,7 @@ describe('prop air', () => {
         effects: new Map(),
         loaded: new Map(),
         models: new Map(),
+        rendererVfx: new Map(),
         durations: new Map(),
         values: new Map(),
       },

@@ -24,6 +24,7 @@ struct ShadowCamera {
 struct CasterOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) uv0: vec2<f32>,
+    @location(1) uv1: vec2<f32>,
 }
 
 @vertex
@@ -33,12 +34,14 @@ fn vs_main(input: GLTFVertexInput, instance: InstanceInput) -> CasterOutput {
     var output: CasterOutput;
     output.position = shadow_camera.light_view_proj * vec4<f32>(world, 1.0);
     output.uv0 = input.texcoord_0;
+    output.uv1 = input.texcoord_1;
     return output;
 }
 
 @fragment
 fn fs_cutout(input: CasterOutput) {
-    let alpha = textureSample(base_color_texture, base_color_sampler, input.uv0).a *
+    let uv = gltf_map_uv(input.uv0, input.uv1, material.uv_sets.x, material.base_color_tiling);
+    let alpha = textureSample(base_color_texture, base_color_sampler, uv).a *
         material.base_color_factor.a;
     if alpha < material.alpha_cutoff {
         discard;

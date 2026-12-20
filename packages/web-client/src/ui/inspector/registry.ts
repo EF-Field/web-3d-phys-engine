@@ -1,65 +1,67 @@
+import { SelectionMarkerComponent } from '@ecs/components/rendering/SelectionMarkerComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
-import type { FolderApi, Pane } from 'tweakpane';
+import type { World } from '@ecs/core/ecs/World';
 import { forceFieldInspector, meshRenderInspector, transform3DInspector } from './builtins';
-import { buildInspectorFields, type InspectorField } from './fields';
+import type { InspectorField } from './fields';
 
 // What one component type exposes to the entity inspector. A component becomes editable by
 // declaring this once; nothing else in the UI names the component or its accessors. Fields that
 // depend on what the component holds (which shape a region is) are given as a function of it,
-// read when its folder is built.
+// read when its widgets are built.
 export interface ComponentInspector<C> {
   componentName: string;
   title: string;
   fields: readonly InspectorField<C>[] | ((component: C) => readonly InspectorField<C>[]);
 }
 
-interface RegisteredInspector {
-  componentName: string;
+/** A component of an entity with what it exposes; each field takes that component. */
+export interface InspectedComponent {
   title: string;
-  build(folder: FolderApi, component: unknown): void;
+  component: unknown;
+  fields: readonly InspectorField<unknown>[];
 }
 
-const inspectors = new Map<string, RegisteredInspector>();
+const inspectors = new Map<string, ComponentInspector<unknown>>();
 
 /**
- * Make a component type editable in the entity tab. The component's type is erased here — the
- * single cast in this file — so that the registry can hold every component kind while each
+ * Make a component type editable in the entity inspectors. The component's type is erased here —
+ * the single cast in this file — so that the registry can hold every component kind while each
  * declaration stays checked against its own component at the point it is written.
  */
 export function registerComponentInspector<C>(inspector: ComponentInspector<C>): void {
-  inspectors.set(inspector.componentName, {
-    componentName: inspector.componentName,
-    title: inspector.title,
-    build: (folder, component) => {
-      const { fields } = inspector;
-      const typed = component as C;
-      buildInspectorFields(folder, typed, typeof fields === 'function' ? fields(typed) : fields);
-    },
-  });
+  inspectors.set(inspector.componentName, inspector as ComponentInspector<unknown>);
 }
 
 registerComponentInspector(transform3DInspector);
 registerComponentInspector(meshRenderInspector);
 registerComponentInspector(forceFieldInspector);
 
-export function hasInspectableComponent(entity: Entity): boolean {
-  for (const componentName of inspectors.keys()) {
-    if (entity.hasComponent(componentName)) {
-      return true;
-    }
+/** The inspectable components the entity carries. */
+export function inspectedComponents(entity: Entity): InspectedComponent[] {
+  const found: InspectedComponent[] = [];
+  for (const { componentName, title, fields } of inspectors.values()) {
+    if (!entity.hasComponent(componentName)) continue;
+    const component: unknown = entity.getComponent(componentName);
+    found.push({
+      title,
+      component,
+      fields: typeof fields === 'function' ? fields(component) : fields,
+    });
   }
-  return false;
+  return found;
 }
 
-/**
- * Build one folder per inspectable component the entity carries.
- */
-export function buildEntityInspector(parent: FolderApi | Pane, entity: Entity): void {
-  for (const inspector of inspectors.values()) {
-    if (!entity.hasComponent(inspector.componentName)) {
-      continue;
-    }
-    const folder = parent.addFolder({ title: inspector.title, expanded: true });
-    inspector.build(folder, entity.getComponent(inspector.componentName));
-  }
+/** Every entity of the world with something to inspect; an outline (`showBounds`) is not one. */
+export function inspectableEntities(world: World): Entity[] {
+  const names = [...inspectors.keys()];
+  return world.getEntitiesByCondition(
+    (entity) =>
+      names.some((name) => entity.hasComponent(name)) &&
+      !entity.hasComponent(SelectionMarkerComponent.componentName),
+  );
+}
+
+export function entityTitle(entity: Entity): string {
+  const label = entity.getLabel();
+  return label ? `${label} (${entity.type})` : `${entity.type} #${entity.numericId}`;
 }

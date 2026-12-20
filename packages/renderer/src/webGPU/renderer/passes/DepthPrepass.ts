@@ -4,6 +4,7 @@ import { Inject, ServiceTokens } from '../../core/decorators';
 import { WebGPUContext } from '../../core/WebGPUContext';
 import gltfMorphingShader from '../../core/shaders/core/gltf_morphing.wgsl';
 import gltfSkinningShader from '../../core/shaders/core/gltf_skinning.wgsl';
+import unityUvShader from '../../core/shaders/core/unity_uv.wgsl';
 import depthPrepassShader from '../../core/shaders/passes/depth_prepass.wgsl';
 import { BindGroupManager } from '../../core/BindGroupManager';
 import { GeometryManager } from '../../core/GeometryManager';
@@ -18,6 +19,7 @@ import {
   getOrCreateEmptyBindGroup,
   getOrCreateEmptyBindGroupLayout,
 } from '../../core/shadingResources';
+import { SCENE_DEPTH_CLEAR, sceneDepthCompare } from '../../../frame/sceneDepth';
 
 // A renderable a material family draws into the prepass
 /**
@@ -32,16 +34,22 @@ export interface PrepassDraw {
   dissolveGroup?: GPUBindGroup;
 }
 
-/** The prepass depth texture is recreated on resize, so its view arrives as a closure. */
+/** The prepass targets are recreated on resize, so their views arrive as closures. */
 export interface DepthPrepassTargets {
   getDepthView(): GPUTextureView;
+  getVelocityView(): GPUTextureView;
 }
+
+// Screen motion since the previous frame (passes/depth_prepass.wgsl fs_main): a uv offset
+// and a view distance, which half floats hold to well under a pixel
+export const VELOCITY_FORMAT: GPUTextureFormat = 'rgba16float';
 
 /**
  * Depth Prepass
  *
  * Renders the material families' prepass draws (MaterialFamily.depth: the HGRP character's
- * opaque + mask draws) depth-only into its own depth texture,
+ * opaque + mask draws) into its own depth texture and their screen motion into the velocity
+ * target the TAA reads,
  * which the forward pass samples for screen-space effects — the depth rim needs the scene
  * depth around a fragment while that fragment is being shaded, which the forward pass's own
  * depth attachment cannot provide. The game runs the same structure (its opaque materials
@@ -108,10 +116,18 @@ export class DepthPrepass {
     const renderPass = commandEncoder.beginRenderPass({
       label: 'depth_prepass',
       timestampWrites: this.gpuPassTimer.timestampWrites(commandEncoder, 'depthPrepass'),
-      colorAttachments: [],
+      // Cleared to w = 0: no character here, the TAA reprojects by the depth alone
+      colorAttachments: [
+        {
+          view: this.targets.getVelocityView(),
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+          loadOp: 'clear',
+          storeOp: 'store',
+        },
+      ],
       depthStencilAttachment: {
         view: this.targets.getDepthView(),
-        depthClearValue: 1.0,
+        depthClearValue: SCENE_DEPTH_CLEAR,
         depthLoadOp: 'clear',
         depthStoreOp: 'store',
       },
@@ -189,7 +205,7 @@ export class DepthPrepass {
         label: 'depth_prepass_shader',
         // Standalone pass source, so the shared skinning fragment and the dissolve clip are
         // spliced in here rather than through the material-shader include machinery
-        code: `${gltfMorphingShader}\n${gltfSkinningShader}\n${depth.clipWgsl()}\n${depthPrepassShader}`,
+        code: `${gltfMorphingShader}\n${gltfSkinningShader}\n${unityUvShader}\n${depth.clipWgsl()}\n${depthPrepassShader}`,
       });
       this.shaderModules.set(family, module);
     }
@@ -227,17 +243,22 @@ export class DepthPrepass {
         entryPoint: dissolve ? 'vs_dissolve' : 'vs_main',
         buffers: [createGltfVertexBufferLayout()],
       },
-      // Depth-only: no color target. The solid pipeline has no fragment stage at all; the
-      // dissolve one discards what the color pass dissolves. Cull nothing so open/double-sided
-      // surfaces (skirts, hair cards) leave complete depth.
+      // The solid pipeline writes the velocity; the dissolve one discards what the color pass
+      // dissolves and writes no velocity (a dissolve is brief, the TAA falls back on the
+      // depth there). Cull nothing so open/double-sided surfaces (skirts, hair cards) leave
+      // complete depth.
       fragment: dissolve
-        ? { module: shaderModule, entryPoint: 'fs_dissolve', targets: [] }
-        : undefined,
+        ? {
+            module: shaderModule,
+            entryPoint: 'fs_dissolve',
+            targets: [{ format: VELOCITY_FORMAT, writeMask: 0 }],
+          }
+        : { module: shaderModule, entryPoint: 'fs_main', targets: [{ format: VELOCITY_FORMAT }] },
       primitive: { topology: 'triangle-list', cullMode: 'none', frontFace: 'ccw' },
       depthStencil: {
         format: this.context.getPrepassDepthFormat(),
         depthWriteEnabled: true,
-        depthCompare: 'less',
+        depthCompare: sceneDepthCompare('less'),
       },
     };
   }

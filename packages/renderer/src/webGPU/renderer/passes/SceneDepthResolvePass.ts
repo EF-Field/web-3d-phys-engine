@@ -3,6 +3,7 @@ import { Inject, ServiceTokens } from '../../core/decorators';
 import { RenderPipelineCache, RenderPipelineRequest } from '../../core/pipeline/PipelineCache';
 import { GPUPassTimer } from '../../core/GPUPassTimer';
 import { WebGPUContext } from '../../core/WebGPUContext';
+import { SCENE_DEPTH_CLEAR } from '../../../frame/sceneDepth';
 
 export interface SceneDepthResolveTargets {
   /** The forward pass's depth-stencil texture, read through its depth aspect */
@@ -43,7 +44,7 @@ export class SceneDepthResolvePass {
       colorAttachments: [],
       depthStencilAttachment: {
         view: this.targets.getSceneDepthView(),
-        depthClearValue: 1.0,
+        depthClearValue: SCENE_DEPTH_CLEAR,
         depthLoadOp: 'clear',
         depthStoreOp: 'store',
       },

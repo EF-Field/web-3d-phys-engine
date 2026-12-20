@@ -9,7 +9,8 @@
 // HGRP/Effect/VFXCaptureMesh (the afterimage ghosts) is this shader under a subset of its
 // properties: its ForwardOnly pass (_USE_FRESNEL, _USE_DISSOLVE, _USE_MASK
 // _USE_SCREENUV) computes the same color, rim, dissolve and output. Its screen UV subtracts
-// _OverrideLocalPos.y, which VFXAdvance's does not, so the screen UV set is not wired for it.
+// _OverrideLocalPos.y, which VFXAdvance's does not: it has its own screen UV fragment
+// (lighting/hgrp/vfxcapturemesh_screen_uv.wgsl).
 //
 //   streams   TEXCOORD0/1 are float4. uv0 = T0.xy; uv1 = lerp(T1.xy, T0.zw, InParticle);
 //             custom1 = T1 × InParticle

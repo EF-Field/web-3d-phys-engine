@@ -1,7 +1,7 @@
 // The opaque scene's depth written into the scene depth texture (SceneDepthResolvePass.ts): a
 // fullscreen triangle whose fragment depth is the forward target's depth at that pixel. A copy
-// cannot do it — the forward target is depth24plus-stencil8 and the scene depth depth24plus,
-// neither of which a texture copy may read or write.
+// cannot do it — the forward target also holds a stencil, and a copy between formats is not
+// allowed.
 
 @group(0) @binding(0) var forward_depth: texture_depth_2d;
 

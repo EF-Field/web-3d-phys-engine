@@ -1,5 +1,10 @@
 import { paramLayout, paramStructWGSL } from '../../../params/layout';
-import { shaderParamsLayout, shaderParamsWGSL } from './params';
+import {
+  SHADER_PARAMS_GROUP,
+  SHADING_FRAME_SHADER_PARAMS_GROUP,
+  shaderParamsLayout,
+  shaderParamsWGSL,
+} from './params';
 import { resolveShaderFragment, type ShaderFragmentSource } from './registry';
 import type { ShaderModule } from './types/shader';
 
@@ -17,7 +22,10 @@ export function composeShaderSource(module: ShaderModule, families?: ShaderFragm
     }
     parts.push(`// === ${include} ===\n${source.trim()}`);
   }
-  const params = shaderParamsWGSL(shaderParamsLayout(module.runtimeParams));
+  const params = shaderParamsWGSL(
+    shaderParamsLayout(module.runtimeParams),
+    module.shadingFrame ? SHADING_FRAME_SHADER_PARAMS_GROUP : SHADER_PARAMS_GROUP,
+  );
   if (params) {
     parts.push(`// === generated: ${module.id} runtimeParams ===\n${params}`);
   }

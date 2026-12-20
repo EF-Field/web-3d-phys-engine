@@ -1,4 +1,4 @@
-import { MeshoptSimplifier } from 'meshoptimizer';
+import { MeshoptSimplifier } from 'meshoptimizer/meshopt_simplifier.module.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { collisionMesh } from '../collisionMesh';
 

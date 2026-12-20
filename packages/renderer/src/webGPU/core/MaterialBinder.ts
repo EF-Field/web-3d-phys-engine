@@ -1,4 +1,4 @@
-import { GLTFMaterial } from '../../assets/GltfModel';
+import { GLTFMaterial, type TextureUv } from '../../assets/GltfModel';
 import { RenderData } from '../../frame/types';
 import { FLOW_MATERIAL_FLOATS, type FlowMaterial, packFlowMaterial } from '../../material/flow';
 import { ICON_MATERIAL_FLOATS, type IconMaterial, packIconMaterial } from '../../material/icon';
@@ -34,6 +34,8 @@ import { BufferType } from './types';
 export interface MaterialBindings {
   group2?: GPUBindGroup;
   group3?: GPUBindGroup;
+  // Group 3 is the shading frame, which the pass drawing the material supplies
+  shadingFrame?: boolean;
 }
 
 // What material resolution reads off a draw: the material and its identity key. A mesh
@@ -47,6 +49,10 @@ const PROCEDURAL_MATERIAL_LAYOUT_ID = 'proceduralMaterialBindGroupLayout';
 
 export type MaterialSource = Pick<RenderData, 'material' | 'materialKey'> &
   Partial<Pick<RenderData, 'entityId' | 'assetId'>>;
+
+// struct GLTFPBRMaterial (core/gltf_types.wgsl): six vec4s
+const GLTF_MATERIAL_FLOATS = 24;
+const PLAIN_UV: TextureUv = { uvSet: 0, scale: [1, 1], offset: [0, 0] };
 
 /**
  * Material Binder
@@ -97,6 +103,12 @@ export class MaterialBinder {
     const family = this.families.of(renderable.material.materialType);
     if (family) {
       return { group2: family.bindMaterial(renderable) };
+    }
+    if (this.shaderManager.readsShadingFrame(renderable.material.customShaderId)) {
+      return {
+        group2: this.ensureRegularMaterialBindGroup(renderable) ?? undefined,
+        shadingFrame: true,
+      };
     }
     return {
       group2: this.ensureTextureBindGroup(renderable),
@@ -239,7 +251,7 @@ export class MaterialBinder {
     // Create material uniform buffer for GLTF PBR material
     const materialBuffer = this.bufferManager.createCustomBuffer(scoped(materialId, 'params'), {
       type: BufferType.UNIFORM,
-      size: 64, // Size for GLTFPBRMaterial struct
+      size: GLTF_MATERIAL_FLOATS * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
@@ -320,7 +332,7 @@ export class MaterialBinder {
     );
 
     // Update material buffer with GLTF PBR material data from renderable
-    const materialData = new Float32Array(16); // 16 floats for GLTFPBRMaterial
+    const materialData = new Float32Array(GLTF_MATERIAL_FLOATS);
     let offset = 0;
 
     // base_color_factor (4 floats) - with fallback to default values
@@ -351,11 +363,13 @@ export class MaterialBinder {
     // alpha_cutoff (1 float) - with fallback to default
     materialData[offset++] = gltfMaterial.alphaCutoff ?? 0.5;
 
-    // padding (4 floats to align to 16-byte boundary)
-    materialData[offset++] = 0.0;
-    materialData[offset++] = 0.0;
-    materialData[offset++] = 0.0;
-    materialData[offset++] = 0.0;
+    // base_color_tiling, surface_tiling and uv_sets (3 vec4s)
+    const { baseColorUv = PLAIN_UV, surfaceUv = PLAIN_UV } = gltfMaterial;
+    for (const { scale, offset: shift } of [baseColorUv, surfaceUv]) {
+      materialData.set([...scale, ...shift], offset);
+      offset += 4;
+    }
+    materialData.set([baseColorUv.uvSet, surfaceUv.uvSet], offset);
 
     // Write material data to buffer
     this.device.queue.writeBuffer(materialBuffer, 0, materialData);
@@ -438,7 +452,7 @@ export class MaterialBinder {
     return this.bindGroupManager.ensureBindGroup(bindGroupId, () => {
       // Always provide a texture bind group for regular materials, even if no specific texture.
       // A named texture is any image registered with the AssetRegistry, uploaded on first use.
-      const texture = this.resolveTexture(textureId, 'gltf_default_white');
+      const texture = this.resolveTexture(textureId, 'default_white_texture');
 
       // Get sampler and bind group layout
       const sampler = this.textureManager.getSampler('linear');

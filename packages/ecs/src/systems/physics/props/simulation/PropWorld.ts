@@ -1,7 +1,7 @@
 import { loadKernels } from '@kernels/load';
 import type { KernelModule } from '@kernels/module';
 import { Physics } from '@physics';
-import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import type RAPIER from '@dimforge/rapier3d-simd/rapier.js';
 import { SpatialIndex } from '../../../../core/spatial/SpatialIndex';
 import type { Vec3 } from '../../../../types/types';
 import {
@@ -330,8 +330,7 @@ export class PropWorld {
   ) {}
 
   static async create(): Promise<PropWorld> {
-    const rapier = (await import('@dimforge/rapier3d-simd-compat')).default;
-    await rapier.init();
+    const rapier = (await import('@dimforge/rapier3d-simd/rapier.js')).default;
     // Gravity in metres; each body scales it by its field's units per metre
     return new PropWorld(
       rapier,

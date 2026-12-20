@@ -12,12 +12,8 @@ import type { Vec3 } from '@ecs/types/types';
 import { applyHGRPClipCloth } from '@hgrp/prefabs/animator';
 import { hgrpCharacterBreakable, makeHGRPBreakable } from '@hgrp/prefabs/breakable';
 import { HGRPCharacter, type HGRPLoadProgress, hasHGRPAvatar } from '@hgrp/prefabs/character';
-import {
-  type HGRPEnemyLibrary,
-  hgrpEnemyBreakable,
-  loadHGRPEnemy,
-  roamHGRPEnemy,
-} from '@hgrp/prefabs/enemies';
+import { type HGRPEnemyLibrary, hgrpEnemyBreakable, roamHGRPEnemy } from '@hgrp/prefabs/enemies';
+import { loadHGRPLibraryModel } from '@hgrp/prefabs/libraryModel';
 import { loadHGRPCharacter, unloadHGRPCharacter } from '@hgrp/prefabs/lifecycle';
 import { LOCOMOTION_STAND } from '@hgrp/readers/locomotion';
 import type { ParamSchema, ParamValues } from '@renderer/params/schema';
@@ -188,6 +184,11 @@ async function listed(model: EnemyModel, load: (report?: LoadReport) => Promise<
     loads.delete(assetId);
     notifyLoadProgress();
   }
+}
+
+/** The entities of the enemies about. */
+export function hgrpEnemyEntities(): Entity[] {
+  return enemies.flatMap(({ entity }) => (entity ? [entity] : []));
 }
 
 /** The enemies on the stage, counted. */
@@ -388,7 +389,7 @@ function ownBody(id: string): EnemyBody {
     async enter(world, home, wander, breaks, gone, report) {
       const source = library!.source(id);
       const { movement } = await hgrpContent().gameplaySettings();
-      entity = await loadHGRPEnemy(world, source, report);
+      entity = await loadHGRPLibraryModel(world, source, report);
       await Promise.all([
         makeHGRPBreakable(world, hgrpEnemyBreakable(source, entity), breaks),
         preloadEntities([entity]),

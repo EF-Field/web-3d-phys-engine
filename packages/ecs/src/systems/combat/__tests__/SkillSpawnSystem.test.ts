@@ -1,5 +1,6 @@
 import type { AnimationClip } from '@animation/clip/types';
 import { compileAnimGraph } from '@animation/graph/program';
+import type { EntityRenderVfxAsset } from '@renderer/assets/vfx/resources';
 import { mat4, quat, vec3 } from 'gl-matrix';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { SkillCastComponent } from '../../../components/combat/SkillCastComponent';
@@ -14,6 +15,7 @@ import {
 import { SpawnedHostComponent } from '../../../components/combat/SpawnedHostComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { AnimGraphComponent } from '../../../components/rendering/AnimGraphComponent';
+import { EntityRenderVfxComponent } from '../../../components/rendering/EntityRenderVfxComponent';
 import { ParticleEffectComponent } from '../../../components/rendering/ParticleEffectComponent';
 import {
   type SkillEffectAction,
@@ -60,6 +62,7 @@ const glow: SkillEffectAction = {
     scale: [1, 1, 1],
   },
   release: { byAction: false, interruptTime: 0, unpackPosition: true, unpackRotation: true },
+  wornBy: 'host',
 };
 
 const shot: ProjectileTemplate = {
@@ -73,6 +76,10 @@ const shot: ProjectileTemplate = {
   finishDuration: 0,
   finishDistance: 0,
   skill: 'projectile:shot',
+  radius: 0.2,
+  sounds: {},
+  onHit: [],
+  onReach: [],
 };
 
 describe('SkillSpawnSystem', () => {
@@ -108,6 +115,7 @@ describe('SkillSpawnSystem', () => {
             [shot.skill, [glow]],
           ]),
           loaded: new Map([['glow', { effect: effect(system({ duration: 0.2 })), resources }]]),
+          rendererVfx: new Map(),
           durations: new Map([['field', 0.5]]),
           models: new Map(),
           values: new Map(),
@@ -164,6 +172,14 @@ describe('SkillSpawnSystem', () => {
     expect(field.getComponent<SkillCastComponent>(SkillCastComponent.componentName).skill).toBe(
       'field',
     );
+  });
+
+  it('bears an entity as old as the cast is past its birth, so it dies on time', async () => {
+    cast.begin('ult');
+    await at(2 * STEP + 0.3);
+    const [field] = hosts();
+    const { age } = field.getComponent<SpawnedHostComponent>(SpawnedHostComponent.componentName);
+    expect(age).toBeCloseTo(0.3);
   });
 
   it('plays the spawned entity’s skill effects on it, with no skeleton', async () => {
@@ -510,5 +526,43 @@ describe('SkillSpawnSystem', () => {
     await at(0);
     const [spawned] = hosts();
     expect(pointOf(spawned)).toEqual([13, 0, 0]);
+  });
+
+  it('plays and stops an effect’s render VFX on the entity kept under a key', async () => {
+    const hide = { effect: { name: 'hide' } } as EntityRenderVfxAsset;
+    setUp(
+      [
+        {
+          kind: 'entity',
+          start: 0,
+          entity: { id: 'field', lifetime: 5, tags: [] },
+          key: 'double',
+          skill: undefined,
+          at: root(),
+          facing: { kind: 'forward', of: 'source' },
+          clampToXZ: false,
+          rotationOffset: quat.create(),
+        },
+        { kind: 'wear', start: 0, end: 0.5, effect: 'cloak', on: { context: 'double' } },
+      ],
+      {
+        loaded: new Map([['cloak', { effect: { ...effect(), entityVfx: ['hide'] }, resources }]]),
+        rendererVfx: new Map([['hide', hide]]),
+        models: new Map([
+          ['field', { assetId: 'model', skinned: false, scale: 1, program: undefined }],
+        ]),
+      },
+    );
+    cast.begin('ult');
+    await at(0);
+    const [double] = hosts();
+    const vfx = double.getComponent<EntityRenderVfxComponent>(
+      EntityRenderVfxComponent.componentName,
+    );
+    expect(vfx.effects.get('hide')).toBe(hide);
+    expect(vfx.timeline).toMatchObject([
+      { kind: 'play', name: 'hide', at: 0, owner: 'cloak' },
+      { kind: 'stop', name: 'hide', at: 0.5, owner: 'cloak' },
+    ]);
   });
 });

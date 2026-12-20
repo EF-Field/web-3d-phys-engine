@@ -71,6 +71,9 @@ export interface SkillEffectAction {
   end: number;
   placement: SkillEffectPlacement;
   release: SkillEffectRelease;
+  // Whose renderers wear the effect's entity render VFX: the host's own, or those of the weapon
+  // it carries (a weapon effect)
+  wornBy: 'host' | 'weapon';
 }
 
 export interface LoadedSkillEffect {

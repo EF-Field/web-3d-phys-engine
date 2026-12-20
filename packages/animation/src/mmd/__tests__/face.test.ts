@@ -64,8 +64,40 @@ describe('MMD expressions on a face rig', () => {
     run.seek(0.5);
     expect(run.facial(rig, pose, out)).toBeUndefined();
     run.seek(1.5);
-    expect(run.facial(rig, pose, out)).toBe(true);
+    expect(run.facial(rig, pose, out)).toEqual({ pausesBlink: true, lips: undefined });
     // eye and mouth from the motion; the brow keeps the resting pose
     expect(Array.from(out).map((v) => Math.round(v * 100) / 100)).toEqual([0, 0.5, 0.4, 0.5]);
+  });
+});
+
+describe('lips of a motion file', () => {
+  const lips = mmdFacialSampler(new Map([['a', track([0], [0.4])]]), table, rig)!;
+  const running = (kinds: ('face' | 'lip')[]) => {
+    const sequence = emptySequence();
+    for (const { kind, items } of sequence.tracks) {
+      if ((kinds as string[]).includes(kind)) items.push({ source: kind, start: 0, in: 0, out: 1 });
+    }
+    const run = new SequenceRun(sequence, (x) => x);
+    const face = mmdFacialSampler(new Map([['blink', morphs.get('blink')!]]), table, rig)!;
+    run.facialOf = (source) => (source === 'lip' ? lips : face);
+    run.seek(0.5);
+    return run;
+  };
+  const rounded = (out: Float32Array) => Array.from(out, (v) => Math.round(v * 100) / 100);
+
+  it('take the whole mouth and leave the rest of the face as the clip has it', () => {
+    const out = Float32Array.of(0.2, 0.8, 0.9, 0.1);
+    const face = running(['lip']).facial(rig, pose, out)!;
+    expect(rounded(out)).toEqual([0.2, 0.8, 0.4, 0.1]);
+    expect(face.pausesBlink).toBe(false);
+    expect(face.lips!.share).toBe(1);
+    expect(rounded(face.lips!.weights)).toEqual([0, 0, 0.4, 0]);
+  });
+
+  it('add to a face track over the resting pose, whatever the clip does', () => {
+    const out = Float32Array.of(0.2, 0.8, 0.9, 0.1);
+    const face = running(['face', 'lip']).facial(rig, pose, out);
+    expect(rounded(out)).toEqual([0, 0.5, 0.4, 0.5]);
+    expect(face).toEqual({ pausesBlink: true, lips: undefined });
   });
 });

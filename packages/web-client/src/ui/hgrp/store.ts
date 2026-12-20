@@ -1,3 +1,4 @@
+import type { HGRPCharacter } from '@hgrp/prefabs/character';
 import {
   addHGRPCloud,
   AIR_WAVE_PARAMS,
@@ -11,23 +12,22 @@ import {
   setHGRPAirWaves,
 } from '../../stages/hgrp/air';
 import { paramDefaults } from '@renderer/params/schema';
-import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
+import { endClipOver } from '@ecs/entities/clipPlayback';
 import { AnimGraphComponent } from '@ecs/components/rendering/AnimGraphComponent';
-import { ActiveCameraTag } from '@ecs/components/rendering/camera/ActiveCameraTag';
-import { Camera3DComponent } from '@ecs/components/rendering/camera/Camera3DComponent';
-import { CameraControlComponent } from '@ecs/components/rendering/camera/CameraControlComponent';
-import { Entity } from '@ecs/core/ecs/Entity';
 import { World } from '@ecs/core/ecs/World';
 import { PROP_RATES, type PropRate } from '@ecs/systems/physics/props/protocol';
 import { PropWorldSystem } from '@ecs/systems/physics/props/main/PropWorldSystem';
-import type { WebGPURenderSystem } from '@ecs/systems/rendering/WebGPURenderSystem';
-import { isMobileDevice } from '@ecs/utils/platform';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
-import { Game } from '../../game/Game';
-import type { GameLoop } from '../../game/GameLoop';
 import { extractLights } from '@ecs/systems/rendering/lightExtraction';
 import { AnimationClip } from '@animation/clip/types';
 import { createStore } from 'zustand/vanilla';
+import {
+  downloadJson,
+  forgetStored,
+  openJson,
+  readStored,
+  writeStored,
+} from '../workbench/overrides';
 import { GLTFModel } from '@renderer/assets/GltfModel';
 import { hgrpRefreshPermutation, HGRPMaterialDescriptor } from '@hgrp/render/material/descriptor';
 import {
@@ -46,7 +46,7 @@ import {
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import { bloomSettings } from '@renderer/webGPU/renderer/passes/BloomPass';
 import { requestFrameHold } from '@renderer/webGPU/renderer/passes/DebugViewPass';
-import { tonemapSettings } from '@renderer/webGPU/renderer/passes/TonemapPass';
+import { gradingSettings } from '@renderer/webGPU/renderer/passes/grading';
 import { sceneEnvironment } from '@renderer/webGPU/renderer/sceneEnvironment';
 import {
   HGRP_HDRIS,
@@ -147,15 +147,21 @@ import { applyFloorSettings, floorSettings } from '../../stages/backdrop';
 import {
   HGRP_LIGHT_PAGES,
   hgrpLightRig,
+  hgrpRigLights,
   hgrpLoadedLightCount,
+  resetHGRPRigLights,
   setHGRPLightPage,
+  setHGRPRigLight,
 } from '../../stages/hgrp/lightPage';
 import {
   applyLookPreset,
+  applyLookPresetSection,
   exportLook,
   HGRPLookPreset,
+  type HGRPLookSection,
   importLook,
   lookPresets,
+  defaultLookId,
   onLookPresetsChange,
   removeLookPreset,
   saveLookPreset,
@@ -167,6 +173,7 @@ import {
   hgrpPlayingNow,
   pickHGRPPlayingClip,
   playHGRPClip,
+  playHGRPClipOver,
   setHGRPPlaying,
   applyHGRPClipCloth,
 } from '@hgrp/prefabs/animator';
@@ -205,13 +212,20 @@ import {
   hgrpPreviewEyes,
   leaveHGRPPreviewEyes,
 } from '../../stages/hgrp/previewEyes';
+import { hgrpCutscenes } from '../../stages/hgrp/cutscene';
 import { cameraViews } from '../camera/views';
 import type { Text } from '../i18n/text';
 import { frameSampleStore } from './frameSample';
+import { captureScene, type ScreenshotOutcome } from '../workbench/screenshot';
+import {
+  connectWorkbenchWorld,
+  getActiveCameraComponents,
+  workbenchWorld,
+} from '../workbench/world';
 import { motionFileId } from './motionFile';
 import { keepEqual } from './keepEqual';
 import { connectPreferences } from './preferences';
-import { isUIHidden, onUIHiddenChange, setUIHidden } from '../visibility';
+import { isUIHidden, onUIHiddenChange } from '../visibility';
 
 const INSPECTOR_TABS = [
   'stage',
@@ -220,6 +234,7 @@ const INSPECTOR_TABS = [
   'scene',
   'physics',
   'mmd',
+  'export',
   'debug',
 ] as const;
 export type InspectorTabId = (typeof INSPECTOR_TABS)[number];
@@ -290,32 +305,29 @@ export interface WorkbenchControl {
   timeScale: number;
 }
 
+/** What there is to put on the stage: its characters, or a cutscene that takes it whole. */
+export type RosterTabId = 'characters' | 'cutscenes';
+
 export interface WorkbenchLayoutState {
   topBarOpen: boolean;
   rosterOpen: boolean;
+  // What the left panel lists
+  rosterTab: RosterTabId;
+  // The groups of cutscenes folded away
+  foldedCutscenes: readonly string[];
+  // Story cutscenes load the level they are set in
+  cutsceneLevels: boolean;
   transportOpen: boolean;
   inspectorOpen: boolean;
   inspectorTab: InspectorTabId;
   fpsVisible: boolean;
-  frameCap: FrameCap;
   // Ticks a simulated second the loose props are stepped at
   physicsRate: PropRate;
-  pixelRatio: PixelRatio;
   // The bone cloth under clips borrowed from another character (own clips never simulate it)
   clothOwnClips: boolean;
   clothBorrowedClips: boolean;
   stateMachineOpen: boolean;
 }
-
-/** The render frame rate cap; 0 renders at the display's own rate. */
-export type FrameCap = 0 | 30 | 60;
-
-export const FRAME_CAPS: readonly FrameCap[] = [30, 60, 0];
-
-/** Canvas pixels per CSS pixel; 0 is the device's own ratio. */
-export type PixelRatio = 0 | 0.5 | 0.75 | 1 | 1.5 | 2;
-
-export const PIXEL_RATIOS: readonly PixelRatio[] = [0.5, 0.75, 1, 1.5, 2, 0];
 
 const LAYOUT_STORAGE_KEY = 'hgrp-workbench-layout-v2';
 
@@ -323,14 +335,14 @@ function layoutDefaults(): WorkbenchLayoutState {
   return {
     topBarOpen: true,
     rosterOpen: true,
+    rosterTab: 'characters',
+    foldedCutscenes: [],
+    cutsceneLevels: true,
     transportOpen: true,
     inspectorOpen: false,
     inspectorTab: 'stage',
     fpsVisible: true,
-    frameCap: 0,
     physicsRate: 30,
-    // A phone's native ratio (3 on most) draws more pixels than a desktop 1080p screen
-    pixelRatio: isMobileDevice() ? 2 : 0,
     // Off until the user turns it on: the cloth is a GPU pass of its own, which a phone cannot
     // spare
     clothOwnClips: false,
@@ -348,6 +360,14 @@ function readLayoutMemory(): WorkbenchLayoutState {
     return {
       topBarOpen: typeof parsed.topBarOpen === 'boolean' ? parsed.topBarOpen : defaults.topBarOpen,
       rosterOpen: typeof parsed.rosterOpen === 'boolean' ? parsed.rosterOpen : defaults.rosterOpen,
+      rosterTab: parsed.rosterTab === 'cutscenes' ? 'cutscenes' : defaults.rosterTab,
+      foldedCutscenes: Array.isArray(parsed.foldedCutscenes)
+        ? parsed.foldedCutscenes
+        : defaults.foldedCutscenes,
+      cutsceneLevels:
+        typeof parsed.cutsceneLevels === 'boolean'
+          ? parsed.cutsceneLevels
+          : defaults.cutsceneLevels,
       transportOpen:
         typeof parsed.transportOpen === 'boolean' ? parsed.transportOpen : defaults.transportOpen,
       inspectorOpen:
@@ -356,15 +376,9 @@ function readLayoutMemory(): WorkbenchLayoutState {
         ? parsed.inspectorTab
         : defaults.inspectorTab,
       fpsVisible: typeof parsed.fpsVisible === 'boolean' ? parsed.fpsVisible : defaults.fpsVisible,
-      frameCap: FRAME_CAPS.includes(parsed.frameCap as FrameCap)
-        ? (parsed.frameCap as FrameCap)
-        : defaults.frameCap,
       physicsRate: PROP_RATES.includes(parsed.physicsRate as PropRate)
         ? (parsed.physicsRate as PropRate)
         : defaults.physicsRate,
-      pixelRatio: PIXEL_RATIOS.includes(parsed.pixelRatio as PixelRatio)
-        ? (parsed.pixelRatio as PixelRatio)
-        : defaults.pixelRatio,
       clothOwnClips:
         typeof parsed.clothOwnClips === 'boolean' ? parsed.clothOwnClips : defaults.clothOwnClips,
       clothBorrowedClips:
@@ -407,6 +421,9 @@ export interface WorkbenchState {
   cameraLocked: boolean;
   hidden: boolean;
   shortcutsOpen: boolean;
+  // Control mode's clip picker, and whether what it picks loops
+  clipPickerOpen: boolean;
+  clipLoops: boolean;
   settingsOpen: boolean;
   aboutOpen: boolean;
   layout: WorkbenchLayoutState;
@@ -426,8 +443,6 @@ export interface WorkbenchLoad {
 
 const presetBaselines = new Map<string, HGRPShadingState>();
 
-let connectedWorld: World | undefined;
-let connectedLoop: GameLoop | undefined;
 // The store is connected to the world once, at boot: a copy of it swapped in by a hot update would
 // hold none, and every action of the panels on it would do nothing. An update reaching it
 // reloads the page instead
@@ -469,6 +484,8 @@ export const workbench = createStore<WorkbenchState>()(() => ({
   cameraLocked: false,
   hidden: false,
   shortcutsOpen: false,
+  clipPickerOpen: false,
+  clipLoops: false,
   settingsOpen: false,
   aboutOpen: false,
   layout: readLayoutMemory(),
@@ -493,14 +510,6 @@ function patch(next: Partial<WorkbenchState>): void {
     }
   }
   if (any) workbench.setState(changed);
-}
-
-export function getWorkbenchWorld(): World | undefined {
-  return connectedWorld;
-}
-
-export function getWorkbenchLoop(): GameLoop | undefined {
-  return connectedLoop;
 }
 
 export function subjectHGRPCharacter(): HGRPStageCharacter | undefined {
@@ -557,9 +566,9 @@ function readControl(subject: HGRPStageCharacter | undefined): WorkbenchControl 
     available: subject !== undefined && canControlHGRPCharacter(subject),
     bodyTypes: subject && hgrpNeedsBodyType(subject) ? hgrpBodyTypes(subject) : [],
     squad: readSquad(),
-    timeStopped: connectedWorld?.isTimeStopped() ?? false,
+    timeStopped: workbenchWorld?.isTimeStopped() ?? false,
     freeCamera: hgrpFreeCamera(),
-    timeScale: connectedWorld?.getTimeScale() ?? 1,
+    timeScale: workbenchWorld?.getTimeScale() ?? 1,
   };
 }
 
@@ -582,6 +591,8 @@ type StageProjection = Pick<
 function readStage(): StageProjection {
   const focused = focusedHGRPCharacter();
   const subject = subjectHGRPCharacter();
+  // Under control the clips are picked for whoever the keys move
+  const player = hgrpControlled()?.character ?? subject;
   return {
     characters: hgrpStage.characters.map((character) => ({
       assetId: character.assetId,
@@ -597,15 +608,15 @@ function readStage(): StageProjection {
     subjectId: subject?.assetId,
     subjectLabel: subject?.label ?? '',
     subjectName: subject && hgrpCharacterName(subject),
-    clips: subject
-      ? subject.source.clips.map((clip) => ({
+    clips: player
+      ? player.source.clips.map((clip) => ({
           name: clip.name,
           folder: clipFolderLabel(clip),
           duration: clip.duration,
           own: clip.own,
           drivesBody: clip.drivesBody,
           humanoid: clip.humanoid,
-          bodyStill: clip.humanoid && !hasHGRPAvatar(subject),
+          bodyStill: clip.humanoid && !hasHGRPAvatar(player),
           browse: clip.browse,
         }))
       : [],
@@ -616,8 +627,8 @@ function readStage(): StageProjection {
 
 // Re-reads what the stage modules own; called after anything that changed it
 function refreshStage(): void {
-  if (connectedWorld && !hgrpControlled()) {
-    followHGRPPreviewEyes(connectedWorld, subjectHGRPCharacter());
+  if (workbenchWorld && !hgrpControlled()) {
+    followHGRPPreviewEyes(workbenchWorld, subjectHGRPCharacter());
   }
   patch(readStage());
 }
@@ -627,14 +638,11 @@ function refreshLooks(): void {
 }
 
 export function connectHGRPWorkbench(world: World): () => void {
-  connectedWorld = world;
-  connectedLoop = Game.getInstance().getGameLoop();
+  const disconnectWorld = connectWorkbenchWorld(world);
   connectPreferences(getActiveCameraComponents);
   const layout = readLayoutMemory();
-  connectedLoop.setRenderFrameRate(layout.frameCap);
   const props = propWorldOf(world);
   if (props) props.rate = layout.physicsRate;
-  renderSystemOf(world)?.setPixelRatio(layout.pixelRatio || undefined);
   for (const character of hgrpStage.characters) {
     character.ownClipCloth = layout.clothOwnClips;
     character.borrowedClipCloth = layout.clothBorrowedClips;
@@ -642,6 +650,7 @@ export function connectHGRPWorkbench(world: World): () => void {
   patch({
     ...readStage(),
     looks: lookPresets(),
+    activeLookId: defaultLookId(),
     cameraLocked: cameraViews().isLocked(),
     hidden: isUIHidden(),
     layout,
@@ -657,6 +666,7 @@ export function connectHGRPWorkbench(world: World): () => void {
       refreshStage();
       // Control mode plays in the whole view: entering it, by any path, puts the inspector away
       if (entered && workbench.getState().control.controlled) setInspectorOpen(false);
+      if (!workbench.getState().control.controlled) patch({ clipPickerOpen: false });
     }),
     onLookPresetsChange(refreshLooks),
     onUIHiddenChange(() => patch({ hidden: isUIHidden() })),
@@ -671,8 +681,7 @@ export function connectHGRPWorkbench(world: World): () => void {
     cancelAnimationFrame(controlLoadFrame);
     loadFrame = 0;
     controlLoadFrame = 0;
-    connectedWorld = undefined;
-    connectedLoop = undefined;
+    disconnectWorld();
   };
 }
 
@@ -726,56 +735,6 @@ function samplePlayhead(): number {
 
 export const playhead = frameSampleStore(samplePlayhead);
 
-// ---- View orientation ----
-
-/** The active camera's screen axes in world space (unit): right, and up. */
-export interface ViewBasis {
-  right: [number, number, number];
-  up: [number, number, number];
-}
-
-const FRONT_VIEW: ViewBasis = { right: [1, 0, 0], up: [0, 1, 0] };
-
-// Rounded so a camera at rest, or turning by less than the gizmo can show, stores no new sample
-const roundAxis = (m: Float32Array, i: number): [number, number, number] => [
-  Math.round(m[i] * 1000) / 1000,
-  Math.round(m[i + 4] * 1000) / 1000,
-  Math.round(m[i + 8] * 1000) / 1000,
-];
-
-function sampleViewBasis(): ViewBasis {
-  const view = getActiveCameraComponents()?.camera.getViewMatrix();
-  // The view matrix's rows are the camera's axes: row 0 right, row 1 up
-  return view ? { right: roundAxis(view, 0), up: roundAxis(view, 1) } : FRONT_VIEW;
-}
-
-export const viewBasis = frameSampleStore(sampleViewBasis);
-
-/** Looks at the subject from the end of a world axis: the camera moves out along it. */
-export function viewFromAxis(direction: [number, number, number]): void {
-  const views = cameraViews();
-  if (!views.isOrbiting()) return;
-  if (direction[1] !== 0) {
-    views.setPose({ elevation: (Math.sign(direction[1]) * Math.PI) / 2 });
-  } else {
-    views.setPose({ azimuth: Math.atan2(direction[0], direction[2]), elevation: 0 });
-  }
-}
-
-// Radians per px a drag across the view gizmo turns the camera
-const GIZMO_ORBIT_RATE = 0.01;
-
-/** Turns the orbit camera as a drag across the canvas would. */
-export function orbitCameraBy(dx: number, dy: number): void {
-  const views = cameraViews();
-  const goal = views.current();
-  if (!goal || !views.isOrbiting()) return;
-  views.setPose({
-    azimuth: goal.azimuth - dx * GIZMO_ORBIT_RATE,
-    elevation: goal.elevation + dy * GIZMO_ORBIT_RATE,
-  });
-}
-
 export function notifyInspectorChange(): void {
   refreshStage();
 }
@@ -796,6 +755,26 @@ export function setRosterOpen(open: boolean): void {
   setLayout({ rosterOpen: open });
 }
 
+/** Opens the left panel on `tab`. */
+export function openRoster(tab: RosterTabId): void {
+  setLayout({ rosterOpen: true, rosterTab: tab });
+}
+
+export function setRosterTab(tab: RosterTabId): void {
+  setLayout({ rosterTab: tab });
+}
+
+export function toggleCutsceneGroup(id: string): void {
+  const { foldedCutscenes: folded } = workbench.getState().layout;
+  setLayout({
+    foldedCutscenes: folded.includes(id) ? folded.filter((each) => each !== id) : [...folded, id],
+  });
+}
+
+export function setCutsceneLevels(load: boolean): void {
+  setLayout({ cutsceneLevels: load });
+}
+
 export function setTransportOpen(open: boolean): void {
   setLayout({ transportOpen: open });
 }
@@ -812,27 +791,11 @@ export function setFpsVisible(visible: boolean): void {
   setLayout({ fpsVisible: visible });
 }
 
-export function setFrameCap(cap: FrameCap): void {
-  connectedLoop?.setRenderFrameRate(cap);
-  setLayout({ frameCap: cap });
-}
-
 function propWorldOf(world: World | undefined): PropWorldSystem | undefined {
   return (
     world?.getSystem<PropWorldSystem>(PropWorldSystem.systemName, SystemPriorities.RENDER) ??
     undefined
   );
-}
-
-function renderSystemOf(world: World | undefined): WebGPURenderSystem | undefined {
-  return (
-    world?.getSystem<WebGPURenderSystem>('WebGPURenderSystem', SystemPriorities.RENDER) ?? undefined
-  );
-}
-
-export function setPixelRatio(ratio: PixelRatio): void {
-  renderSystemOf(connectedWorld)?.setPixelRatio(ratio || undefined);
-  setLayout({ pixelRatio: ratio });
 }
 
 export function setOwnClipCloth(on: boolean): void {
@@ -852,7 +815,7 @@ export function setBorrowedClipCloth(on: boolean): void {
 }
 
 export function setPhysicsRate(rate: PropRate): void {
-  const props = propWorldOf(connectedWorld);
+  const props = propWorldOf(workbenchWorld);
   if (props) props.rate = rate;
   setLayout({ physicsRate: rate });
 }
@@ -860,10 +823,9 @@ export function setPhysicsRate(rate: PropRate): void {
 /** Puts the rendering's share of the settings back to their defaults. */
 export function resetDisplayLayout(): void {
   const defaults = layoutDefaults();
-  setPixelRatio(defaults.pixelRatio);
-  setFrameCap(defaults.frameCap);
   setPhysicsRate(defaults.physicsRate);
   setFpsVisible(defaults.fpsVisible);
+  setCutsceneLevels(defaults.cutsceneLevels);
 }
 
 export function resetClipCloth(): void {
@@ -927,9 +889,9 @@ export function setInspectorTab(tab: InspectorTabId): void {
 // ---- Showcase & Character actions ----
 
 async function putOnStage(character: HGRPStageCharacter): Promise<boolean> {
-  if (!connectedWorld) return false;
+  if (!workbenchWorld) return false;
   try {
-    await setHGRPCharacterVisible(connectedWorld, character, true);
+    await setHGRPCharacterVisible(workbenchWorld, character, true);
     return true;
   } catch (error) {
     console.error(`[hgrp-ui] ${character.label} failed to load:`, error);
@@ -956,7 +918,7 @@ export async function showCharacterAlone(assetId: string): Promise<void> {
 
 export async function toggleCharacterOnStage(assetId: string, visible: boolean): Promise<void> {
   const character = hgrpStage.characters.find((entry) => entry.assetId === assetId);
-  if (!character || !connectedWorld) return;
+  if (!character || !workbenchWorld) return;
   // A character switched on takes the frame from the home angles, wherever the camera was
   // turned, so it is never added off screen or seen from behind
   if (visible) {
@@ -970,7 +932,7 @@ export async function toggleCharacterOnStage(assetId: string, visible: boolean):
     focusHGRPCharacter(undefined, false);
   }
   releaseControlOf(character);
-  await setHGRPCharacterVisible(connectedWorld, character, false);
+  await setHGRPCharacterVisible(workbenchWorld, character, false);
 }
 
 export function toggleCharacterWeapon(assetId: string): void {
@@ -985,9 +947,9 @@ export async function selectCharacterWeapon(
   character: HGRPStageCharacter,
   weaponId: string,
 ): Promise<void> {
-  if (!connectedWorld) return;
+  if (!workbenchWorld) return;
   try {
-    await setHGRPWeapon(connectedWorld, character, weaponId);
+    await setHGRPWeapon(workbenchWorld, character, weaponId);
   } catch (error) {
     console.warn(`[hgrp] ${character.label}: weapon ${weaponId} not mounted`, error);
   }
@@ -999,9 +961,9 @@ export async function setCharacterWeaponRefined(
   character: HGRPStageCharacter,
   refined: boolean,
 ): Promise<void> {
-  if (!connectedWorld) return;
+  if (!workbenchWorld) return;
   try {
-    await setHGRPWeaponRefined(connectedWorld, character, refined);
+    await setHGRPWeaponRefined(workbenchWorld, character, refined);
   } catch (error) {
     console.warn(`[hgrp] ${character.label}: weapon refinement not switched`, error);
   }
@@ -1013,8 +975,8 @@ export async function setCharacterMaxPotential(
   character: HGRPStageCharacter,
   on: boolean,
 ): Promise<void> {
-  if (!connectedWorld) return;
-  await setHGRPMaxPotential(connectedWorld, character, on);
+  if (!workbenchWorld) return;
+  await setHGRPMaxPotential(workbenchWorld, character, on);
   refreshStage();
 }
 
@@ -1030,8 +992,8 @@ export async function selectClipForCharacter(
     setHGRPPlaying(character, true);
     // A skill's clip plays the skill's effects once they have loaded (the first time, a moment
     // after the clip starts)
-    if (connectedWorld) {
-      previewHGRPSkills(connectedWorld, character, name).catch((error: unknown) => {
+    if (workbenchWorld) {
+      previewHGRPSkills(workbenchWorld, character, name).catch((error: unknown) => {
         console.error(`[hgrp] ${character.label}: skill effects not attached`, error);
       });
     }
@@ -1049,7 +1011,7 @@ export async function playSubjectMmdMotion(
   const subject = subjectHGRPCharacter();
   if (!subject) throw new Error('no character selected');
   const buffer = await file.arrayBuffer();
-  const motion = attachHGRPMmdMotion(subject, buffer, await motionFileId(buffer), settings);
+  const motion = await attachHGRPMmdMotion(subject, buffer, await motionFileId(buffer), settings);
   releaseControlOf(subject);
   playHGRPClip(subject, motion.clip, { loop: true });
   setHGRPPlaying(subject, true);
@@ -1076,7 +1038,7 @@ export function selectClipState(index: number): void {
 
 // Control mode plays the character's locomotion: whatever gives it another graph ends it first
 function releaseControlOf(character: HGRPStageCharacter): void {
-  if (connectedWorld) releaseHGRPCharacter(connectedWorld, character);
+  if (workbenchWorld) releaseHGRPCharacter(workbenchWorld, character);
 }
 
 /**
@@ -1085,16 +1047,16 @@ function releaseControlOf(character: HGRPStageCharacter): void {
  */
 export async function enterControl(bodyType?: string): Promise<void> {
   const subject = subjectHGRPCharacter();
-  if (!subject || !connectedWorld) return;
+  if (!subject || !workbenchWorld) return;
   try {
-    await enterHGRPControl(connectedWorld, subject, bodyType);
+    await enterHGRPControl(workbenchWorld, subject, bodyType);
   } catch (error) {
     console.error(error);
   }
 }
 
 export function exitControl(): void {
-  if (connectedWorld) exitHGRPControl(connectedWorld);
+  if (workbenchWorld) exitHGRPControl(workbenchWorld);
 }
 
 export function isControlling(): boolean {
@@ -1103,7 +1065,7 @@ export function isControlling(): boolean {
 
 /** Stops or resumes time in control mode; the camera stays free. */
 export function toggleTimeStop(): void {
-  if (connectedWorld) setHGRPTimeStopped(connectedWorld, !connectedWorld.isTimeStopped());
+  if (workbenchWorld) setHGRPTimeStopped(workbenchWorld, !workbenchWorld.isTimeStopped());
 }
 
 /** The time scales control mode offers, slowest first. */
@@ -1111,35 +1073,78 @@ export const TIME_SCALES = [0.1, 0.25, 0.5, 1, 1.5, 2] as const;
 
 /** Sets how fast time runs in control mode. */
 export function setTimeScale(scale: number): void {
-  if (connectedWorld) setHGRPTimeScale(connectedWorld, scale);
+  if (workbenchWorld) setHGRPTimeScale(workbenchWorld, scale);
 }
 
 /** Moves the time scale `steps` entries along TIME_SCALES, stopping at either end. */
 export function stepTimeScale(steps: number): void {
-  if (!connectedWorld) return;
-  const current = connectedWorld.getTimeScale();
+  if (!workbenchWorld) return;
+  const current = workbenchWorld.getTimeScale();
   const index = TIME_SCALES.findIndex((scale) => scale >= current);
   const from = index < 0 ? TIME_SCALES.length - 1 : index;
   const to = Math.min(TIME_SCALES.length - 1, Math.max(0, from + steps));
-  setHGRPTimeScale(connectedWorld, TIME_SCALES[to]);
+  setHGRPTimeScale(workbenchWorld, TIME_SCALES[to]);
 }
 
 export function isTimeStopped(): boolean {
-  return isControlling() && (connectedWorld?.isTimeStopped() ?? false);
+  return isControlling() && (workbenchWorld?.isTimeStopped() ?? false);
 }
 
 /** While time is stopped, frees the camera from the character or gives it back. */
 export function toggleFreeCamera(): void {
-  if (connectedWorld) setHGRPFreeCamera(connectedWorld, !hgrpFreeCamera());
+  if (workbenchWorld) setHGRPFreeCamera(workbenchWorld, !hgrpFreeCamera());
 }
 
-/** Whether the camera sees from the character's eyes; under control the wheel changes it too. */
+export function setClipPickerOpen(open: boolean): void {
+  // The list is picked from with the cursor, which control mode has locked
+  if (open) document.exitPointerLock();
+  patch({ clipPickerOpen: open });
+}
+
+export function toggleClipPicker(): void {
+  setClipPickerOpen(!workbench.getState().clipPickerOpen);
+}
+
+export function setClipLoops(loops: boolean): void {
+  patch({ clipLoops: loops });
+}
+
+// The clip last asked for under control: one that loads slower than the next is not played
+let wantedClip: string | undefined;
+
+/** Plays a clip on the character under control, which the next thing asked of it ends. */
+export async function playControlledClip(name: string): Promise<void> {
+  const character = hgrpControlled()?.character;
+  if (!workbenchWorld || !character) return;
+  wantedClip = name;
+  try {
+    await Promise.all([
+      ensureHGRPClip(hgrpContent(), character, name),
+      previewHGRPSkills(workbenchWorld, character, name),
+    ]);
+  } catch (error) {
+    console.error(error);
+    return;
+  }
+  if (wantedClip !== name || hgrpControlled()?.character !== character) return;
+  playHGRPClipOver(character, name, workbench.getState().clipLoops);
+}
+
+/** Ends the clip the character under control plays. */
+export function stopControlledClip(): void {
+  wantedClip = undefined;
+  const entity = hgrpControlled()?.character.entity;
+  if (entity) endClipOver(entity);
+}
+
+/** Whether the camera sees from the character's eyes. */
 export function isFirstPerson(): boolean {
-  return hgrpPreviewEyes() || (!!connectedWorld && hgrpFirstPerson(connectedWorld));
+  return hgrpPreviewEyes() || (!!workbenchWorld && hgrpFirstPerson(workbenchWorld));
 }
 
 /** Whether the camera can go to a character's eyes, or is there. */
 export function canToggleFirstPerson(): boolean {
+  if (hgrpCutscenes.getState().shown) return false;
   return isControlling() ? !hgrpFreeCamera() : subjectHGRPCharacter()?.entity !== undefined;
 }
 
@@ -1148,12 +1153,12 @@ export function canToggleFirstPerson(): boolean {
  * view it left outside control mode.
  */
 export function toggleFirstPerson(): void {
-  if (!connectedWorld) return;
+  if (!workbenchWorld) return;
   if (isControlling()) {
-    setHGRPFirstPerson(connectedWorld, !hgrpFirstPerson(connectedWorld));
-  } else if (!leaveHGRPPreviewEyes(connectedWorld)) {
+    setHGRPFirstPerson(workbenchWorld, !hgrpFirstPerson(workbenchWorld));
+  } else if (!leaveHGRPPreviewEyes(workbenchWorld)) {
     const subject = subjectHGRPCharacter();
-    if (subject) enterHGRPPreviewEyes(connectedWorld, subject);
+    if (subject) enterHGRPPreviewEyes(workbenchWorld, subject);
   }
 }
 
@@ -1162,7 +1167,7 @@ export const firstPersonView = frameSampleStore(isFirstPerson);
 
 // A view asked of the orbit camera takes it back from the eyes
 function orbitViews() {
-  if (connectedWorld) leaveHGRPPreviewEyes(connectedWorld);
+  if (workbenchWorld) leaveHGRPPreviewEyes(workbenchWorld);
   return cameraViews();
 }
 
@@ -1173,7 +1178,7 @@ export function isLeadingSquad(): boolean {
 
 /** Hands control to the squad's `index`th member, as numbered on the squad bar. */
 export function switchControl(index: number): void {
-  if (connectedWorld) switchHGRPControl(connectedWorld, index);
+  if (workbenchWorld) switchHGRPControl(workbenchWorld, index);
 }
 
 export function setPlaybackPlaying(playing: boolean, target?: HGRPStageCharacter): void {
@@ -1197,7 +1202,7 @@ export function setPlaybackSpeed(speed: number, target?: HGRPStageCharacter): vo
 }
 
 export function seekPlayback(time: number, target?: HGRPStageCharacter): void {
-  playbackOf(target ?? subjectHGRPCharacter())?.graph?.seek(time);
+  playbackOf(target ?? subjectHGRPCharacter())?.posing?.seek(time);
 }
 
 export function selectLookPreset(id: string): void {
@@ -1206,11 +1211,20 @@ export function selectLookPreset(id: string): void {
   }
 }
 
+/** Puts one section of the picture back to what the selected look holds for it. */
+export function resetLookSection(section: HGRPLookSection): void {
+  applyLookPresetSection(workbench.getState().activeLookId, section);
+}
+
 /** Shows a set (or none), under the look it opens with when it names one. */
-export function selectScenery(world: World, id: HGRPSceneryId | 'none'): Promise<void> {
+export function selectScenery(
+  world: World,
+  id: HGRPSceneryId | 'none',
+  variant?: string,
+): Promise<void> {
   const scenery = HGRP_SCENERY.find((entry) => entry.id === id);
   if (scenery && 'look' in scenery) selectLookPreset(scenery.look);
-  return selectHGRPScenery(world, id);
+  return selectHGRPScenery(world, id, variant);
 }
 
 /** The stage's air as cells that carry momentum (AIR_PARAMS). */
@@ -1219,29 +1233,29 @@ export function stageAir(): AirSettings {
 }
 
 export function setStageAir<K extends keyof AirSettings>(name: K, value: AirSettings[K]): void {
-  if (connectedWorld) void setHGRPAir(connectedWorld, name, value);
+  if (workbenchWorld) void setHGRPAir(workbenchWorld, name, value);
 }
 
 /** Lays a cloud at the controlled character (the camera's target without one). */
 export async function addCloud(settings: CloudSettings): Promise<void> {
-  if (connectedWorld) await addHGRPCloud(connectedWorld, settings);
+  if (workbenchWorld) await addHGRPCloud(workbenchWorld, settings);
 }
 
 /** Takes every cloud away. */
 export function removeClouds(): void {
-  if (connectedWorld) removeHGRPClouds(connectedWorld);
+  if (workbenchWorld) removeHGRPClouds(workbenchWorld);
 }
 
 /** What of the air the strikes stir is drawn (AIR_WAVE_PARAMS). */
 export function stageAirWaves(): AirWaveSettings {
-  return connectedWorld ? hgrpAirWaves(connectedWorld) : paramDefaults(AIR_WAVE_PARAMS);
+  return workbenchWorld ? hgrpAirWaves(workbenchWorld) : paramDefaults(AIR_WAVE_PARAMS);
 }
 
 export function setStageAirWaves<K extends keyof AirWaveSettings>(
   name: K,
   value: AirWaveSettings[K],
 ): void {
-  if (connectedWorld) setHGRPAirWaves(connectedWorld, name, value);
+  if (workbenchWorld) setHGRPAirWaves(workbenchWorld, name, value);
 }
 
 /** The enemies about, those of them loading or away, and how many were broken. */
@@ -1259,127 +1273,127 @@ export function enemyModels(): { models: HGRPEnemyModel[]; first: string | undef
 
 /** Puts an enemy ahead of the view, the simulated physics on. */
 export function addEnemy(model: string, settings: EnemySettings): void {
-  if (connectedWorld) void addHGRPEnemy(connectedWorld, model, settings);
+  if (workbenchWorld) void addHGRPEnemy(workbenchWorld, model, settings);
 }
 
 export function removeEnemies(): void {
-  if (connectedWorld) removeHGRPEnemies(connectedWorld);
+  if (workbenchWorld) removeHGRPEnemies(workbenchWorld);
 }
 
 /** The cubes' settings (CUBE_PARAMS) and how many are out. */
 export function cubes(): (CubeSettings & { count: number; capacity: number }) | undefined {
-  return connectedWorld ? hgrpCubes(connectedWorld) : undefined;
+  return workbenchWorld ? hgrpCubes(workbenchWorld) : undefined;
 }
 
 export function setCube<K extends keyof CubeSettings>(name: K, value: CubeSettings[K]): void {
-  if (connectedWorld) setHGRPCube(connectedWorld, name, value);
+  if (workbenchWorld) setHGRPCube(workbenchWorld, name, value);
 }
 
 /** Drops cubes over the controlled character (the camera's target without one). */
 export function addCubes(count: number): void {
-  if (connectedWorld) addHGRPCubes(connectedWorld, count);
+  if (workbenchWorld) addHGRPCubes(workbenchWorld, count);
 }
 
 /** How many leaves of the heaps dropped by hand are out, of how many they can hold. */
 export function leafPiles(): { count: number; capacity: number } | undefined {
-  return connectedWorld ? hgrpLeafPiles(connectedWorld) : undefined;
+  return workbenchWorld ? hgrpLeafPiles(workbenchWorld) : undefined;
 }
 
 /** Lets a heap of `count` leaves down at the controlled character (the camera's target without one). */
 export function addLeafPile(count: number): void {
-  if (connectedWorld) addHGRPLeafPile(connectedWorld, count);
+  if (workbenchWorld) addHGRPLeafPile(workbenchWorld, count);
 }
 
 /** Lights a fire on the ground at the controlled character (the camera's target without one). */
 export function lightFire(settings: FireSettings): void {
-  if (connectedWorld) lightHGRPFire(connectedWorld, settings);
+  if (workbenchWorld) lightHGRPFire(workbenchWorld, settings);
 }
 
 /** Takes every leaf of the heaps dropped by hand away. */
 export function removeLeafPiles(): void {
-  if (connectedWorld) removeHGRPLeafPiles(connectedWorld);
+  if (workbenchWorld) removeHGRPLeafPiles(workbenchWorld);
 }
 
 /** Takes cubes away at random: `count` of them, or every one. */
 export function removeCubes(count?: number): void {
-  if (connectedWorld) removeHGRPCubes(connectedWorld, count);
+  if (workbenchWorld) removeHGRPCubes(workbenchWorld, count);
 }
 
 /** Whether the strikes' volumes are left drawn, and for how long. */
 export function strikeView(): StrikeViewSettings {
-  return connectedWorld ? hgrpStrikeView(connectedWorld) : paramDefaults(STRIKE_VIEW_PARAMS);
+  return workbenchWorld ? hgrpStrikeView(workbenchWorld) : paramDefaults(STRIKE_VIEW_PARAMS);
 }
 
 export function setStrikeView<K extends keyof StrikeViewSettings>(
   name: K,
   value: StrikeViewSettings[K],
 ): void {
-  if (connectedWorld) setHGRPStrikeView(connectedWorld, name, value);
+  if (workbenchWorld) setHGRPStrikeView(workbenchWorld, name, value);
 }
 
 /** How many attractors are laid. */
 export function attractorCount(): number {
-  return connectedWorld ? hgrpAttractorCount(connectedWorld) : 0;
+  return workbenchWorld ? hgrpAttractorCount(workbenchWorld) : 0;
 }
 
 /** Lays an attractor ahead of what the middle of the screen looks at. */
 export function addAttractor(settings: AttractorSettings): void {
-  if (connectedWorld) addHGRPAttractor(connectedWorld, settings);
+  if (workbenchWorld) addHGRPAttractor(workbenchWorld, settings);
 }
 
 /** Takes the newest attractor away, or every one. */
 export function removeAttractors(all?: boolean): void {
-  if (connectedWorld) removeHGRPAttractors(connectedWorld, all);
+  if (workbenchWorld) removeHGRPAttractors(workbenchWorld, all);
 }
 
 /** How many cube launchers are laid. */
 export function launchers(): number {
-  return connectedWorld ? hgrpLaunchers(connectedWorld) : 0;
+  return workbenchWorld ? hgrpLaunchers(workbenchWorld) : 0;
 }
 
 /** Lays a cube launcher ahead of what the middle of the screen looks at. */
 export function addLauncher(settings: LauncherSettings): void {
-  if (connectedWorld) addHGRPLauncher(connectedWorld, settings);
+  if (workbenchWorld) addHGRPLauncher(workbenchWorld, settings);
 }
 
 /** Takes the newest cube launcher away, or every one. */
 export function removeLaunchers(all?: boolean): void {
-  if (connectedWorld) removeHGRPLaunchers(connectedWorld, all);
+  if (workbenchWorld) removeHGRPLaunchers(workbenchWorld, all);
 }
 
 /** Which of the force fields' debug views are drawn (FIELD_VIEW_PARAMS). */
 export function fieldViews(): FieldViewSettings {
-  return connectedWorld ? hgrpFieldViews(connectedWorld) : paramDefaults(FIELD_VIEW_PARAMS);
+  return workbenchWorld ? hgrpFieldViews(workbenchWorld) : paramDefaults(FIELD_VIEW_PARAMS);
 }
 
 export function setFieldView(view: keyof FieldViewSettings, shown: boolean): void {
-  if (connectedWorld) setHGRPFieldView(connectedWorld, view, shown);
+  if (workbenchWorld) setHGRPFieldView(workbenchWorld, view, shown);
 }
 
 /** The scene's weather: what falls through the air with it (leaves) is the physics tab's. */
 export function stageWeather(): WeatherComponent | undefined {
-  return connectedWorld ? hgrpWeather(connectedWorld) : undefined;
+  return workbenchWorld ? hgrpWeather(workbenchWorld) : undefined;
 }
 
 /** The leaf fall's settings (LEAF_FALL_PARAMS), as its entity holds them. */
 export function leafFall(): LeafFallSettings | undefined {
-  return connectedWorld ? hgrpLeafFall(connectedWorld) : undefined;
+  return workbenchWorld ? hgrpLeafFall(workbenchWorld) : undefined;
 }
 
 export function setLeafFall<K extends keyof LeafFallSettings>(
   name: K,
   value: LeafFallSettings[K],
 ): void {
-  if (connectedWorld) setHGRPLeafFall(connectedWorld, name, value);
+  if (workbenchWorld) setHGRPLeafFall(workbenchWorld, name, value);
 }
 
 export function leafFallStats(): LeafFallStats | undefined {
-  return connectedWorld ? hgrpLeafFallStats(connectedWorld) : undefined;
+  return workbenchWorld ? hgrpLeafFallStats(workbenchWorld) : undefined;
 }
 
 /** The falling leaves' look, edited in place (the renderer reads it every frame). */
 export function leafLook(): Partial<ProceduralParams<'leaf'>> | undefined {
-  return connectedWorld ? hgrpLeafLookParams(connectedWorld) : undefined;
+  return workbenchWorld ? hgrpLeafLookParams(workbenchWorld) : undefined;
 }
 
 export function saveCurrentLook(label: string): void {
@@ -1391,8 +1405,8 @@ export function deleteSavedLook(id: string): void {
   const preset = lookPresets().find((entry) => entry.id === id);
   if (!preset || preset.builtin) return;
   removeLookPreset(id);
-  applyLookPreset('studio');
-  patch({ looks: lookPresets(), activeLookId: 'studio' });
+  applyLookPreset(defaultLookId());
+  patch({ looks: lookPresets(), activeLookId: defaultLookId() });
 }
 
 export function exportCurrentLook(): void {
@@ -1429,66 +1443,19 @@ export function setCameraLocked(locked: boolean): void {
   cameraViews().setLocked(locked);
 }
 
-export function hideWorkbenchUI(): void {
-  setUIHidden(true);
-}
-
-export type ScreenshotOutcome = 'saved' | 'shared' | 'cancelled' | 'failed';
-
 /**
  * Saves the scene canvas as a PNG. `share` hands it to the system share sheet where there is
- * one for files (a phone, where a download lands nowhere the user looks), else downloads it.
+ * one for files (a phone, where a download lands nowhere the user looks), else downloads it. `of`
+ * names the picture; absent, the subject and its clip do.
  */
 export function captureScreenshot({
   share = false,
-}: { share?: boolean } = {}): Promise<ScreenshotOutcome> {
-  const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-scene-surface]');
-  if (!canvas) {
-    console.warn('[hgrp-ui] no scene canvas to capture');
-    return Promise.resolve('failed');
-  }
+  of,
+}: { share?: boolean; of?: string } = {}): Promise<ScreenshotOutcome> {
   const snap = workbench.getState();
   const subject = snap.subjectLabel || 'stage';
   const clip = snap.playback.clip.replace(/[\\/]/g, '_') || 'bind-pose';
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const name = `hgrp-${subject}-${clip}-${stamp}.png`;
-  return new Promise((resolve) => {
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        console.warn('[hgrp-ui] the canvas gave no image');
-        resolve('failed');
-        return;
-      }
-      const file = new File([blob], name, { type: 'image/png' });
-      if (share && navigator.canShare?.({ files: [file] })) {
-        // Refused once the press is too long ago for the browser to count it a gesture: then the
-        // image is downloaded instead. A share the user cancels is an AbortError and ends there.
-        navigator.share({ files: [file] }).then(
-          () => resolve('shared'),
-          (error: unknown) => {
-            if (error instanceof DOMException && error.name === 'AbortError') {
-              resolve('cancelled');
-              return;
-            }
-            downloadBlob(blob, name);
-            resolve('saved');
-          },
-        );
-        return;
-      }
-      downloadBlob(blob, name);
-      resolve('saved');
-    }, 'image/png');
-  });
-}
-
-function downloadBlob(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  URL.revokeObjectURL(url);
+  return captureScene(`hgrp-${of ?? `${subject}-${clip}`}`, { share });
 }
 
 // ---- Stage & Post settings helpers ----
@@ -1512,14 +1479,14 @@ export function getStageDebugOptions() {
     selectHGRPEnvironment,
     setHGRPSky,
     bloomSettings,
-    tonemapSettings,
+    gradingSettings,
     hgrpRenderSettings,
     // The lights the rig would feed the shading now, under its current switches
     activeSceneLightCount: () =>
       Math.min(
         countHGRPLights(
           hgrpRenderSettings.lights,
-          connectedWorld ? extractLights(connectedWorld) : [],
+          workbenchWorld ? extractLights(workbenchWorld) : [],
         ),
         SCENE_LIGHT_CAPACITY,
       ),
@@ -1527,11 +1494,20 @@ export function getStageDebugOptions() {
     loadedLightCount: hgrpLoadedLightCount,
     lightPages: HGRP_LIGHT_PAGES,
     setHGRPLightPage,
+    // The lit group's lights of a character, for calibrating one light at a time
+    rigLights: (character: HGRPCharacter) =>
+      workbenchWorld ? hgrpRigLights(workbenchWorld, character) : undefined,
+    setRigLight: (id: string, change: { enabled?: boolean; intensity?: number }) => {
+      if (workbenchWorld) setHGRPRigLight(workbenchWorld, id, change);
+    },
+    resetRigLights: (character: HGRPCharacter) => {
+      if (workbenchWorld) resetHGRPRigLights(workbenchWorld, character);
+    },
     floorSettings,
     applyFloorSettings,
     requestFrameHold,
-    weather: () => (connectedWorld ? hgrpWeather(connectedWorld) : undefined),
-    wind: () => (connectedWorld ? hgrpWind(connectedWorld) : undefined),
+    weather: () => (workbenchWorld ? hgrpWeather(workbenchWorld) : undefined),
+    wind: () => (workbenchWorld ? hgrpWind(workbenchWorld) : undefined),
   };
 }
 
@@ -1554,16 +1530,12 @@ export function ensureCharacterBaseline(
   if (cached) return cached;
   const pristine = snapshotHGRPShading(materials);
   presetBaselines.set(character.assetId, pristine);
-  try {
-    const stored = localStorage.getItem(`hgrp-shading-${character.assetId}`);
-    if (stored) {
-      applyHGRPShading(materials, JSON.parse(stored) as HGRPShadingState);
-    }
-  } catch (error) {
-    console.warn('[hgrp-ui] Ignoring unreadable localStorage state:', error);
-  }
+  const stored = readStored<HGRPShadingState>(shadingKey(character));
+  if (stored) applyHGRPShading(materials, stored);
   return pristine;
 }
+
+const shadingKey = (character: HGRPStageCharacter) => `hgrp-shading-${character.assetId}`;
 
 export function hasMaterialOverrides(
   pristine: HGRPShadingState,
@@ -1576,14 +1548,7 @@ export function saveCharacterOverrides(
   character: HGRPStageCharacter,
   materials: HGRPMaterialDescriptor[],
 ): void {
-  try {
-    localStorage.setItem(
-      `hgrp-shading-${character.assetId}`,
-      JSON.stringify(snapshotHGRPShading(materials)),
-    );
-  } catch (error) {
-    console.warn('[hgrp-ui] Failed to persist overrides:', error);
-  }
+  writeStored(shadingKey(character), snapshotHGRPShading(materials));
   countMaterialEdit();
 }
 
@@ -1592,11 +1557,7 @@ export function resetCharacterOverrides(
   materials: HGRPMaterialDescriptor[],
   pristine: HGRPShadingState,
 ): void {
-  try {
-    localStorage.removeItem(`hgrp-shading-${character.assetId}`);
-  } catch {
-    // ignore storage errors
-  }
+  forgetStored(shadingKey(character));
   applyHGRPShading(materials, pristine);
   countMaterialEdit();
 }
@@ -1605,56 +1566,18 @@ export function exportCharacterOverrides(
   character: HGRPStageCharacter,
   materials: HGRPMaterialDescriptor[],
 ): void {
-  const state = snapshotHGRPShading(materials);
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `${character.assetId}-shading.json`;
-  anchor.click();
-  URL.revokeObjectURL(url);
+  downloadJson(`${character.assetId}-shading.json`, snapshotHGRPShading(materials));
 }
 
 export function importCharacterOverrides(
   materials: HGRPMaterialDescriptor[],
   onApplied: () => void,
 ): void {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'application/json';
-  input.onchange = async () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    try {
-      const parsed = JSON.parse(await file.text()) as HGRPShadingState;
-      applyHGRPShading(materials, parsed);
-      onApplied();
-      countMaterialEdit();
-    } catch (error) {
-      console.error('[hgrp-ui] Failed to import shading state:', error);
-    }
-  };
-  input.click();
-}
-
-export function getActiveCameraComponents():
-  | {
-      entity: Entity;
-      control: CameraControlComponent;
-      camera: Camera3DComponent;
-      transform: Transform3DComponent;
-    }
-  | undefined {
-  if (!connectedWorld) return undefined;
-  const entity = connectedWorld.getEntitiesWithComponents([ActiveCameraTag])[0] as
-    | Entity
-    | undefined;
-  if (!entity) return undefined;
-  const control = entity.getComponent<CameraControlComponent>(CameraControlComponent.componentName);
-  const camera = entity.getComponent<Camera3DComponent>(Camera3DComponent.componentName);
-  const transform = entity.getComponent<Transform3DComponent>(Transform3DComponent.componentName);
-  if (!control || !camera || !transform) return undefined;
-  return { entity, control, camera, transform };
+  openJson<HGRPShadingState>((state) => {
+    applyHGRPShading(materials, state);
+    onApplied();
+    countMaterialEdit();
+  });
 }
 
 export {

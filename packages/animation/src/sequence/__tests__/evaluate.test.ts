@@ -145,6 +145,44 @@ describe('sequence evaluation', () => {
     expect(placed(13)).toBeCloseTo(13);
   });
 
+  it('stands a staged cut where its clip says, and goes back within the length it is given', () => {
+    const linear = (output: number[]) => ({
+      input: Float32Array.of(0, 10),
+      output: Float32Array.from(output),
+      interpolation: 'LINEAR' as const,
+    });
+    // Humanoid root motion, Unity's: from x = 1 on by 1 a second, in units of the human scale
+    const motion = {
+      translation: linear([1, 0, 0, 11, 0, 0]),
+      rotation: linear([0, 0, 0, 1, 0, 0, 0, 1]),
+    };
+    const scene = { ...clip('scene', 10), humanoid: { motion } } as unknown as AnimationClip;
+    const items: SequenceItem[] = [
+      { source: 'scene', start: 0, in: 0, out: 2 },
+      { source: 'scene', start: 2, in: 5, out: 7 },
+    ];
+    const out = { translation: vec3.create(), rotation: quat.create() };
+    const standing = (placement: 'chained' | 'staged', t: number) => {
+      const run = new SequenceRun(sequence(items), (s) => s, {
+        placement,
+        humanScale: 0.5,
+        duration: 8,
+      });
+      run.seek(t);
+      expect(run.time).toBe(t);
+      return rootFrameOf(
+        run.evaluate(() => scene),
+        out,
+      ).translation[0];
+    };
+    expect(standing('staged', 1)).toBeCloseTo(-1);
+    expect(standing('staged', 2)).toBeCloseTo(-3);
+    expect(standing('staged', 8)).toBeCloseTo(-4);
+    expect(standing('chained', 1)).toBeCloseTo(-0.5);
+    expect(standing('chained', 2)).toBeCloseTo(-1);
+    expect(standing('chained', 3)).toBeCloseTo(-1.5);
+  });
+
   it('follows a clock while it gives a time', () => {
     let now: number | undefined = 3;
     const run = new SequenceRun(sequence([a, b]), (s) => s);

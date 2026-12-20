@@ -1,3 +1,7 @@
+import { ClipSoundsComponent } from '../../components/audio/ClipSoundsComponent';
+import { IdleTalkComponent } from '../../components/audio/IdleTalkComponent';
+import { SoundEmitterComponent } from '../../components/audio/SoundEmitterComponent';
+import { SpeakerComponent } from '../../components/audio/SpeakerComponent';
 import { DamageComponent } from '../../components/core/DamageComponent';
 import { ExperienceComponent } from '../../components/core/ExperienceComponent';
 import { HealthComponent } from '../../components/core/HealthComponent';
@@ -68,9 +72,12 @@ import { WeatherComponent } from '../../components/environment/WeatherComponent'
 import { WeatherExposureComponent } from '../../components/environment/WeatherExposureComponent';
 import { WindComponent } from '../../components/environment/WindComponent';
 import { RootFrameComponent } from '../../components/rendering/RootFrameComponent';
+import { CutsceneComponent } from '../../components/cutscene/CutsceneComponent';
 import { SequenceComponent } from '../../components/rendering/SequenceComponent';
 import { RootMotionComponent } from '../../components/rendering/RootMotionComponent';
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
+import { ClipFollowComponent } from '../../components/rendering/ClipFollowComponent';
+import { ClipVisibilityComponent } from '../../components/rendering/ClipVisibilityComponent';
 import { ParameterToggleComponent } from '../../components/rendering/ParameterToggleComponent';
 import { ParameterVisibilityComponent } from '../../components/rendering/ParameterVisibilityComponent';
 import { AnimatorStateComponent } from '../../components/rendering/AnimatorStateComponent';
@@ -102,11 +109,13 @@ import { ShatterComponent } from '../../components/physics/ShatterComponent';
 import { FlinchComponent } from '../../components/movement/FlinchComponent';
 import { WanderComponent } from '../../components/movement/WanderComponent';
 import { ModelBoundsComponent } from '../../components/rendering/ModelBoundsComponent';
+import { SkillPartsComponent } from '../../components/rendering/SkillPartsComponent';
 import { SkillVisibilityComponent } from '../../components/rendering/SkillVisibilityComponent';
 import { UltimateShowComponent } from '../../components/rendering/UltimateShowComponent';
 import { SelectionMarkerComponent } from '../../components/rendering/SelectionMarkerComponent';
 import { VisibilityParentComponent } from '../../components/rendering/VisibilityParentComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
+import { BackdropTag } from '../../components/rendering/BackdropTag';
 import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
 import { CameraControlComponent } from '../../components/rendering/camera/CameraControlComponent';
 import { SkillCameraComponent } from '../../components/rendering/camera/SkillCameraComponent';
@@ -177,6 +186,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   CameraControlComponent,
   Input3DComponent,
   ActiveCameraTag,
+  BackdropTag,
   PMXMeshComponent,
   EyesComponent,
   FacialComponent,
@@ -199,6 +209,7 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   CameraShakeComponent,
   UltimateShowComponent,
   SkillVisibilityComponent,
+  SkillPartsComponent,
   AnimatorStateComponent,
   AnimCurvesComponent,
   AnimEventsComponent,
@@ -206,8 +217,11 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   RootFrameComponent,
   AnimGraphComponent,
   SequenceComponent,
+  CutsceneComponent,
   ParameterVisibilityComponent,
   ParameterToggleComponent,
+  ClipFollowComponent,
+  ClipVisibilityComponent,
   AnimatedMaterialComponent,
   EffectMeshComponent,
   EntityRenderVfxComponent,
@@ -229,6 +243,10 @@ export const ComponentPoolList: ComponentConstructor<IComponent>[] = [
   SkillSpawnsComponent,
   SkillWeaponComponent,
   SpawnedHostComponent,
+  ClipSoundsComponent,
+  IdleTalkComponent,
+  SoundEmitterComponent,
+  SpeakerComponent,
   ForceFieldComponent,
   BlastComponent,
   ImpulseComponent,

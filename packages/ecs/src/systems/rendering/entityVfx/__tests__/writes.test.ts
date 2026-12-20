@@ -19,8 +19,8 @@ const playing = <E extends EntityVfxDissolve | EntityVfxAdditive | EntityVfxSetP
 const bounds = { min: vec3.fromValues(-1, 0, -1), max: vec3.fromValues(1, 2, 1) };
 
 describe('cutoffFrame', () => {
-  it('spans the bounds along the unit direction, turned by the entity when local', () => {
-    // Rotated a quarter turn about z and scaled 2: local up points along world -x, normalized to unit length
+  it('spans the bounds along the direction, turned by the entity when local', () => {
+    // Rotated a quarter turn about z and scaled 2: local up points along world -x, length 2
     const world = mat4.fromRotationTranslationScale(
       mat4.create(),
       [0, 0, Math.SQRT1_2, Math.SQRT1_2],
@@ -34,9 +34,9 @@ describe('cutoffFrame', () => {
       direction: [0, 1, 0] as [number, number, number],
     };
     const frame = cutoffFrame(cutoff, world, bounds);
-    expect([...frame.direction].map((v) => Math.round(v * 1e6) / 1e6 + 0)).toEqual([-1, 0, 0]);
-    expect(frame.min).toBeCloseTo(-1);
-    expect(frame.max).toBeCloseTo(1);
+    expect([...frame.direction].map((v) => Math.round(v * 1e6) / 1e6 + 0)).toEqual([-2, 0, 0]);
+    expect(frame.min).toBeCloseTo(-2);
+    expect(frame.max).toBeCloseTo(2);
 
     const absolute = cutoffFrame(
       { ...cutoff, autoBounds: false, localDirection: false },
@@ -44,7 +44,7 @@ describe('cutoffFrame', () => {
       bounds,
     );
     expect(absolute.min).toBeCloseTo(0);
-    expect(absolute.max).toBeCloseTo(6);
+    expect(absolute.max).toBeCloseTo(3);
   });
 });
 
@@ -52,7 +52,7 @@ describe('dissolveWrites', () => {
   const frame = { min: 0, max: 2, direction: vec3.fromValues(0, 1, 0) };
 
   it('turns on the keyword and moves the cutoff plane up the bounds over the start', () => {
-    const w = dissolveWrites(playing(dissolve()), 0.3, frame, 'tex.png');
+    const w = dissolveWrites(playing(dissolve()), 0.3, frame, { id: 'tex.png', srgb: true });
     expect(w.keywords).toEqual(['VFX_CHARACTER_DISSOLVE']);
     expect(w.floats).toMatchObject({
       _UseDissolve: 0,
@@ -66,6 +66,7 @@ describe('dissolveWrites', () => {
     expect(w.vectors._CutOffDirection).toEqual([0, 1, 0, 0]);
     expect(w.vectors._DissolveEmissiveColor).toEqual([766.9961, 766.9961, 766.9961, 1]);
     expect(w.textures._DissolveTex).toBe('tex.png');
+    expect(w.textureSrgb).toEqual({ _DissolveTex: true });
     // Looping on past the start: the start's end, held against this frame's bounds
     expect(dissolveWrites(playing(dissolve()), 5, frame, undefined).floats._CutOffPosY).toBeCloseTo(
       2,

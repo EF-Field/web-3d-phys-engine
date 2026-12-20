@@ -45,6 +45,25 @@ describe('hgrpAssetSet', () => {
     expect([...source.paths()]).toEqual(['packs/index.json']);
   });
 
+  it('counts what a download takes, a pack once, and only where the manifest says', () => {
+    const paths = ['pelica/pelica.glb', 'laevat/preset.json', 'nobody/preset.json'];
+    expect(hgrpAssetSet(MANIFEST, MANIFEST_URL).downloadBytes(paths)).toBeUndefined();
+    const loose = hgrpAssetSet({ ...MANIFEST, bytes: [1, 2, 4, 8, 16] }, MANIFEST_URL);
+    expect(loose.downloadBytes(paths)).toBe(5);
+    const packed = hgrpAssetSet(
+      {
+        files: { a: [1, 0, 1, 'a'], b: [1, 1, 1, 'b'], c: [0, 0, 1, 'c'] },
+        packs: ['0.bin', '1.bin'],
+        bytes: [10, 20],
+        clipIndexes: {},
+      },
+      MANIFEST_URL,
+      { packKey: {} as CryptoKey },
+    );
+    expect(packed.downloadBytes(['a', 'b'])).toBe(20);
+    expect(packed.downloadBytes(['a', 'c'])).toBe(30);
+  });
+
   it('reads a JSON file once and checks its schema version', async () => {
     const fetchFn = vi.fn(async () => respond({ schemaVersion: 2, characters: {} }));
     const set = hgrpAssetSet(MANIFEST, MANIFEST_URL, {

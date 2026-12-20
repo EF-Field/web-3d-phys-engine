@@ -80,8 +80,10 @@ export const SystemPriorities = {
   FLINCH: base(SystemGroup.CONTROL) + 3, // Begin the flinches under the last frame's blows, which stop what wanders
   WANDER: base(SystemGroup.CONTROL) + 5, // Turn what wanders on its own into its move intent
   SQUAD_FOLLOW: base(SystemGroup.CONTROL) + 10, // Turn the squad leader's movement into its followers' move intents
-  COMBAT_MODE: base(SystemGroup.CONTROL) + 20, // Keep the combat modes and skill keys; tell the graphs what the keys cast
+  COMBAT_MODE: base(SystemGroup.CONTROL) + 20, // Tell the graphs what the skill keys cast
   LOCOMOTION_ANIM: base(SystemGroup.CONTROL) + 30, // Feed the characters' movement to the animation graphs' parameters
+  CUTSCENE: base(SystemGroup.CONTROL) + 40, // Move the cutscene's time on, which its actors' timelines follow, and show and hide them
+  CLIP_FOLLOW: base(SystemGroup.CONTROL) + 50, // Give what a character carries the clip and time that go with what the character plays, before either is sampled
 
   ANIMATION: base(SystemGroup.POSE) + 0, // Process animation: sample clips into the local pose
   COLLISION_WORLD: base(SystemGroup.POSE) + 5, // Bring the collision world up to the colliders' components (added, removed, enabled, moved)
@@ -94,6 +96,7 @@ export const SystemPriorities = {
   TIME_DILATION: base(SystemGroup.SKILLS) + 1, // Start the time dilations the casts reach; resolve each host's time scale for what advances its clocks
   // The cameras are placed on the frame's final poses before anything is placed on them
   FOLLOW_CAMERA: base(SystemGroup.SKILLS) + 2, // Place follow cameras on their targets' final transforms
+  COMBAT_STATES: base(SystemGroup.SKILLS) + 3, // Run the combat states on the casts reported: modes and key changes open and close, before visibility is decided
   SKILL_CAMERA: base(SystemGroup.SKILLS) + 4, // Let a followed character's skill camera take over (or blend back to) the follow camera's view
   SKILL_SPAWNS: base(SystemGroup.SKILLS) + 10, // Spawn, move and retire the entities the cast skill's timeline brings (they cast skills too)
   CAMERA_SHAKE: base(SystemGroup.SKILLS) + 12, // Shake the active camera's view with the impulses the casts set off, the camera placed
@@ -127,6 +130,11 @@ export const SystemPriorities = {
   PRECIPITATION_FIELDS: base(SystemGroup.EFFECTS) + 40, // Show as much of the precipitation fields as the weather asks, on its wind
   FLAME_VIEW: base(SystemGroup.EFFECTS) + 45, // Draw the flames standing over the burning props, a volume a fire
   SELECTION_MARKER: base(SystemGroup.EFFECTS) + 50, // Lay the bounds outlines over their targets' bounds as the frame left them
+
+  CLIP_SOUNDS: base(SystemGroup.EFFECTS) + 54, // Ask for the sounds the clips named this frame
+  IDLE_TALK: base(SystemGroup.EFFECTS) + 56, // Have those nothing is asked of say something
+  SPEECH: base(SystemGroup.EFFECTS) + 60, // Have the speakers answer what their casts and clips give them to say something at
+  SOUNDS: base(SystemGroup.EFFECTS) + 70, // Post the sounds the frame asked for where what makes them ended up, heard from the camera; stop those their casts let go of
 
   CLOTH: base(SystemGroup.GPU_HANDOFF) + 0, // Hand the bone cloth the frame's final pose and transform (simulated on the GPU)
   FACTORY_RENDER: base(SystemGroup.GPU_HANDOFF) + 10, // Turn the factories' layouts and belt items into instance batches

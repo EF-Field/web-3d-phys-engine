@@ -6,12 +6,10 @@ import { MoveIntentComponent } from '../../components/movement/MoveIntentCompone
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
-import { stepCombatStates } from './combatStates';
 
 /**
- * Runs each character's combat states (CombatStatesComponent, stepCombatStates) — the casts it
- * reported, the modes and key changes their hooks opened — then tells its graph what its keys
- * cast: each key's skill as the key changes and modes on leave it (KEY_CAST_PARAMS), before the
+ * Tells each character's graph what its keys cast: each key's skill as the key changes and modes
+ * on leave it (KEY_CAST_PARAMS; CombatStatesSystem opened them on the last frame's cast), before the
  * graph takes this frame's asks. A key whose skill has nothing to play is a signal: asked within
  * a window of the cast under way that listens for it, the graph jumps along that cast's
  * timeline (JUMP_PARAM); the ask is taken either way. A character in a mode with its own
@@ -22,15 +20,12 @@ export class CombatModeSystem extends System {
     super('CombatModeSystem', SystemPriorities.COMBAT_MODE, 'render');
   }
 
-  update(deltaTime: number): void {
-    for (const entity of this.world.getEntitiesWithComponents([CombatStatesComponent])) {
-      stepCombatStates(this.world, entity, deltaTime);
-    }
+  update(): void {
     for (const entity of this.world.getEntitiesWithComponents([SkillSlotsComponent])) {
       const slots = entity.getComponent<SkillSlotsComponent>(SkillSlotsComponent.componentName);
       const states = entity.tryGetComponent(CombatStatesComponent);
       const cast = entity.tryGetComponent(SkillCastComponent);
-      const skill = cast?.skill;
+      const skill = cast?.acting;
 
       const graph = entity.tryGetComponent(AnimGraphComponent)?.graph;
       if (!graph) continue;

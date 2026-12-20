@@ -83,11 +83,11 @@ describe('mmdBezier', () => {
   });
 });
 
-describe('readVmd', () => {
+describe('readVmd', async () => {
   const s = Math.SQRT1_2;
   const ease = [127, 0, 0, 127];
   const linear = [20, 20, 107, 107];
-  const motion = readVmd(
+  const motion = await readVmd(
     writeVmd(
       [
         {

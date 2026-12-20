@@ -1,5 +1,6 @@
 import { mat4, quat, vec3, type ReadonlyVec3 } from 'gl-matrix';
-import { lookRotation } from '@animation/camera/pose';
+import { type CameraPose, createCameraPose, lookRotation } from '@animation/camera/pose';
+import { sampleCameraTrack } from '@animation/camera/track';
 import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
@@ -8,7 +9,6 @@ import { CameraControlComponent } from '../../components/rendering/camera/Camera
 import {
   type PlayingSkillCamera,
   SkillCameraComponent,
-  type SkillCameraTrack,
 } from '../../components/rendering/camera/SkillCameraComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
@@ -17,13 +17,6 @@ import { System } from '../../core/ecs/System';
 
 const FORWARD: ReadonlyVec3 = [0, 0, 1];
 const UP: ReadonlyVec3 = [0, 1, 0];
-
-// A camera's pose: where it is, and its rotation (looking along local +Z, +Y up)
-interface CameraPose {
-  position: vec3;
-  rotation: quat;
-  fov: number;
-}
 
 // What the skill camera changed on the camera entity, given back when it hands the view back
 interface TakeOver {
@@ -51,15 +44,11 @@ interface TakeOver {
 export class SkillCameraSystem extends System {
   private readonly takeOvers = new Map<string, TakeOver>();
   private readonly frame = mat4.create();
-  private readonly animated: CameraPose = {
-    position: vec3.create(),
-    rotation: quat.create(),
-    fov: 0,
-  };
-  private readonly level: CameraPose = { position: vec3.create(), rotation: quat.create(), fov: 0 };
+  private readonly animated = createCameraPose();
+  private readonly level = createCameraPose();
+  private readonly sampled = createCameraPose();
   private readonly vector = vec3.create();
   private readonly other = vec3.create();
-  private readonly sampled = quat.create();
   private readonly turn = quat.create();
 
   constructor() {
@@ -105,8 +94,8 @@ export class SkillCameraSystem extends System {
         skills.cast = cast.cast;
         skills.started = new Set();
       }
-      if (cast.skill !== undefined) {
-        (skills.bySkill.get(cast.skill) ?? []).forEach((action, index) => {
+      if (cast.acting !== undefined) {
+        (skills.bySkill.get(cast.acting) ?? []).forEach((action, index) => {
           if (skills.started.has(index) || action.start > cast.elapsed) return;
           skills.started.add(index);
           skills.playing = {
@@ -191,15 +180,16 @@ export class SkillCameraSystem extends System {
     const { followPosition, followRotation } = action;
     const at = (followRotation ? current : playing.startFrame) as mat4;
     const origin = (followPosition ? current : playing.startFrame) as mat4;
-    sampleTrack(action.track, playing.time, this.vector, this.sampled, out);
-    out.fov = out.fov || baseFov;
+    const { sampled } = this;
+    sampleCameraTrack(action.track, playing.time, sampled);
+    out.fov = sampled.fov || baseFov;
     // The point through the rotation and scale of one frame, placed at the other's origin
-    vec3.transformMat4(this.other, this.vector, at);
+    vec3.transformMat4(this.other, sampled.position, at);
     out.position[0] = this.other[0] - at[12] + origin[12];
     out.position[1] = this.other[1] - at[13] + origin[13];
     out.position[2] = this.other[2] - at[14] + origin[14];
     mat4.getRotation(this.turn, at);
-    quat.multiply(out.rotation, this.turn, this.sampled);
+    quat.multiply(out.rotation, this.turn, sampled.rotation);
     quat.normalize(out.rotation, out.rotation);
   }
 
@@ -239,28 +229,4 @@ export class SkillCameraSystem extends System {
     camera.setUp([UP[0], UP[1], UP[2]]);
     this.takeOvers.delete(cameraId);
   }
-}
-
-// The track's pose at `time`, between its frames; fov 0 where the clip has no lens curve
-function sampleTrack(
-  track: SkillCameraTrack,
-  time: number,
-  position: vec3,
-  rotation: quat,
-  out: CameraPose,
-): void {
-  const last = track.frameCount - 1;
-  const f = Math.min(Math.max(time * track.sampleRate, 0), last);
-  const i = Math.floor(f);
-  const j = Math.min(i + 1, last);
-  const t = f - i;
-  for (let k = 0; k < 3; k++) {
-    const a = track.position[i * 3 + k];
-    position[k] = a + (track.position[j * 3 + k] - a) * t;
-  }
-  const r = track.rotation;
-  const a = quat.fromValues(r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3]);
-  const b = quat.fromValues(r[j * 4], r[j * 4 + 1], r[j * 4 + 2], r[j * 4 + 3]);
-  quat.slerp(rotation, a, b, t);
-  out.fov = track.fov ? track.fov[i] + (track.fov[j] - track.fov[i]) * t : 0;
 }

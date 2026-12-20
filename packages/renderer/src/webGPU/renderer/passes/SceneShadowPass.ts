@@ -19,6 +19,7 @@ import sceneShadowInstancedShader from '../../core/shaders/passes/scene_shadow_i
 import { ShaderManager } from '../../core/shaders/ShaderManager';
 import { BufferType } from '../../core/types';
 import type { CullView } from '../compute/cull/InstanceCullStage';
+import { isBlended } from '../frame/DrawListBuilder';
 import { GLTF_MATERIAL_LAYOUT_ID, InstanceStage } from '../instancing/InstanceStage';
 import { sceneSettings, ShadowLookup } from '../sceneSettings';
 
@@ -206,11 +207,11 @@ export class SceneShadowPass {
     return frameData.instances.filter(
       (batch): batch is CasterBatch =>
         (batch.material.materialType === 'gltf' || batch.material.materialType === 'procedural') &&
+        !isBlended(batch) &&
         batch.records.kind !== 'stream' &&
         (batch.records.kind === 'culled' || batch.records.count > 0) &&
         batch.vat === undefined &&
-        batch.precipitation === undefined &&
-        batch.ghost === undefined,
+        batch.precipitation === undefined,
     );
   }
 

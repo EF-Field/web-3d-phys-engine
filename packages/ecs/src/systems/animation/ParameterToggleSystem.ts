@@ -75,9 +75,11 @@ export class ParameterToggleSystem extends System {
           : castSays(toggle.bySkill.get(cast.skill), cast.elapsed);
       const wanted = said ?? (timeline.driven ? toggleDrawn(timeline.state) : undriven);
       // Put away where it has somewhere to rest (a weapon on the back), hidden where it has not;
-      // a cast that hides it takes it out of the scene (an ultimate's own blade in its place)
+      // a cast that hides it takes it out of the scene (an ultimate's own blade in its place), and
+      // so does a clip it is absent in
       const socket = entity.tryGetComponent(SocketComponent);
-      const stowed = !wanted && said === undefined && socket?.stow !== undefined;
+      const absent = clipTagged(clip, toggle.absentIn);
+      const stowed = !wanted && said === undefined && !absent && socket?.stow !== undefined;
       if (socket) socket.stowed = stowed;
       render.visible = toggle.enabled && skeleton.initialized && (wanted || stowed);
     }

@@ -59,6 +59,8 @@ export interface HGRPWorldWeapon {
 
 // The character's battle clips are its fight state's
 const FIGHT_CLIPS: readonly HGRPClipTag[] = ['battle'];
+// A cutscene's timeline has the character's own mounts for what it is seen with
+const CUTSCENE_CLIPS: readonly HGRPClipTag[] = ['cutscene'];
 
 /**
  * Where a world weapon mount stands on the character: its MountPoint, or a node of the world
@@ -257,6 +259,7 @@ export function attachHGRPWorldWeapons(
         bySkill: weapon.bySkill,
         shown: weapon.shown,
         fightTags: FIGHT_CLIPS,
+        absentIn: CUTSCENE_CLIPS,
       }),
     );
     // Swung in a sweep of its wielder's (laevat's ultimate sword), it strikes as a held weapon does

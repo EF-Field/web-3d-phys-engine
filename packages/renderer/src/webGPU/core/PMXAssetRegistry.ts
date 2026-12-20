@@ -11,6 +11,7 @@ import { AssetDescriptorValidator, PMXAssetDescriptor } from './PMXAssetDescript
  */
 export class PMXAssetRegistry {
   private descriptors = new Map<string, PMXAssetDescriptor>();
+  private texturePathCache = new Map<string, string>(); // Texture path cache
 
   /**
    * Register PMX model asset descriptor
@@ -33,6 +34,9 @@ export class PMXAssetRegistry {
 
     // Register descriptor
     this.descriptors.set(descriptor.modelId, descriptor);
+
+    // Build texture path cache
+    this.buildTexturePathCache(descriptor);
 
     console.log(`[PMXAssetRegistry] Registered model: ${descriptor.modelId}`);
   }
@@ -194,6 +198,8 @@ export class PMXAssetRegistry {
   unregister(modelId: string): boolean {
     const removed = this.descriptors.delete(modelId);
     if (removed) {
+      // Clear related cache
+      this.clearTexturePathCache(modelId);
       console.log(`[PMXAssetRegistry] Unregistered model: ${modelId}`);
     }
     return removed;
@@ -204,6 +210,7 @@ export class PMXAssetRegistry {
    */
   clear(): void {
     this.descriptors.clear();
+    this.texturePathCache.clear();
     console.log('[PMXAssetRegistry] Cleared all registrations');
   }
 
@@ -229,6 +236,29 @@ export class PMXAssetRegistry {
       totalMaterials,
       totalTextures,
     };
+  }
+
+  /**
+   * Build texture path cache
+   * @param descriptor Asset descriptor
+   */
+  private buildTexturePathCache(descriptor: PMXAssetDescriptor): void {
+    const texturePaths = this.getAllTexturePaths(descriptor.modelId);
+    for (const path of texturePaths) {
+      this.texturePathCache.set(path, descriptor.modelId);
+    }
+  }
+
+  /**
+   * Clear texture path cache for specific model
+   * @param modelId Model ID
+   */
+  private clearTexturePathCache(modelId: string): void {
+    for (const [path, cachedModelId] of this.texturePathCache.entries()) {
+      if (cachedModelId === modelId) {
+        this.texturePathCache.delete(path);
+      }
+    }
   }
 }
 

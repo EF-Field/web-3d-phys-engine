@@ -31,6 +31,7 @@ export function extractLights(world: World): LightData[] {
       intensity: light.intensity,
       weight: light.weight,
       castShadow: light.castShadows,
+      lightsScenery: light.lightsScenery,
       hgrp: hgrp && {
         nprType: hgrp.nprType,
         nprParams: hgrp.nprParams,

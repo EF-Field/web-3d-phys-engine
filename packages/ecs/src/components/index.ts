@@ -1,5 +1,6 @@
 export * from './combat';
 export * from './core';
+export * from './cutscene';
 export * from './environment';
 export * from './factory';
 export * from './interaction';

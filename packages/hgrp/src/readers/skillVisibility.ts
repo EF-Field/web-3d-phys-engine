@@ -19,8 +19,8 @@ const SCOPES: Partial<
 
 /**
  * The shows and hides the skills' timelines put on the character that casts them, by skill, in
- * seconds (SkillVisibilityComponent). One that targets anything but the caster, or switches one
- * mesh group of its model (ModelPart), is left out and counted.
+ * seconds (SkillVisibilityComponent). One that targets anything but the caster is left out and
+ * counted; one that switches a mesh group of its model is skillParts'.
  */
 export function skillVisibility(
   battle: HGRPBattle,
@@ -33,7 +33,7 @@ export function skillVisibility(
     if (!skill) continue;
     const windows: SkillVisibilityWindow[] = [];
     for (const action of skill.actions) {
-      if (action.kind !== 'showHide') continue;
+      if (action.kind !== 'showHide' || action.what === 'modelPart') continue;
       if (!(SELF_TARGETS.character as readonly string[]).includes(action.target.kind)) {
         skips.add(`show / hide targets ${targetName(action.target)}, not the caster`);
         continue;

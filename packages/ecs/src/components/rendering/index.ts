@@ -3,6 +3,8 @@ export * from './AnimCurvesComponent';
 export * from './AnimEventsComponent';
 export * from './AnimGraphComponent';
 export * from './AnimatorStateComponent';
+export * from './ClipFollowComponent';
+export * from './ClipVisibilityComponent';
 export * from './ParameterToggleComponent';
 export * from './ParameterVisibilityComponent';
 export * from './camera';

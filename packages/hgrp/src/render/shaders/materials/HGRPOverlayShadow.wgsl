@@ -14,6 +14,8 @@ fn fs_main(input: GLTFVertexOutput) -> @location(0) vec4<f32> {
     let base = textureSample(base_map, ramp_sampler, input.uv0);
     let gray_as_alpha = hgrp_overlay_shadow.use_gray_as_alpha;
     let color = mix(base.rgb, vec3<f32>(1.0), gray_as_alpha) * hgrp_overlay_shadow.base_color.rgb;
-    let density = mix(base.a, base.r, gray_as_alpha) * hgrp_overlay_shadow.base_color.a;
+    // _BaseColor's alpha thins the layer twice: once in the tinted sample, once in the blend
+    let alpha = hgrp_overlay_shadow.base_color.a;
+    let density = mix(base.a, base.r, gray_as_alpha) * alpha * alpha;
     return hgrp_debug_view(vec4<f32>(mix(vec3<f32>(1.0), color, density), density), input.uv0);
 }

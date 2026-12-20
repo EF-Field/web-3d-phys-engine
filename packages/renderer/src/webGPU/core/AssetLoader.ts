@@ -1,3 +1,5 @@
+import type { AnimationClip } from '@animation/clip/types';
+import type { ClipSkeleton } from '@animation/retarget/branch';
 import {
   type ByteReport,
   type ByteSource,
@@ -78,6 +80,9 @@ export interface ClipSource {
   own?: boolean;
   // Carried onto the attached clip (AnimationClip.tags)
   tags?: readonly string[];
+  // Fits a clip baked on another model to this one, given the skeleton it was baked on, before
+  // anything can play it
+  fit?: (clip: AnimationClip, source: ClipSkeleton) => void | Promise<void>;
 }
 
 export class AssetLoader {
@@ -118,7 +123,7 @@ export class AssetLoader {
     priority: 'low' | 'normal' | 'high' = 'normal',
     track?: () => ByteReport,
   ): Promise<void> {
-    if (assetRegistry.getAssetDescriptor(assetId)) return Promise.resolve();
+    if (assetRegistry.reuse(assetId)) return Promise.resolve();
     let load = this.textureLoads.get(assetId);
     if (!load) {
       load = this.fetchTexture(source, assetId, track?.()).finally(() =>
@@ -272,8 +277,8 @@ export class AssetLoader {
   }
 
   /** A binary glTF from any byte source, registered like loadGLTFModelFromURL's. */
-  static async loadGLB(source: ByteSource, assetId: string): Promise<void> {
-    const bytes = ownedBuffer(await source.read());
+  static async loadGLB(source: ByteSource, assetId: string, report?: ByteReport): Promise<void> {
+    const bytes = ownedBuffer(await source.read(report));
     await this.registerGLTFModel(
       await this.assetWorkers().run('gltf', { source: { bytes } }),
       assetId,
@@ -369,7 +374,7 @@ export class AssetLoader {
    */
   static loadFamilyModel(config: FamilyModelLoad): Promise<void> {
     const { assetId } = config;
-    if (assetRegistry.getAssetDescriptor(assetId)) return Promise.resolve();
+    if (assetRegistry.reuse(assetId)) return Promise.resolve();
     let load = this.modelLoads.get(assetId);
     if (!load) {
       load = this.fetchFamilyModel(config).finally(() => this.modelLoads.delete(assetId));
@@ -396,18 +401,25 @@ export class AssetLoader {
     // surface the model's rejection as unhandled
     parsed.catch(() => undefined);
 
-    await Promise.all(
-      textures.map(async (texture) => {
-        // Registered under its source's id, so a file already loaded is not loaded again: a
-        // character and the prop it carries share one preset and texture folder, the weapons one
-        // texture folder between them, and re-decoding a set costs hundreds of MB.
-        await this.loadTexture(texture, texture.id, priority, () => tally.track());
-      }),
-    );
+    // In use from here on: a texture found loaded may lose its last user before the model is
+    // registered and holds it
+    for (const { id } of textures) assetRegistry.acquire(id);
+    try {
+      await Promise.all(
+        textures.map(async (texture) => {
+          // Registered under its source's id, so a file already loaded is not loaded again: a
+          // character and the prop it carries share one preset and texture folder, the weapons one
+          // texture folder between them, and re-decoding a set costs hundreds of MB.
+          await this.loadTexture(texture, texture.id, priority, () => tally.track());
+        }),
+      );
 
-    const parsedModel = await parsed;
-    onProgress({ phase: 'processing', ...tally.progress() });
-    await this.registerGLTFModel(parsedModel, assetId, config.resolveMaterial, config.finish);
+      const parsedModel = await parsed;
+      onProgress({ phase: 'processing', ...tally.progress() });
+      await this.registerGLTFModel(parsedModel, assetId, config.resolveMaterial, config.finish);
+    } finally {
+      for (const { id } of textures) assetRegistry.release(id);
+    }
   }
 
   /**
@@ -457,10 +469,18 @@ export class AssetLoader {
   ): Promise<void> {
     // Through its byte source like the model, so a published clip decodes the same way
     const bytes = ownedBuffer(await entry.source.read());
-    const { animations: attached, droppedChannels } = await this.assetWorkers().run('clip', {
+    const {
+      animations: attached,
+      droppedChannels,
+      skeleton,
+    } = await this.assetWorkers().run('clip', {
       bytes,
       modelPaths: modelNodePaths(model),
+      withSkeleton: entry.fit !== undefined,
     });
+    if (entry.fit && skeleton) {
+      for (const clip of attached) await entry.fit(clip, skeleton);
+    }
     model.animations = [...(model.animations ?? []), ...attached];
     attached.forEach((clip, i) => {
       clip.name = attached.length === 1 ? entry.name : `${entry.name}#${i}`;

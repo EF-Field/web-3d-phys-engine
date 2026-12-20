@@ -7,7 +7,7 @@ import {
 import { VertexFormat } from '../../../geometry/GeometryFactory';
 
 /**
- * The fixed glTF vertex buffer layout: 26 floats per vertex, matching the packing order in
+ * The fixed glTF vertex buffer layout: GLTF_VERTEX_FLOATS per vertex, matching the packing order in
  * AssetLoader.convertGLTFPrimitiveToGeometry. Single definition shared by PipelineManager
  * (material pipelines) and pass-private pipelines (HGRP outline).
  */
@@ -47,8 +47,15 @@ export function createGltfVertexBufferLayout(): GPUVertexBufferLayout {
   attributes.push({ format: 'float32x4', offset, shaderLocation: 7 });
   offset += 16;
 
+  // Texcoord_2 and Texcoord_3 (locations 12, 13) - 2 floats each; 8 to 11 are an instanced draw's
+  // rows (MESH_INSTANCE_LOCATIONS)
+  attributes.push({ format: 'float32x2', offset, shaderLocation: 12 });
+  offset += 8;
+  attributes.push({ format: 'float32x2', offset, shaderLocation: 13 });
+  offset += 8;
+
   return {
-    arrayStride: offset, // 26 * 4 = 104 bytes
+    arrayStride: offset, // GLTF_VERTEX_FLOATS * 4
     attributes,
   };
 }
@@ -93,31 +100,32 @@ export function createParticleInstanceBufferLayout(): GPUVertexBufferLayout {
 }
 
 /**
- * Buffer 0 of a particle draw: the shape's position / normal / uv0 at locations 0-2, plus
- * vertex_color (COLOR_0) at location 13, uv1 (TEXCOORD_1) at location 14, and tangent
- * (TANGENT) at location 15 (locations 3-12 belong to the per-instance buffer, staying within
- * WebGPU's 16-attribute limit). Both the unit quad and particle meshes use the 'gltf' vertex
- * format via particleShape().
+ * Buffer 0 of a particle draw: the shape's position / normal / uv at locations 0-2, read out
+ * of the geometry's own vertex format. Only those three: locations 3 and up belong to the
+ * instance buffer, so a glTF mesh's remaining attributes must stay out of the layout.
  */
 export function createParticleShapeBufferLayout(vertexFormat: VertexFormat): GPUVertexBufferLayout {
   switch (vertexFormat) {
+    case 'full':
+      // GeometryFactory's interleaved position(3) + normal(3) + uv(2)
+      return {
+        arrayStride: 32,
+        attributes: [
+          { format: 'float32x3', offset: 0, shaderLocation: 0 },
+          { format: 'float32x3', offset: 12, shaderLocation: 1 },
+          { format: 'float32x2', offset: 24, shaderLocation: 2 },
+        ],
+      };
     case 'gltf': {
       const gltf = createGltfVertexBufferLayout();
       return {
         arrayStride: gltf.arrayStride,
-        attributes: [
-          { format: 'float32x3', offset: 0, shaderLocation: 0 }, // position
-          { format: 'float32x3', offset: 12, shaderLocation: 1 }, // normal
-          { format: 'float32x2', offset: 24, shaderLocation: 2 }, // uv0
-          { format: 'float32x2', offset: 32, shaderLocation: 14 }, // uv1 (TEXCOORD_1)
-          { format: 'float32x4', offset: 40, shaderLocation: 13 }, // vertex_color (COLOR_0)
-          { format: 'float32x4', offset: 88, shaderLocation: 15 }, // tangent (TANGENT)
-        ],
+        attributes: Array.from(gltf.attributes).filter((a) => a.shaderLocation <= 2),
       };
     }
     default:
       throw new Error(
-        `A particle shape needs a 'gltf' vertex format, got '${vertexFormat}'`,
+        `A particle shape needs a 'full' or 'gltf' vertex format, got '${vertexFormat}'`,
       );
   }
 }

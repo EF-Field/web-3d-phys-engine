@@ -1,4 +1,4 @@
-import { FrameData } from '@renderer/frame/types';
+import { CameraData, FrameData, RenderData } from '@renderer/frame/types';
 import { HGRP_STENCIL_EYE_BIT, hgrpHairYieldRef, HGRPMaterialDescriptor } from './material';
 import { BindGroupManager } from '@renderer/webGPU/core/BindGroupManager';
 import { GeometryManager } from '@renderer/webGPU/core/GeometryManager';
@@ -19,6 +19,7 @@ import type { ForwardStageGlobals } from '@renderer/webGPU/core/materialFamily';
 import type { HGRPRenderSettings } from './settings';
 import { drawGeometryId } from '@renderer/webGPU/core/drawOwnership';
 import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/shadingResources';
+import { sceneDepthCompare } from '@renderer/frame/sceneDepth';
 
 /**
  * HGRP Hair Under-Brow Stage
@@ -46,6 +47,38 @@ type UnderBrowMode = 'depth' | 'yield' | 'over';
 // Passes only where the eye bit is set (ref & 16 = 0 < stencil & 16), i.e. exactly the pixels
 // the yield skipped; writes nothing.
 const OVER_BROW_STENCIL: GPUStencilFaceState = { compare: 'less' };
+
+// Whether the camera looks at the head from its front half: the camera axis against the forward
+// axis of the hair's object frame (the posed head joint, else the model), the frame and the axis
+// the shaders read the face's azimuth in (lighting/hgrp_lighting.wgsl hgrp_object_to_world).
+function facesCamera(renderable: RenderData, camera: CameraData): boolean {
+  const model = renderable.worldMatrix;
+  const joint = (renderable.material as HGRPMaterialDescriptor).objectFrameJoint;
+  const palette = renderable.boneMatrices;
+  let x = 0;
+  let y = 0;
+  let z = 1;
+  if (joint !== undefined && palette) {
+    x = palette[joint * 16 + 8];
+    y = palette[joint * 16 + 9];
+    z = palette[joint * 16 + 10];
+  }
+  const forwardX = model[0] * x + model[4] * y + model[8] * z;
+  const forwardY = model[1] * x + model[5] * y + model[9] * z;
+  const forwardZ = model[2] * x + model[6] * y + model[10] * z;
+  return (
+    forwardX * camera.forward[0] + forwardY * camera.forward[1] + forwardZ * camera.forward[2] < 0
+  );
+}
+
+// The reference of a hair's yield draws this frame. Brows and eyes show through hair for a
+// viewer in front of the face only: from behind the head the reference carries the eye bit, with
+// which the yield passes everywhere and the veil nowhere, so the hair covers what is behind it
+// as any surface does.
+function yieldRef(renderable: RenderData, camera: CameraData): number {
+  const ref = hgrpHairYieldRef(renderable.material as HGRPMaterialDescriptor);
+  return facesCamera(renderable, camera) ? ref : ref | HGRP_STENCIL_EYE_BIT;
+}
 export class HGRPHairUnderBrowStage {
   private readonly pipelines = new RenderPipelineCache(() => this.device);
 
@@ -150,6 +183,7 @@ export class HGRPHairUnderBrowStage {
 
     let boundPipeline: GPURenderPipeline | undefined;
     let boundMaterialKey: string | undefined;
+    let boundStencilRef: number | undefined;
     let boundGeometryId: string | undefined;
     let boundMvpKey: string | undefined;
 
@@ -164,10 +198,12 @@ export class HGRPHairUnderBrowStage {
       }
       if (renderable.materialKey !== boundMaterialKey) {
         renderPass.setBindGroup(2, drawBindGroup(item));
-        renderPass.setStencilReference(
-          hgrpHairYieldRef(renderable.material as HGRPMaterialDescriptor),
-        );
         boundMaterialKey = renderable.materialKey;
+      }
+      const stencilRef = yieldRef(renderable, frameData.scene.camera);
+      if (stencilRef !== boundStencilRef) {
+        renderPass.setStencilReference(stencilRef);
+        boundStencilRef = stencilRef;
       }
       if (renderable.geometryId !== boundGeometryId) {
         renderPass.setVertexBuffer(0, geometry.vertexBuffer);
@@ -257,13 +293,13 @@ export class HGRPHairUnderBrowStage {
               ? {
                   format: this.context.getDepthStencilFormat(),
                   depthWriteEnabled: mode === 'depth',
-                  depthCompare: mode === 'depth' ? 'less' : 'equal',
+                  depthCompare: sceneDepthCompare(mode === 'depth' ? 'less' : 'equal'),
                   ...hgrpStencilState('hairYield'),
                 }
               : {
                   format: this.context.getDepthStencilFormat(),
                   depthWriteEnabled: false,
-                  depthCompare: 'less',
+                  depthCompare: sceneDepthCompare('less'),
                   stencilFront: OVER_BROW_STENCIL,
                   stencilBack: OVER_BROW_STENCIL,
                   stencilReadMask: HGRP_STENCIL_EYE_BIT,

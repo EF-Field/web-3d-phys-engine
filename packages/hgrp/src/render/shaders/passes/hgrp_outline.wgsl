@@ -26,7 +26,7 @@
 @group(2) @binding(0) var<uniform> hgrp_material: HGRPMaterialParams;
 @group(2) @binding(1) var base_map: texture_2d<f32>;
 @group(2) @binding(2) var base_sampler: sampler;
-@group(2) @binding(3) var outline_mask: texture_2d<f32>; // _OutlineMask (ST), default white
+@group(2) @binding(3) var outline_mask: texture_2d<f32>; // _OutlineMask (ST): R width, G depth push; default white
 
 @group(3) @binding(0) var scene_depth: texture_depth_2d;
 @group(3) @binding(1) var<uniform> scene_lighting: SceneLighting;
@@ -70,20 +70,27 @@ fn vs_main(input: GLTFVertexInput) -> OutlineVertexOutput {
         vec4<f32>(gltf_morph_position(input.vertex_index, input.position), 1.0);
     let view_pos = mvp.view_matrix * world_position;
     let baked = input.color_0.xyz * 2.0 - vec3<f32>(1.0);
-    // The default vertex color (1,1,1,1) decodes to (1,1,1); a baked normal has unit length
-    let extrude_normal = select(input.normal, baked, abs(length(baked) - 1.0) < 0.1);
+    // The default vertex color (1,1,1,1) decodes to (1,1,1); a baked normal has unit length.
+    // A material that turns the smooth normal off moves its hull along the shading normal: on a
+    // small hard-edged solid each face's hull then stays a ring of one width around it
+    let smooth_hull = hgrp_material.outline_average_normal > 0.5 &&
+        abs(length(baked) - 1.0) < 0.1;
+    let extrude_normal = select(input.normal, baked, smooth_hull);
     let skinned_normal = (skin * vec4<f32>(extrude_normal, 0.0)).xyz;
     let world_normal = normalize((mvp.normal_matrix * vec4<f32>(skinned_normal, 0.0)).xyz);
     let view_normal = (mvp.view_matrix * vec4<f32>(world_normal, 0.0)).xyz;
 
-    let mask = textureSampleLevel(outline_mask, base_sampler, input.texcoord_0, 0.0).r;
+    // R scales the width, G the depth push: a face keeps its silhouette where it is and sends
+    // only the inner lines its mask marks behind the surface
+    let uv0 = unity_st(input.texcoord_0, hgrp_material.base_map_st);
+    let mask = textureSampleLevel(outline_mask, base_sampler, uv0, 0.0).rg;
     let depth = max(-view_pos.z / hgrp_model_scale(), 0.001);
     let half_fov = atan(1.0 / mvp.projection_matrix[1][1]);
     // P[0][0] / P[1][1] = height / width: the x offset is squeezed so the stroke stays round
     let aspect_fix = mvp.projection_matrix[0][0] / mvp.projection_matrix[1][1];
     let dir_len = length(view_normal.xy);
     let dir = select(vec2<f32>(0.0), view_normal.xy / dir_len, dir_len > 1e-5);
-    let magnitude = hgrp_material.outline_width * mask * (HGRP_OUTLINE_PI_OVER_8 / half_fov) *
+    let magnitude = hgrp_material.outline_width * mask.r * (HGRP_OUTLINE_PI_OVER_8 / half_fov) *
         min(1.0, HGRP_OUTLINE_NEAR_KNEE * depth * half_fov) * HGRP_OUTLINE_NDC_SCALE / depth;
     var ndc_offset = dir * vec2<f32>(aspect_fix, 1.0) * magnitude;
     // 1 NDC unit per axis is half the framebuffer, so 2/size is one pixel
@@ -94,11 +101,11 @@ fn vs_main(input: GLTFVertexInput) -> OutlineVertexOutput {
     let clip = mvp.projection_matrix * view_pos;
     let ndc_xy = clip.xy / clip.w + ndc_offset;
     // Depth push down the view ray: the xy stay where the offset put them, only z/w change
-    let push = hgrp_material.outline_offset_z * HGRP_OUTLINE_OFFSET_Z_METRES * hgrp_model_scale();
+    let push = hgrp_material.outline_offset_z * mask.g * HGRP_OUTLINE_OFFSET_Z_METRES *
+        hgrp_model_scale();
     let pushed = mvp.projection_matrix * vec4<f32>(view_pos.xyz + normalize(view_pos.xyz) * push, 1.0);
     output.position = vec4<f32>(ndc_xy * pushed.w, pushed.z, pushed.w);
-    let st = hgrp_material.base_map_st;
-    output.uv0 = unity_st(input.texcoord_0, st);
+    output.uv0 = uv0;
     output.world_normal = world_normal;
     output.uv1 = input.texcoord_1;
     output.world_position = world_position.xyz;
@@ -128,7 +135,7 @@ fn fs_main(input: OutlineVertexOutput) -> @location(0) vec4<f32> {
     // Lit like the body, with the rampless weights: smoothstep(0.25, 1, ...) of the biased n.l
     // and of n.camDir, the rgb tint identity (the ramp channels are one scalar here)
     let n = normalize(input.world_normal);
-    let shade_nl = clamp(dot(n, key_light_dir()) + scene_lighting.char_light_params.x, -1.0, 1.0);
+    let shade_nl = clamp(dot(n, key_light_dir()) + HGRP_RAMP_BIAS, -1.0, 1.0);
     let w = smoothstep(0.25, 1.0, shade_nl);
     let w_view = smoothstep(0.25, 1.0, dot(n, hgrp_cam_dir()));
     let shadow = hgrp_shadow_color_adjust(

@@ -8,6 +8,24 @@
 // "is skinned" branch here.
 
 fn gltf_skin_matrix(joints: vec4<u32>, weights: vec4<f32>) -> mat4x4<f32> {
+    return gltf_skin_blend(
+        joint_matrices[joints.x],
+        joint_matrices[joints.y],
+        joint_matrices[joints.z],
+        joint_matrices[joints.w],
+        weights,
+    );
+}
+
+// The blend itself, over the four joints' matrices from whichever palette (the depth prepass
+// also skins against the previous frame's, for the TAA velocity)
+fn gltf_skin_blend(
+    m0: mat4x4<f32>,
+    m1: mat4x4<f32>,
+    m2: mat4x4<f32>,
+    m3: mat4x4<f32>,
+    weights: vec4<f32>,
+) -> mat4x4<f32> {
     let total = weights.x + weights.y + weights.z + weights.w;
     // A vertex with no weights would otherwise collapse to the origin
     if total <= 0.0 {
@@ -19,11 +37,7 @@ fn gltf_skin_matrix(joints: vec4<u32>, weights: vec4<f32>) -> mat4x4<f32> {
         );
     }
 
-    let blended =
-        joint_matrices[joints.x] * weights.x +
-        joint_matrices[joints.y] * weights.y +
-        joint_matrices[joints.z] * weights.z +
-        joint_matrices[joints.w] * weights.w;
+    let blended = m0 * weights.x + m1 * weights.y + m2 * weights.z + m3 * weights.w;
 
     return blended * (1.0 / total);
 }

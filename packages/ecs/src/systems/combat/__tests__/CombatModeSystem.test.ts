@@ -17,6 +17,7 @@ import { MoveIntentComponent } from '../../../components/movement/MoveIntentComp
 import { AnimGraphComponent } from '../../../components/rendering/AnimGraphComponent';
 import { World } from '../../../core/ecs/World';
 import { CombatModeSystem } from '../CombatModeSystem';
+import { stepCombatStates } from '../combatStates';
 
 // A character whose ultimate maps its ultimate key to a finisher for 5 s, whose finisher maps
 // it back for good, whose skill key's end skill (nothing to play) jumps the ultimate forward,
@@ -97,6 +98,10 @@ describe('CombatModeSystem', () => {
 
   const frame = async (seconds = 0.1) => {
     if (cast.skill !== undefined) cast.elapsed += seconds;
+    // The states run once the cast is reported; the next frame's keys are told by them
+    for (const entity of world.getEntitiesWithComponents([CombatStatesComponent])) {
+      stepCombatStates(world, entity, seconds);
+    }
     await world.updateRender(seconds);
     return {
       skill: params.get(KEY_CAST_PARAMS.skill),

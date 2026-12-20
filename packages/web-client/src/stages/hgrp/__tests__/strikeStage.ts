@@ -18,7 +18,7 @@ const manifest = await fetch(import.meta.env.VITE_HGRP_MANIFEST).then(
   (response) => (response.ok ? response.json() : undefined),
   () => undefined,
 );
-const label = import.meta.env.HGRP_CHARACTERS?.split(',').find(Boolean) ?? 'laevat';
+export const label = import.meta.env.HGRP_CHARACTERS?.split(',').find(Boolean) ?? 'laevat';
 
 /** Whether the local set has the character. */
 export const present = Object.keys(manifest?.files ?? {}).some((file) =>
@@ -36,7 +36,7 @@ export const wait = (seconds: number) =>
 /** The stage with the character under control, `leaves` fallen within `radius` m about its feet. */
 export async function strikeStage({ leaves, radius }: { leaves: number; radius: number }) {
   const game = await bootApp({
-    stage: (world) => createHGRPStage(world, () => undefined),
+    stage: (world, workers) => createHGRPStage(world, () => undefined, workers),
     camera: HGRP_CAMERA,
     coordinate: false,
     targetIndicator: false,

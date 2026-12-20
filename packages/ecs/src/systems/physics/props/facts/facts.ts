@@ -1,7 +1,7 @@
 import type { KernelModule } from '@kernels/module';
 import { type SimplexTables, simplexTables } from '@kernels/noise';
 import { Physics } from '@physics';
-import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import type RAPIER from '@dimforge/rapier3d-simd/rapier.js';
 import { quat, vec3 } from 'gl-matrix';
 import { createNoise4D } from 'simplex-noise';
 import type { MoveTier } from '../../../../components/combat/CastEffectsComponent';

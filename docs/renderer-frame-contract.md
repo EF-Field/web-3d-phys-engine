@@ -120,6 +120,16 @@ shader's TEXCOORD0/1 carry, so for an HGRP material they are part of the shader 
 (hgrp `render/material/particle.ts` `hgrpParticleShaderId`); the regular-family particle shader reads
 the instance record directly and ignores them.
 
+## Scenery lighting (`FrameData.instances`, `FrameData.scene.lights`)
+
+A glTF-material batch is lit by the scene's key light and baked environment, or, when it carries
+`surroundings`, by a room's own reflection probe and irradiance in place of both. Point and spot
+lights flagged `LightData.lightsScenery` are added either way. They sit in the one punctual light
+buffer after the material families' (`renderer/sceneLights.ts`): a light that does both is in it
+twice, since a family scales its copy. The counts are `SceneLighting.env_params.w` (families') and
+`frame_params.w` (scenery's). A batch whose glTF material has `alphaMode: 'blend'` is drawn after
+the solid ones, writes no depth and casts no shadow (`isBlended`, `frame/DrawListBuilder.ts`).
+
 ## Visibility is an entry condition, not a draw-list filter
 
 `MeshRenderComponent.visible` is read once, in `extractEntityRenderData`, before any mesh
@@ -224,6 +234,13 @@ per asset (two entities sharing one PMX asset would fight); uniforms are rewritt
   the material's own vertex stage and discards, and their main draws test Equal and write no
   depth, so one surface per pixel is shaded. `HGRPRenderSettings.depthPrepass` switches it, but
   for the opaque fur (hgrp `render/material` `hgrpFurPrepass`), whose strand cut runs only there.
+- `webGPU/renderer/passes/DepthOfFieldPass.ts` — blurs the HDR scene color in place off the
+  camera's focus (`CameraData.focus`), between the forward pass and the bloom: half-resolution
+  prefilter and gather, behind and in front of the focus apart, composited at full resolution.
+  Without a focus it encodes nothing.
+- `webGPU/renderer/passes/ScreenCoverPass.ts` — the fade and the bars of `SceneData.cover` over
+  the presented picture, display-referred, after every stage that works on it. Without a cover
+  it encodes nothing.
 - `webGPU/renderer/passes/BloomPass.ts` — the bloom chain (URP's, with a character
   prefilter branch) over the scene-color target in linear light: Karis-weighted threshold
   prefilter into a half-resolution rgba16float chain, separable Gaussian halving per level,
@@ -267,8 +284,9 @@ per asset (two entities sharing one PMX asset would fight); uniforms are rewritt
   permutation and by the outline pass).
 - `WebGPURenderer` — device/context lifecycle, manager construction, frame loop
   (`beginFrame`/`renderTick`/`endFrame`), and pass sequencing: the dormant PMX morph compute
-  pass (commented out), then `DepthPrepass → ForwardPass(HDR) → BloomPass → TonemapPass(LDR)
-  → [TAAPass(history)] → FXAAPass(swapchain) | BlitPass(swapchain)` — the anti-aliasing tail
+  pass (commented out), then `DepthPrepass → ForwardPass(HDR) → [DepthOfFieldPass] → BloomPass →
+  TonemapPass(LDR) → [TAAPass(history)] → FXAAPass(swapchain) | BlitPass(swapchain) →
+  [ScreenCoverPass(swapchain)]` — the anti-aliasing tail
   follows `sceneSettings.antiAliasing`; with TAA on, `MVPUniformManager.setProjectionJitter`
   offsets every draw's projection by the frame's sub-pixel jitter before any geometry pass.
   While `sceneSettings.debugView` selects a view, `DebugViewPass(swapchain)` replaces the

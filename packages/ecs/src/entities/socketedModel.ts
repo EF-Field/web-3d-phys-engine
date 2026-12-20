@@ -13,9 +13,10 @@ export interface SocketedModelProps {
   label: string;
   // A registered glTF asset
   assetId: string;
-  // The posed entity carrying it, and the node of its pose it sits on
+  // The posed entity carrying it, and the node of its pose it sits on (its model origin when
+  // undefined)
   host: string;
-  node: number;
+  node: number | undefined;
   // Column-major 4x4, relative to `node`
   local: ReadonlyMat4;
   // Other sockets by the host's clip (SocketComponent.byClip)

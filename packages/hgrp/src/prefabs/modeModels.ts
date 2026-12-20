@@ -23,6 +23,10 @@ import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import type { HGRPBattle } from '../formats/battle';
 import { type HGRPCharacter, hgrpCharacterModel } from './character';
 import { attachHGRPEyes } from './eyes';
+import { hgrpModeOpenings } from '../readers/combat';
+
+// The models being attached, by the character's entity: a second ask waits for the first
+const attaching = new WeakMap<Entity, Promise<void>>();
 
 /**
  * Loads the models of `battle`'s modes that draw the character with one and stands each as an
@@ -30,14 +34,29 @@ import { attachHGRPEyes } from './eyes';
  * returns. Once per character: a character that has them keeps them. A model missing from the
  * asset set, or failing to load, is left out with a warning.
  */
-export async function attachHGRPModeModels(
+export function attachHGRPModeModels(
   world: World,
   character: HGRPCharacter,
   battle: HGRPBattle,
 ): Promise<void> {
   const host = character.entity;
   const model = hgrpCharacterModel(character);
-  if (!host || !model || host.tryGetComponent(ModeModelsComponent)) return;
+  if (!host || !model || host.tryGetComponent(ModeModelsComponent)) return Promise.resolve();
+  let pending = attaching.get(host);
+  if (!pending) {
+    pending = attach(world, character, host, model, battle).finally(() => attaching.delete(host));
+    attaching.set(host, pending);
+  }
+  return pending;
+}
+
+async function attach(
+  world: World,
+  character: HGRPCharacter,
+  host: Entity,
+  model: GLTFModel,
+  battle: HGRPBattle,
+): Promise<void> {
   const keys = new Map<string, string[]>();
   for (const mode of battle.modes) {
     if (mode.model) keys.set(mode.model, [...(keys.get(mode.model) ?? []), mode.id]);
@@ -83,6 +102,7 @@ export async function attachHGRPModeModels(
         modes.map((mode) => ({ mode, entity: entity.id })),
       ),
       body: bodyInstances(model, character),
+      openings: hgrpModeOpenings(battle),
     }),
   );
 }

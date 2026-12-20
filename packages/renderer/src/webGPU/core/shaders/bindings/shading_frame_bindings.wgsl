@@ -11,7 +11,8 @@
 @group(3) @binding(2) var<uniform> material_debug: MaterialDebugView;
 // The character light rig (renderer/sceneLights.ts). The buffer is allocated at its capacity
 // and only the first scene_lighting.env_params.w entries hold this frame's lights, so the
-// count comes from the uniform rather than from arrayLength.
+// count comes from the uniform rather than from arrayLength. The scenery's lights follow them,
+// scene_lighting.frame_params.w of them.
 @group(3) @binding(3) var<storage, read> punctual_lights: array<PunctualLight>;
 // The key light's shadow maps, one layer each: the character self-shadow
 // (lighting/character_shadow.wgsl) and the scene shadow (lighting/scene_shadow.wgsl). Depth from

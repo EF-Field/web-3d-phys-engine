@@ -7,6 +7,8 @@ struct GLTFVertexInput {
     @location(5) joints_0: vec4<u32>,      // JOINTS_0 (optional)
     @location(6) weights_0: vec4<f32>,     // WEIGHTS_0 (optional)
     @location(7) tangent: vec4<f32>,       // TANGENT (optional)
+    @location(12) texcoord_2: vec2<f32>,   // TEXCOORD_2 (optional)
+    @location(13) texcoord_3: vec2<f32>,   // TEXCOORD_3 (optional)
     // Indexes the morph-target deltas (core/gltf_morphing.wgsl): the loader keeps the vertex
     // buffer in glTF accessor order
     @builtin(vertex_index) vertex_index: u32,
@@ -30,6 +32,8 @@ struct GLTFVertexOutput {
     @location(7) rest_position: vec3<f32>,
     @location(8) rest_normal: vec3<f32>,
     @location(9) rest_tangent: vec4<f32>,
+    // xy: UV2, zw: UV3; zero from a vertex stage that does not write them
+    @location(10) uv23: vec4<f32>,
 }
 
 struct GLTFJointMatrices {
@@ -55,4 +59,16 @@ struct GLTFPBRMaterial {
     
     // alpha related
     alpha_cutoff: f32,                     // MASK mode threshold, default 0.5
+
+    // xy: scale, zw: offset of the base color map's UVs, then of the normal, metallic-roughness
+    // and occlusion maps'
+    base_color_tiling: vec4<f32>,
+    surface_tiling: vec4<f32>,
+    // x: the base color map's UV set; y: the other maps'
+    uv_sets: vec4<f32>,
+}
+
+// A map's UVs in its set (0 or 1) and tiling
+fn gltf_map_uv(uv0: vec2<f32>, uv1: vec2<f32>, uv_set: f32, tiling: vec4<f32>) -> vec2<f32> {
+    return select(uv0, uv1, uv_set > 0.0) * tiling.xy + tiling.zw;
 }

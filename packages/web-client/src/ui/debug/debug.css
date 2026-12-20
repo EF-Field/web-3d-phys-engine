@@ -1,0 +1,32 @@
+/* Where the development entry's floating panels sit: the debug panel (right) and the camera panel
+   (left). Their chrome is the workbench inspector's (hgrp-glass-panel, hgrp-panel-header,
+   hgrp-inspector-tabs), their content the workbench's controls. */
+
+.debug-panel {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  z-index: 1000;
+  width: 380px;
+  max-height: calc(100vh - 20px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.debug-panel.camera {
+  right: auto;
+  left: 10px;
+  width: 300px;
+}
+
+.debug-panel .hgrp-panel-header {
+  user-select: none;
+}
+
+.debug-panel-opener {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  z-index: 1000;
+}

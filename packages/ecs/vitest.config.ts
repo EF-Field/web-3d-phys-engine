@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config';
-import { aliasesOf, sourcePlugins } from '../../scripts/vite-sources.ts';
+import { aliasesOf, sourcePlugins, UNDECLARED_ES_MODULES } from '../../scripts/vite-sources.ts';
 
 export default defineConfig({
   plugins: sourcePlugins(),
@@ -33,6 +33,7 @@ export default defineConfig({
     },
 
     testTimeout: 10000,
+    server: { deps: { inline: UNDECLARED_ES_MODULES } },
 
     setupFiles: ['./src/test/setup.ts'],
   },

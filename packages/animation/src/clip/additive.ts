@@ -1,5 +1,7 @@
 import { quat, vec3 } from 'gl-matrix';
 import { MUSCLES, MUSCLE_COUNT, type HumanoidRoot } from '../humanoid/humanoid';
+import type { RigNode } from '../rig';
+import type { AnimationClip } from './types';
 
 /**
  * The pose a clip is played against when a layer adds it (Unity's additive reference pose,
@@ -67,6 +69,27 @@ export function readAdditiveReferenceExtras(
     reference.muscles = muscles;
   }
   if (json.root) reference.body = bodyOf(json.root, json.motion);
+  return reference;
+}
+
+/**
+ * A clip authored as a difference from the skeleton's rest pose (UE's `ABPT_RefPose` additive
+ * base): the reference of each node a channel keys is the node's rest transform.
+ */
+export function restPoseReference(
+  nodes: readonly RigNode[],
+  clip: Pick<AnimationClip, 'channels'>,
+): AdditiveReference {
+  const reference: AdditiveReference = { nodes: new Map() };
+  for (const { node } of clip.channels) {
+    if (reference.nodes.has(node)) continue;
+    const rest = nodes[node];
+    reference.nodes.set(node, {
+      translation: vec3.fromValues(...rest.translation),
+      rotation: quat.normalize(quat.create(), quat.fromValues(...rest.rotation)),
+      scale: vec3.fromValues(...rest.scale),
+    });
+  }
   return reference;
 }
 

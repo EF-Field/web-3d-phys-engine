@@ -1,6 +1,6 @@
 import type { PlatformIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { MeshoptDecoder } from 'meshoptimizer';
+import { MeshoptDecoder } from 'meshoptimizer/meshopt_decoder.module.js';
 
 /**
  * Register what this engine reads glTF with on an IO (WebIO in the app, NodeIO in tests):

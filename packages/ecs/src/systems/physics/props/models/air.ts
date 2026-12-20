@@ -1,6 +1,7 @@
 import { KernelCall } from '@kernels/kernel';
 import { gridVelocity, simplexNoise4Vector } from '@kernels/library';
 import type { Block, KernelModule } from '@kernels/module';
+import type { SimplexTables } from '@kernels/noise';
 import { Table } from '@kernels/table';
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
@@ -74,6 +75,7 @@ abstract class BatchedAir {
   // How fast the air gusts at each slot of the batch at hand, world units a second
   protected gust = new Float64Array(0);
   private readonly eddy: KernelCall<typeof simplexNoise4Vector.layout>;
+  private readonly noise: SimplexTables;
   private swirls: Table<typeof EDDY_ROWS>;
   // The slot of each row of `swirls`
   private gusty = new Int32Array(0);
@@ -83,12 +85,23 @@ abstract class BatchedAir {
     protected readonly kernels: KernelModule,
   ) {
     this.eddy = new KernelCall(kernels, simplexNoise4Vector);
-    const noise = facts.eddyTables(kernels);
+    this.noise = facts.eddyTables(kernels);
     this.eddy.set({
-      perm: noise.perm.address,
-      grad: noise.grad.map((block) => block.address),
+      perm: this.noise.perm.address,
+      grad: this.noise.grad.map((block) => block.address),
     });
     this.swirls = this.swirlsFor(1);
+  }
+
+  /**
+   * Gives back what it holds of the kernels' memory, which outlives it: whoever drops an air
+   * calls this, and uses it no more.
+   */
+  release(): void {
+    this.eddy.release();
+    this.swirls.release();
+    this.noise.perm.release();
+    for (const block of this.noise.grad) block.release();
   }
 
   private swirlsFor(count: number): Table<typeof EDDY_ROWS> {
@@ -371,6 +384,18 @@ export class SimulatedAir extends BatchedAir implements PropAir {
     this.rows = this.rowsFor(1);
   }
 
+  override release(): void {
+    super.release();
+    this.sample.release();
+    this.rows.release();
+    this.releaseFaces();
+  }
+
+  private releaseFaces(): void {
+    if (this.faces) for (const block of Object.values(this.faces)) block.release();
+    this.faces = undefined;
+  }
+
   /** Takes a call's flow in, its wakes being the facts' now. */
   renew(flow: FlowInput): void {
     this.flow = { ...flow, ...flowViews(flow.buffer, flow) };
@@ -454,7 +479,7 @@ export class SimulatedAir extends BatchedAir implements PropAir {
     const { kernels, flow } = this;
     const { u, v, w, unit } = flow;
     if (!this.faces || this.faces.u.bytes !== u.length * 4) {
-      if (this.faces) for (const block of Object.values(this.faces)) block.release();
+      this.releaseFaces();
       this.faces = {
         u: kernels.take(u.length * 4),
         v: kernels.take(v.length * 4),

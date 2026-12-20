@@ -44,9 +44,10 @@ export type HGRPClipUse =
 /**
  * The clip families systems switch on, carried onto the clip itself (AnimationClip.tags):
  * `battle`, the fight state's clips; `world`, the open world's outside a fight (movement,
- * interaction, performance); `team`, the formation screen's.
+ * interaction, performance); `team`, the formation screen's. A clip attached for a cutscene
+ * (prefabs/cutscene.ts) is `cutscene`.
  */
-export type HGRPClipTag = 'battle' | 'world' | 'team';
+export type HGRPClipTag = 'battle' | 'world' | 'team' | 'cutscene';
 
 export type HGRPClipCategory =
   | 'info'

@@ -52,6 +52,8 @@ export interface SkillWeaponProps {
   shown: { idle: boolean; fight: boolean };
   // The host is in its fight state while the clip it plays carries any of these tags
   fightTags: readonly string[];
+  // The clips the weapon is not in the scene in, by their tags, whatever else says it is
+  absentIn?: readonly string[];
 }
 
 /**
@@ -70,6 +72,7 @@ export class SkillWeaponComponent extends Component {
   bySkill: ReadonlyMap<string, SkillWeaponTimeline> = new Map();
   shown = { idle: false, fight: false };
   fightTags: readonly string[] = [];
+  absentIn: readonly string[] = [];
   // The host's cast as last seen: its count, its skill and how far it had played
   seenCast = 0;
   seenSkill: string | undefined = undefined;
@@ -90,6 +93,7 @@ export class SkillWeaponComponent extends Component {
     this.bySkill = props.bySkill;
     this.shown = { ...props.shown };
     this.fightTags = props.fightTags;
+    this.absentIn = props.absentIn ?? [];
   }
 
   recreate(props: SkillWeaponProps): void {
@@ -106,6 +110,7 @@ export class SkillWeaponComponent extends Component {
     this.bySkill = new Map();
     this.shown = { idle: false, fight: false };
     this.fightTags = [];
+    this.absentIn = [];
     this.seenCast = 0;
     this.seenSkill = undefined;
     this.seenElapsed = Number.NEGATIVE_INFINITY;

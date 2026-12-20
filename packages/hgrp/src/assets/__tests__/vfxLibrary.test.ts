@@ -31,7 +31,10 @@ describe('loadEntityVfx dissolve texture preload', () => {
       const loaded = await loadEntityVfx(library, 'fx_dissolve');
       expect(loadTextureSpy).toHaveBeenCalledTimes(1);
       expect(loadTextureSpy).toHaveBeenCalledWith(textureSource);
-      expect(loaded.asset.dissolveTexture).toBe('0ca02bbad99e762596de5547');
+      expect(loaded.asset.dissolveTexture).toEqual({
+        id: '0ca02bbad99e762596de5547',
+        srgb: false,
+      });
       expect(loaded.materials.missingTextures).toEqual([]);
     } finally {
       loadTextureSpy.mockRestore();

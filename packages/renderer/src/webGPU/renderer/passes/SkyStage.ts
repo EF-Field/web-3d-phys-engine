@@ -16,6 +16,7 @@ import {
 import { sceneSettings } from '../sceneSettings';
 import type { CloudStage } from './CloudStage';
 import type { EnvironmentBakePass } from './EnvironmentBakePass';
+import { sceneDepthCompare } from '../../../frame/sceneDepth';
 
 // struct SkyUniforms: the inverse view-projection, the mode, the atmosphere
 const SKY_UNIFORM_FLOATS = 16 + 4 + ATMOSPHERE_FLOATS;
@@ -163,7 +164,7 @@ export class SkyStage {
           depthStencil: {
             format: this.context.getDepthStencilFormat(),
             depthWriteEnabled: false,
-            depthCompare: 'less-equal',
+            depthCompare: sceneDepthCompare('less-equal'),
             stencilWriteMask: 0,
           },
         };

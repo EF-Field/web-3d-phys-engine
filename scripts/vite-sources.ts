@@ -1,5 +1,5 @@
 import { resolve } from 'path';
-import type { Alias, PluginOption } from 'vite';
+import type { Alias, Plugin, PluginOption } from 'vite';
 import { gltfLoader, wgslLoader } from './vite-asset-loaders.ts';
 import { lowerDecorators } from './vite-decorators.ts';
 
@@ -16,8 +16,10 @@ const IMPORTS = {
   ecs: ['renderer', 'animation', 'factory', 'workers', 'kernels', 'physics'],
   reaction: ['ecs', 'renderer', 'animation', 'factory', 'workers', 'kernels', 'physics'],
   hgrp: ['ecs', 'renderer', 'animation', 'factory', 'workers', 'kernels', 'physics'],
+  wuwa: ['ecs', 'renderer', 'animation', 'workers', 'kernels', 'physics'],
   'web-client': [
     'hgrp',
+    'wuwa',
     'reaction',
     'ecs',
     'renderer',
@@ -47,9 +49,26 @@ export function aliasesOf(name: SourcePackage): Alias[] {
 }
 
 /**
+ * Packages that ship ES modules without declaring them (no "type": "module", extensionless
+ * specifiers), which Node cannot load: a vitest config lists them as `server.deps.inline`, so
+ * Vite transforms them like source.
+ */
+export const UNDECLARED_ES_MODULES = ['@noname0310/mmd-parser', '@dimforge/rapier3d-simd'];
+
+/**
  * What loading renderer or ecs source takes: the decorators lowered, `.wgsl` and `.gltf`
- * imports inlined.
+ * imports inlined, and packages with a .wasm file served so that it loads.
  */
 export function sourcePlugins(): PluginOption[] {
-  return [lowerDecorators(), wgslLoader(), gltfLoader()];
+  return [lowerDecorators(), wgslLoader(), gltfLoader(), wasmModules()];
+}
+
+// Vite's dependency pre-bundling copies a package's scripts but leaves its .wasm import pointing
+// back into the package, so the module binds to one copy of the glue code and the app calls
+// another. Such a package is served as it is.
+function wasmModules(): Plugin {
+  return {
+    name: 'wasm-modules',
+    config: () => ({ optimizeDeps: { exclude: ['@dimforge/rapier3d-simd'] } }),
+  };
 }

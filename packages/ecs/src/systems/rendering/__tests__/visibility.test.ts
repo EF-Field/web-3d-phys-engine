@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { SkillCastComponent } from '../../../components/combat/SkillCastComponent';
+import { SpawnedHostComponent } from '../../../components/combat/SpawnedHostComponent';
 import { ParticleRenderComponent } from '../../../components/rendering/ParticleRenderComponent';
 import { SkillVisibilityComponent } from '../../../components/rendering/SkillVisibilityComponent';
 import { VisibilityParentComponent } from '../../../components/rendering/VisibilityParentComponent';
@@ -86,6 +87,28 @@ describe('isDrawn', () => {
       expect([effect, effectMesh].map((e) => isDrawn(world, e))).toEqual([true, true]);
       cast.elapsed = 2;
       expect(isDrawn(world, host)).toBe(true);
+    });
+
+    it('leaves an entity the skill spawned in view, with what hangs on it', () => {
+      const { host, cast, weapon } = caster('all');
+      const double = add(true, 'mesh', host);
+      double.addComponent(
+        world.createComponent(SpawnedHostComponent, {
+          source: host.id,
+          owner: host.id,
+          tags: [],
+          lifetime: 1,
+          unit: 1,
+        }),
+      );
+      const glow = add(true, 'particles', double);
+      cast.begin('ult', 1.5);
+      expect([host, weapon, double, glow].map((e) => isDrawn(world, e))).toEqual([
+        false,
+        false,
+        true,
+        true,
+      ]);
     });
 
     it('hides only the effects', () => {

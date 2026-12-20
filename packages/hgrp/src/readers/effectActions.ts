@@ -62,6 +62,7 @@ export class EffectActionReader {
         unpackPosition: release.unpackPosition,
         unpackRotation: release.unpackRotation,
       },
+      wornBy: effect.type === 'weaponVfx' ? 'weapon' : 'host',
     };
   }
 

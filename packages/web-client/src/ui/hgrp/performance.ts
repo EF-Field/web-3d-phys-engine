@@ -4,7 +4,8 @@ import type { WebGPURenderSystem } from '@ecs/systems/rendering/WebGPURenderSyst
 import { latestGPUTimings } from '@renderer/frame/gpuTimings';
 import type { TickTime } from '../../game/tickWindow';
 import { frameSampleStore } from './frameSample';
-import { getWorkbenchLoop, getWorkbenchWorld, stageAir } from './store';
+import { getWorkbenchLoop, getWorkbenchWorld } from '../workbench/world';
+import { stageAir } from './store';
 
 // A logic tick is budgeted at 30 Hz: its budget does not follow the render cap
 export const LOGIC_BUDGET_MS = 1000 / 30;

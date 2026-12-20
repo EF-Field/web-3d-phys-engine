@@ -1,33 +1,39 @@
-import type { CameraData, SceneScreenEffects, SceneScreenMaterial } from '../../frame/types';
-import type { Vec3 } from '../../types/base';
 import { sceneEnvironment } from './sceneEnvironment';
+import type { SceneLightCounts } from './sceneLights';
 import { sceneWeather } from './sceneWeather';
+import { sceneExposure } from './autoExposure';
 
 // Global scene presentation controls, mutated by stages and the calibration GUI
-// (module-scoped singleton, same rule as tonemapSettings — pass-level state that belongs
+// (module-scoped singleton, same rule as gradingSettings — pass-level state that belongs
 // to no material or entity).
 // Which anti-aliasing stages close the post chain (renderer renderTick): TAA accumulates
 // jittered frames into a history, FXAA is a single-frame edge filter; both together softens
 // most, none presents the tonemap output as is.
 export type AntiAliasingMode = 'off' | 'fxaa' | 'taa' | 'taa+fxaa';
+// The tone curve and display encode of the tonemap pass (passes/tonemap.wgsl). 'aces': the
+// modified ACES fit baked into the color LUT, then the sRGB piecewise encode. 'kuro': Wuthering
+// Waves' r.KuroTonemapping = 3 — a Hable-form curve on the exposed, bloomed color ahead of the
+// LUT (which then holds the grading alone), then a pure 2.2 power encode (r.TonemapperGamma=2.2).
+export type TonemapMode = 'aces' | 'kuro';
 
 export const sceneSettings = {
   // The reference pipeline resolves with TAAU (renderpipeline.json m_desktopTAAUSettings: scale 1,
-  // history 0.95 / 0.85 in motion), which reprojects characters by their motion vectors. Our TAA
-  // has no velocity buffer, so an animated character smears through its history; FXAA is the
-  // default until per-object motion vectors exist.
-  antiAliasing: 'fxaa' as AntiAliasingMode,
+  // history 0.95 / 0.85 in motion), which reprojects characters by their motion vectors, as ours
+  // does through the depth prepass's velocity target.
+  antiAliasing: 'taa' as AntiAliasingMode,
 
   // Linear-light multiplier on the HDR scene color: a pre-exposure (_ExposureWithMiscParams.y),
   // which the forward pass multiplies into every stored pixel and whose value the export does not
   // carry. It therefore sits AHEAD of the bloom — the bloom thresholds exposed color, as URP's
   // prefilter reads the pre-exposed target — and the bloom and tonemap passes apply it wherever
   // they read the stored color (equivalent to the forward pass writing it, without touching every
-  // material shader). The curve is a modified ACES fit, ACES_MODIFIED (passes/tonemap.wgsl), middle
+  // material shader). The curve is a modified ACES fit, ACES_MODIFIED (passes/color_lut.wgsl), middle
   // grey 0.18 -> 0.10 display-linear; 2.0 puts the mid-tones where the previous Narkowicz curve had
   // them at 1.0 (its 0.4 and this curve's 0.8 both land near 0.54), so the lighting calibrated
   // against that curve carries over.
   exposure: 2.0,
+
+  tonemap: 'aces' as TonemapMode,
 
   // Background of the HDR scene target, in LINEAR light — it runs through exposure x ACES
   // and the sRGB encode like every shaded pixel. Default black; showcase stages set a
@@ -60,6 +66,14 @@ export const sceneSettings = {
   // IBL. At the ceiling the hemisphere term more than doubles light(N) from a side-facing to an
   // up-facing surface, which the reference frame's mid-grey quilted lining rules out.
   ambientIntensity: 0.5,
+  // The environment term's tint where the scene authors it instead of leaving it to the probe:
+  // one for skin and one for everything else, each a hue at the value that keeps a saturated
+  // tint from darkening. The lit side then whitens it, so it colours the shadow side alone.
+  // null takes the tint from the baked probe.
+  ambientTint: null as null | {
+    base: [number, number, number];
+    skin: [number, number, number];
+  },
 
   // World units per metre of the authored world: the scale a stage lays its world out at. The
   // effect shaders' lengths are metres (core/hgrp_vfx_common.wgsl hgrp_vfx_units_per_metre).
@@ -160,42 +174,10 @@ export function activeDebugView(): ActiveDebugView {
   return isMaterialDebugViewOn() ? 'material' : sceneSettings.debugView.view;
 }
 
-// Auto-tinted shadow helper: preserves hue & saturation
-// while normalizing HSV value to 2 / (2 - S) so a saturated shadow tint never darkens.
-function autoTintColor(r: number, g: number, b: number): [number, number, number] {
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const delta = max - min;
-  const s = max > 1e-6 ? delta / max : 0;
-  let h = 0;
-  if (delta > 1e-6) {
-    if (max === r) h = ((g - b) / delta) % 6;
-    else if (max === g) h = (b - r) / delta + 2;
-    else h = (r - g) / delta + 4;
-    h /= 6;
-    if (h < 0) h += 1;
-  }
-  const v = 2 / (2 - s);
-  const h6 = h * 6;
-  const sector = Math.floor(h6) % 6;
-  const f = h6 - Math.floor(h6);
-  const p = v * (1 - s);
-  const q = v * (1 - f * s);
-  const t = v * (1 - (1 - f) * s);
-  switch (sector) {
-    case 0: return [v, t, p];
-    case 1: return [q, v, p];
-    case 2: return [p, v, t];
-    case 3: return [p, q, v];
-    case 4: return [t, p, v];
-    default: return [v, p, q];
-  }
-}
-
 // SceneLighting uniform block (core/uniforms.wgsl): three vec4s, the character shadow map's
-// light view-projection (a mat4), two shadow parameter rows, the frame row, the scene shadow
-// map's view-projection and its two parameter rows, plus eight character VFXPP/volume rows.
-export const SCENE_LIGHTING_BYTE_SIZE = 384;
+// light view-projection (a mat4), two shadow parameter rows, the frame row, then the scene shadow
+// map's view-projection and its two parameter rows, in struct order.
+export const SCENE_LIGHTING_BYTE_SIZE = 288;
 
 // What the shading needs to look a shadow map up with
 export interface ShadowLookup {
@@ -204,136 +186,24 @@ export interface ShadowLookup {
   lookupOffsets: readonly [number, number];
 }
 
-function isWhiteRgb(c: Vec3): boolean {
-  return Math.abs(c[0] - 1) < 1e-4 && Math.abs(c[1] - 1) < 1e-4 && Math.abs(c[2] - 1) < 1e-4;
-}
-
-/**
- * Camera-relative character light vector for charMainLightMode = 1:
- * rotates the camera's forward axis by Euler(pitchDeg, yawDeg, 0) in camera space and negates it
- * so the returned vector points toward the key light in world space.
- */
-export function cameraFollowLightDirection(
-  camera: CameraData,
-  bias: readonly [number, number],
-): Vec3 {
-  const rad = Math.PI / 180;
-  const px = bias[0] * rad;
-  const py = bias[1] * rad;
-  const cosX = Math.cos(px);
-  const sinX = Math.sin(px);
-  const cosY = Math.cos(py);
-  const sinY = Math.sin(py);
-
-  // Extract orthonormal camera right, up, back (-forward) from inverseViewMatrix when populated,
-  // falling back to camera vectors when tests construct partial CameraData.
-  const inv = camera.inverseViewMatrix;
-  const invLen = inv ? Math.hypot(inv[0], inv[1], inv[2]) : 0;
-  let rx: number, ry: number, rz: number;
-  let ux: number, uy: number, uz: number;
-  let bx: number, by: number, bz: number;
-  if (invLen > 1e-5) {
-    rx = inv[0];
-    ry = inv[1];
-    rz = inv[2];
-    ux = inv[4];
-    uy = inv[5];
-    uz = inv[6];
-    bx = inv[8];
-    by = inv[9];
-    bz = inv[10];
-  } else {
-    const fl = Math.hypot(camera.forward[0], camera.forward[1], camera.forward[2]) || 1;
-    const fx = camera.forward[0] / fl;
-    const fy = camera.forward[1] / fl;
-    const fz = camera.forward[2] / fl;
-    bx = -fx;
-    by = -fy;
-    bz = -fz;
-    const rl = Math.hypot(camera.right[0], camera.right[1], camera.right[2]) || 1;
-    rx = camera.right[0] / rl;
-    ry = camera.right[1] / rl;
-    rz = camera.right[2] / rl;
-    // up = right x forward (in right-handed basis where right x up = back = -forward)
-    ux = ry * fz - rz * fy;
-    uy = rz * fx - rx * fz;
-    uz = rx * fy - ry * fx;
-  }
-
-  const lx = -sinY * cosX;
-  const ly = sinX;
-  const lz = cosY * cosX;
-  const dx = rx * lx + ux * ly + bx * lz;
-  const dy = ry * lx + uy * ly + by * lz;
-  const dz = rz * lx + uz * ly + bz * lz;
-  const len = Math.hypot(dx, dy, dz) || 1;
-  return [dx / len, dy / len, dz / len];
-}
-
-/** Effective world-space direction toward the character key light (respects active VFXPP / volume override). */
-export function effectiveCharacterLightDirection(
-  screenEffects?: SceneScreenEffects,
-  camera?: CameraData,
-): Vec3 {
-  const cdl = screenEffects?.characterDirectionalLight?.active
-    ? screenEffects.characterDirectionalLight
-    : undefined;
-  const cv = screenEffects?.characterVolume?.active ? screenEffects.characterVolume : undefined;
-  const cdlWins = Boolean(cdl && (!cv || (cdl.priority ?? 0) >= (cv.priority ?? 0)));
-  if (cdlWins && cdl) {
-    return cdl.direction;
-  }
-  if (cv?.charMainLightControl && cv.charMainLightMode === 1 && camera) {
-    return cameraFollowLightDirection(camera, cv.cameraFollowBias ?? [0, 0]);
-  }
-  return sceneSettings.lightDirection;
-}
-
 export function packSceneLighting(
   out: Float32Array = new Float32Array(SCENE_LIGHTING_BYTE_SIZE / 4),
-  lightCount = 0,
+  lightCounts: SceneLightCounts = { family: 0, scenery: 0 },
   shadow?: ShadowLookup,
   ditherFrame = 0,
   sceneShadow?: ShadowLookup,
-  screenEffects?: SceneScreenEffects,
-  camera?: CameraData,
   // What the environment lets through of the key light, per channel
   keyLight: ArrayLike<number> = [1, 1, 1],
 ): Float32Array {
-  const cdl = screenEffects?.characterDirectionalLight?.active
-    ? screenEffects.characterDirectionalLight
-    : undefined;
-  const cv = screenEffects?.characterVolume?.active ? screenEffects.characterVolume : undefined;
-  const crl = screenEffects?.characterRimLight?.active
-    ? screenEffects.characterRimLight
-    : undefined;
-  const cdlWins = Boolean(cdl && (!cv || (cdl.priority ?? 0) >= (cv.priority ?? 0)));
-  const activeCdl = cdlWins ? cdl : undefined;
-  const activeCv = !cdlWins ? cv : undefined;
-
-  const [dx, dy, dz] = effectiveCharacterLightDirection(screenEffects, camera);
+  const [dx, dy, dz] = sceneSettings.lightDirection;
   const len = Math.hypot(dx, dy, dz) || 1;
-  // light_dir.w = 1 when key light color/ramp/ambient override is active
-  const hasOverrideColor = Boolean(activeCdl || activeCv?.lightColor);
-  out.set([dx / len, dy / len, dz / len, hasOverrideColor ? 1 : 0], 0);
-  // Character Volume ColorParameters are passed in their stored RGBA values without extra gamma
-  // conversion; charIgnoreSceneEnv substitutes 1.0 for both scene directional light intensity
-  // and scene environment multiplier.
-  const ignoreSceneEnv = activeCdl ? activeCdl.ignoreSceneEnv : Boolean(activeCv?.ignoreSceneEnv);
-  const keyScale = ignoreSceneEnv ? 1 : sceneSettings.lightIntensity;
-  const lc = activeCdl
-    ? activeCdl.lightColor
-    : (activeCv?.lightColor ?? sceneSettings.lightColor);
+  out.set([dx / len, dy / len, dz / len, 0], 0);
   for (let i = 0; i < 3; i++) {
-    const envKey = ignoreSceneEnv ? 1 : keyLight[i];
-    out[4 + i] = lc[i] * envKey * keyScale;
+    out[4 + i] = sceneSettings.lightColor[i] * keyLight[i] * sceneSettings.lightIntensity;
   }
-  const baseAmbient = ignoreSceneEnv
-    ? 1
-    : (activeCv?.ambientBaseIntensity ?? sceneSettings.ambientIntensity);
-  out[7] = baseAmbient;
+  out[7] = sceneSettings.ambientIntensity;
   const yaw = (sceneEnvironment.yaw * Math.PI) / 180;
-  out.set([Math.cos(yaw), Math.sin(yaw), sceneSettings.exposure, lightCount], 8);
+  out.set([Math.cos(yaw), Math.sin(yaw), sceneExposure(), lightCounts.family], 8);
   if (shadow) {
     out.set(shadow.lightViewProj as ArrayLike<number>, 12);
     out.set(shadow.params, 28);
@@ -341,7 +211,15 @@ export function packSceneLighting(
   } else {
     out.fill(0, 12, 36);
   }
-  out.set([ditherFrame, sceneWeather.textureTiling, sceneSettings.worldUnitsPerMetre, 0], 36);
+  out.set(
+    [
+      ditherFrame,
+      sceneWeather.textureTiling,
+      sceneSettings.worldUnitsPerMetre,
+      lightCounts.scenery,
+    ],
+    36,
+  );
   if (sceneShadow) {
     out.set(sceneShadow.lightViewProj, 40);
     out.set(sceneShadow.params, 56);
@@ -349,143 +227,12 @@ export function packSceneLighting(
   } else {
     out.fill(0, 40, 64);
   }
-  // Character directional light & Character Volume overrides:
-  // char_light_params = (rampBias, specularMultiplier, shadowMultiplier [m_Contrast], lightingMultiplier [m_Intensity])
-  if (activeCdl) {
-    out.set(
-      [activeCdl.rampBias, activeCdl.specularIntensity, activeCdl.contrast, activeCdl.intensity],
-      64,
-    );
-    const tintControl = activeCdl.ignoreSceneShadow ? 1 : 0;
-    const clothTintSrc = activeCdl.customShadowTint
-      ? activeCdl.customShadowTintColor
-      : activeCdl.lightColor;
-    const skinTintSrc = activeCdl.customShadowTint
-      ? activeCdl.customShadowSkinTintColor
-      : activeCdl.lightColor;
-    const clothTint = tintControl
-      ? autoTintColor(clothTintSrc[0], clothTintSrc[1], clothTintSrc[2])
-      : [1, 1, 1];
-    const skinTint = tintControl
-      ? autoTintColor(skinTintSrc[0], skinTintSrc[1], skinTintSrc[2])
-      : [1, 1, 1];
-    out.set([clothTint[0], clothTint[1], clothTint[2], tintControl], 68);
-    out.set(
-      [
-        activeCdl.skinLightColor[0] * keyScale,
-        activeCdl.skinLightColor[1] * keyScale,
-        activeCdl.skinLightColor[2] * keyScale,
-        activeCdl.faceSdfBias,
-      ],
-      72,
-    );
-    out.set([skinTint[0], skinTint[1], skinTint[2], crl ? crl.rimFaceSuppression : 0], 76);
-  } else if (activeCv) {
-    const shadowMul = activeCv.contrast ?? activeCv.envLightMultiplier ?? 0.8;
-    out.set(
-      [
-        activeCv.rampBias ?? -0.4,
-        activeCv.specularIntensity ?? 1,
-        shadowMul,
-        activeCv.intensity ?? 0.9,
-      ],
-      64,
-    );
-    const hasTint = Boolean(
-      activeCv.ignoreSceneShadow ||
-        (activeCv.shadowTintColor && !isWhiteRgb(activeCv.shadowTintColor)) ||
-        (activeCv.skinShadowTintColor && !isWhiteRgb(activeCv.skinShadowTintColor)),
-    );
-    const clothSrc = activeCv.shadowTintColor ?? [1, 1, 1];
-    const skinSrc = activeCv.skinShadowTintColor ?? [1, 1, 1];
-    const clothTint = hasTint
-      ? autoTintColor(clothSrc[0], clothSrc[1], clothSrc[2])
-      : [1, 1, 1];
-    const skinTint = hasTint ? autoTintColor(skinSrc[0], skinSrc[1], skinSrc[2]) : [1, 1, 1];
-    out.set([clothTint[0], clothTint[1], clothTint[2], hasTint ? 1 : 0], 68);
-    const slc = activeCv.skinLightColor ?? lc;
-    out.set([slc[0] * keyScale, slc[1] * keyScale, slc[2] * keyScale, 0], 72);
-    out.set([skinTint[0], skinTint[1], skinTint[2], crl ? crl.rimFaceSuppression : 0], 76);
+  const tint = sceneSettings.ambientTint;
+  if (tint) {
+    out.set([...tint.base, 1], 64);
+    out.set([...tint.skin, 0], 68);
   } else {
-    out.set([-0.4, 1, 0.8, 0.9], 64);
-    out.set([1, 1, 1, 0], 68);
-    out.set([out[4], out[5], out[6], 0], 72);
-    out.set([1, 1, 1, crl ? crl.rimFaceSuppression : 0], 76);
-  }
-  // Character rim light overrides:
-  // HGCharacterVolume.GetCharAutoRimVector & GetCharFaceRimVector; raw Color.op_Implicit)
-  if (crl && crl.rimIntensity > 0) {
-    const rimRad = crl.rimAngle * Math.PI * 2 - Math.PI;
-    out.set(
-      [
-        crl.rimLightColor[0] * crl.rimIntensity,
-        crl.rimLightColor[1] * crl.rimIntensity,
-        crl.rimLightColor[2] * crl.rimIntensity,
-        crl.rimWidth,
-      ],
-      80,
-    );
-    out.set(
-      [Math.sin(rimRad), Math.cos(rimRad), crl.rimAlbedo, crl.rimMode ? 1 : 0],
-      84,
-    );
-  } else {
-    out.fill(0, 80, 88);
-  }
-  // Face rim vector azimuth/cosine layout: (-sin(a*pi), 0.001, -cos(a*pi))
-  if (crl && crl.enableFaceRim && crl.faceRimIntensity > 0) {
-    out.set(
-      [
-        crl.faceRimLightColor[0] * crl.faceRimIntensity,
-        crl.faceRimLightColor[1] * crl.faceRimIntensity,
-        crl.faceRimLightColor[2] * crl.faceRimIntensity,
-        -Math.cos(crl.faceRimAngle * Math.PI),
-      ],
-      88,
-    );
-  } else {
-    out.fill(0, 88, 92);
-  }
-  // char_eye_params: (eyeBaseLight, eyeHighlight, eyeScatterLight, selfShadowRealisticMode).
-  // Additive boost multipliers default to 0.0 in HGCharacterVolume & VFXPPCharacterDirectionalLight.
-  if (activeCdl) {
-    out.set(
-      [
-        activeCdl.eyeBaseLight,
-        activeCdl.eyeHighlight,
-        activeCdl.eyeScatterLight,
-        activeCdl.selfShadowRealisticMode ? 1 : 0,
-      ],
-      92,
-    );
-  } else if (activeCv) {
-    out.set(
-      [
-        activeCv.eyeBaseLight ?? 0,
-        activeCv.eyeHighlight ?? 0,
-        activeCv.eyeScatterLight ?? 0,
-        0,
-      ],
-      92,
-    );
-  } else {
-    out.set([0, 0, 0, 0], 92);
+    out.fill(0, 64, 72);
   }
   return out;
-}
-
-/** Collects active screenMaterials sorted by ascending priority (falls back to single screenMaterial). */
-export function collectSortedScreenMaterials(
-  screenEffects: SceneScreenEffects,
-): SceneScreenMaterial[] {
-  const raw =
-    screenEffects.screenMaterials && screenEffects.screenMaterials.length > 0
-      ? screenEffects.screenMaterials
-      : screenEffects.screenMaterial
-        ? [screenEffects.screenMaterial]
-        : [];
-  return raw
-    .filter((sm) => sm.active)
-    .slice()
-    .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
 }

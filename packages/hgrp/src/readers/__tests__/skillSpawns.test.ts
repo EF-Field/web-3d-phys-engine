@@ -44,8 +44,9 @@ const point: HGRPFinder = {
   snapToNavmesh: false,
 };
 
-const read = (actions: HGRPTimelineAction[]) => {
+const read = (actions: HGRPTimelineAction[], abilityEntities = {}) => {
   const battle = {
+    abilityEntities,
     skills: {
       cast: {
         frameRate: 30,
@@ -98,5 +99,38 @@ describe('skill spawn contexts', () => {
       { kind: 'keep', start: 12 / 30, key: 'pos', from: 'target', placed: false },
     ]);
     expect(skips.counts.get('converted targets')).toBe(1);
+  });
+
+  it('dresses an entity kept under a key in what follows it, however the timeline lists them', () => {
+    const wear = {
+      kind: 'effect',
+      start: 0,
+      end: 15,
+      effect: { name: 'hide', move: 'followTarget', release: { byAction: true } },
+      target: { kind: 'context', key: 'double' },
+      source: { kind: 'owner' },
+    } as unknown as HGRPTimelineAction;
+    const spawn = {
+      kind: 'spawn',
+      start: 0,
+      end: 30,
+      entity: 'double',
+      skill: null,
+      at: { kind: 'source' },
+      mount: 'None',
+      offset: [0, 0, 0],
+      facing: { rotation: 'sourceForward' },
+      rotationOffset: null,
+      lifetime: 2,
+      diesWithAction: true,
+      keptAs: 'double',
+    } as unknown as HGRPTimelineAction;
+    const { spawns } = read([wear, spawn], {
+      double: { lifetime: 3, move: 'controlledBySkill', follow: null, hasModel: false, tags: [] },
+    });
+    expect(spawns.bySkill.get('cast')).toMatchObject([
+      { kind: 'entity', key: 'double', entity: { lifetime: 1 } },
+      { kind: 'wear', start: 0, end: 0.5, effect: 'hide', on: { context: 'double' } },
+    ]);
   });
 });

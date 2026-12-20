@@ -19,6 +19,7 @@ import {
 } from '../sceneEnvironment';
 import { sceneSettings } from '../sceneSettings';
 import type { EnvironmentBakePass } from './EnvironmentBakePass';
+import { sceneDepthCompare } from '../../../frame/sceneDepth';
 
 // Froxels across the view, and slices from the camera out to MAX_DISTANCE_KM
 const VOLUME_SIZE: [number, number, number] = [32, 32, 32];
@@ -243,7 +244,7 @@ export class AerialPerspectiveStage {
           depthStencil: {
             format: this.context.getDepthStencilFormat(),
             depthWriteEnabled: false,
-            depthCompare: 'greater',
+            depthCompare: sceneDepthCompare('greater'),
             stencilWriteMask: 0,
           },
         };

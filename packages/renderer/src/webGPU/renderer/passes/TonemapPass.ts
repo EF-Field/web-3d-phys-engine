@@ -1,45 +1,37 @@
 import bloomThresholdShader from '../../core/shaders/passes/bloom_threshold.wgsl';
+import colorLutShader from '../../core/shaders/passes/color_lut.wgsl';
 import tonemapShader from '../../core/shaders/passes/tonemap.wgsl';
+import { packParams, paramLayout, paramStructWGSL } from '../../../params/layout';
 import { Inject, ServiceTokens } from '../../core/decorators';
-import { MaterialBinder } from '../../core/MaterialBinder';
-import { sceneSettings } from '../sceneSettings';
-import { bloomSettings, packBloomThreshold, resolveBloomChainParams } from './BloomPass';
-import { TextureManager } from '../../core/TextureManager';
+import { bloomSettings, packBloomThreshold } from './BloomPass';
+import { GRADING_PARAMS, gradingSettings } from './grading';
 import { GPUPassTimer } from '../../core/GPUPassTimer';
 import type { CameraData, SceneScreenEffects } from '../../../frame/types';
 import type { Vec3 } from '../../../types/base';
-import { unityGammaToLinear } from '../../../math/color';
+import { sceneExposure } from '../autoExposure';
+import { sceneSettings, type TonemapMode } from '../sceneSettings';
 
 export interface TonemapTargets {
   getInputTexture(): GPUTexture;
+  /** The forward pass's depth: what the geometry covered, the coverage of a matte background */
+  getDepthTexture(): GPUTexture;
   getBloomView(): GPUTextureView;
   getOutputView(): GPUTextureView;
 }
 
-// Global tonemap controls, mutated by the calibration GUI (module-scoped like the pass
-// itself — TonemapPass is renderer-private and constructor-wired, not a DI service).
-export const tonemapSettings = {
-  // The exposure is sceneSettings.exposure: the pre-exposure of the stored scene color,
-  // applied ahead of the bloom, so it is scene state the bloom pass reads too.
-  // Grading after the curve, in the encoded (perceptual) domain: contrast about mid grey,
-  // saturation about luma. Identity by default.
-  contrast: 1.0,
-  saturation: 1.0,
-  // The color filter, a linear multiplier in AP1 ahead of the curve — the
-  // `_ColorGradingCB_ColorFilter` of the reference grading, which applies it in that position.
-  // Ahead of the curve a tint moves the mid-tones while a bright pixel still bleaches toward white;
-  // a gain after the curve would tint the blacks instead. It stays identity: a global tint is the
-  // wrong shape for a per-garment difference, and the grading stages that can lift one material
-  // without the others (split toning, lift-gamma-gain) are not reproduced.
-  colorFilter: [1.0, 1.0, 1.0] as [number, number, number],
-};
+// The color LUT's edge, in texels: the reference's LogLut size
+const LUT_SIZE = 32;
+const GRADING_LAYOUT = paramLayout(GRADING_PARAMS);
 
 /**
  * Tonemap Pass
  *
  * Exposes the HDR scene color (sceneSettings.exposure, a pre-exposure), composites
  * the bloom chain onto it in URP's uber-post form (bloomSettings intensity /
- * subtract / tint), applies the ACES curve and the manual sRGB encode, writing an ENCODED LDR
+ * subtract / tint), looks the result up in the color LUT (gradingSettings and the ACES curve,
+ * rebaked by a compute dispatch whenever a grading value changes) and applies the manual sRGB
+ * encode (sceneSettings.tonemap 'kuro': the Kuro curve ahead of a curve-less LUT and a 2.2 power
+ * encode instead), writing an ENCODED LDR
  * texture that the FXAA pass consumes (FXAA
  * expects perceptual-domain input, so the encode cannot be left to an sRGB view here).
  * Carries no debug code: the debug views are DebugViewPass, which reads this pass's output.
@@ -48,8 +40,8 @@ export const tonemapSettings = {
  * material-pipeline machinery (ShaderManager registration and semantic pipeline keys exist
  * for material shaders). Renderer-private, constructor-wired — same rules as ForwardPass.
  */
-// Threshold beyond which an off-screen radial center is pulled back onto the unit circle
-const CENTER_CLAMP_TRIGGER = 1.414;
+// How far from the screen's centre, in NDC, the radial blur and split centre may sit
+const CENTER_REACH = 1.414;
 
 export class TonemapPass {
   private pipeline?: GPURenderPipeline;
@@ -57,19 +49,24 @@ export class TonemapPass {
   private bindGroup?: GPUBindGroup;
   private bindGroupInput?: GPUTexture;
   private bindGroupBloomView?: GPUTextureView;
-  private bindGroupFlashTex?: GPUTexture;
-  private bindGroupMaskTex?: GPUTexture;
-  private bindGroupFlashSampler?: GPUSampler;
-  private bindGroupMaskSampler?: GPUSampler;
+  private bindGroupDepth?: GPUTexture;
   private linearClamp?: GPUSampler;
   private settingsBuffer?: GPUBuffer;
-  // TonemapSettings in tonemap.wgsl: 21 vec4s in struct order (84 floats)
-  private readonly settingsData = new Float32Array(84);
+  // TonemapSettings in tonemap.wgsl: nine vec4s in struct order
+  private readonly settingsData = new Float32Array(36);
+  private lutPipeline?: GPUComputePipeline;
+  private lutBindGroup?: GPUBindGroup;
+  private lut?: GPUTexture;
+  private gradingBuffer?: GPUBuffer;
+  private readonly gradingData = new ArrayBuffer(GRADING_LAYOUT.byteSize);
+  // The grading values the LUT was last baked from
+  private readonly bakedGrading = new Uint8Array(GRADING_LAYOUT.byteSize);
+  private lutBaked = false;
+  private bakedTonemap?: TonemapMode;
+  private curveBuffer?: GPUBuffer;
   private readonly center = new Float32Array(4);
 
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
-  @Inject(ServiceTokens.TEXTURE_MANAGER) private accessor textureManager!: TextureManager;
-  @Inject(ServiceTokens.MATERIAL_BINDER) private accessor materialBinder!: MaterialBinder;
   @Inject(ServiceTokens.GPU_PASS_TIMER) private accessor gpuPassTimer!: GPUPassTimer;
 
   /**
@@ -86,63 +83,20 @@ export class TonemapPass {
     commandEncoder: GPUCommandEncoder,
     screenEffects: SceneScreenEffects,
     camera: CameraData | undefined,
-    elapsedTime = 0,
+    matte: boolean,
   ): void {
     const pipeline = this.ensurePipeline();
-    const bw = screenEffects.bwFlash;
-    const bwActive = Boolean(bw?.active && bw.bwSceneLerp > 0);
-    const flashTex = this.materialBinder.resolveTexture(
-      bwActive && bw!.useFlashTex ? (bw!.flashTexture ?? undefined) : undefined,
-      'gltf_default_white',
-      false,
-    );
-    const maskTex = this.materialBinder.resolveTexture(
-      bwActive && bw!.useMaskTex ? (bw!.maskTexture ?? undefined) : undefined,
-      'gltf_default_white',
-      false,
-    );
-    const flashSampler = this.getBWSampler(bwActive ? bw!.flashTextureWrap : undefined);
-    const maskSampler = this.getBWSampler(bwActive ? bw!.maskTextureWrap : undefined);
-    const bindGroup = this.ensureBindGroup(flashTex, maskTex, flashSampler, maskSampler);
+    const bindGroup = this.ensureBindGroup();
+    this.bakeLut(commandEncoder);
 
-    this.settingsData[0] = sceneSettings.exposure;
-    this.settingsData[1] = tonemapSettings.contrast;
-    // Post-tonemap studio grading saturation stays in params.z; pre-tonemap linear saturation
-    // is applied in ACEScg space via params.w.
-    this.settingsData[2] = tonemapSettings.saturation;
-    const adj = screenEffects.colorAdjustments;
-    this.settingsData[3] = adj?.active ? Math.max(0, 1 + adj.saturation / 100) : 1;
-    const cf = tonemapSettings.colorFilter;
-    this.settingsData[4] = adj?.active ? cf[0] * unityGammaToLinear(adj.color[0]) : cf[0];
-    this.settingsData[5] = adj?.active ? cf[1] * unityGammaToLinear(adj.color[1]) : cf[1];
-    this.settingsData[6] = adj?.active ? cf[2] * unityGammaToLinear(adj.color[2]) : cf[2];
-
-    const bloomOv = screenEffects.bloom?.active ? screenEffects.bloom : undefined;
-    const { threshold: bloomThresh } = resolveBloomChainParams(bloomOv);
-    packBloomThreshold(bloomThresh, this.settingsData, 8);
-    const useAdditive = Boolean(bloomOv?.useAdditiveMode);
-    this.settingsData[12] = bloomOv
-      ? (bloomOv.intensity ?? (useAdditive ? 0 : bloomSettings.intensity))
-      : bloomSettings.intensity;
-    this.settingsData[13] = bloomOv?.subtract ?? bloomSettings.subtract;
-    this.settingsData[14] = useAdditive ? (bloomOv?.additiveIntensity ?? 0) : 0;
-    this.settingsData[15] = useAdditive ? 1 : 0;
-    // Luminance-normalized bloom tint
-    const rawTint = bloomOv?.tint;
-    const [tr, tg, tb] = rawTint
-      ? [unityGammaToLinear(rawTint[0]), unityGammaToLinear(rawTint[1]), unityGammaToLinear(rawTint[2])]
-      : bloomSettings.tint;
-    const tintLuma = tr * 0.2126729 + tg * 0.7151522 + tb * 0.072175004;
-    if (tintLuma > 0) {
-      this.settingsData[16] = tr / tintLuma;
-      this.settingsData[17] = tg / tintLuma;
-      this.settingsData[18] = tb / tintLuma;
-    } else {
-      this.settingsData[16] = 1;
-      this.settingsData[17] = 1;
-      this.settingsData[18] = 1;
-    }
-    this.packScreenEffects(screenEffects, camera, elapsedTime);
+    this.settingsData[0] = sceneExposure();
+    this.settingsData[1] = sceneSettings.tonemap === 'kuro' ? 1 : 0;
+    packBloomThreshold(bloomSettings.threshold, this.settingsData, 4);
+    this.settingsData[8] = bloomSettings.intensity;
+    this.settingsData[9] = bloomSettings.subtract;
+    this.settingsData.set(bloomSettings.tint, 12);
+    this.packScreenEffects(screenEffects, camera);
+    this.settingsData[32] = matte ? 1 : 0;
     this.device.queue.writeBuffer(this.settingsBuffer!, 0, this.settingsData);
 
     const renderPass = commandEncoder.beginRenderPass({
@@ -165,140 +119,27 @@ export class TonemapPass {
   }
 
   // The blur and the split share one centre, the split's while it is on
-  private packScreenEffects(
-    effects: SceneScreenEffects,
-    camera: CameraData | undefined,
-    elapsedTime: number,
-  ): void {
+  private packScreenEffects(effects: SceneScreenEffects, camera: CameraData | undefined): void {
     const { radialBlur, chromaticAberration, vignette } = effects;
     const data = this.settingsData;
-    const blur = Math.max(radialBlur.intensity, 0);
-    const split = Math.max(chromaticAberration.intensity, 0);
-    const splitOn = split > 0;
-    const blurOn = blur > 0;
-    this.screenPoint(splitOn ? chromaticAberration.center : radialBlur.center, camera);
-    data[20] = this.center[0];
-    data[21] = this.center[1];
-    data[22] = blur;
-    // Force power = 1.0 whenever chromatic aberration is active (default 1.2)
-    data[23] = splitOn ? 1.0 : blurOn ? radialBlur.power : 1.2;
-    data[24] = split;
-    // Separate averageSteps flags for radial blur (.y) and chromatic aberration (.z), plus
-    // combined sample count (.w: 6 when both active and blur > 0.01, else 3)
-    data[25] = blurOn && radialBlur.averageSteps ? 1 : 0;
-    data[26] = splitOn && chromaticAberration.averageSteps ? 1 : 0;
-    data[27] = blur > 0.01 && splitOn ? 6 : 3;
-    // Post-process Vignette + Volume Vignette blending
-    const iFx = Math.max(vignette.intensity, 0);
-    const iVol = Math.max(vignette.volumeIntensity ?? 0, 0);
-    const fxColor: [number, number, number] = [
-      unityGammaToLinear(vignette.color[0]),
-      unityGammaToLinear(vignette.color[1]),
-      unityGammaToLinear(vignette.color[2]),
-    ];
-    const volColor: [number, number, number] = vignette.volumeColor
-      ? [
-          unityGammaToLinear(vignette.volumeColor[0]),
-          unityGammaToLinear(vignette.volumeColor[1]),
-          unityGammaToLinear(vignette.volumeColor[2]),
-        ]
-      : [0, 0, 0];
-    let vigIntensity = 0;
-    let vigColor: [number, number, number] = fxColor;
-    let vigSmoothness = vignette.smoothness;
-    let vigRounded = vignette.rounded;
-    let vigBlink = Boolean(vignette.blink);
-    if (iFx > 0 && iVol > 0 && vignette.useIntensityWeightedBlend) {
-      const sum = iFx + iVol;
-      const wFx = iFx / sum;
-      const wVol = iVol / sum;
-      const vs = vignette.volumeSmoothness ?? 0.2;
-      vigIntensity = Math.min(1, sum);
-      vigColor = [
-        fxColor[0] * wFx + volColor[0] * wVol,
-        fxColor[1] * wFx + volColor[1] * wVol,
-        fxColor[2] * wFx + volColor[2] * wVol,
-      ];
-      vigSmoothness = vignette.smoothness * wFx + vs * wVol;
-      vigRounded = iFx >= iVol ? vignette.rounded : Boolean(vignette.volumeRounded);
-    } else if (iFx > 0) {
-      vigIntensity = iFx;
-    } else if (iVol > 0) {
-      vigIntensity = iVol;
-      vigColor = volColor;
-      vigSmoothness = vignette.volumeSmoothness ?? 0.2;
-      vigRounded = Boolean(vignette.volumeRounded);
-      vigBlink = false;
-    }
-
-    data.set(vigColor, 28);
+    const split = chromaticAberration.intensity > 0;
+    this.screenPoint(split ? chromaticAberration.center : radialBlur.center, camera);
+    data[16] = this.center[0];
+    data[17] = this.center[1];
+    data[18] = Math.max(radialBlur.intensity, 0);
+    data[19] = radialBlur.intensity > 0 ? radialBlur.power : 1;
+    data[20] = Math.max(chromaticAberration.intensity, 0);
+    data[21] =
+      (radialBlur.intensity > 0 && radialBlur.averageSteps) ||
+      (split && chromaticAberration.averageSteps)
+        ? 1
+        : 0;
+    data.set(vignette.color, 24);
     // URP's vignette scales: three screen halves at full intensity, an exponent up to 5
-    data[31] = vigIntensity * 3;
-    data[32] = Math.max(vigSmoothness * 5, 0.01);
+    data[27] = Math.max(vignette.intensity, 0) * 3;
+    data[28] = Math.max(vignette.smoothness * 5, 0.01);
     const input = this.targets.getInputTexture();
-    data[33] = vigRounded ? input.width / input.height : 1;
-    data[34] = vigBlink ? 1 : 0;
-    data[35] = 0;
-
-    // BWFlash impact post-effect parameters
-    const bw = effects.bwFlash;
-    if (bw?.active && bw.bwSceneLerp > 0) {
-      const hasFlashTex = bw.useFlashTex && Boolean(bw.flashTexture);
-      const hasMaskTex = bw.useMaskTex && Boolean(bw.maskTexture);
-      // bw_threshold: bwThreshold, colorBias, colorInverse, maskUsePolarUV
-      data[36] = bw.bwThreshold;
-      data[37] = bw.colorBias;
-      data[38] = bw.colorInverse ? 1 : 0;
-      data[39] = bw.maskUsePolarUV ? 1 : 0;
-      // bw_params: centerPosition.xy, flashTexSpeed.xy
-      data[40] = bw.centerPosition[0];
-      data[41] = bw.centerPosition[1];
-      data[42] = bw.flashTexSpeed[0];
-      data[43] = bw.flashTexSpeed[1];
-      // bw_params2: flashTexTiling.xy, flashTexOffset.xy
-      data[44] = bw.flashTexTiling[0];
-      data[45] = bw.flashTexTiling[1];
-      data[46] = bw.flashTexOffset[0];
-      data[47] = bw.flashTexOffset[1];
-      // bw_params3: maskTexTiling.xy, maskTexOffset.xy
-      data[48] = bw.maskTexTiling[0];
-      data[49] = bw.maskTexTiling[1];
-      data[50] = bw.maskTexOffset[0];
-      data[51] = bw.maskTexOffset[1];
-      // bw_params4: flashIntensity.xy, maskIntensity, bwSceneLerp
-      data[52] = bw.flashIntensity[0];
-      data[53] = bw.flashIntensity[1];
-      data[54] = bw.maskIntensity;
-      data[55] = bw.bwSceneLerp;
-      // bw_flash_color: flashColor.rgb, useFlashTex
-      data[56] = bw.flashColor[0];
-      data[57] = bw.flashColor[1];
-      data[58] = bw.flashColor[2];
-      data[59] = hasFlashTex ? 1 : 0;
-      // bw_bg_color: backGroundColor.rgb, useMaskTex
-      data[60] = bw.backGroundColor[0];
-      data[61] = bw.backGroundColor[1];
-      data[62] = bw.backGroundColor[2];
-      data[63] = hasMaskTex ? 1 : 0;
-      // bw_extra: elapsedTime (_Time.y)
-      data[64] = elapsedTime;
-      data[65] = 0;
-      data[66] = 0;
-      data[67] = 0;
-    } else {
-      data.fill(0, 36, 68);
-    }
-
-    // ShadowsMidtonesHighlights (URP Volume override; inactive = 0 cost in shader)
-    const smh = effects.shadowsMidtonesHighlights;
-    if (smh?.active) {
-      data.set([smh.shadows[0], smh.shadows[1], smh.shadows[2], 1], 68);
-      data.set([smh.midtones[0], smh.midtones[1], smh.midtones[2], 0], 72);
-      data.set([smh.highlights[0], smh.highlights[1], smh.highlights[2], 0], 76);
-      data.set([smh.shadowsStart, smh.shadowsEnd, smh.highlightsStart, smh.highlightsEnd], 80);
-    } else {
-      data.fill(0, 68, 84);
-    }
+    data[29] = vignette.rounded ? input.width / input.height : 1;
   }
 
   // `point`'s viewport uv (y down) through the camera, the screen's middle when there is none or
@@ -314,15 +155,15 @@ export class TonemapPass {
     if (w <= 1e-5) return;
     let nx = (m[0] * x + m[4] * y + m[8] * z + m[12]) / w;
     let ny = (m[1] * x + m[5] * y + m[9] * z + m[13]) / w;
-    // Clamp radial centers past radius 1.414 back onto the unit circle (radius 1.0) and
-    // clamps final viewport UV to [0, 1].
+    // The centre stays within the circle through the screen's corners: a point far off screen
+    // would otherwise stretch every sample line across the frame
     const reach = Math.hypot(nx, ny);
-    if (reach > CENTER_CLAMP_TRIGGER) {
-      nx /= reach;
-      ny /= reach;
+    if (reach > CENTER_REACH) {
+      nx *= CENTER_REACH / reach;
+      ny *= CENTER_REACH / reach;
     }
-    out[0] = Math.min(1, Math.max(0, nx * 0.5 + 0.5));
-    out[1] = Math.min(1, Math.max(0, 0.5 - ny * 0.5));
+    out[0] = nx * 0.5 + 0.5;
+    out[1] = 0.5 - ny * 0.5;
   }
 
   private ensurePipeline(): GPURenderPipeline {
@@ -341,6 +182,7 @@ export class TonemapPass {
       minFilter: 'linear',
       addressModeU: 'clamp-to-edge',
       addressModeV: 'clamp-to-edge',
+      addressModeW: 'clamp-to-edge',
     });
 
     this.bindGroupLayout = this.device.createBindGroupLayout({
@@ -370,22 +212,12 @@ export class TonemapPass {
         {
           binding: 4,
           visibility: GPUShaderStage.FRAGMENT,
-          texture: { sampleType: 'float' },
+          texture: { sampleType: 'float', viewDimension: '3d' },
         },
         {
           binding: 5,
           visibility: GPUShaderStage.FRAGMENT,
-          texture: { sampleType: 'float' },
-        },
-        {
-          binding: 6,
-          visibility: GPUShaderStage.FRAGMENT,
-          sampler: { type: 'filtering' },
-        },
-        {
-          binding: 7,
-          visibility: GPUShaderStage.FRAGMENT,
-          sampler: { type: 'filtering' },
+          texture: { sampleType: 'depth' },
         },
       ],
     });
@@ -408,33 +240,15 @@ export class TonemapPass {
     return this.pipeline;
   }
 
-  /** Linear sampler honoring Unity Texture2D WrapU/WrapV (0=repeat, 1=clamp, 2=mirror; 3=mirror-once clamped to 1). */
-  private getBWSampler(wrap?: [number, number]): GPUSampler {
-    const clampWrap = (w: number | undefined) => (w === 1 || w === 3 ? 1 : w === 2 ? 2 : 0);
-    return this.textureManager.getUnitySampler({
-      wrapU: clampWrap(wrap?.[0]),
-      wrapV: clampWrap(wrap?.[1]),
-      filterMode: 1,
-      aniso: 1,
-    });
-  }
-
-  private ensureBindGroup(
-    flashTex: GPUTexture,
-    maskTex: GPUTexture,
-    flashSampler: GPUSampler,
-    maskSampler: GPUSampler,
-  ): GPUBindGroup {
+  private ensureBindGroup(): GPUBindGroup {
     const input = this.targets.getInputTexture();
     const bloomView = this.targets.getBloomView();
+    const depth = this.targets.getDepthTexture();
     if (
       this.bindGroup &&
       this.bindGroupInput === input &&
       this.bindGroupBloomView === bloomView &&
-      this.bindGroupFlashTex === flashTex &&
-      this.bindGroupMaskTex === maskTex &&
-      this.bindGroupFlashSampler === flashSampler &&
-      this.bindGroupMaskSampler === maskSampler
+      this.bindGroupDepth === depth
     ) {
       return this.bindGroup;
     }
@@ -455,18 +269,86 @@ export class TonemapPass {
         { binding: 1, resource: { buffer: this.settingsBuffer } },
         { binding: 2, resource: bloomView },
         { binding: 3, resource: this.linearClamp! },
-        { binding: 4, resource: this.textureManager.viewOf(flashTex) },
-        { binding: 5, resource: this.textureManager.viewOf(maskTex) },
-        { binding: 6, resource: flashSampler },
-        { binding: 7, resource: maskSampler },
+        { binding: 4, resource: this.ensureLut().createView({ dimension: '3d' }) },
+        { binding: 5, resource: depth.createView({ aspect: 'depth-only' }) },
       ],
     });
     this.bindGroupInput = input;
     this.bindGroupBloomView = bloomView;
-    this.bindGroupFlashTex = flashTex;
-    this.bindGroupMaskTex = maskTex;
-    this.bindGroupFlashSampler = flashSampler;
-    this.bindGroupMaskSampler = maskSampler;
+    this.bindGroupDepth = depth;
     return this.bindGroup;
+  }
+
+  private ensureLut(): GPUTexture {
+    this.lut ??= this.device.createTexture({
+      label: 'tonemap_color_lut',
+      dimension: '3d',
+      size: [LUT_SIZE, LUT_SIZE, LUT_SIZE],
+      format: 'rgba16float',
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    return this.lut;
+  }
+
+  // Rebakes the LUT when a grading value or the tonemap mode differs from the ones it was baked
+  // from
+  private bakeLut(commandEncoder: GPUCommandEncoder): void {
+    packParams(GRADING_LAYOUT, gradingSettings, this.gradingData);
+    const packed = new Uint8Array(this.gradingData);
+    const tonemap = sceneSettings.tonemap;
+    if (
+      this.lutBaked &&
+      this.bakedTonemap === tonemap &&
+      packed.every((byte, i) => byte === this.bakedGrading[i])
+    ) {
+      return;
+    }
+    this.bakedGrading.set(packed);
+    this.bakedTonemap = tonemap;
+    this.lutBaked = true;
+
+    if (!this.lutPipeline) {
+      const module = this.device.createShaderModule({
+        label: 'color_lut_shader',
+        code: paramStructWGSL('GradingParams', GRADING_LAYOUT) + '\n' + colorLutShader,
+      });
+      this.lutPipeline = this.device.createComputePipeline({
+        label: 'color_lut_pipeline',
+        layout: 'auto',
+        compute: { module, entryPoint: 'bake' },
+      });
+      this.gradingBuffer = this.device.createBuffer({
+        label: 'color_lut_grading',
+        size: GRADING_LAYOUT.byteSize,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      });
+      this.curveBuffer = this.device.createBuffer({
+        label: 'color_lut_curve',
+        size: 16,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      });
+      this.lutBindGroup = this.device.createBindGroup({
+        label: 'color_lut_bind_group',
+        layout: this.lutPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.gradingBuffer } },
+          { binding: 1, resource: this.ensureLut().createView({ dimension: '3d' }) },
+          { binding: 2, resource: { buffer: this.curveBuffer } },
+        ],
+      });
+    }
+    this.device.queue.writeBuffer(this.gradingBuffer!, 0, this.gradingData);
+    this.device.queue.writeBuffer(
+      this.curveBuffer!,
+      0,
+      new Float32Array([tonemap === 'kuro' ? 1 : 0, 0, 0, 0]),
+    );
+
+    const pass = commandEncoder.beginComputePass({ label: 'color_lut_bake' });
+    pass.setPipeline(this.lutPipeline);
+    pass.setBindGroup(0, this.lutBindGroup!);
+    const groups = LUT_SIZE / 4;
+    pass.dispatchWorkgroups(groups, groups, groups);
+    pass.end();
   }
 }

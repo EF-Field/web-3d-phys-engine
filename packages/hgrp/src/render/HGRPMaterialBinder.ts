@@ -161,9 +161,10 @@ export class HGRPMaterialBinder {
         'gltf_default_white',
         hgrpSlotSrgb(material, '_BaseMap'),
       );
-      // Width mask (ST): white = full stroke, so the default-white fallback is a no-op
+      // Width mask (ST): white = full stroke, so the default-white fallback is a no-op. A
+      // material can hold a mask it has switched off (another character's, left in the slot)
       const outlineMask = this.materialBinder.resolveTexture(
-        material.textures._OutlineMask,
+        material.floats._EnableOutlineMask === 1 ? material.textures._OutlineMask : undefined,
         'gltf_default_white',
       );
 

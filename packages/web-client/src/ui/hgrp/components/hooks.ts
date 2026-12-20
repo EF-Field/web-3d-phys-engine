@@ -8,17 +8,14 @@ import { type HGRPSceneryState, hgrpScenery } from '../../../stages/hgrp/scenery
 import type { Locale, Text } from '../../i18n/text';
 import { type CombatStatusView, combatStatus } from '../combatStatus';
 import { type ControlStateView, controlState } from '../controlState';
+import { type HGRPCutscenesState, hgrpCutscenes } from '../../../stages/hgrp/cutscene';
+import { cutsceneTime } from '../cutscene';
+import { capture, type CaptureState } from '../capture';
 import { editor, editorTime, type EditorState } from '../editor';
 import { type PerformanceView, performanceView } from '../performance';
 import { preferences, type PreferenceState } from '../preferences';
-import {
-  firstPersonView,
-  playhead,
-  type ViewBasis,
-  viewBasis,
-  workbench,
-  type WorkbenchState,
-} from '../store';
+import { firstPersonView, playhead, workbench, type WorkbenchState } from '../store';
+import { type ViewBasis, viewBasis } from '../../workbench/world';
 
 /** Subscribes a component to one slice of the workbench; it re-renders when that slice changes. */
 export function useWorkbench<T>(selector: (state: WorkbenchState) => T): T {
@@ -28,6 +25,11 @@ export function useWorkbench<T>(selector: (state: WorkbenchState) => T): T {
 /** One part of the user's preferences; it re-renders when that part changes. */
 export function usePreferences<T>(selector: (state: PreferenceState) => T): T {
   return useStore(preferences, selector);
+}
+
+/** One part of the export panel's state, re-rendering the component when it changes. */
+export function useCapture<T>(selector: (state: CaptureState) => T): T {
+  return useStore(capture, selector);
 }
 
 /** One part of the scenery selection, re-rendering the component when it changes. */
@@ -88,4 +90,14 @@ export function useEditor<T>(selector: (state: EditorState) => T): T {
 /** The editor timeline's time, re-rendering the component every frame it moves. */
 export function useEditorTime(): number {
   return useStore(editorTime);
+}
+
+/** One part of the cutscenes' state, re-rendering the component when it changes. */
+export function useCutscenes<T>(selector: (state: HGRPCutscenesState) => T): T {
+  return useStore(hgrpCutscenes, selector);
+}
+
+/** The playing cutscene's time, re-rendering the component every frame it moves. */
+export function useCutsceneTime(): number {
+  return useStore(cutsceneTime);
 }

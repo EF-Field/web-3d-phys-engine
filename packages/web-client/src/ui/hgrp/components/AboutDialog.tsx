@@ -1,10 +1,12 @@
 import { Button, Dialog, Flex, Heading, Link, Separator, Text } from '@radix-ui/themes';
 import type { ReactNode } from 'react';
-import { useMessages } from './messages';
+import { type Messages, useMessages } from './messages';
 
 interface AboutDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  // The notice's wording when the stage is not the HGRP one
+  text?: Messages['about'];
 }
 
 const ORIGINAL_AUTHOR_NAME = 'yorshka20';
@@ -22,7 +24,6 @@ const OPEN_SOURCE: readonly { name: string; url: string; license: string }[] = [
   { name: 'Radix Themes', url: 'https://www.radix-ui.com/themes', license: 'MIT' },
   { name: 'cmdk', url: 'https://github.com/pacocoursey/cmdk', license: 'MIT' },
   { name: 'Lucide', url: 'https://lucide.dev/', license: 'ISC' },
-  { name: 'Tweakpane', url: 'https://tweakpane.github.io/docs/', license: 'MIT' },
   { name: 'glTF Transform', url: 'https://gltf-transform.dev/', license: 'MIT' },
   { name: 'gl-matrix', url: 'https://glmatrix.net/', license: 'MIT' },
   {
@@ -59,8 +60,9 @@ function ExternalLink({ href, children }: { href: string; children: ReactNode })
 // The site's notice: what the project is, who owns what it shows and how to ask for removal,
 // what viewing costs, and the software it is built on. Opens by itself on a first visit
 // (store: aboutOpen).
-export function AboutDialog({ open, onOpenChange }: AboutDialogProps) {
-  const t = useMessages().about;
+export function AboutDialog({ open, onOpenChange, text }: AboutDialogProps) {
+  const own = useMessages().about;
+  const t = text ?? own;
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Content maxWidth="560px">

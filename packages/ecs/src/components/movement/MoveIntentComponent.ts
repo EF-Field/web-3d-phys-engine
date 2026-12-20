@@ -38,6 +38,21 @@ export class MoveIntentComponent extends Component {
     super(MoveIntentComponent.componentName);
   }
 
+  /** Whether it asks the entity to go or do anything; the ways to face and to look do not count. */
+  asksAnything(): boolean {
+    return (
+      this.direction[0] !== 0 ||
+      this.direction[1] !== 0 ||
+      this.jump ||
+      this.attack ||
+      this.skill ||
+      this.ultimate ||
+      this.comboSkill ||
+      this.dodge ||
+      this.steer
+    );
+  }
+
   recreate(): void {
     this.reset();
   }

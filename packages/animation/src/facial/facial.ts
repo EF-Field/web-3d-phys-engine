@@ -78,6 +78,8 @@ export interface FacialRig {
   // Per ctrl: the bones it moves and 9 offsets per bone (translation, Euler, scale)
   ctrlBones: Int32Array[];
   ctrlOffsets: Float32Array[];
+  // The bones the mouth's ctrls move. No other region's ctrl moves one of them
+  mouthBones: Int32Array;
   // The morph targets the ctrls drive, resolved to the model's mesh instances (a target name
   // may live on several meshes: pelica's two brows carry the same four)
   blendShapes: FacialBlendShape[];
@@ -240,6 +242,9 @@ export function attachFacialRig(model: AnimatedModel, facialJson: unknown): Faci
     rows.forEach((row, i) => out.set(row.slice(1, 10), i * 9));
     return out;
   });
+  const mouthBones = Int32Array.from(
+    new Set(ctrlBones.flatMap((bones, c) => (ctrlRegion[c] === 'mouth' ? [...bones] : []))),
+  );
   const blendShapes: FacialBlendShape[] = [];
   ctrlNames.forEach((name, ctrl) => {
     for (const shape of json.ctrls[name].blendShapes ?? []) {
@@ -266,6 +271,7 @@ export function attachFacialRig(model: AnimatedModel, facialJson: unknown): Faci
     ctrlRegion,
     ctrlBones,
     ctrlOffsets,
+    mouthBones,
     blendShapes,
     resting: { name: json.emotion.name, pose: new Float32Array(ctrlNames.length) },
   };
@@ -431,6 +437,7 @@ const frameT = vec3.create();
 const framePreQ = quat.create();
 const framePostQ = quat.create();
 let accum = new Float32Array(0);
+const NO_WEIGHTS = new Float32Array(0);
 
 /**
  * One face bone's local transform in the glb's terms, from 9 FBX-local floats (translation,
@@ -486,6 +493,51 @@ function rigBoneLocal(
   }
 }
 
+// accum <- the rig's rest plus the weighted offsets of its ctrls
+function accumulateCtrls(rig: FacialRig, weights: Float32Array): void {
+  const size = rig.nodes.length * 9;
+  if (accum.length < size) accum = new Float32Array(size);
+  copyAt(accum, 0, rig.rest, 0, size);
+  for (let c = 0; c < weights.length; c++) {
+    const w = weights[c];
+    if (w === 0) continue;
+    const bones = rig.ctrlBones[c];
+    const offsets = rig.ctrlOffsets[c];
+    for (let i = 0; i < bones.length; i++) {
+      const base = bones[i] * 9;
+      for (let k = 0; k < 9; k++) accum[base + k] += w * offsets[i * 9 + k];
+    }
+  }
+}
+
+export interface FaceBonePose {
+  translation: vec3;
+  rotation: quat;
+  scale: vec3;
+}
+
+/** The face bones' local transforms under ctrl `weights` (none: the rig's own rest), by model node. */
+export function facialPoseOf(rig: FacialRig, weights?: Float32Array): Map<number, FaceBonePose> {
+  accumulateCtrls(rig, weights ?? NO_WEIGHTS);
+  const pose = new Map<number, FaceBonePose>();
+  rig.nodes.forEach((node, b) => {
+    const bone = { translation: vec3.create(), rotation: quat.create(), scale: vec3.create() };
+    rigBoneLocal(rig, b, accum, b * 9, bone.translation, bone.rotation, bone.scale);
+    pose.set(node, bone);
+  });
+  return pose;
+}
+
+// Turns a node's rotation toward faceQ by `weight`, as Quaternion.Lerp: the shorter way round,
+// then normalized
+function turnToFace(rotations: Float32Array, node: number, weight: number): void {
+  quatAt(clipQ, rotations, node * 4);
+  if (quat.dot(clipQ, faceQ) < 0) quat.scale(faceQ, faceQ, -1);
+  quat.lerp(faceQ, clipQ, faceQ, weight);
+  quat.normalize(faceQ, faceQ);
+  rotations.set(faceQ as Float32Array, node * 4);
+}
+
 /**
  * Pose the face bones from `weights` in the local TRS buffers, over what the body clip keyed on
  * them, with the rig's apply weight w (facialApplyWeight): at w = 1 the rig's pose replaces the
@@ -507,18 +559,7 @@ export function applyFacialPose(
 ): void {
   if (applyWeight <= 0) return;
   const boneCount = rig.nodes.length;
-  if (accum.length < boneCount * 9) accum = new Float32Array(boneCount * 9);
-  copyAt(accum, 0, rig.rest, 0, boneCount * 9);
-  for (let c = 0; c < weights.length; c++) {
-    const w = weights[c];
-    if (w === 0) continue;
-    const bones = rig.ctrlBones[c];
-    const offsets = rig.ctrlOffsets[c];
-    for (let i = 0; i < bones.length; i++) {
-      const base = bones[i] * 9;
-      for (let k = 0; k < 9; k++) accum[base + k] += w * offsets[i * 9 + k];
-    }
-  }
+  accumulateCtrls(rig, weights);
   const full = applyWeight >= 1;
   for (let b = 0; b < boneCount; b++) {
     const node = rig.nodes[b];
@@ -534,18 +575,34 @@ export function applyFacialPose(
       translations[node * 3 + k] += applyWeight * (faceT[k] - baseT[k]);
       scales[node * 3 + k] += applyWeight * (faceS[k] - baseS[k]);
     }
-    quat.set(
-      clipQ,
-      rotations[node * 4],
-      rotations[node * 4 + 1],
-      rotations[node * 4 + 2],
-      rotations[node * 4 + 3],
-    );
-    // Quaternion.Lerp takes the shorter way round, then normalizes
-    if (quat.dot(clipQ, faceQ) < 0) quat.scale(faceQ, faceQ, -1);
-    quat.lerp(faceQ, clipQ, faceQ, applyWeight);
-    quat.normalize(faceQ, faceQ);
-    rotations.set(faceQ as Float32Array, node * 4);
+    turnToFace(rotations, node, applyWeight);
+  }
+}
+
+/**
+ * Takes the mouth's bones by `weight` from where they are to the pose `weights` give them, every
+ * other bone left alone: lips over a face the body clip drives on the bones itself. The mouth
+ * gives way entirely (translation and scale are lerped, unlike applyFacialPose's), as a spoken
+ * vowel replaces the mouth the clip holds and does not add to it.
+ */
+export function applyFacialMouth(
+  rig: FacialRig,
+  weights: Float32Array,
+  weight: number,
+  translations: Float32Array,
+  rotations: Float32Array,
+  scales: Float32Array,
+): void {
+  if (weight <= 0) return;
+  accumulateCtrls(rig, weights);
+  for (const b of rig.mouthBones) {
+    const node = rig.nodes[b];
+    rigBoneLocal(rig, b, accum, b * 9, faceT, faceQ, faceS);
+    for (let k = 0; k < 3; k++) {
+      translations[node * 3 + k] += weight * (faceT[k] - translations[node * 3 + k]);
+      scales[node * 3 + k] += weight * (faceS[k] - scales[node * 3 + k]);
+    }
+    turnToFace(rotations, node, weight);
   }
 }
 

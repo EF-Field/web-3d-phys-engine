@@ -143,8 +143,10 @@ export class ClothStage implements ComputeStage {
         palette.matrices,
         frame,
       );
+      // The skin's palette alternates between two buffers frame by frame (the previous one
+      // is the TAA velocity's): one group per buffer
       const bindGroup = this.bindGroupManager.ensureBindGroup(
-        scoped(instanceKey(job, palette.skinKey), 'clothPatch'),
+        scoped(instanceKey(job, palette.skinKey), `clothPatch|${target.label}`),
         () => ({
           layout: this.getPatchLayout(),
           entries: [count, world, list, target].map((buffer, binding) => ({

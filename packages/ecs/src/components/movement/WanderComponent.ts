@@ -33,8 +33,8 @@ export class WanderComponent extends Component {
   goal: [number, number] | undefined = undefined;
   // and how
   gait: 'walk' | 'run' = 'walk';
-  // Seconds left of what it does: standing, or getting to its goal
-  left = 0;
+  // Seconds left of what it does: standing, or getting to its goal; undefined before its first pause
+  left: number | undefined = undefined;
 
   constructor(props: WanderProps) {
     super(WanderComponent.componentName);
@@ -52,7 +52,7 @@ export class WanderComponent extends Component {
     this.gait = 'walk';
     this.acts = [];
     this.acted = false;
-    this.left = 0;
+    this.left = undefined;
   }
 
   /** Stops it where it is for `seconds`. */
@@ -61,10 +61,10 @@ export class WanderComponent extends Component {
     this.left = seconds;
   }
 
-  /** Seconds it stands this time. */
-  pause(): number {
+  /** Seconds it stands this time, by `random` in [0, 1). */
+  pause(random: () => number): number {
     const [least, most] = this.rest;
-    return least + Math.random() * (most - least);
+    return least + random() * (most - least);
   }
 
   private assign({ home, radius, rest, runs = 0, acts = [] }: WanderProps): void {
@@ -73,6 +73,5 @@ export class WanderComponent extends Component {
     this.rest = [rest[0], rest[1]];
     this.runs = runs;
     this.acts = acts;
-    this.left = this.pause();
   }
 }

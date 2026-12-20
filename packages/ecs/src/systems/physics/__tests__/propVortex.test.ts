@@ -1,5 +1,5 @@
 import { loadKernels } from '@kernels/load';
-import RAPIER from '@dimforge/rapier3d-simd-compat';
+import RAPIER from '@dimforge/rapier3d-simd/rapier.js';
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -66,9 +66,7 @@ function loop(circulation: number): VortexInput {
 }
 
 describe('the vortices a blade sheds, as the props feel them', () => {
-  beforeAll(async () => {
-    await RAPIER.init();
-  });
+  beforeAll(async () => {});
 
   it('turn the air about the loop’s edges, in world units, and drive it through its middle', async () => {
     const facts = new PropFacts(RAPIER);

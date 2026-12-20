@@ -5,6 +5,10 @@ import { CharacterMovementComponent } from '../../components/movement/CharacterM
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
 import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
+import {
+  ENTITY_ROOT_HELPER,
+  EntityRenderVfxComponent,
+} from '../../components/rendering/EntityRenderVfxComponent';
 import { ParticleEffectComponent } from '../../components/rendering/ParticleEffectComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import {
@@ -19,6 +23,11 @@ import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import { carriedWeaponFrame } from '../combat/carriedWeapon';
+import {
+  playRendererVfx,
+  rendererVfxNow,
+  stopRendererVfx,
+} from '../rendering/entityVfx/effectCalls';
 import { addEffectEntity } from './effectEntity';
 
 const FORWARD: ReadonlyVec3 = [0, 0, 1];
@@ -52,6 +61,10 @@ interface HostFrame {
  * An effect placed on the camera ('camera' frame) stands in the active camera's view as the
  * camera systems placed it this frame.
  *
+ * An effect on the host plays its entity render VFX on the host's renderers from its start
+ * (EntityRenderVfxComponent, the root helper) and stops them when it is gone; a weapon effect's
+ * are the weapon's to wear, which is not done.
+ *
  * Runs after the pose is composed and the cameras are placed, before the particles are simulated.
  */
 export class SkillEffectSystem extends System {
@@ -79,6 +92,7 @@ export class SkillEffectSystem extends System {
       const effects = host.getComponent<SkillEffectsComponent>(SkillEffectsComponent.componentName);
       const cast = host.getComponent<SkillCastComponent>(SkillCastComponent.componentName);
       const skeleton = host.tryGetComponent(SkeletonComponent);
+      const vfx = host.tryGetComponent(EntityRenderVfxComponent);
       // The pose places the effects: nothing spawns before the host's first one. A host with no
       // skeleton is its root alone.
       if (skeleton && !skeleton.worldMatrices) continue;
@@ -93,9 +107,17 @@ export class SkillEffectSystem extends System {
         groundY: host.tryGetComponent(CharacterMovementComponent)?.ground?.[1] ?? world[13],
       };
 
-      effects.spawned = effects.spawned.filter((spawned) => this.effectOf(spawned) !== undefined);
+      effects.spawned = effects.spawned.filter((spawned) => {
+        if (this.effectOf(spawned) !== undefined) return true;
+        // Gone with its entity before an end of its own (a looping effect, removed from
+        // outside): what it had the host wear stops with it. One that ran out leaves its
+        // stop where its end is.
+        const stops = vfx?.timeline.some((e) => e.owner === spawned.entity && e.kind === 'stop');
+        if (vfx && !stops) stopRendererVfx(vfx, spawned.entity, rendererVfxNow(this.world, vfx));
+        return false;
+      });
       if (cast.cast !== effects.cast || (cast.skill === undefined && effects.skill !== undefined)) {
-        this.endHeld(effects);
+        this.endHeld(effects, vfx);
         effects.cast = cast.cast;
         effects.skill = cast.skill;
         effects.elapsed = 0;
@@ -112,11 +134,17 @@ export class SkillEffectSystem extends System {
           const loaded = effects.effects.get(action.effect);
           // Ran into this frame by the time the cast is at; the free clock adds the frame
           const ran = cast.elapsed - action.start - deltaTime;
-          if (loaded) effects.spawned.push(this.spawn(at, action, loaded, ran));
+          if (!loaded) return;
+          const spawned = this.spawn(at, action, loaded, ran);
+          effects.spawned.push(spawned);
+          if (vfx && action.wornBy === 'host') {
+            const from = rendererVfxNow(this.world, vfx) - (cast.elapsed - action.start);
+            playRendererVfx(vfx, spawned.entity, ENTITY_ROOT_HELPER, loaded.effect, from);
+          }
         });
         for (const spawned of effects.spawned) {
           if (!spawned.ended && cast.elapsed >= spawned.action.end) {
-            this.end(spawned, spawned.action.end - spawned.action.start);
+            this.end(spawned, spawned.action.end - spawned.action.start, vfx);
           }
         }
       }
@@ -125,16 +153,20 @@ export class SkillEffectSystem extends System {
   }
 
   // Ends the actions still held, at the time the cast had reached
-  private endHeld(effects: SkillEffectsComponent): void {
+  private endHeld(effects: SkillEffectsComponent, vfx: EntityRenderVfxComponent | undefined): void {
     for (const spawned of effects.spawned) {
       if (spawned.ended) continue;
       const { start, end } = spawned.action;
-      this.end(spawned, Math.min(effects.elapsed, end) - start);
+      this.end(spawned, Math.min(effects.elapsed, end) - start, vfx);
     }
   }
 
   // The EffectAction's end, `ran` seconds after the action started
-  private end(spawned: SpawnedSkillEffect, ran: number): void {
+  private end(
+    spawned: SpawnedSkillEffect,
+    ran: number,
+    vfx: EntityRenderVfxComponent | undefined,
+  ): void {
     const { release } = spawned.action;
     spawned.ended = true;
     if (release.unpackPosition) spawned.followsMount = false;
@@ -142,6 +174,7 @@ export class SkillEffectSystem extends System {
     if (release.byAction || (release.interruptTime > 0 && ran <= release.interruptTime)) {
       const entity = this.world.getEntityById(spawned.entity);
       if (entity) this.world.removeEntity(entity);
+      if (vfx) stopRendererVfx(vfx, spawned.entity, rendererVfxNow(this.world, vfx));
     }
   }
 

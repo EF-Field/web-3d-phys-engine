@@ -1,9 +1,23 @@
-import { Button, IconButton, Slider, Tooltip } from '@radix-ui/themes';
-import { ChevronDown, ChevronUp, Eye, Pause, Play, Video } from 'lucide-react';
+import { Button, IconButton, Popover, Slider, Tooltip } from '@radix-ui/themes';
+import {
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  Film,
+  Pause,
+  Play,
+  Repeat,
+  Square,
+  Video,
+} from 'lucide-react';
 import { useMemo } from 'react';
 import type { ControlStateView } from '../controlState';
 import {
   TIME_SCALES,
+  playControlledClip,
+  setClipLoops,
+  setClipPickerOpen,
+  stopControlledClip,
   toggleStateMachine,
   setTimeScale,
   toggleFirstPerson,
@@ -11,7 +25,9 @@ import {
   toggleTimeStop,
 } from '../store';
 import { type Messages, useMessages } from './messages';
-import { useControlState, useWorkbench } from './hooks';
+import { ClipBrowser } from './ClipBrowser';
+import { ToggleIconButton } from './ToggleIconButton';
+import { useControlState, useText, useWorkbench } from './hooks';
 
 // The locomotion's states by what they do, in the order a move goes through them; a state
 // matches the first group whose prefix it starts with. A skill's states are named by its id
@@ -132,6 +148,7 @@ export function StateMachinePanel() {
             <span className="hgrp-time-key">V</span>
           </Button>
         </div>
+        <ClipControls />
         <div className="hgrp-time-scale">
           <span className="hgrp-time-scale-label">
             {t.timeScale}
@@ -156,12 +173,76 @@ export function StateMachinePanel() {
   );
 }
 
+// A clip for the character to play where it stands; a key that moves it or has it act ends it
+function ClipControls() {
+  const open = useWorkbench((state) => state.clipPickerOpen);
+  const loops = useWorkbench((state) => state.clipLoops);
+  const clips = useWorkbench((state) => state.clips);
+  const name = useWorkbench((state) => state.control.controlled?.name);
+  const played = useControlState(selectPlayed);
+  const t = useMessages().stateMachine;
+  const tx = useText();
+  return (
+    <div className="hgrp-time-controls">
+      <Popover.Root open={open} onOpenChange={setClipPickerOpen}>
+        <Popover.Trigger>
+          <Button size="1" variant="soft" color={played ? 'amber' : 'gray'}>
+            <Film size={14} />
+            {t.playClip}
+            <span className="hgrp-time-key">N</span>
+          </Button>
+        </Popover.Trigger>
+        <Popover.Content
+          className="hgrp-cmdk-popover hgrp-clip-browser-popover"
+          side="right"
+          align="end"
+          sideOffset={8}
+        >
+          <ClipBrowser
+            clips={clips}
+            subjectName={name ? tx(name) : ''}
+            currentClip=""
+            onSelect={(clip) => {
+              void playControlledClip(clip);
+              setClipPickerOpen(false);
+            }}
+          />
+        </Popover.Content>
+      </Popover.Root>
+      <Tooltip content={t.loopClip}>
+        <ToggleIconButton
+          size="1"
+          color="amber"
+          pressed={loops}
+          onClick={() => setClipLoops(!loops)}
+          aria-label={t.loopClip}
+        >
+          <Repeat size={13} />
+        </ToggleIconButton>
+      </Tooltip>
+      <Tooltip content={t.stopClip}>
+        <IconButton
+          size="1"
+          variant="soft"
+          color="gray"
+          disabled={!played}
+          onClick={stopControlledClip}
+          aria-label={t.stopClip}
+        >
+          <Square size={12} />
+        </IconButton>
+      </Tooltip>
+    </div>
+  );
+}
+
 type View = ControlStateView | undefined;
 const selectControlled = (view: View) => view !== undefined;
 const selectCurrent = (view: View) => view?.current;
 const selectElapsed = (view: View) => view?.elapsed;
 const selectFading = (view: View) => view?.fading;
 const selectClip = (view: View) => view?.clip;
+const selectPlayed = (view: View) => view?.played;
 const selectClipTime = (view: View) => view?.clipTime;
 const selectStates = (view: View) => view?.states;
 const selectFirstPerson = (view: View) => view?.firstPerson;
@@ -206,7 +287,16 @@ function NowLine() {
   const current = useControlState(selectCurrent);
   const elapsed = useControlState(selectElapsed) ?? 0;
   const fading = useControlState(selectFading);
+  const played = useControlState(selectPlayed);
   const t = useMessages().stateMachine;
+  if (played) {
+    return (
+      <div className="hgrp-statemachine-now hgrp-mono" title={played}>
+        <span className="hgrp-statemachine-muted">{t.playedClip}</span>
+        <span className="hgrp-statemachine-current">{played}</span>
+      </div>
+    );
+  }
   return (
     <div className="hgrp-statemachine-now hgrp-mono">
       <span className="hgrp-statemachine-current">{current}</span>

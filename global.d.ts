@@ -8,6 +8,7 @@ interface ImportMetaEnv {
   readonly VITE_HGRP_MANIFEST: string;
   // A deployment's pack key (@hgrp/assets/pack.ts); unset where the set is served loose
   readonly VITE_HGRP_KEY?: string;
+  readonly VITE_WUWA_MANIFEST: string;
   readonly VITE_BUILD_TIME: string;
 }
 

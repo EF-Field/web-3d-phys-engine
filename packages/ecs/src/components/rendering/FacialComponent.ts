@@ -1,4 +1,5 @@
-import type { FacialEmotion } from '@animation/facial/facial';
+import type { FacialEmotion, FacialSampler } from '@animation/facial/facial';
+import { createFacialLips } from '@animation/facial/lips';
 import { Component } from '@ecs/core/ecs/Component';
 
 /**
@@ -20,6 +21,9 @@ export class FacialComponent extends Component {
   nextBlink = 0;
   // Seconds of the emotion's eye darting played
   speyeTime = 0;
+  // What the entity is saying (SpeakerSystem) and the second of it: its mouth follows
+  speech: { sampler: FacialSampler; time: number } | undefined = undefined;
+  readonly lips = createFacialLips();
 
   constructor() {
     super(FacialComponent.componentName);
@@ -33,5 +37,6 @@ export class FacialComponent extends Component {
     this.blinkTime = -1;
     this.nextBlink = 0;
     this.speyeTime = 0;
+    this.speech = undefined;
   }
 }

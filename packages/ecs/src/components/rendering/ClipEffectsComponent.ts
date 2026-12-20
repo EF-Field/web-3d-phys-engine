@@ -28,6 +28,10 @@ export interface ClipEffectTrigger {
   // its start to its end (EffectInstance.PlayRenderVfx / OnStopRendererVfx on the follow
   // target). An effect on any other node has no helper to play them on.
   rendererHelper?: number;
+  // When in the clip it plays, for one the clip does not start with: the seconds of the clip it is
+  // there for, from its own second `in`. It goes by the playhead, so a looping clip plays it
+  // again each time round
+  span?: { start: number; duration: number; in: number };
 }
 
 export interface LoadedClipEffect {

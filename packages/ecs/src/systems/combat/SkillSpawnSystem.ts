@@ -1,8 +1,9 @@
-import { mat4, quat, vec3, type ReadonlyMat4 } from 'gl-matrix';
+import { mat4, quat, vec3, type ReadonlyMat4, type ReadonlyVec3 } from 'gl-matrix';
 import { entityTimeScale } from './TimeDilationSystem';
 import { randomizedStart } from '@animation/camera/impulse';
 import { AnimGraphInstance } from '@animation/graph/program';
 import { EntityBlackboardComponent } from '../../components/combat/EntityBlackboardComponent';
+import { type CastHitShape, hitVolumes } from '../../components/combat/CastEffectsComponent';
 import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
 import {
   type ProjectileTemplate,
@@ -19,12 +20,18 @@ import {
 } from '../../components/combat/SkillSpawnsComponent';
 import { SpawnedHostComponent } from '../../components/combat/SpawnedHostComponent';
 import { CharacterMovementComponent } from '../../components/movement/CharacterMovementComponent';
+import type { SoundHold } from '../../components/audio/SoundEmitterComponent';
+import { SpeakerComponent } from '../../components/audio/SpeakerComponent';
 import { Mesh3DComponent } from '../../components/physics/mesh/Mesh3DComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraTag';
 import { Camera3DComponent } from '../../components/rendering/camera/Camera3DComponent';
 import { CameraShakeComponent } from '../../components/rendering/camera/CameraShakeComponent';
+import {
+  ENTITY_ROOT_HELPER,
+  EntityRenderVfxComponent,
+} from '../../components/rendering/EntityRenderVfxComponent';
 import { ParticleEffectComponent } from '../../components/rendering/ParticleEffectComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import {
@@ -36,8 +43,11 @@ import { MeshRenderComponent } from '../../components/rendering/render/MeshRende
 import { SystemPriorities } from '../../constants/systemPriorities';
 import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
+import { createSoundAt, requestSound } from '../../entities/sound';
 import { lookRotation } from '../animation/SkillEffectSystem';
+import { effectEnd } from '../rendering/particles/ParticleEffectSimulation';
 import { ParticleRandom } from '../rendering/particles/random';
+import { bodiesIn } from './bodies';
 import { carriedWeaponFrame } from './carriedWeapon';
 import {
   launchProjectile,
@@ -55,6 +65,9 @@ interface SpawnFrame {
   values: Map<string, number>;
   // World units per metre
   unit: number;
+  // What a projectile does as it lands, its target where that is: on a body it met, or where it
+  // was going
+  reaction?: 'met' | 'reached';
 }
 
 // What an anchor stands for this frame
@@ -75,6 +88,9 @@ type Anchored = { entity: Entity } | { point: vec3 };
  * a timeline finishes it; then its cast ends, so its effect actions end as they do when an entity
  * dies, and it is removed once the effects it spawned are gone. A projectile finishing lets go of
  * its main effects and stops them emitting.
+ *
+ * A cast's sounds are asked for here as its timeline reaches them, and so is what it has its
+ * speaker say; a hit sounds where the bodies stand that its volume, or a projectile, comes upon.
  *
  * Runs after the pose is composed and the cast reported, before the effects are spawned, so a
  * host born this frame plays its effects from its first frame.
@@ -119,6 +135,7 @@ export class SkillSpawnSystem extends System {
     if (spawned.flight) {
       stepProjectile(spawned.flight, deltaTime);
       this.place(host, spawned.flight);
+      this.meet(host, spawned, spawned.flight);
     }
     if (spawned.follows) this.follow(host, spawned);
     // A model shows once its skeleton has a pose
@@ -155,6 +172,7 @@ export class SkillSpawnSystem extends System {
     const render = host.tryGetComponent(MeshRenderComponent);
     if (render) render.visible = false;
     if (!spawned.flight) return;
+    this.land(host, spawned, spawned.flight);
     // Its main effects are the ones its cast still holds
     for (const effect of host.tryGetComponent(SkillEffectsComponent)?.spawned ?? []) {
       if (effect.ended) continue;
@@ -239,6 +257,8 @@ export class SkillSpawnSystem extends System {
         }
         return;
       }
+      case 'wear':
+        return this.wear(frame, spawns, action, ran);
       case 'find':
         return this.find(frame, action);
       case 'keep': {
@@ -257,6 +277,25 @@ export class SkillSpawnSystem extends System {
       }
       case 'shake':
         return this.shake(frame, action, ran);
+      case 'sound':
+        return this.sound(frame, spawns, action, ran);
+      case 'voice': {
+        const { trigger, interrupt } = action;
+        frame.host.tryGetComponent(SpeakerComponent)?.cues.push({
+          trigger,
+          late: ran,
+          hold: {
+            end: Infinity,
+            cast: castOf(frame.host),
+            interrupt,
+            interruptFade: VOICE_FADE,
+            stopFade: null,
+          },
+        });
+        return;
+      }
+      case 'hit':
+        return this.hit(frame, spawns, action, ran);
       case 'value': {
         const value = frame.values.get(action.key) ?? 0;
         frame.values.set(action.key, applyValueOperation(value, action.operation, action.operand));
@@ -270,6 +309,137 @@ export class SkillSpawnSystem extends System {
         return;
       }
     }
+  }
+
+  // An effect's render VFX on the entities named, played from `ran` seconds ago
+  private wear(
+    frame: SpawnFrame,
+    spawns: SkillSpawnsComponent,
+    action: Extract<SkillSpawnAction, { kind: 'wear' }>,
+    ran: number,
+  ): void {
+    const { loaded, rendererVfx } = spawns.library;
+    const effect = loaded.get(action.effect)?.effect;
+    if (!effect) return;
+    const runs = action.end === undefined ? effectEnd(effect) : action.end - action.start;
+    for (const entity of this.entitiesOf(frame, action.on)) {
+      const vfx = entity.tryGetComponent(EntityRenderVfxComponent);
+      if (!vfx) continue;
+      const at = vfx.time - ran;
+      for (const name of effect.entityVfx) {
+        const asset = rendererVfx.get(name);
+        if (!asset) continue;
+        vfx.register(asset);
+        const call = { name, helper: ENTITY_ROOT_HELPER, force: false, owner: action.effect };
+        vfx.timeline.push({ ...call, kind: 'play', at });
+        if (Number.isFinite(runs)) vfx.timeline.push({ ...call, kind: 'stop', at: at + runs });
+      }
+    }
+  }
+
+  // PlaySoundAction: on each entity named, or at the point
+  private sound(
+    frame: SpawnFrame,
+    spawns: SkillSpawnsComponent,
+    action: Extract<SkillSpawnAction, { kind: 'sound' }>,
+    ran: number,
+  ): void {
+    const bank = spawns.library.sounds;
+    if (!bank) return;
+    const { event, start, end, interrupt, interruptFade, stopFade } = action;
+    const hold: SoundHold = {
+      // A reaction runs on no cast's clock
+      ...(frame.reaction ? { end: end - start } : { end, cast: castOf(frame.host) }),
+      interrupt,
+      interruptFade,
+      stopFade,
+    };
+    const request = { bank, event, kind: 'effect', late: ran, hold } as const;
+    const anchored = this.resolve(frame, action.at);
+    if (!anchored) return;
+    if ('point' in anchored) createSoundAt(this.world, anchored.point, frame.unit, request);
+    else
+      for (const entity of this.entitiesOf(frame, action.at))
+        requestSound(this.world, entity, request);
+  }
+
+  // The sounds of a DamageAction, where each body it reaches stands
+  private hit(
+    frame: SpawnFrame,
+    spawns: SkillSpawnsComponent,
+    action: Extract<SkillSpawnAction, { kind: 'hit' }>,
+    ran: number,
+  ): void {
+    const bank = spawns.library.sounds;
+    const around = bank && this.resolve(frame, action.around);
+    if (!around) return;
+    const { shapes, sounds } = action;
+    let places: ReadonlyVec3[];
+    if (!shapes && frame.reaction === 'met' && 'point' in around) places = [around.point];
+    else {
+      const placed =
+        'point' in around
+          ? mat4.fromRotationTranslationScale(
+              mat4.create(),
+              mat4.getRotation(quat.create(), worldOf(frame.host)),
+              around.point,
+              [frame.unit, frame.unit, frame.unit],
+            )
+          : worldOf(around.entity);
+      places = bodiesIn(this.world, hitVolumes(shapes ?? AT_TARGET), placed).map(({ at }) => at);
+    }
+    for (const place of places) {
+      for (const event of sounds) {
+        createSoundAt(this.world, place, frame.unit, { bank, event, kind: 'effect', late: ran });
+      }
+    }
+  }
+
+  // The bodies a projectile comes upon sound as hit by it, each once
+  private meet(host: Entity, spawned: SpawnedHostComponent, flight: ProjectileFlight): void {
+    const { template, unit } = flight;
+    if (template.onHit.length === 0) return;
+    const ball = hitVolumes([{ ...AT_TARGET[0], radius: template.radius }]);
+    for (const { id, at } of bodiesIn(this.world, ball, worldOf(host))) {
+      if (spawned.met.has(id)) continue;
+      spawned.met.add(id);
+      this.react(host, spawned, template.onHit, at, unit, 'met');
+    }
+  }
+
+  // A projectile's end: what it sounded along its flight stops with its cast
+  private land(host: Entity, spawned: SpawnedHostComponent, flight: ProjectileFlight): void {
+    const { template, unit, position } = flight;
+    const bank = host.tryGetComponent(SkillSpawnsComponent)?.library.sounds;
+    const { reach, finish } = template.sounds;
+    for (const event of [flight.reached ? reach : undefined, finish]) {
+      if (bank && event) {
+        createSoundAt(this.world, position, unit, { bank, event, kind: 'effect', late: 0 });
+      }
+    }
+    if (flight.reached) this.react(host, spawned, template.onReach, position, unit, 'reached');
+  }
+
+  private react(
+    host: Entity,
+    spawned: SpawnedHostComponent,
+    actions: readonly SkillSpawnAction[],
+    target: ReadonlyVec3,
+    unit: number,
+    reaction: 'met' | 'reached',
+  ): void {
+    const spawns = host.getComponent<SkillSpawnsComponent>(SkillSpawnsComponent.componentName);
+    const frame: SpawnFrame = {
+      host,
+      source: this.world.getEntityById(spawned.source) ?? host,
+      target: vec3.clone(target),
+      context: new Map(),
+      values: new Map(),
+      unit,
+      reaction,
+    };
+    // All at once, those due later ahead of their time: their sounds wait for it
+    for (const action of actions) this.run(frame, spawns, action, -action.start);
   }
 
   // CameraImpulseAction: the active camera takes the shake on, `ran` seconds into it
@@ -459,11 +629,16 @@ export class SkillSpawnSystem extends System {
       },
       spawns.library.models.get(action.entity.id),
     );
+    if (action.key !== undefined) frame.context.set(action.key, [{ entity: entity.id }]);
     if (action.skill !== undefined) {
       entity
         .getComponent<SkillCastComponent>(SkillCastComponent.componentName)
         .begin(action.skill, ran);
     }
+    // Born behind the cast (a clip sought past its birth): its life and its model are as far along
+    // as its skill
+    entity.getComponent<SpawnedHostComponent>(SpawnedHostComponent.componentName).age = ran;
+    entity.tryGetComponent(AnimGraphComponent)?.graph?.seek(ran);
   }
 
   private launch(
@@ -488,6 +663,27 @@ export class SkillSpawnSystem extends System {
       flight,
     });
     entity.getComponent<SkillCastComponent>(SkillCastComponent.componentName).begin(template.skill);
+    const bank = spawns.library.sounds;
+    if (!bank) return;
+    const { launch, loop } = template.sounds;
+    if (launch) {
+      createSoundAt(this.world, from, frame.unit, {
+        bank,
+        event: launch,
+        kind: 'effect',
+        late: 0,
+      });
+    }
+    if (loop) {
+      const hold: SoundHold = {
+        end: Infinity,
+        cast: castOf(entity),
+        interrupt: 0,
+        interruptFade: 0,
+        stopFade: FLIGHT_FADE,
+      };
+      requestSound(this.world, entity, { bank, event: loop, kind: 'effect', late: 0, hold });
+    }
   }
 
   private addHost(
@@ -544,6 +740,7 @@ export class SkillSpawnSystem extends System {
       }),
     );
     entity.addComponent(this.world.createComponent(MeshRenderComponent, { visible: false }));
+    entity.addComponent(this.world.createComponent(EntityRenderVfxComponent, {}));
   }
 
   // A spawned entity on the mount it keeps to: the mount's frame (or its point) after its offset
@@ -680,6 +877,20 @@ export class SkillSpawnSystem extends System {
     return undefined;
   }
 }
+
+// Seconds over which a voice cut short and what a projectile sounds in its flight fade
+const VOICE_FADE = 0.05;
+const FLIGHT_FADE = 0.1;
+
+// Whom a hit on the target reaches where its data gives no volume: what stands within a metre
+const AT_TARGET = [
+  { known: true, offset: [0, 0, 0], rotation: [0, 0, 0, 1], shape: 'sphere', radius: 1 },
+] satisfies CastHitShape[];
+
+const castOf = (host: Entity) => ({
+  host: host.id,
+  number: host.tryGetComponent(SkillCastComponent)?.cast ?? 0,
+});
 
 function worldOf(entity: Entity): ReadonlyMat4 {
   return entity

@@ -40,6 +40,44 @@ export interface CameraData {
   aspect: number; // Aspect ratio (width/height)
   near: number; // Near clipping plane distance
   far: number; // Far clipping plane distance
+
+  // The lens' focus (perspective only); absent, everything is sharp
+  focus?: CameraFocus;
+}
+
+/** How what the camera sees is blurred by its distance: as a lens does, or over a range. */
+export type CameraFocus = LensFocus | RangeFocus;
+
+/**
+ * Where a lens is focused and how much it blurs what lies off it. A point at a depth d is drawn
+ * as a disc |1 − distance / d| times `blur` across.
+ */
+export interface LensFocus {
+  // World units along the view
+  distance: number;
+  // The diameter of the disc a point infinitely far away is drawn as, as a share of the
+  // picture's height
+  blur: number;
+}
+
+/**
+ * `near` is blurred most up to its start and sharp from its end on; `far` is sharp up to its start
+ * and blurred most from its end on. An end left out blurs nothing.
+ */
+export interface RangeFocus {
+  near?: BlurRange;
+  far?: BlurRange;
+  distance?: undefined;
+  blur?: undefined;
+}
+
+export interface BlurRange {
+  // World units along the view, the start the nearer of the two
+  start: number;
+  end: number;
+  // The radius of the disc a point is drawn as where it is blurred most, as a share of the
+  // picture's height
+  radius: number;
 }
 
 export enum LightType {
@@ -64,6 +102,8 @@ export interface BaseLightData extends Partial<FamilyLightData> {
   // light contributes
   weight: number;
   castShadow: boolean;
+  // Lights the Default Lit surfaces (the scenery) too, not only the material family that takes it
+  lightsScenery?: boolean;
 }
 
 export interface DirectionalLightData extends BaseLightData {
@@ -136,12 +176,7 @@ export interface RenderData {
   materialKey: string;
 
   // render control
-  renderOrder: number; // render order (Unity sortingOrder)
-  renderQueue?: number;
-  sortingLayer?: number;
-  rendererPriority?: number;
-  // False for depth-only draws (writeMask = 0); undefined/true writes color normally.
-  colorWrite?: boolean;
+  renderOrder: number; // render order
   castShadow: boolean;
   // Casts its shadow but is not drawn to the camera: the head a first-person camera stands in
   shadowOnly?: boolean;
@@ -197,14 +232,8 @@ export interface RenderMaterialOverride {
   vectors: Readonly<Record<string, readonly [number, number, number, number]>>;
   // Property name -> texture URL
   textures: Readonly<Record<string, string>>;
-  /** Multiplicative semantic opacity scale in [0, 1] (e.g. autoFade / back-face hide), resolved per material family. */
-  alphaScale?: number;
-  /** Screen-door dither alpha in [0, 1]. */
-  ditherAlpha?: number;
-  /** Semantic main-texture tiling/offset [scaleX, scaleY, offsetX, offsetY] (e.g. sequence frame). */
-  mainTexST?: readonly [number, number, number, number];
-  /** Optional Unity renderQueue override for transparent routing/sorting. */
-  renderQueue?: number;
+  // Whether an override's texture is sampled as sRGB, by property; absent, as the property's slot is
+  textureSrgb?: Readonly<Record<string, boolean>>;
 }
 
 /** An extra material drawn over a draw's geometry (an additive-material entity VFX). */
@@ -219,8 +248,6 @@ export interface RenderEntityVfx {
   // Identity of this draw's VFX state, unique per draw instance: keys whatever the renderer
   // caches per overridden material (its parameters change every frame)
   key: string;
-  // Suppress shadow casting while an entity dissolve effect with stopShadowCasting is active.
-  suppressShadow?: boolean;
   // Applied to the draw's own material
   override?: RenderMaterialOverride;
   // Drawn after the draw, over the same geometry and pose, in this order
@@ -259,8 +286,6 @@ export const TRAIL_SEGMENT = {
   endTangent: PARTICLE_INSTANCE.custom2, // vec3
   startU: PARTICLE_INSTANCE.agePercent,
   endU: PARTICLE_INSTANCE.frame,
-  startU2: PARTICLE_INSTANCE.custom2 + 3,
-  endU2: PARTICLE_INSTANCE.random,
   startColor: PARTICLE_INSTANCE.color, // vec4, linear RGB, straight alpha
   endColor: PARTICLE_INSTANCE.custom1, // vec4
 } as const;
@@ -296,16 +321,9 @@ export interface ParticleBatch {
   flip: [number, number, number];
   lengthScale: number;
   velocityScale: number;
-  cameraVelocityScale?: number;
-  minParticleSize?: number;
-  maxParticleSize?: number;
   // mode === 'billboard': the smallest and largest a particle is drawn, in fractions of the
   // viewport's larger extent at its depth; absent: drawn at its own size
   screenSize?: [number, number];
-  // Set when a trail/line batch provides a secondary UV2 channel (TRAIL_SEGMENT.startU2/endU2).
-  useTrailUV2?: boolean;
-  // Set when the batch may flip mesh winding (non-zero flip or negative scale determinant).
-  hasOddFlip?: boolean;
   // Texture-sheet grid; [1, 1] when the system has no texture-sheet animation
   sheetTiles: [number, number];
   // The renderer's vertex streams (Unity's ParticleSystemRenderer stream list, in order): what
@@ -313,14 +331,10 @@ export interface ParticleBatch {
   vertexStreams: VfxVertexStream[];
   count: number;
   instances: Float32Array; // count × PARTICLE_INSTANCE_FLOATS
-  // Transparent ordering, as Unity: renderQueue, sortingLayer, sortingOrder, rendererPriority,
-  // then camera distance biased by sortingFudge (added to the distance — a lower fudge draws
-  // later, over what it overlaps)
-  renderQueue?: number;
-  sortingLayer?: number;
+  // Transparent ordering, as Unity: sortingOrder, then camera distance biased by sortingFudge
+  // (added to the distance — a lower fudge draws later, over what it overlaps)
   sortingOrder: number;
   sortingFudge: number;
-  rendererPriority?: number;
   center: [number, number, number]; // world-space bounds center for the distance key
   // The system's world matrix (local alignment, mesh particles in local space)
   worldMatrix: mat4;
@@ -361,10 +375,34 @@ export interface InstanceEmission {
   // Linear HDR colours of the green and blue channels; black when absent
   green?: [number, number, number];
   blue?: [number, number, number];
+  // How the green and blue glow fades where the surface is seen at an angle, as light from beneath
+  // it does: by this power of n·v. 0 when absent
+  falloff?: number;
   // Multiplied by the surface's base colour
   albedo: boolean;
   // Kept as authored through the post pass's exposure
   ignoreExposure: boolean;
+}
+
+/**
+ * What surrounds a batch that stands in a room of its own, in place of the scene's key light and
+ * environment: the light of the room as a reflection probe saw it. The local lights (LightData
+ * `lightsScenery`) are not in it.
+ */
+export interface InstanceSurroundings {
+  // A registered cubemap, its levels prefiltered as the baked environment's are
+  reflection: string;
+  // World space: where the probe stands, and the box its reflections are projected onto (absent:
+  // they are infinitely far)
+  center: Vec3;
+  box?: { min: Vec3; max: Vec3 };
+  intensity: number;
+  /**
+   * The irradiance a white surface reflects, as second order spherical harmonics: the rows
+   * (r g b of) `dot(row, (n, 1))`, then (r g b of) `dot(row, (xy, yz, zz, zx))`, then the r g b
+   * factors of xx - yy.
+   */
+  irradiance: Float32Array; // 7 × vec4
 }
 
 // A texture of equal cells over a batch's base color, laid onto the mesh's second UV set: one
@@ -458,6 +496,8 @@ export interface InstanceBatch {
   tinted?: boolean;
   // Emission from the material's emissive map: a glTF material's batch only
   emission?: InstanceEmission;
+  // Lit by these in place of the scene's key light and environment: a glTF material's batch only
+  surroundings?: InstanceSurroundings;
   // World-space box around every instance: a batch with one is skipped while it lies outside
   // the camera's view; one without is always drawn
   bounds?: { min: Vec3; max: Vec3 };
@@ -499,6 +539,18 @@ export interface SceneData {
   // The screen-space effects the tone mapping applies to the whole picture (the effects'
   // VFXPP components)
   screenEffects: SceneScreenEffects;
+  // What is laid over the finished picture; absent, nothing
+  cover?: ScreenCover;
+}
+
+/** A fade over the finished picture, and the bars that cut it to an aspect, over the fade. */
+export interface ScreenCover {
+  // The share of `color` in the picture, 0..1
+  fade: number;
+  // Display-referred: what the screen shows at a fade of 1
+  color: Vec3;
+  // Width / height of the picture between black bars; absent, the whole screen
+  aspect?: number;
 }
 
 export interface SceneColorAdjustment {
@@ -519,7 +571,6 @@ export interface SceneRadialBlur {
   power: number;
   averageSteps: boolean;
   center: Vec3 | null;
-  priority?: number;
 }
 
 /** Splits red, green and blue along the same radial line, `intensity` apart (SceneRadialBlur). */
@@ -527,7 +578,6 @@ export interface SceneChromaticAberration {
   intensity: number;
   averageSteps: boolean;
   center: Vec3 | null;
-  priority?: number;
 }
 
 /**
@@ -539,226 +589,12 @@ export interface SceneVignette {
   color: Vec3;
   smoothness: number;
   rounded: boolean;
-  blink?: boolean;
-  priority?: number;
-  useIntensityWeightedBlend?: boolean;
-  volumePriority?: number;
-  volumeIntensity?: number;
-  volumeColor?: Vec3;
-  volumeSmoothness?: number;
-  volumeRounded?: boolean;
-}
-
-/** Combined scene Bloom override (URP Volume Bloom and/or VFXPPBloom). */
-export interface SceneBloomOverride {
-  active: boolean;
-  priority?: number;
-  threshold?: number;
-  intensity?: number;
-  scatter?: number;
-  subtract?: number;
-  tint?: Vec3;
-  useAdditiveMode?: boolean;
-  additiveThreshold?: number;
-  additiveIntensity?: number;
-  additiveScatter?: number;
-}
-
-/** UI Showcase or Cutscene HGCharacterVolume override parameters. */
-export interface SceneCharacterVolumeOverride {
-  active: boolean;
-  priority?: number;
-  charMainLightControl?: boolean;
-  charMainLightMode?: 0 | 1;
-  cameraFollowBias?: [number, number];
-  envLightMultiplier?: number;
-  envShadowMultiplier?: number;
-  rampBias?: number;
-  contrast?: number;
-  intensity?: number;
-  specularIntensity?: number;
-  lightColor?: Vec3;
-  skinLightColor?: Vec3;
-  shadowTintColor?: Vec3;
-  skinShadowTintColor?: Vec3;
-  eyeBaseLight?: number;
-  eyeHighlight?: number;
-  eyeScatterLight?: number;
-  ignoreSceneEnv?: boolean;
-  ignoreSceneShadow?: boolean;
-  ambientBaseIntensity?: number;
-  ambientDirIntensity?: number;
-  ambientDirParam?: number;
-  ambientCustomDir?: [number, number];
-}
-
-/** URP ShadowsMidtonesHighlights override parameters. */
-export interface SceneSMHOverride {
-  active: boolean;
-  priority?: number;
-  shadows: Vec3;
-  midtones: Vec3;
-  highlights: Vec3;
-  shadowsStart: number;
-  shadowsEnd: number;
-  highlightsStart: number;
-  highlightsEnd: number;
-}
-
-/** Camera Depth-of-Field Bokeh parameters (active only when requested by UI/scene volume). */
-export interface SceneDofSettings {
-  active: boolean;
-  focusDistance: number;
-  focalLength: number;
-  aperture: number;
-  maxBlurRadius: number;
-}
-
-/** Black-and-white flash impact post-effect. */
-export interface SceneBWFlash {
-  active: boolean;
-  priority?: number;
-  bwSceneLerp: number;
-  bwThreshold: number;
-  colorBias: number;
-  colorInverse: boolean;
-  useFlashTex: boolean;
-  centerPosition: [number, number];
-  flashTexture: string | null;
-  flashTextureWrap?: [number, number];
-  flashTexTiling: [number, number];
-  flashTexOffset: [number, number];
-  flashTexSpeed: [number, number];
-  flashIntensity: [number, number];
-  useMaskTex: boolean;
-  maskTexture: string | null;
-  maskTextureWrap?: [number, number];
-  maskIntensity: number;
-  maskUsePolarUV: boolean;
-  maskTexTiling: [number, number];
-  maskTexOffset: [number, number];
-  flashColor: Vec3;
-  backGroundColor: Vec3;
-}
-
-/** Scene-wide saturation & color filter override (VFXPPColorAdjustments). */
-export interface SceneColorGradingOverride {
-  active: boolean;
-  priority?: number;
-  saturation: number; // -100..100
-  color: Vec3;
-}
-
-/** Per-effect character bloom override (VFXPPCharacterBloom). */
-export interface SceneCharacterBloomOverride {
-  active: boolean;
-  priority?: number;
-  characterBloomEnabled: boolean;
-  threshold: number;
-  intensity: number;
-}
-
-/** Per-effect character directional key-light override (VFXPPCharacterDirectionalLight). */
-export interface SceneCharacterDirectionalLightOverride {
-  active: boolean;
-  priority?: number;
-  direction: Vec3; // toward light, world space, unit
-  lightColor: Vec3;
-  skinLightColor: Vec3;
-  intensity: number;
-  contrast: number;
-  specularIntensity: number;
-  rampBias: number;
-  faceSdfBias: number;
-  selfShadowRealisticMode: boolean;
-  ignoreSceneShadow: boolean;
-  customShadowTint: boolean;
-  customShadowTintColor: Vec3;
-  customShadowSkinTintColor: Vec3;
-  eyeBaseLight: number;
-  eyeHighlight: number;
-  eyeScatterLight: number;
-  ignoreSceneAdditionalLights: boolean;
-  ignoreSceneEnv: boolean;
-}
-
-/** Per-effect character rim-light override (VFXPPCharacterRimLight). */
-export interface SceneCharacterRimLightOverride {
-  active: boolean;
-  priority?: number;
-  rimLightColor: Vec3;
-  rimAngle: number;
-  rimIntensity: number;
-  rimWidth: number;
-  rimFaceSuppression: number;
-  rimAlbedo: number;
-  rimMode: boolean;
-  enableFaceRim: boolean;
-  faceRimLightColor: Vec3;
-  faceRimAngle: number;
-  faceRimIntensity: number;
-}
-
-/** Fullscreen cutscene shape/glow/dark overlay (VFXPPCutsceneEffect). */
-export interface SceneCutsceneEffectEntry {
-  option: 0 | 1;
-  shapeOption: 0 | 1;
-  color: [number, number, number, number];
-  para1: number;
-  para2: number;
-  leftFadeRange: number;
-  rightFadeRange: number;
-  xOffset: number;
-  yOffset: number;
-  rotation: number;
-  xScale: number;
-  yScale: number;
-  autoStretch: boolean;
-  useDepthFade: boolean;
-  depthFadePosition: number;
-  nearFadeIntensity: number;
-  useInvertFade: boolean;
-  depthFadeRange: number;
-}
-
-export interface SceneCutsceneEffect {
-  active: boolean;
-  priority?: number;
-  totalXOffset: number;
-  totalYOffset: number;
-  lightIntensity: number;
-  darkIntensity: number;
-  effectList: SceneCutsceneEffectEntry[];
-}
-
-/** Fullscreen VFXBaseV2 screen material overlay (VFXPPScreenMaterial). */
-export interface SceneScreenMaterial {
-  active: boolean;
-  priority?: number;
-  entityId: number;
-  materialKey: string;
-  material: RenderData['material'];
-  override?: RenderMaterialOverride;
-  meshMode: 'triangle' | 'grid6x6';
-  gridMask?: number[];
 }
 
 export interface SceneScreenEffects {
   radialBlur: SceneRadialBlur;
   chromaticAberration: SceneChromaticAberration;
   vignette: SceneVignette;
-  bwFlash?: SceneBWFlash;
-  colorAdjustments?: SceneColorGradingOverride;
-  characterBloom?: SceneCharacterBloomOverride;
-  bloom?: SceneBloomOverride;
-  characterDirectionalLight?: SceneCharacterDirectionalLightOverride;
-  characterRimLight?: SceneCharacterRimLightOverride;
-  characterVolume?: SceneCharacterVolumeOverride;
-  shadowsMidtonesHighlights?: SceneSMHOverride;
-  dof?: SceneDofSettings;
-  cutsceneEffect?: SceneCutsceneEffect;
-  screenMaterial?: SceneScreenMaterial;
-  screenMaterials?: SceneScreenMaterial[];
 }
 
 export function noScreenEffects(): SceneScreenEffects {

@@ -6,7 +6,9 @@ import { resolve } from 'path';
 import { defineConfig } from 'vite';
 import { aliasesOf, sourcePlugins } from '../../scripts/vite-sources.ts';
 import { hgrpAssetManifestDevPlugin } from './hgrpAssets.ts';
+import { looseAssetsPreviewPlugin } from './looseAssets.ts';
 import { polyHavenAssetsDevPlugin } from './polyHavenAssets.ts';
+import { wuwaAssetManifestDevPlugin } from './wuwaAssets.ts';
 
 const packageJson = fs.readJSONSync(resolve(import.meta.dirname, '../../package.json'));
 
@@ -25,55 +27,107 @@ const dropDiagnosticLogs = {
 const REACT_VENDOR =
   /[\\/]node_modules[\\/](react|react-dom|scheduler|@radix-ui|@floating-ui|cmdk|lucide-react|use-sync-external-store|react-remove-scroll[^\\/]*|react-style-singleton|use-callback-ref|use-sidecar|aria-hidden|get-nonce|detect-node-es|tslib|classnames|radix-ui)[\\/]/;
 
-// The published page's own code in chunks by how often they change: `core` (the engine
-// packages, the stage and the workbench's store, which change with almost every deployment),
-// `ui` (the workbench's React components and styles) and the entity tab, each lazy-loaded where
-// it is used. Imports run one way only — ui → core, entity tab → core, never core → either —
-// so no chunk names another that names it back: a pair that does takes its file-name hashes
-// from each other and comes out of two builds of the same code under different names.
-// `core` imports no React either (the stores' React hooks live in `ui`'s components/): one
-// import of it there makes `core` import `react-vendor`, and the whole React stack, its CSS
+// The third-party code the page starts with. It changes with a dependency bump only, and a
+// package left out of the list stays with whoever imports it: those loaded on demand (rapier,
+// meshoptimizer, zstddec, the MMD parser) are chunks of their own by their dynamic
+// import. Of zustand the framework-free store alone: its React half belongs to the lazy UI.
+const VENDOR =
+  /[\\/]node_modules[\\/](gl-matrix|chroma-js|primitive-geometry|pure-rand|simplex-noise|comlink|fast-png|iobuffer|@swc[\\/]helpers)[\\/]|[\\/]zustand[\\/]esm[\\/]vanilla\.mjs$|vite[\\/]preload-helper/;
+
+// What an `import()` loads is a chunk as it is, its file named after the module. One whose name
+// says nothing is renamed here: a group of it instead would add a file that only re-exports it.
+const LAZY_CHUNK_NAMES: Record<string, string> = { mount: 'ui', dist: 'mmd-parser' };
+
+interface ChunkGroup {
+  name: string;
+  test: RegExp | ((id: string) => boolean);
+}
+
+const VENDOR_CHUNKS: ChunkGroup[] = [
+  { name: 'react-vendor', test: REACT_VENDOR },
+  { name: 'vendor', test: VENDOR },
+];
+
+// A group takes the modules it matches and everything they import that no group before it took,
+// so the groups are listed from the bottom layer up
+const layered = (groups: ChunkGroup[]) =>
+  groups.map((group, i) => ({ ...group, priority: groups.length - i }));
+
+// The published page's own code in chunks by what they are built on, so a deployment renames
+// only the chunks at and above what it touched:
+//
+//   engine  ←  content  ←  app  ←  ui (lazy)
+//
+// The shaders stay with the code that uses them: a chunk of nothing but WGSL would hand them out.
+// Imports run one way only, as the packages' layering has it. A chunk names the ones it imports
+// by their hashed file names, so a pair that named each other would take its hashes from each
+// other and come out of two builds of the same code under different names. ecs and renderer do
+// import each other, which is why the engine is one chunk.
+// `app` imports no React either (the stores' React hooks live in `ui`'s components/): one
+// import of it there makes `app` import `react-vendor`, and the whole React stack, its CSS
 // included, loads with the engine instead of with the lazy UI.
 const HGRP_UI =
-  /[\\/]web-client[\\/]src[\\/]ui[\\/]hgrp[\\/](components[\\/]|styles[\\/]|mount\.tsx)/;
-const HGRP_ENTITY_TAB = /[\\/]web-client[\\/]src[\\/]ui[\\/](entityTab\.ts|inspector[\\/])/;
-const HGRP_CORE =
-  /[\\/]packages[\\/](ecs|renderer|animation|factory|kernels|physics|reaction|hgrp|web-client)[\\/]src[\\/]/;
-const HGRP_ENTRY = /[\\/]web-client[\\/]src[\\/]hgrp\.ts$/;
-function hgrpChunk(id: string): string | undefined {
-  if (HGRP_UI.test(id)) return 'ui';
-  if (HGRP_ENTITY_TAB.test(id)) return 'entity-tab';
-  if (HGRP_CORE.test(id) && !HGRP_ENTRY.test(id)) return 'core';
-  return undefined;
-}
+  /[\\/]web-client[\\/]src[\\/]ui[\\/](hgrp[\\/](components[\\/]|styles[\\/]|mount\.tsx)|inspector[\\/])/;
+// The KTX2 transcoder's script as text, loaded with the first KTX2 file
+const BASIS = /[\\/]assets[\\/]ktx2[\\/]basis(Assets\.ts|[\\/])/;
+const ENGINE =
+  /[\\/]packages[\\/](ecs|renderer|animation|factory|kernels|physics|workers)[\\/]src[\\/]/;
+const APP = /[\\/]packages[\\/]web-client[\\/]src[\\/]/;
+const HGRP_CHUNKS: ChunkGroup[] = [
+  { name: 'engine', test: (id) => ENGINE.test(id) && !BASIS.test(id) },
+  { name: 'content', test: /[\\/]packages[\\/](hgrp|reaction)[\\/]src[\\/]/ },
+  { name: 'app', test: (id) => APP.test(id) && !HGRP_UI.test(id) },
+];
+// The wuwa page's layers: the same, its content the wuwa package and the HGRP reader it shares
+const WUWA_CHUNKS: ChunkGroup[] = [
+  { name: 'engine', test: (id) => ENGINE.test(id) && !BASIS.test(id) },
+  { name: 'content', test: /[\\/]packages[\\/](wuwa|hgrp)[\\/]src[\\/]/ },
+  { name: 'app', test: APP },
+];
+// The published pages, by build mode (`--mode hgrp`, `--mode wuwa`): each its own entry alone
+const PAGES: Record<string, { entry: string; chunks: ChunkGroup[] }> = {
+  hgrp: { entry: 'hgrp.html', chunks: HGRP_CHUNKS },
+  wuwa: { entry: 'wuwa.html', chunks: WUWA_CHUNKS },
+};
 
 // `tailscale cert --cert-file .certs/dev.crt --key-file .certs/dev.key <machine>.<tailnet>.ts.net`
 // issues a publicly trusted certificate, so every tailnet device accepts https://<that name>:5173
-// DEV_HTTP=1 serves plain http instead, a secure context on localhost only: for a browser
-// that cannot take the tailnet name, such as an embedded one
-const plainHttp = process.env.DEV_HTTP === '1';
-const devCert =
-  !plainHttp &&
-  fs.existsSync(resolve(import.meta.dirname, '.certs/dev.crt')) &&
-  fs.existsSync(resolve(import.meta.dirname, '.certs/dev.key'))
-    ? {
-        cert: fs.readFileSync(resolve(import.meta.dirname, '.certs/dev.crt')),
-        key: fs.readFileSync(resolve(import.meta.dirname, '.certs/dev.key')),
-      }
+// The dev server speaks plain http, a secure context on localhost only; DEV_HTTPS=1
+// (`pnpm dev:https`, `pnpm preview:https`) serves https for other devices: with that pair when it is there, else with a
+// self-signed certificate
+function devCertificate() {
+  const cert = resolve(import.meta.dirname, '.certs/dev.crt');
+  const key = resolve(import.meta.dirname, '.certs/dev.key');
+  return fs.existsSync(cert) && fs.existsSync(key)
+    ? { cert: fs.readFileSync(cert), key: fs.readFileSync(key) }
     : undefined;
+}
 
 export default defineConfig(({ mode, command }) => {
+  const https = command === 'serve' && process.env.DEV_HTTPS === '1';
+  const devCert = https ? devCertificate() : undefined;
+  const serving = {
+    host: '0.0.0.0',
+    https: devCert,
+    allowedHosts: ['.ts.net'],
+    headers: {
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+    },
+  };
   return {
     base: '/',
     // Dev server only: SharedArrayBuffer needs a secure context, and plain http is one only on
     // localhost. Chrome withholds cross-origin isolation from a page whose certificate was
-    // clicked through, so the cert must be trusted: a `tailscale cert` pair in .certs/ (see
-    // below), else a self-signed one that only works on localhost-class origins
+    // clicked through, so with DEV_HTTPS=1 the cert must be trusted: a `tailscale cert` pair in
+    // .certs/ (see above), else a self-signed one that only works on localhost-class origins
     plugins: [
       react(),
       ...sourcePlugins(),
       hgrpAssetManifestDevPlugin(),
       polyHavenAssetsDevPlugin(),
+      wuwaAssetManifestDevPlugin(),
+      looseAssetsPreviewPlugin(),
       ...(command === 'build' && mode === 'hgrp'
         ? [
             {
@@ -89,14 +143,23 @@ export default defineConfig(({ mode, command }) => {
             },
           ]
         : []),
-      ...(command === 'serve' && !devCert && !plainHttp ? [basicSsl()] : []),
+      ...(https && !devCert ? [basicSsl()] : []),
     ],
     worker: {
       // Module workers: the asset worker imports WebAssembly as an ES module (mikktspace), whose
       // instantiation is a top-level await that a classic (iife) worker cannot hold
       format: 'es',
       plugins: () => sourcePlugins(),
-      rolldownOptions: { treeshake: dropDiagnosticLogs },
+      rolldownOptions: {
+        treeshake: dropDiagnosticLogs,
+        // What several of the services use, in one chunk: left to itself the bundler makes a
+        // small one for each combination and names it after a module in it
+        output: {
+          codeSplitting: {
+            groups: [{ name: 'shared', minShareCount: 2 }],
+          },
+        },
+      },
     },
     publicDir: 'public',
     build: {
@@ -105,25 +168,18 @@ export default defineConfig(({ mode, command }) => {
       assetsDir: 'assets',
       rolldownOptions: {
         treeshake: dropDiagnosticLogs,
-        // `--mode hgrp` builds the HGRP-only page alone (the published site); every other
-        // build is the development entry with all stages
-        input: resolve(import.meta.dirname, mode === 'hgrp' ? 'hgrp.html' : 'index.html'),
+        // `--mode hgrp` / `--mode wuwa` builds that published page alone; every other build is
+        // the development entry with all stages
+        input: resolve(import.meta.dirname, PAGES[mode]?.entry ?? 'index.html'),
         output: {
           keepNames: true,
-          // The React UI stack changes only with a dependency bump, so it gets a chunk of its
-          // own and a deployment that touches the app leaves its cached copy valid. Only
-          // third-party code goes here: it never imports the app, so the split cannot form a
-          // chunk cycle (the reason ecs and renderer stay unsplit).
+          chunkFileNames: ({ name }) => `assets/${LAZY_CHUNK_NAMES[name] ?? name}-[hash].js`,
+          // Third-party code changes only with a dependency bump, so it gets chunks of its own
+          // and a deployment that touches the app leaves their cached copies valid. It never
+          // imports the app, so the split cannot form a chunk cycle (the reason ecs and renderer
+          // stay unsplit).
           codeSplitting: {
-            groups: [
-              {
-                debugName: 'app-chunks',
-                name(id) {
-                  if (REACT_VENDOR.test(id)) return 'react-vendor';
-                  return (mode === 'hgrp' && hgrpChunk(id)) || null;
-                },
-              },
-            ],
+            groups: layered([...VENDOR_CHUNKS, ...(PAGES[mode]?.chunks ?? [])]),
           },
         },
       },
@@ -135,32 +191,18 @@ export default defineConfig(({ mode, command }) => {
     json: {
       stringify: true,
     },
-    server: {
-      port: 5173,
-      host: '0.0.0.0',
-      https: devCert,
-      allowedHosts: ['.ts.net'],
-      headers: {
-        'Cross-Origin-Embedder-Policy': 'require-corp',
-        'Cross-Origin-Opener-Policy': 'same-origin',
-      },
-      // Static runtime assets are served on demand and rescanned per manifest request;
-      // watching them with chokidar stalls Vite's event loop on Windows.
-      watch: {
-        ignored: ['**/assets/hgrp/**', '**/assets/polyhaven/**'],
-      },
-    },
+    server: { port: 5173, ...serving },
+    // The build served as a deployment serves it (`pnpm preview`, `pnpm preview:https`), reading
+    // the loose asset sets as the dev server does: what a phone is tested on, where the dev
+    // server's unbundled modules are too many requests to load
+    preview: { port: 4173, ...serving },
     define: {
       // When the page was built, shown as the site's last update (About). The commit's date, not
       // the clock's: a value that differs between two builds of the same code renames every
       // chunk that reads it
-      'import.meta.env.VITE_BUILD_TIME': JSON.stringify((() => {
-        try {
-          return execSync('git log -1 --format=%cI', { encoding: 'utf8' }).trim();
-        } catch {
-          return new Date().toISOString();
-        }
-      })()),
+      'import.meta.env.VITE_BUILD_TIME': JSON.stringify(
+        execSync('git log -1 --format=%cI', { encoding: 'utf8' }).trim(),
+      ),
       'import.meta.env.VITE_REPO_URL': JSON.stringify(
         packageJson.repository?.url?.replace('.git', ''),
       ),

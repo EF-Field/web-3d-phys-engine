@@ -8,6 +8,7 @@ import { AnimCurvesComponent } from '../../components/rendering/AnimCurvesCompon
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
+import { endClipOver } from '../../entities/clipPlayback';
 import { wrapAngle } from './angles';
 import { aimYawOf, facingYaw, strafeAngle } from './facing';
 import { OVER_CAP } from './motion';
@@ -46,6 +47,9 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
  * the graph plays: the movement as the last frame left it, which the clips then follow (the
  * movement of this frame takes the root motion they play).
  *
+ * A clip played over the graph (playClipOver) ends here: at anything asked of the character, or
+ * once it has played out.
+ *
  * It also steers the turn on the spot: it keeps each turn's angle, tells the graph when the way to
  * face got away from the turn under way, and warps the clips' turn
  * (CharacterMovementComponent.rootTurnScale) so that the turn ends facing the way asked, whatever
@@ -63,7 +67,8 @@ export class LocomotionAnimSystem extends System {
       LocomotionAnimComponent,
       AnimGraphComponent,
     ])) {
-      const graph = entity.tryGetComponent(AnimGraphComponent)?.graph;
+      const anim = entity.getComponent<AnimGraphComponent>(AnimGraphComponent.componentName);
+      const { graph } = anim;
       if (!graph) continue;
       const locomotion = entity.getComponent<LocomotionAnimComponent>(
         LocomotionAnimComponent.componentName,
@@ -73,6 +78,8 @@ export class LocomotionAnimSystem extends System {
         CharacterMovementComponent.componentName,
       );
       const intent = entity.getComponent<MoveIntentComponent>(MoveIntentComponent.componentName);
+      // The graph takes what cut the clip short this same frame
+      if (anim.over && (intent.asksAnything() || playedOut(anim))) endClipOver(entity);
       const [dx, dz] = intent.direction;
       const moving = dx !== 0 || dz !== 0;
       const strafe = strafeAngle(intent);
@@ -139,6 +146,12 @@ export class LocomotionAnimSystem extends System {
       }
     }
   }
+}
+
+// Whether the clip played over the graph, one that does not loop, is at its end
+function playedOut({ pick, current }: AnimGraphComponent): boolean {
+  if (!current || pick?.loop) return false;
+  return current.elapsed * current.speed >= current.clip.duration;
 }
 
 // An ask holds until the graph moves to another state: the state it asked for, entered, or one

@@ -2,7 +2,7 @@ import { KernelCall } from '@kernels/kernel';
 import { simplexNoise4Vector } from '@kernels/library';
 import { loadKernels } from '@kernels/load';
 import { Table } from '@kernels/table';
-import RAPIER from '@dimforge/rapier3d-simd-compat';
+import RAPIER from '@dimforge/rapier3d-simd/rapier.js';
 import { vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
 import { PropFacts } from '../props/facts/facts';
@@ -10,7 +10,6 @@ import { emptyInput } from '../props/protocol';
 
 describe('the eddies of the air', () => {
   it('are the same field a point at a time and on the noise kernel', async () => {
-    await RAPIER.init();
     const kernels = await loadKernels();
     const facts = new PropFacts(RAPIER);
     facts.take({ ...emptyInput(), dt: 0.4 });

@@ -1,0 +1,18 @@
+# One line ending for every text file on every machine: LF in the index and in the working tree,
+# whatever core.autocrlf says, so no file differs by its line endings alone
+* text=auto eol=lf
+
+*.glb binary
+*.gltf -text
+*.bin binary
+*.ktx2 binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.hdr binary
+*.exr binary
+*.wasm binary
+*.pmx binary
+*.vmd binary
+*.fbx binary
+*.zip binary

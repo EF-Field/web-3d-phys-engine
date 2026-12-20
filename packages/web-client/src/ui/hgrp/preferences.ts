@@ -3,10 +3,14 @@
 // (`WRITERS`); no look or stage writes those fields. What belongs to the picture of the moment is
 // the inspector's, and goes with a look.
 
+import { SystemPriorities } from '@ecs/constants/systemPriorities';
+import { setSoundVolumes } from '@ecs/audio/volumes';
 import { firstPersonSettings } from '@ecs/systems/rendering/firstPerson';
 import { ultimateShowSettings } from '@ecs/systems/rendering/visibility';
 import type { Camera3DComponent } from '@ecs/components/rendering/camera/Camera3DComponent';
 import type { CameraControlComponent } from '@ecs/components/rendering/camera/CameraControlComponent';
+import type { WebGPURenderSystem } from '@ecs/systems/rendering/WebGPURenderSystem';
+import { isMobileDevice } from '@ecs/utils/platform';
 import { HGRP_PASS_PARAMS } from '@hgrp/render/settings';
 import {
   paramDefaults,
@@ -19,7 +23,27 @@ import { taaSettings } from '@renderer/webGPU/renderer/passes/TAAPass';
 import { sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
 import { createStore } from 'zustand/vanilla';
 import { hgrpRenderSettings } from '../../stages/hgrp/renderSettings';
+import { wuwaRenderSettings } from '../../stages/wuwa/renderSettings';
+import { SOUND_VOLUME_PARAMS } from '../audio/volumes';
 import { CAMERA_HANDLING_PARAMS } from '../camera/handling';
+import { workbenchLoop, workbenchWorld } from '../workbench/world';
+
+const DISPLAY_PARAMS = {
+  // Canvas pixels per CSS pixel. A phone's own ratio (3 on most) draws more pixels than a
+  // desktop 1080p screen
+  pixelRatio: {
+    type: 'enum',
+    options: ['0.5', '0.75', '1', '1.5', '2', 'device'],
+    default: isMobileDevice() ? '2' : 'device',
+  },
+  // Frames rendered a second. A phone's display refreshes at up to 120 Hz, and every frame
+  // past 60 is heat for little a hand-held screen shows
+  frameCap: {
+    type: 'enum',
+    options: ['30', '60', 'display'],
+    default: isMobileDevice() ? '60' : 'display',
+  },
+} as const satisfies ParamSchema;
 
 const IMAGE_PARAMS = {
   antiAliasing: {
@@ -53,10 +77,12 @@ const CONTROL_PARAMS = {
 } as const satisfies ParamSchema;
 
 export const PREFERENCES = {
+  display: DISPLAY_PARAMS,
   image: IMAGE_PARAMS,
   passes: HGRP_PASS_PARAMS,
   camera: CAMERA_HANDLING_PARAMS,
   control: CONTROL_PARAMS,
+  sound: SOUND_VOLUME_PARAMS,
 } as const;
 
 export type PreferenceGroup = keyof typeof PREFERENCES;
@@ -74,6 +100,12 @@ interface PreferenceCamera {
 let activeCamera: () => PreferenceCamera | undefined = () => undefined;
 
 const WRITERS: { [G in PreferenceGroup]: (values: PreferenceState[G]) => void } = {
+  display: ({ pixelRatio, frameCap }) => {
+    workbenchLoop?.setRenderFrameRate(frameCap === 'display' ? 0 : Number(frameCap));
+    workbenchWorld
+      ?.getSystem<WebGPURenderSystem>('WebGPURenderSystem', SystemPriorities.RENDER)
+      ?.setPixelRatio(pixelRatio === 'device' ? undefined : Number(pixelRatio));
+  },
   image: (values) => {
     sceneSettings.antiAliasing = values.antiAliasing;
     taaSettings.blend = values.taaBlend;
@@ -83,7 +115,10 @@ const WRITERS: { [G in PreferenceGroup]: (values: PreferenceState[G]) => void } 
     sharpenSettings.threshold = values.sharpenThreshold;
     sharpenSettings.taps = Number(values.sharpenTaps) as 1 | 2 | 4;
   },
-  passes: (values) => Object.assign(hgrpRenderSettings, values),
+  passes: (values) => {
+    Object.assign(hgrpRenderSettings, values);
+    wuwaRenderSettings.depthPrepass = values.depthPrepass;
+  },
   camera: ({ near, far, ...handling }) => {
     const active = activeCamera();
     if (!active) return;
@@ -96,6 +131,7 @@ const WRITERS: { [G in PreferenceGroup]: (values: PreferenceState[G]) => void } 
     ultimateShowSettings.showSquad = values.ultimateShowsSquad;
     firstPersonSettings.fov = values.firstPersonFov;
   },
+  sound: setSoundVolumes,
 };
 
 const STORAGE_KEY = 'hgrp-preferences';
@@ -134,10 +170,12 @@ function writeStored(state: PreferenceState): void {
 
 function defaults(): PreferenceState {
   return {
+    display: paramDefaults(PREFERENCES.display),
     image: paramDefaults(PREFERENCES.image),
     passes: paramDefaults(PREFERENCES.passes),
     camera: paramDefaults(PREFERENCES.camera),
     control: paramDefaults(PREFERENCES.control),
+    sound: paramDefaults(PREFERENCES.sound),
   };
 }
 
@@ -147,7 +185,10 @@ function write<G extends PreferenceGroup>(group: G): void {
   WRITERS[group](preferences.getState()[group]);
 }
 
-/** Reads what is kept and puts it in effect; `camera` finds the camera its group is for. */
+/**
+ * Reads what is kept and puts it in effect, on the world and the loop the workbench is connected
+ * to; `camera` finds the camera its group is for.
+ */
 export function connectPreferences(camera: () => PreferenceCamera | undefined): void {
   activeCamera = camera;
   const stored = readStored();

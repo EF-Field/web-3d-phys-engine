@@ -504,4 +504,21 @@ describe('ClipEffectSystem', () => {
     expect(world.getEntityById(onExit)).toBeUndefined();
     expect(clips.leftovers).toHaveLength(0);
   });
+
+  it('plays an effect over its span of the clip, again each time round', async () => {
+    const { duration } = model.animations![clipIndex];
+    const span = { start: duration * 0.5, duration: duration * 0.25, in: 0.1 };
+    clips.byClip = new Map([['entrance', [{ name: 'x', triggers: [trigger({ span })] }]]]);
+    state = undefined;
+    await frame(duration * 0.4);
+    expect(effects()).toHaveLength(0);
+    for (const round of [0, 1]) {
+      const at = duration * (round + 0.6);
+      await frame(at);
+      expect(effects()).toHaveLength(1);
+      expect(at - effects()[0].startTime).toBeCloseTo(duration * 0.1 + 0.1);
+      await frame(duration * (round + 0.8));
+      expect(effects()).toHaveLength(0);
+    }
+  });
 });

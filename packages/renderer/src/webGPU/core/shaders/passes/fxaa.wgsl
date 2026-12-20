@@ -67,16 +67,17 @@ fn fs_main(input: FXAAVertexOutput) -> @location(0) vec4<f32> {
         vec2<f32>(FXAA_SPAN_MAX),
     ) * texel;
 
+    // The alpha (the frame's coverage) is filtered along the same taps as the colour
     let rgb_a = 0.5 *
-        (textureSample(src, src_sampler, uv + dir * (1.0 / 3.0 - 0.5)).rgb +
-            textureSample(src, src_sampler, uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+        (textureSample(src, src_sampler, uv + dir * (1.0 / 3.0 - 0.5)) +
+            textureSample(src, src_sampler, uv + dir * (2.0 / 3.0 - 0.5)));
     let rgb_b = rgb_a * 0.5 + 0.25 *
-        (textureSample(src, src_sampler, uv + dir * -0.5).rgb +
-            textureSample(src, src_sampler, uv + dir * 0.5).rgb);
-    let luma_b = luma(rgb_b);
+        (textureSample(src, src_sampler, uv + dir * -0.5) +
+            textureSample(src, src_sampler, uv + dir * 0.5));
+    let luma_b = luma(rgb_b.rgb);
 
     if luma_b < luma_min || luma_b > luma_max {
-        return vec4<f32>(rgb_a, 1.0);
+        return rgb_a;
     }
-    return vec4<f32>(rgb_b, 1.0);
+    return rgb_b;
 }

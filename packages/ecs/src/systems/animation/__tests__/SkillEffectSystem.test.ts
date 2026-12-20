@@ -58,6 +58,7 @@ function action(overrides: Partial<SkillEffectAction> = {}): SkillEffectAction {
     end: 6 * STEP,
     placement: placement(),
     release: { byAction: false, interruptTime: 0, unpackPosition: false, unpackRotation: false },
+    wornBy: 'host',
     ...overrides,
   };
 }

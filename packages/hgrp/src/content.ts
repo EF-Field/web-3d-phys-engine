@@ -3,13 +3,16 @@ import type { HGRPAssetSet } from './assets/assetSet';
 import { type HGRPWeaponSource, readHGRPWeaponLibrary } from './assets/sources';
 import { HGRPEffects } from './effects';
 import { HGRP_BATTLE_SCHEMA, type HGRPBattle } from './formats/battle';
+import { HGRP_CHARACTER_VOLUME_SCHEMA, type HGRPCharacterVolume } from './formats/characterVolume';
 import { HGRP_EMOTION_LIBRARY_SCHEMA, type HGRPEmotionLibrary } from './formats/emotions';
 import { HGRP_GAMEPLAY_SETTING_NAMES, type HGRPGameplaySettings } from './formats/gameplaySettings';
 import { playedHGRPSkill } from './readers/skillTimeline';
 import { type HGRPEnemyLibrary, openHGRPEnemyLibrary } from './prefabs/enemies';
 import { type HGRPEntityLibrary, openHGRPEntityLibrary } from './prefabs/entityModels';
+import { type HGRPNpcLibrary, openHGRPNpcLibrary } from './prefabs/npcs';
 
 const HGRP_EMOTION_LIBRARY_PATH = '_global/emotions.json';
+const HGRP_CHARACTER_VOLUME_PATH = '_global/charInfoVolume.json';
 
 /**
  * What every character loaded from one asset set shares: the set, its weapon library, its
@@ -27,8 +30,12 @@ export interface HGRPContent {
   entities(): Promise<HGRPEntityLibrary | undefined>;
   /** The enemies (`_enemies/`); undefined when the set has none. */
   enemies(): Promise<HGRPEnemyLibrary | undefined>;
+  /** The people nobody plays (`_npcs/`); undefined when the set has none. */
+  npcs(): Promise<HGRPNpcLibrary | undefined>;
   /** The emotion library the face rigs share; undefined when the set has none. */
   emotions(): Promise<HGRPEmotionLibrary | undefined>;
+  /** How the character screen's picture is finished; undefined when the set has none. */
+  characterVolume(): Promise<HGRPCharacterVolume | undefined>;
 }
 
 export async function openHGRPContent(assets: HGRPAssetSet): Promise<HGRPContent> {
@@ -37,7 +44,9 @@ export async function openHGRPContent(assets: HGRPAssetSet): Promise<HGRPContent
   let settings: Promise<HGRPGameplaySettings> | undefined;
   let entities: Promise<HGRPEntityLibrary | undefined> | undefined;
   let enemies: Promise<HGRPEnemyLibrary | undefined> | undefined;
+  let npcs: Promise<HGRPNpcLibrary | undefined> | undefined;
   let emotions: Promise<HGRPEmotionLibrary | undefined> | undefined;
+  let characterVolume: Promise<HGRPCharacterVolume | undefined> | undefined;
   return {
     assets,
     weapons,
@@ -80,6 +89,11 @@ export async function openHGRPContent(assets: HGRPAssetSet): Promise<HGRPContent
       enemies.catch(() => (enemies = undefined));
       return enemies;
     },
+    npcs() {
+      npcs ??= openHGRPNpcLibrary(assets);
+      npcs.catch(() => (npcs = undefined));
+      return npcs;
+    },
     emotions() {
       emotions ??= assets.file(HGRP_EMOTION_LIBRARY_PATH)
         ? assets.json<HGRPEmotionLibrary>(
@@ -90,6 +104,17 @@ export async function openHGRPContent(assets: HGRPAssetSet): Promise<HGRPContent
         : Promise.resolve(undefined);
       emotions.catch(() => (emotions = undefined));
       return emotions;
+    },
+    characterVolume() {
+      characterVolume ??= assets.file(HGRP_CHARACTER_VOLUME_PATH)
+        ? assets.json<HGRPCharacterVolume>(
+            HGRP_CHARACTER_VOLUME_PATH,
+            HGRP_CHARACTER_VOLUME_SCHEMA,
+            'hgrp-cook convert --character-volume-only',
+          )
+        : Promise.resolve(undefined);
+      characterVolume.catch(() => (characterVolume = undefined));
+      return characterVolume;
     },
   };
 }

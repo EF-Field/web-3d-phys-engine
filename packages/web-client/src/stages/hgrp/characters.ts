@@ -16,7 +16,12 @@ import { openBuildHGRPAssets } from '../../app/hgrpAssetSet';
 import type { HGRPAssetSet } from '@hgrp/assets/assetSet';
 import { type HGRPClipSource, readHGRPCharacterSources } from '@hgrp/assets/sources';
 import { type HGRPContent, openHGRPContent } from '@hgrp/content';
-import { type HGRPCharacterIdentity, loadHGRPRoster } from '@hgrp/assets/roster';
+import { type HGRPCharacterPicture, readCharacterPicture } from '@hgrp/readers/characterVolume';
+import {
+  compareHGRPRelease,
+  type HGRPCharacterIdentity,
+  loadHGRPRoster,
+} from '@hgrp/assets/roster';
 import { hgrpPageRequest } from './sceneRequest';
 import {
   playHGRPAnimatorEntrance,
@@ -41,9 +46,7 @@ import { gameText, type Text, untranslated } from '../../ui/i18n/text';
 //
 //   world scale     = globalScale x character scale
 //   anchor          = the model-space point set on the slot's ground point (bounds centre x/z,
-//                     lowest y — the feet), so the model stands on the ground whatever its
-//                     rip offset (Pelica's bind pose sits at x/z ≈ [-2.07, 4.97], Laevatian's is
-//                     origin-centred)
+//                     the model origin's y — the height its clips pose the feet from)
 //   slot ground pt  = globalScale x (slot + offset), lifted to the stage ground
 //   position        = slot ground point - R(rotation) * (world scale * anchor)
 //
@@ -60,10 +63,8 @@ import { gameText, type Text, untranslated } from '../../ui/i18n/text';
 const FOLDER_QUALIFIERS: Readonly<Record<string, Text>> = {
   endminf: { en: 'female', zh: '女' },
   endminfink: { en: 'female, ink', zh: '女·水墨' },
-  endminfunmasked: { en: 'female, unmasked', zh: '女·无面罩' },
   endminm: { en: 'male', zh: '男' },
   endminmink: { en: 'male, ink', zh: '男·水墨' },
-  endminmunmasked: { en: 'male, unmasked', zh: '男·无面罩' },
 };
 
 /** What the UI calls a character: its name where the data has one, else its folder. */
@@ -104,6 +105,8 @@ export const hgrpStage = {
   characters: [] as HGRPStageCharacter[],
   // The published asset set the roster was read from, and what its characters share
   content: undefined as HGRPContent | undefined,
+  // How the set's character screen finishes its picture; undefined when the set has none
+  characterPicture: undefined as HGRPCharacterPicture | undefined,
   // What the strike view shows when it is switched on (strikeView.ts)
   strikeView: { hidden: new Set(), fade: 3 } as StrikeViewOptions,
 };
@@ -116,10 +119,6 @@ export function hgrpContent(): HGRPContent {
 // Clear space between two models' bind-pose bounding boxes, in layout metres.
 const CHARACTER_GAP = 0.5;
 
-// The characters the HGRP shading was calibrated against lead the roster. The stage opens
-// empty: every character, these included, is switched on from the roster.
-const LEADING_CHARACTER_FOLDERS = ['pelica', 'laevat', 'ardelia'];
-
 // Every character in the asset manifest is a roster entry, so a newly converted character
 // (hgrp-cook convert) appears in the Stage tab without a code change. Only locations are
 // listed — the preset JSON is read at load time, so an unswitched character costs nothing
@@ -131,26 +130,15 @@ async function openStageAssets(): Promise<HGRPAssetSet> {
 }
 
 function readRoster(assets: HGRPAssetSet): HGRPStageCharacter[] {
-  const roster: { folder: string; character: HGRPStageCharacter }[] = [];
-  for (const { folder, source } of readHGRPCharacterSources(assets)) {
-    roster.push({
-      folder,
-      character: new HGRPStageCharacter({
+  return readHGRPCharacterSources(assets).map(
+    ({ folder, source }) =>
+      new HGRPStageCharacter({
         assetId: `hgrp_${folder}`,
         label: folder,
         source,
         maxPotential: characterFlags().maxPotential ?? false,
       }),
-    });
-  }
-  // The leading characters come first, in the order they are declared, so switching them on
-  // gives the arrangement the calibration screenshots were taken in; the rest follow in
-  // manifest order (alphabetical).
-  const rank = (folder: string) => {
-    const index = LEADING_CHARACTER_FOLDERS.indexOf(folder);
-    return index < 0 ? LEADING_CHARACTER_FOLDERS.length : index;
-  };
-  return roster.sort((a, b) => rank(a.folder) - rank(b.folder)).map((entry) => entry.character);
+  );
 }
 
 /**
@@ -166,11 +154,13 @@ export async function resetHGRPStage(): Promise<void> {
   setHGRPStageScale(hgrpScaleFromUrl());
   const assets = await openStageAssets();
   hgrpStage.content = await openHGRPContent(assets);
-  hgrpStage.characters = readRoster(assets);
+  const volume = await hgrpStage.content.characterVolume();
+  hgrpStage.characterPicture = volume && readCharacterPicture(volume);
   const identities = await loadHGRPRoster(assets);
-  for (const character of hgrpStage.characters) {
-    character.identity = identities.get(character.label);
-  }
+  const byRelease = compareHGRPRelease(identities);
+  const characters = readRoster(assets).sort((a, b) => byRelease(a.label, b.label));
+  for (const character of characters) character.identity = identities.get(character.label);
+  hgrpStage.characters = characters;
   setHGRPWeatherSource(assets);
 }
 
@@ -320,7 +310,11 @@ function playHGRPEntrance(character: HGRPStageCharacter): void {
   }
 }
 
-async function loadStageCharacter(world: World, character: HGRPStageCharacter): Promise<void> {
+/** Loads the character as the stage draws it, hidden, at its place. */
+export async function loadHGRPStageCharacter(
+  world: World,
+  character: HGRPStageCharacter,
+): Promise<void> {
   await loadHGRPCharacter(world, hgrpContent(), character, {
     flags: characterFlags(),
     refined: refinedFromUrl(),
@@ -363,7 +357,7 @@ export async function setHGRPCharacterVisible(
 ): Promise<void> {
   character.visible = visible;
   if (visible && !character.entity) {
-    const load = loadStageCharacter(world, character);
+    const load = loadHGRPStageCharacter(world, character);
     // Listeners see the in-flight load (isHGRPCharacterLoading) before its result
     emitStageChange();
     try {

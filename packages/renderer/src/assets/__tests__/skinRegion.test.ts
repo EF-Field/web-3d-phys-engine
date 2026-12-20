@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { GeometryData } from '../../geometry/GeometryFactory';
 import type { GLTFModel } from '../GltfModel';
 import { instancesOn, restCentreOn } from '../skinRegion';
+import { GLTF_VERTEX_FLOATS } from '../../geometry/gltfVertex';
 
-const STRIDE = 26;
+const STRIDE = GLTF_VERTEX_FLOATS;
 
 // One vertex per row: position, then joints (slots 14..17) and weights (18..21)
 function mesh(rows: { p: number[]; joints: number[]; weights: number[] }[]) {

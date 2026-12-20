@@ -1,5 +1,5 @@
 import { Physics } from '@physics';
-import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import type RAPIER from '@dimforge/rapier3d-simd/rapier.js';
 import { quat } from 'gl-matrix';
 import { Scope } from '../../../../core/spatial/Scope';
 import type { SpatialGrid } from '../../../../core/spatial/SpatialGrid';

@@ -38,11 +38,14 @@ fn env_irradiance(n: vec3<f32>) -> vec3<f32> {
         (ENV_GLOBAL_INTENSITY * env_scale());
 }
 
+fn env_mip(roughness: f32) -> f32 {
+    return max(1.2 * log2(max(roughness, 0.001)) + 5.0, 0.0);
+}
+
 // The character cubemap along `dir`, at the mip the shader picks for `roughness`:
 // 1.2 log2(r) + 5 (§1.10) — the bake prefilters each mip for exactly that roughness
 fn env_cube(dir: vec3<f32>, roughness: f32) -> vec3<f32> {
-    let mip = max(1.2 * log2(max(roughness, 0.001)) + 5.0, 0.0);
-    return textureSampleLevel(env_map, env_sampler, env_dir(dir), mip).rgb *
+    return textureSampleLevel(env_map, env_sampler, env_dir(dir), env_mip(roughness)).rgb *
         env_scale();
 }
 

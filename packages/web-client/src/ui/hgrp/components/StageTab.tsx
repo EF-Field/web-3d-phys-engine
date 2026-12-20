@@ -4,22 +4,22 @@ import { useState } from 'react';
 import {
   deleteSavedLook,
   exportCurrentLook,
+  resetLookSection,
   getStageDebugOptions,
   importLookFile,
   saveCurrentLook,
   selectLookPreset,
 } from '../store';
-import {
-  ColorField,
-  LazyAccordion,
-  SectionDefinition,
-  SelectField,
-  SliderField,
-  SwitchField,
-  Vec3Field,
-} from './ControlFields';
+import { LazyAccordion, SectionDefinition, SelectField, SliderField } from './ControlFields';
 import { useMessages } from './messages';
 import { useText, useWorkbench } from './hooks';
+import { createHGRPRenderSettings } from '@hgrp/render/settings';
+import {
+  BloomFields,
+  ImageFilterFields,
+  LightingFields,
+  PostFields,
+} from '../../workbench/sceneFields';
 
 /** The picture: the look presets, and the light and the post chain a look is made of. */
 export function StageTab() {
@@ -33,17 +33,7 @@ export function StageTab() {
   const tx = useText();
   const [lookName, setLookName] = useState(t.defaultLookName);
 
-  const {
-    sceneSettings,
-    bloomSettings,
-    tonemapSettings,
-    hgrpRenderSettings,
-    hgrpLightRig,
-    loadedLightCount,
-    lightPages,
-    setHGRPLightPage,
-    activeSceneLightCount,
-  } = getStageDebugOptions();
+  const { hgrpRenderSettings } = getStageDebugOptions();
   const currentLook = looks.find((entry) => entry.id === activeLookId);
   const canDelete = Boolean(currentLook && !currentLook.builtin);
 
@@ -102,7 +92,15 @@ export function StageTab() {
       title: t.lighting,
       defaultOpen: true,
       render: () => (
-        <div className="hgrp-field-list">
+        <LightingFields
+          onChange={bump}
+          onReset={() => {
+            resetLookSection('lighting');
+            // No look holds it: the family's own default
+            hgrpRenderSettings.hairOverBrowOpacity = createHGRPRenderSettings().hairOverBrowOpacity;
+            bump();
+          }}
+        >
           <SliderField
             label={t.bangsOverBrows}
             value={hgrpRenderSettings.hairOverBrowOpacity}
@@ -114,283 +112,39 @@ export function StageTab() {
               bump();
             }}
           />
-          <Vec3Field
-            label={t.lightDirection}
-            value={sceneSettings.lightDirection}
-            min={-1}
-            max={1}
-            step={0.01}
-            onChange={(next) => {
-              sceneSettings.lightDirection = next;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.lightIntensity}
-            value={sceneSettings.lightIntensity}
-            min={0}
-            max={3}
-            step={0.01}
-            onChange={(v) => {
-              sceneSettings.lightIntensity = v;
-              bump();
-            }}
-          />
-          <ColorField
-            label={t.lightColor}
-            value={sceneSettings.lightColor}
-            onChange={(next) => {
-              sceneSettings.lightColor = [next[0], next[1], next[2]];
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.ambientIntensity}
-            value={sceneSettings.ambientIntensity}
-            min={0}
-            max={1.5}
-            step={0.01}
-            onChange={(v) => {
-              sceneSettings.ambientIntensity = v;
-              bump();
-            }}
-          />
-          <SwitchField
-            label={t.selfShadow}
-            checked={sceneSettings.shadow.enabled}
-            onCheckedChange={(v) => {
-              sceneSettings.shadow.enabled = v;
-              bump();
-            }}
-          />
-          {sceneSettings.shadow.enabled && (
-            <>
-              <SliderField
-                label={t.shadowStrength}
-                value={sceneSettings.shadow.strength}
-                min={0}
-                max={1}
-                step={0.01}
-                onChange={(v) => {
-                  sceneSettings.shadow.strength = v;
-                  bump();
-                }}
-              />
-              <SliderField
-                label={t.depthBias}
-                value={sceneSettings.shadow.depthBias}
-                min={0}
-                max={0.01}
-                step={0.0001}
-                onChange={(v) => {
-                  sceneSettings.shadow.depthBias = v;
-                  bump();
-                }}
-              />
-              <SliderField
-                label={t.normalBias}
-                value={sceneSettings.shadow.normalBias}
-                min={0}
-                max={6}
-                step={0.1}
-                onChange={(v) => {
-                  sceneSettings.shadow.normalBias = v;
-                  bump();
-                }}
-              />
-            </>
-          )}
-        </div>
-      ),
-    },
-    {
-      id: 'light-rig',
-      title: t.lightRig,
-      badge: `${activeSceneLightCount()} / ${loadedLightCount()}`,
-      render: () => (
-        <div className="hgrp-field-list">
-          <SwitchField
-            label={t.rigEnabled}
-            checked={hgrpRenderSettings.lights.enabled}
-            onCheckedChange={(v) => {
-              hgrpRenderSettings.lights.enabled = v;
-              bump();
-            }}
-          />
-          <SelectField
-            label={t.page}
-            value={hgrpLightRig.page}
-            options={lightPages.map((page) => ({ value: page, label: page }))}
-            onValueChange={(value) => {
-              setHGRPLightPage(value as typeof hgrpLightRig.page);
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.intensityScale}
-            value={hgrpRenderSettings.lights.intensityScale}
-            min={0}
-            max={2}
-            step={0.01}
-            onChange={(v) => {
-              hgrpRenderSettings.lights.intensityScale = v;
-              bump();
-            }}
-          />
-          {(['diffuse', 'ramp', 'specular', 'rim', 'fog'] as const).map((typeKey) => (
-            <SwitchField
-              key={typeKey}
-              label={t.lightType(typeKey)}
-              checked={hgrpRenderSettings.lights.types[typeKey]}
-              onCheckedChange={(v) => {
-                hgrpRenderSettings.lights.types[typeKey] = v;
-                bump();
-              }}
-            />
-          ))}
-        </div>
+        </LightingFields>
       ),
     },
     {
       id: 'post',
       title: t.post,
       render: () => (
-        <div className="hgrp-field-list">
-          <SliderField
-            label={t.exposure}
-            value={sceneSettings.exposure}
-            min={0.1}
-            max={4}
-            step={0.01}
-            onChange={(v) => {
-              sceneSettings.exposure = v;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.contrast}
-            value={tonemapSettings.contrast}
-            min={0.5}
-            max={2}
-            step={0.01}
-            onChange={(v) => {
-              tonemapSettings.contrast = v;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.saturation}
-            value={tonemapSettings.saturation}
-            min={0}
-            max={2}
-            step={0.01}
-            onChange={(v) => {
-              tonemapSettings.saturation = v;
-              bump();
-            }}
-          />
-          <ColorField
-            label={t.colorFilter}
-            value={tonemapSettings.colorFilter}
-            onChange={(next) => {
-              tonemapSettings.colorFilter = [next[0], next[1], next[2]];
-              bump();
-            }}
-          />
-        </div>
+        <PostFields
+          onChange={bump}
+          onReset={() => {
+            resetLookSection('grading');
+            bump();
+          }}
+        />
       ),
+    },
+    {
+      // Preferences, not parts of the look: they stay as the looks change
+      id: 'image-filters',
+      title: t.imageFilters,
+      render: () => <ImageFilterFields />,
     },
     {
       id: 'bloom',
       title: t.bloom,
       render: () => (
-        <div className="hgrp-field-list">
-          <SliderField
-            label={t.threshold}
-            value={bloomSettings.threshold}
-            min={0}
-            max={4}
-            step={0.01}
-            onChange={(v) => {
-              bloomSettings.threshold = v;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.characterThreshold}
-            value={bloomSettings.characterThreshold}
-            min={0}
-            max={4}
-            step={0.01}
-            onChange={(v) => {
-              bloomSettings.characterThreshold = v;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.characterIntensity}
-            value={bloomSettings.characterIntensity}
-            min={0}
-            max={4}
-            step={0.01}
-            onChange={(v) => {
-              bloomSettings.characterIntensity = v;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.intensity}
-            value={bloomSettings.intensity}
-            min={0}
-            max={4}
-            step={0.01}
-            onChange={(v) => {
-              bloomSettings.intensity = v;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.subtract}
-            value={bloomSettings.subtract}
-            min={0}
-            max={1}
-            step={0.01}
-            onChange={(v) => {
-              bloomSettings.subtract = v;
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.scatter}
-            value={bloomSettings.scatter}
-            min={0.05}
-            max={0.95}
-            step={0.01}
-            onChange={(v) => {
-              bloomSettings.scatter = v;
-              bump();
-            }}
-          />
-          <ColorField
-            label={t.tint}
-            value={bloomSettings.tint}
-            onChange={(next) => {
-              bloomSettings.tint = [next[0], next[1], next[2]];
-              bump();
-            }}
-          />
-          <SliderField
-            label={t.maxIterations}
-            value={bloomSettings.maxIterations}
-            min={1}
-            max={8}
-            step={1}
-            onChange={(v) => {
-              bloomSettings.maxIterations = v;
-              bump();
-            }}
-          />
-        </div>
+        <BloomFields
+          onChange={bump}
+          onReset={() => {
+            resetLookSection('bloom');
+            bump();
+          }}
+        />
       ),
     },
   ];

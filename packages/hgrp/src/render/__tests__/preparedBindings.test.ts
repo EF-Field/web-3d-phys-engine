@@ -36,9 +36,13 @@ function draw(materialKey: string): DrawItem {
     assetId: 'character',
     material: { variant: 'CharacterNPR_Eye', alphaMode: 'opaque', floats: {} },
     geometryData: {},
+    worldMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
   } as unknown as RenderData;
   return { renderable, pipelineKey: 'stage', viewDepth: 0 };
 }
+
+// The frame the stages read: its camera alone
+const FRAME = { scene: { camera: { forward: [0, 0, -1] } } } as unknown as FrameData;
 
 // What a render pass is asked to bind at group 2, in order
 function recordingPass(bound: GPUBindGroup[]): GPURenderPassEncoder {
@@ -102,10 +106,31 @@ describe('a material stage between a prepare and its encode', () => {
       await stage.prepare(frameN);
       const next = stage.prepare(frameNext);
       const bound: GPUBindGroup[] = [];
-      stage.encode(recordingPass(bound), frameN, {} as FrameData);
+      stage.encode(recordingPass(bound), frameN, FRAME);
       await next;
       // A stage may draw the list more than once
       expect([...new Set(bound)]).toEqual([groupOf('iris')]);
     });
   }
+
+  it('has a hair yield to the eyes for a camera in front of the head only', async () => {
+    const stage = new HGRPHairUnderBrowStage(
+      { getFrameBindGroup: () => ({}) } as never,
+      {} as never,
+    );
+    Object.assign(stage, { pipelines: { get: () => ({}) }, pipelineRequest: () => ({}) });
+    const hair = [draw('hair')];
+    await stage.prepare(hair);
+    const refs = (forward: number[]) => {
+      const seen: number[] = [];
+      const pass = Object.assign(recordingPass([]), {
+        setStencilReference: (ref: number) => seen.push(ref),
+      });
+      stage.encode(pass, hair, { scene: { camera: { forward } } } as unknown as FrameData);
+      return [...new Set(seen)];
+    };
+    // The model faces +z: a camera looking down -z sees its face
+    expect(refs([0, 0, -1])).toEqual([36]);
+    expect(refs([0, 0, 1])).toEqual([52]);
+  });
 });

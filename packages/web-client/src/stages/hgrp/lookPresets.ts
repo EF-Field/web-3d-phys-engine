@@ -1,5 +1,10 @@
 import { bloomSettings } from '@renderer/webGPU/renderer/passes/BloomPass';
-import { tonemapSettings } from '@renderer/webGPU/renderer/passes/TonemapPass';
+import {
+  GRADING_PARAMS,
+  type GradingSettings,
+  gradingSettings,
+} from '@renderer/webGPU/renderer/passes/grading';
+import { withParamDefaults } from '@renderer/params/schema';
 import { paramDefaults } from '@renderer/params/schema';
 import {
   ATMOSPHERE_PARAMS,
@@ -14,6 +19,7 @@ import type { HGRPLightRigSettings } from '@hgrp/render/settings';
 
 import { untranslated, type Text } from '../../ui/i18n/text';
 import { applyFloorSettings } from '../backdrop';
+import { hgrpStage } from './characters';
 import {
   HGRP_HDRIS,
   HGRPHdriId,
@@ -35,6 +41,8 @@ export interface HGRPLook {
     lightColor: Rgb;
     lightIntensity: number;
     ambientIntensity: number;
+    // null: the environment's probe tints the ambient
+    ambientTint: null | { base: Rgb; skin: Rgb };
     clearColor: Rgb;
     // The whole environment: what lights the scene and whether it is the visible sky too
     environment: {
@@ -60,7 +68,7 @@ export interface HGRPLook {
       tint: Rgb;
       maxIterations: number;
     };
-    tonemap: { contrast: number; saturation: number; colorFilter: Rgb };
+    grading: GradingSettings;
   };
 }
 
@@ -86,6 +94,7 @@ export function currentLook(): HGRPLook {
       lightColor: rgb(sceneSettings.lightColor),
       lightIntensity: sceneSettings.lightIntensity,
       ambientIntensity: sceneSettings.ambientIntensity,
+      ambientTint: structuredClone(sceneSettings.ambientTint),
       clearColor: rgb(sceneSettings.clearColor),
       environment: {
         source: sceneEnvironment.source,
@@ -114,20 +123,50 @@ export function currentLook(): HGRPLook {
         tint: rgb(bloomSettings.tint),
         maxIterations: bloomSettings.maxIterations,
       },
-      tonemap: {
-        contrast: tonemapSettings.contrast,
-        saturation: tonemapSettings.saturation,
-        colorFilter: rgb(tonemapSettings.colorFilter),
-      },
+      grading: withParamDefaults(GRADING_PARAMS, gradingSettings),
     },
   };
+}
+
+/** Any part of a look. */
+export interface HGRPLookPatch {
+  lighting?: Partial<HGRPLook['lighting']>;
+  post?: Partial<HGRPLook['post']>;
+}
+
+/** The parts of a look that are tuned apart. */
+export type HGRPLookSection = 'lighting' | 'rig' | 'grading' | 'bloom';
+
+function lookSection(look: HGRPLook, section: HGRPLookSection): HGRPLookPatch {
+  switch (section) {
+    case 'lighting': {
+      const { lightDirection, lightColor, lightIntensity, ambientIntensity, ambientTint, shadow } =
+        look.lighting;
+      return {
+        lighting: {
+          lightDirection,
+          lightColor,
+          lightIntensity,
+          ambientIntensity,
+          ambientTint,
+          shadow,
+        },
+      };
+    }
+    case 'rig':
+      return { lighting: { rig: look.lighting.rig } };
+    case 'grading':
+      return { post: { exposure: look.post.exposure, grading: look.post.grading } };
+    case 'bloom':
+      return { post: { bloom: look.post.bloom } };
+  }
 }
 
 /**
  * Put a look on the scene. Tolerant of a partial look (an older save): a missing field keeps
  * its current value, so a saved look never resets what it did not know about.
  */
-export function applyLook(look: Partial<HGRPLook>): void {
+export function applyLook(look: HGRPLookPatch): void {
   const lighting = look.lighting;
   if (lighting) {
     if (lighting.lightDirection) sceneSettings.lightDirection = rgb(lighting.lightDirection);
@@ -135,6 +174,9 @@ export function applyLook(look: Partial<HGRPLook>): void {
     if (isFinite(lighting.lightIntensity)) sceneSettings.lightIntensity = lighting.lightIntensity;
     if (isFinite(lighting.ambientIntensity)) {
       sceneSettings.ambientIntensity = lighting.ambientIntensity;
+    }
+    if (lighting.ambientTint !== undefined) {
+      sceneSettings.ambientTint = structuredClone(lighting.ambientTint);
     }
     if (lighting.clearColor) {
       sceneSettings.clearColor = rgb(lighting.clearColor);
@@ -179,11 +221,8 @@ export function applyLook(look: Partial<HGRPLook>): void {
       Object.assign(bloomSettings, scalars);
       if (tint) bloomSettings.tint = rgb(tint);
     }
-    if (post.tonemap) {
-      const { colorFilter, ...scalars } = post.tonemap;
-      Object.assign(tonemapSettings, scalars);
-      if (colorFilter) tonemapSettings.colorFilter = rgb(colorFilter);
-    }
+    if (post.grading)
+      Object.assign(gradingSettings, withParamDefaults(GRADING_PARAMS, post.grading));
   }
 }
 
@@ -282,6 +321,32 @@ function builtinPresets(): HGRPLookPreset[] {
         outdoor(look, { sunDiameter: 0.52 });
       }),
     },
+    ...characterScreenPreset(),
+  ];
+}
+
+/** The look the stage opens with: the character screen's when the set has one. */
+export function defaultLookId(): string {
+  return hgrpStage.characterPicture ? 'characterScreen' : 'studio';
+}
+
+// The studio as the set's character screen lights and finishes it: its ambient tint, grading,
+// bloom and exposure
+function characterScreenPreset(): HGRPLookPreset[] {
+  const picture = hgrpStage.characterPicture;
+  if (!picture) return [];
+  return [
+    {
+      id: 'characterScreen',
+      label: { en: 'Character screen', zh: '角色界面' },
+      builtin: true,
+      look: variant((look) => {
+        look.post.exposure *= 2 ** picture.exposureStops;
+        look.post.grading = { ...look.post.grading, ...picture.grading };
+        if (picture.bloom) Object.assign(look.post.bloom, picture.bloom);
+        if (picture.ambientTint) look.lighting.ambientTint = picture.ambientTint;
+      }),
+    },
   ];
 }
 
@@ -335,6 +400,14 @@ export function applyLookPreset(id: string): boolean {
   const preset = lookPresets().find((entry) => entry.id === id);
   if (!preset) return false;
   applyLook(preset.look);
+  return true;
+}
+
+/** Puts one section of the scene back to what a preset holds for it. */
+export function applyLookPresetSection(id: string, section: HGRPLookSection): boolean {
+  const preset = lookPresets().find((entry) => entry.id === id);
+  if (!preset) return false;
+  applyLook(lookSection(preset.look, section));
   return true;
 }
 

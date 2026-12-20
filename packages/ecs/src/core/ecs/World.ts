@@ -3,6 +3,8 @@ import { ComponentPoolList, EntityPoolList } from '../pool/constants';
 import { PoolManager } from '../pool/PoolManager';
 import { Entity } from './Entity';
 import { EventEmitter } from './EventEmitter';
+import { worldDigest } from '../replay/digest';
+import { ReplaySession } from '../replay/ReplaySession';
 import { System } from './System';
 import { isSystemBundle, type SystemBundle } from './SystemBundle';
 import {
@@ -60,6 +62,8 @@ export class World implements IWorld {
 
   private timeStopped = false;
   private timeScale = 1;
+  /** The world's random numbers, and the record / play of a repeatable run (ReplaySession) */
+  readonly replay = new ReplaySession();
   private elapsedSimulationTime = 0;
 
   private poolManager: PoolManager = PoolManager.getInstance();
@@ -477,15 +481,16 @@ export class World implements IWorld {
    * else scaled by the time scale. For presentation systems that show simulation state.
    */
   simulationStep(frameDelta: number): number {
-    return this.timeStopped ? 0 : frameDelta * this.timeScale;
+    return this.timeStopped || this.replay.holding ? 0 : frameDelta * this.timeScale;
   }
 
   private runs(system: ISystem): boolean {
-    return !this.timeStopped || system.clock === 'presentation';
+    return this.replay.holding || !this.timeStopped || system.clock === 'presentation';
   }
 
   private stepOf(system: ISystem, frameDelta: number): number {
-    return system.clock === 'presentation' ? frameDelta : frameDelta * this.timeScale;
+    if (system.clock === 'presentation') return frameDelta;
+    return this.replay.holding ? 0 : frameDelta * this.timeScale;
   }
 
   /**
@@ -535,6 +540,8 @@ export class World implements IWorld {
   }
 
   async updateLogic(deltaTime: number): Promise<void> {
+    if (!this.replay.admits() || this.replay.holding) return;
+    this.replay.beginStep('logic', deltaTime);
     for (const system of this.logicSystems) {
       if (!this.runs(system)) continue;
       // skip cooldown systems
@@ -546,6 +553,8 @@ export class World implements IWorld {
   }
 
   async updateRender(deltaTime: number): Promise<void> {
+    if (!this.replay.admits()) return;
+    this.replay.beginStep('render', deltaTime);
     this.elapsedSimulationTime += this.simulationStep(deltaTime);
     for (const system of this.renderSystems) {
       if (!this.runs(system)) continue;
@@ -556,6 +565,7 @@ export class World implements IWorld {
         await this.run(system, deltaTime, 'render');
       }
     }
+    if (this.replay.mode !== 'live') this.replay.endRenderStep(worldDigest(this.entities));
   }
 
   async update(deltaTime: number): Promise<void> {

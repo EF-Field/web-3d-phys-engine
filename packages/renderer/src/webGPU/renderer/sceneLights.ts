@@ -2,7 +2,9 @@ import { LightData, LightType, PointLightData, SpotLightData } from '../../frame
 import type { MaterialFamilies } from '../core/materialFamily';
 
 // The punctual light buffer of the shading frame group (binding 3): the frame's point and spot
-// lights a material family shades with (FrameData.scene.lights). Positions are world space, and
+// lights (FrameData.scene.lights) a material family shades with, then those that light the
+// scenery (LightData.lightsScenery; lighting/default_lit.wgsl). One that does both is in it twice,
+// each record under its reader's own scale. Positions are world space, and
 // the buffer holds every light at once, each rejected by its own range. A record's first three
 // rows are the light (core/uniforms.wgsl PunctualLight); its two shading rows are written by the
 // family that takes the light (FamilyLightHooks), and only that family's shaders read them.
@@ -17,13 +19,19 @@ const SHADING_OFFSET = 12;
 // The buffer is allocated once at this size: a roster of six characters is around 300 lights.
 export const SCENE_LIGHT_CAPACITY = 512;
 
-// Writes the frame's lights some family takes into `out` and returns how many were written (the
-// count the shading loops to, carried in SceneLighting.env_params.w).
+export interface SceneLightCounts {
+  // Those a family takes, from the start of the buffer (SceneLighting.env_params.w)
+  family: number;
+  // Those of the scenery, after them (SceneLighting.frame_params.w)
+  scenery: number;
+}
+
+// Writes the frame's lights into `out`, the families' first, and returns how many of each.
 export function packSceneLights(
   out: Float32Array,
   lights: readonly LightData[],
   families: MaterialFamilies,
-): number {
+): SceneLightCounts {
   let count = 0;
   for (const light of lights) {
     if (count >= SCENE_LIGHT_CAPACITY || light.type === LightType.DIRECTIONAL) continue;
@@ -34,7 +42,16 @@ export function packSceneLights(
     packLight(out, at, light, taken.scale);
     taken.hooks.packShading(light, out, at + SHADING_OFFSET);
   }
-  return count;
+  const family = count;
+  for (const light of lights) {
+    if (count >= SCENE_LIGHT_CAPACITY || light.type === LightType.DIRECTIONAL) continue;
+    if (!light.lightsScenery) continue;
+    const at = count * SCENE_LIGHT_FLOATS;
+    count++;
+    packLight(out, at, light, 1);
+    out.fill(0, at + SHADING_OFFSET, at + SCENE_LIGHT_FLOATS);
+  }
+  return { family, scenery: count - family };
 }
 
 function packLight(

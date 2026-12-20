@@ -81,6 +81,7 @@ export function createShards(
   });
 
   const { velocities, spins } = table;
+  const random = () => world.replay.random();
   Physics.Impact.scatter(
     velocities,
     { count, centers, masses: shares },
@@ -93,7 +94,7 @@ export function createShards(
       direction: [blow.direction[0], blow.direction[1], blow.direction[2]],
       reach: REACH,
     },
-    Math.random,
+    random,
   );
   for (let shard = 0; shard < count; shard++) {
     const at = 3 * shard;
@@ -103,7 +104,7 @@ export function createShards(
     const across = Math.cbrt(table.masses[shard] / density);
     const most = Math.min(MOST_SPIN, (6 * speed * OFF_CENTER) / (across * across));
     for (let k = 0; k < 3; k++) {
-      spins[at + k] = (2 * Math.random() - 1) * most;
+      spins[at + k] = (2 * random() - 1) * most;
       velocities[at + k] *= unit;
     }
   }

@@ -1,7 +1,7 @@
 // One view an instance cull set is culled against (InstanceCullStage packs it)
 
 struct CullView {
-  // Inward clip planes (xyz normal, w offset): left, right, bottom, top, near, far
+  // Inward clip planes (xyz normal, w offset): left, right, bottom, top, depth 0, depth 1
   planes: array<vec4f, 6>,
   // The view-projection's fourth row: a point's clip w, its depth under a perspective
   clip_w: vec4f,

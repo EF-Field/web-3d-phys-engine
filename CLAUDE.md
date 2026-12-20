@@ -161,9 +161,12 @@ Ten source packages plus an asset submodule:
 
 - `packages/ecs` — ECS core plus all game components/systems (including the render *systems*).
 - `packages/animation` — animation data and evaluation, no GPU and no ECS: the clip model and
-  sampling (`clip/`), the Unity humanoid solver and retargeting (`humanoid/`), the face rig
+  sampling (`clip/`), the Unity humanoid solver and retargeting (`humanoid/`), what fits a clip's
+  face to a model it was not baked on (`retarget/`, rewritten once as the clip loads), the face rig
   (`facial/`), the pose graph (`graph/`: definition, compiled program, phase sync, pose
-  accumulator) and locomotion (`locomotion/`: the measurements — root motion, gait speed,
+  accumulator), cutscenes (`cutscene/`: the data a real-time cutscene is played from — actors, shots,
+  sounds, lines, screen cues over one timeline, in SI units and the engine's frame — and what its
+  plain tracks say at a time) and locomotion (`locomotion/`: the measurements — root motion, gait speed,
   takeoff, a whole set's `measureLocomotion` — and the locomotion state machine built from
   a clip set by role, `graph.ts`). ecs's `entities/controlledCharacter.ts` puts an entity
   under the player's keys with such a set (`takeCharacterControl` / `releaseCharacterControl`); `entities/roamer.ts` sets
@@ -179,7 +182,7 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   sweeps into the air `sweep.ts`, a wall's skin friction `wall.ts`), wind motors
   (`wind/`: the air a ball or a box of wind blows at a point), the shapes things act on
   (`volume/`: sphere, cylinder, capsule, box — containment, bounds, volume), throws (`motion/launch.ts`: the velocity that lands a body
-  at a point, aimed through drag), blows that break a body (`impact/`: the impulse a striker passes on, how the pieces burst), a tumbling box against a plane (`contact/`) and the grids
+  at a point, aimed through drag), blows that break a body (`impact/`: the impulse a striker passes on, how the pieces burst), a tumbling box against a plane (`contact/`), a thin lens' circle of confusion (`optics/`) and the grids
   (`grid/staggered.ts`: staggered-grid sampling; `grid/uniform.ts`: the volume of a shape in each
   cell). A formula a second package needs lives here, never as a copy; world
   units are converted at the caller. Callers import only the namespace, `import { Physics } from
@@ -390,6 +393,14 @@ any new renderer→ecs import as a layering violation, not a convenience.
   The shards are a field of loose props handed over as a `PropTable`, of the modules `Tumbling`,
   `Lying` and `Fading` (`modules: { motion: 'box', lifetime }`): rows on the kernels with no rapier
   bodies.
+- **Sounds** (`audio/`, `systems/audio/`): an entity sounds an event of a `SoundBank` through
+  `requestSound` / `createSoundAt` (`entities/sound.ts`), and says lines through its
+  `SpeakerComponent`'s `cues`; `SpeakerSystem` decides which line is said, `SoundSystem` plays by
+  the one `SoundPlayer`, heard from the active camera. A skill's sounds are actions of
+  `SkillSpawnSystem` (`sound`, `voice`, `hit`), those a clip names by its AnimationEvents
+  `ClipSoundSystem`'s (`ClipSoundsComponent`), and what is said with nothing asked of anyone
+  `IdleTalkSystem`'s. A speaker's mouth follows its recording (`FacialComponent.speech`). None of it
+  knows a game: a set's reader gives the events (`audio/events.ts`) and voices. How loud: `audio/volumes.ts`.
 - **A physical effect is an entity, laid through one entry**: `createWorldEffect`
   (`entities/areaEffects/worldEffect.ts`; `WorldEffect`: blast, impulse, field, heat, wave, wind, air
   blade, in SI) is what a cast, a projectile's hit or a stage calls; each effect's own system runs
@@ -397,6 +408,20 @@ any new renderer→ecs import as a layering violation, not a convenience.
   (`CastEffectSystem`), and which move lays what is a row of hgrp's `HGRP_MOVE_EFFECTS`
   (`readers/castEffects.ts`): giving a move an explosion is a row there, never new code. Design:
   the kb's `design/physics/area-effects.md`.
+- **A cutscene plays through one entry**: `playCutscene` / `endCutscene` (`entities/cutscene.ts`)
+  take the entities cast as its actors over — where they stand, what poses them, whether they are
+  seen — and put all of it back. Its `CutsceneComponent` holds the one clock, which
+  `CutsceneSystem` moves on; the actors are posed as any `SequenceComponent` is, the shots shown by
+  `SequenceCameraSystem`. Everything is a function of that time, so a seek is `seek(t)` and nothing
+  else. Design: the kb's `design/animation/cutscene.md`.
+- **A run of the world can be recorded and taken again** (`core/replay/`: `ReplaySession`, on
+  `World.replay`): the seed, every step's delta, the player's input, the application's commands and
+  the steps asynchronous results were taken at make the log; a driver plays it step by step. So
+  what moves or is drawn by chance takes `world.replay.random()`, never `Math.random()`; a system that takes a
+  worker's result asks `arrived(channel)`; the player's input goes through `Input3DSystem`'s
+  `dispatch`, never a DOM listener of a system's own; what the player does to a run by the UI is a
+  `defineCommand`. Sound is real time: a driven world is silent, and nothing that waits on it may
+  draw from the replay's random numbers. Design: the kb's `tasks/26-capture-and-recording-export/design.md`.
 - `World` (`packages/ecs/src/core/ecs/World.ts`) is the coordinator — there is no separate
   SystemManager. Systems register with a `SystemPriorities` value (lower = earlier;
   per-group ranges `group * 1000`, step 10 inside a group, so a new system takes a free value
@@ -574,27 +599,39 @@ HDRI, light page, frozen shader clock, UI off), applied by `stages/hgrp/automati
 sets `<html data-hgrp-ready="1">` once the requested picture is on screen and stable and exposes
 `window.hgrp.apply(request)` / `catalog()` for further frames without a reload.
 
-**`main.ts` mounts no tweakpane pane** (user convention, 2026-09-03; applies to the stages that
-use the tweakpane debug panel) — the global camera panel is
-the one exception; every other pane is mounted by the stage that owns its content, via
-`registerDebugTab(...)`. **No widgets exist off screen**: the panel disposes a tab's pane when it
-is hidden or switched away, and folder contents are built on first expand (`ui/lazyFolder.ts`);
-register per-frame refreshes through the panel's `onVisibleFrame` callback instead of holding a
-`requestAnimationFrame`. A pane is therefore rebuilt often — anything that must survive
-(dialled-in values, a baseline snapshot) lives in module scope, never in the widgets. Mechanism
-and the measured costs behind these rules: learnings `architecture.md`.
+**Exports** (`capture/`, the workbench's Export tab): stills, video and recorded runs rendered
+frame by frame. The renderer's `CapturePass` makes the picture (as it is, transparent, over a key
+colour) and reads it back; encoders load on first use only.
+
+**Every panel is React, on the workbench's stack** (user rule, 2026-12-18: tweakpane is gone and
+not to come back): `@radix-ui/themes` + `cmdk` and the field components of
+`ui/hgrp/components/ControlFields.tsx`, for the development entry's debug chrome too.
+**`main.ts` mounts no panel of a stage's** (user convention, 2026-09-03) — the global camera panel
+(`ui/cameraPanel.tsx`) is the one exception; every other tab is registered by the stage that owns
+its content, via `registerDebugTab({ id, label, render })` (`ui/debugPanel.tsx`). **No widgets exist
+off screen**: only the visible tab's component is mounted, and only while the panel is open, so a
+tab is mounted often — anything that must survive (dialled-in values, a baseline snapshot) lives in
+module scope, never in component state. Fields that show values the engine moves behind them
+re-render with `useFrameTick` (`ui/useFrameTick.ts`), which stops with the unmount; a tab never
+holds a `requestAnimationFrame` of its own.
 
 Vite specifics: inline `wgslLoader`/`gltfLoader` plugins inline `.wgsl`/`.gltf` as strings (also
 registered for workers); Khronos sample models are never imported — `stages/gltf.ts` builds URLs
 from `import.meta.env.VITE_GLTF_SAMPLES_BASE` (committed default in `web-client/.env`: the
 commit-pinned jsDelivr CDN; local-submodule override via `/@fs` in `.env.development.local`);
 COEP/COOP headers are set for SharedArrayBuffer/workers (dev server config; `public/_headers`
-for Cloudflare Pages). SharedArrayBuffer and WebGPU need a secure context, so reaching the dev
-server from another device needs a *trusted* https certificate (Chrome withholds cross-origin
+for Cloudflare Pages). The dev server speaks plain http by default (`http://localhost:5173`, a
+secure context on localhost); `pnpm dev:https` (`DEV_HTTPS=1`) serves https. SharedArrayBuffer and WebGPU
+need a secure context, so reaching the dev server from another device needs `pnpm dev:https` and a
+*trusted* https certificate (Chrome withholds cross-origin
 isolation from a clicked-through self-signed one): put a `tailscale cert` pair in the gitignored
 `packages/web-client/.certs/` (`dev.crt` / `dev.key`, command in `vite.config.ts`) and open
 `https://<machine>.<tailnet>.ts.net:5173`; without them the dev server falls back to a
-self-signed cert that is only good for localhost.
+self-signed cert that is only good for localhost. `pnpm preview` /
+`pnpm preview:https` build the development entry and serve the build on port 4173 with the same
+headers, certificate and loose asset sets (`looseAssets.ts`; the manifest plugins answer the preview
+server too): what a phone is tested on, the dev server's unbundled modules being too many requests
+for one.
 
 **HGRP assets never enter the bundle.** The stage discovers its roster at runtime from an asset
 manifest at `VITE_HGRP_MANIFEST` (contract and the one table of published file kinds:
@@ -710,7 +747,6 @@ Current state that is easy to misread as bugs or dead code — check here before
 
 ## Engineering Principles
 
-- **Mandatory engineering discipline (`docs/engineering-discipline.md`)**: read `docs/engineering-discipline.md` alongside this file before diagnosing bugs, refactoring, or dispatching subagents (true-source-first diagnosis, zero hardcoding, microkernel boundaries, single source of truth, reuse over reimplementation, and subagent brief contracts).
 - **Read docs before implementing, update docs after changing implementation**: read the relevant
   design docs (`docs/`, `shaders/README.md`) before writing code; when you change the
   implementation, update the documents it affects.

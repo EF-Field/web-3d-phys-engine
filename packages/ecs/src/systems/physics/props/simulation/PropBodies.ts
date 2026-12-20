@@ -1,5 +1,5 @@
 import { Physics } from '@physics';
-import type RAPIER from '@dimforge/rapier3d-simd-compat';
+import type RAPIER from '@dimforge/rapier3d-simd/rapier.js';
 import { quat, vec3 } from 'gl-matrix';
 import type { Vec3 } from '../../../../types/types';
 import { ParticleRandom } from '../../../rendering/particles/random';

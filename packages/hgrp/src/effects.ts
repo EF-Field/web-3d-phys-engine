@@ -20,14 +20,14 @@ export class HGRPEffects {
     this.library = createVfxLibrary(assets.vfxSource());
   }
 
-  /** A cooked effect by name. */
-  load(name: string): Promise<LoadedVfxEffect> {
-    return this.track(loadVfxEffect(this.library, name));
+  /** A cooked effect by name, for `reader` (HGRPAssetSet.file). */
+  load(name: string, reader?: string): Promise<LoadedVfxEffect> {
+    return this.track(loadVfxEffect(this.library, name, reader));
   }
 
-  /** A cooked entity render VFX by name. */
-  loadEntity(name: string): Promise<LoadedEntityVfx> {
-    return this.track(loadEntityVfx(this.library, name));
+  /** A cooked entity render VFX by name, for `reader`. */
+  loadEntity(name: string, reader?: string): Promise<LoadedEntityVfx> {
+    return this.track(loadEntityVfx(this.library, name, reader));
   }
 
   /** Counts `load` among the loads in flight until it settles, failed or not. */

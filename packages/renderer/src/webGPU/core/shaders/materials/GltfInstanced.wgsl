@@ -4,7 +4,8 @@
 // color through the second UV set. With a vertex animation texture, the vertices follow its
 // bones at the instance's frame. With an emission, the emissive map's red channel glows in the
 // instance's colour, its green and blue channels in the batch's. Shaded by the scene's Default Lit model (key light and the
-// baked environment, lighting/default_lit.wgsl); a ghost batch is that colour tinted and
+// baked environment, lighting/default_lit.wgsl), or by its own surroundings
+// (lighting/surroundings.wgsl); a ghost batch is that colour tinted and
 // see-through.
 
 struct InstanceInput {
@@ -24,6 +25,7 @@ struct InstanceBatchUniforms {
     // x: 1 when the batch emits; y: the emissive map's UV set; z: 1 when the emission is
     // multiplied by the base colour; w: 1 when it is kept through the post pass's exposure
     emission: vec4<f32>,
+    // rgb: the green channel's colour; w: the power of n·v the green and blue glow fades by
     emission_green: vec4<f32>,
     emission_blue: vec4<f32>,
     // x: the radius kept clear of the batch about the camera's target, in view half heights
@@ -45,6 +47,9 @@ struct InstancedVertexOutput {
     // The emissive map's UV, and the colour of its red channel
     @location(7) emission_uv: vec2<f32>,
     @location(8) @interpolate(flat) emission: vec3<f32>,
+    // The base color map's UV, and the normal, roughness and occlusion maps'
+    @location(9) base_uv: vec2<f32>,
+    @location(10) surface_uv: vec2<f32>,
 }
 
 @group(1) @binding(1) var<uniform> batch: InstanceBatchUniforms;
@@ -167,6 +172,10 @@ fn vs_main(input: GLTFVertexInput, instance: InstanceInput) -> InstancedVertexOu
 
     output.uv0 = input.texcoord_0;
     output.uv1 = input.texcoord_1;
+    output.base_uv = gltf_map_uv(
+        input.texcoord_0, input.texcoord_1, material.uv_sets.x, material.base_color_tiling);
+    output.surface_uv = gltf_map_uv(
+        input.texcoord_0, input.texcoord_1, material.uv_sets.y, material.surface_tiling);
     output.emission_uv = select(input.texcoord_0, input.texcoord_1, batch.emission.y > 0.0);
     output.emission = decode_instance_emission(instance.params.zw);
     if batch.atlas.z > 0.0 {
@@ -187,7 +196,7 @@ fn fs_main(input: InstancedVertexOutput) -> @location(0) vec4<f32> {
     if camera_clearance_cut(input.world_position, input.position.xy) {
         discard;
     }
-    var base_color = textureSample(base_color_texture, base_color_sampler, input.uv0);
+    var base_color = textureSample(base_color_texture, base_color_sampler, input.base_uv);
     let cell = textureSample(atlas_texture, atlas_sampler, input.uv1);
     if batch.atlas.z > 0.0 {
         base_color = vec4<f32>(mix(base_color.rgb, cell.rgb, cell.a), base_color.a);
@@ -198,9 +207,9 @@ fn fs_main(input: InstancedVertexOutput) -> @location(0) vec4<f32> {
     }
 
     // The ORM map: occlusion, roughness, metallic in R, G, B
-    let orm = textureSample(metallic_roughness_texture, metallic_roughness_sampler, input.uv0);
-    let occlusion = textureSample(occlusion_texture, occlusion_sampler, input.uv0).r;
-    let tangent_normal = (textureSample(normal_texture, normal_sampler, input.uv0).xyz * 2.0 - 1.0) *
+    let orm = textureSample(metallic_roughness_texture, metallic_roughness_sampler, input.surface_uv);
+    let occlusion = textureSample(occlusion_texture, occlusion_sampler, input.surface_uv).r;
+    let tangent_normal = (textureSample(normal_texture, normal_sampler, input.surface_uv).xyz * 2.0 - 1.0) *
         vec3<f32>(material.normal_scale, material.normal_scale, 1.0);
     let tbn = mat3x3<f32>(
         normalize(input.world_tangent),
@@ -218,12 +227,19 @@ fn fs_main(input: InstancedVertexOutput) -> @location(0) vec4<f32> {
         material.emissive_factor;
     let mask = textureSample(emissive_texture, emissive_sampler, input.emission_uv).rgb;
     if batch.emission.x > 0.0 {
-        let glow = mask.r * input.emission + mask.g * batch.emission_green.rgb +
-            mask.b * batch.emission_blue.rgb;
+        let facing = pow(clamp(dot(surface.normal, view), 1e-4, 1.0), batch.emission_green.w);
+        let glow = mask.r * input.emission +
+            facing * (mask.g * batch.emission_green.rgb + mask.b * batch.emission_blue.rgb);
         emissive += glow * mix(vec3<f32>(1.0), base_color.rgb, batch.emission.z) *
             post_exposure_scale(batch.emission.w);
     }
-    let color = default_lit(surface, view, input.world_position) + emissive;
+    var lit: vec3<f32>;
+    if surroundings.center.w > 0.0 {
+        lit = default_lit_in_surroundings(surface, view, input.world_position);
+    } else {
+        lit = default_lit(surface, view, input.world_position);
+    }
+    let color = lit + emissive;
 
     if batch.ghost.a > 0.0 {
         return vec4<f32>(mix(color, batch.ghost.rgb, 0.6), batch.ghost.a);

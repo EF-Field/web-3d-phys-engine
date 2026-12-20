@@ -12,10 +12,9 @@ import {
 import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
 import { SkillSlotsComponent } from '../../components/combat/SkillSlotsComponent';
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
-import { ModeModelsComponent } from '../../components/rendering/ModeModelsComponent';
-import { MeshRenderComponent } from '../../components/rendering/render/MeshRenderComponent';
 import type { Entity } from '../../core/ecs/Entity';
 import type { World } from '../../core/ecs/World';
+import { drawMode } from './modeModels';
 
 // The character a dispatch runs on
 interface Combatant {
@@ -43,7 +42,7 @@ export function stepCombatStates(world: World, entity: Entity, deltaTime: number
   }
 
   const on = states.cast;
-  if (on && (cast?.skill === undefined || cast.cast !== on.cast)) {
+  if (on && (cast?.acting === undefined || cast.cast !== on.cast)) {
     const ended = cast?.ended;
     exit(
       at,
@@ -51,9 +50,10 @@ export function stepCombatStates(world: World, entity: Entity, deltaTime: number
       ended?.cast === on.cast && ended?.how === 'completed' ? 'completed' : 'interrupted',
     );
   }
-  if (!cast || cast.skill === undefined) return;
+  const skill = cast?.acting;
+  if (!cast || skill === undefined) return;
   if (!states.cast) {
-    states.cast = enter(at, 'cast', cast.skill, undefined, Infinity, cast.skill);
+    states.cast = enter(at, 'cast', skill, undefined, Infinity, skill);
     states.cast.cast = cast.cast;
     states.cast.marker = 0;
   }
@@ -226,19 +226,8 @@ function enterMode(at: Combatant, def: CombatModeDef, state: CombatState): void 
     graph.set(locomotion, true);
     state.undo.push(() => graph.set(locomotion, false));
   }
-  const looks = entity.tryGetComponent(ModeModelsComponent);
-  const model = looks?.models.find((row) => row.mode === def.id);
-  const render = model && world.getEntityById(model.entity)?.tryGetComponent(MeshRenderComponent);
-  const body = entity.tryGetComponent(MeshRenderComponent);
-  if (looks && render && body) {
-    const draw = (replaced: boolean) => {
-      render.visible = replaced;
-      looks.replacing += replaced ? 1 : -1;
-      for (const instance of looks.body) body.setInstanceVisible(instance, looks.replacing === 0);
-    };
-    draw(true);
-    state.undo.push(() => draw(false));
-  }
+  const undraw = drawMode(world, entity, def.id);
+  if (undraw) state.undo.push(undraw);
 }
 
 // The segments an attack begun at `start` chains through

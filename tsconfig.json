@@ -39,9 +39,16 @@
       "@reaction": ["./packages/reaction/src"],
       "@reaction/*": ["./packages/reaction/src/*"],
       "@hgrp": ["./packages/hgrp/src"],
-      "@hgrp/*": ["./packages/hgrp/src/*"]
+      "@hgrp/*": ["./packages/hgrp/src/*"],
+      "@wuwa": ["./packages/wuwa/src"],
+      "@wuwa/*": ["./packages/wuwa/src/*"]
     }
   },
-  "include": ["./packages/*/src/**/*.ts", "./packages/*/src/**/*.tsx", "./packages/*/src/**/*.d.ts", "global.d.ts"],
+  "include": [
+    "./packages/*/src/**/*.ts",
+    "./packages/*/src/**/*.tsx",
+    "./packages/*/src/**/*.d.ts",
+    "global.d.ts"
+  ],
   "exclude": ["node_modules", "**/dist"]
 }

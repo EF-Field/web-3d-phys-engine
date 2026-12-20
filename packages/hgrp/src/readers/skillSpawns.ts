@@ -31,6 +31,7 @@ import type {
   HGRPTimelineAction,
   HGRPValue,
 } from '../formats/battle';
+import { hitShapeOf } from './combat';
 import type { HGRPEntityLibraryFile } from '../formats/entities';
 import { animatorParamWrite } from './animator';
 import { CameraImpulseReader } from './cameraImpulse';
@@ -115,6 +116,10 @@ class SpawnReader {
   private readonly pending: string[] = [];
   private readonly queued = new Set<string>();
   private readonly projectiles = new Map<string, ProjectileTemplate | Skip>();
+  // The skills projectiles cast as they land, and where what is heard of each goes
+  private readonly landings: { skill: string; into: SkillSpawnAction[] }[] = [];
+  // The hit box searches of the skill being read, in its order
+  private searches: Extract<HGRPTimelineAction, { kind: 'findTarget' }>[] = [];
   private readonly projectileEffects = new Map<string, SkillEffectAction[]>();
   // The skills of the entities that stand for effects played on a target point, and how long
   private readonly pointEffects = new Map<string, SkillEffectAction[]>();
@@ -122,6 +127,8 @@ class SpawnReader {
   // By skill, the values its casts start with: the blackboard keys its own actions write
   private readonly values = new Map<string, Map<string, number>>();
   private readonly impulses: CameraImpulseReader;
+  // The context keys the skill being read keeps the entities it spawns under
+  private spawnedKeys = new Set<string>();
   // How deep the action being read sits in runtime branches
   private inBranch = 0;
   // The numbers of the skill whose actions are being read, and the keys its actions write
@@ -146,7 +153,13 @@ class SpawnReader {
     // a run-time one
     const written = new Map<string, number>();
     const unread = new Set<string>();
+    this.spawnedKeys = new Set();
+    this.searches = [];
     const visit = (action: HGRPTimelineAction) => {
+      if (action.kind === 'spawn' && action.keptAs) this.spawnedKeys.add(action.keptAs);
+      if (action.kind === 'findTarget' && action.search.finder.kind === 'hitBox') {
+        this.searches.push(action);
+      }
       if (action.kind === 'setValue') {
         if (typeof this.setValueOperand(action) === 'string') unread.add(action.key);
         written.set(action.key, skill.blackboard[action.key]?.value ?? 0);
@@ -163,7 +176,12 @@ class SpawnReader {
       const read = this.read(action, skill.frameRate, host);
       return read ? [read] : [];
     });
-    return this.withoutUnfilledContexts(actions);
+    // An effect on an entity born on the same frame, which the timeline may list later
+    const worn = (action: SkillSpawnAction) => action.kind === 'wear';
+    return this.withoutUnfilledContexts([
+      ...actions.filter((action) => !worn(action)),
+      ...actions.filter(worn),
+    ]);
   }
 
   // A cast's context starts empty and only its own finds and keeps fill it, so an action standing
@@ -174,6 +192,7 @@ class SpawnReader {
       const written = new Set<string>();
       const collect = (action: SkillSpawnAction) => {
         if (action.kind === 'find' || action.kind === 'keep') written.add(action.key);
+        if (action.kind === 'entity' && action.key !== undefined) written.add(action.key);
         if (action.kind === 'branch') [...action.then, ...action.else].forEach(collect);
       };
       actions.forEach(collect);
@@ -199,7 +218,12 @@ class SpawnReader {
     const spawns = new Map<string, SkillSpawnAction[]>();
     const effects = new Map<string, SkillEffectAction[]>();
     const durations = new Map<string, number>();
-    while (this.pending.length > 0) {
+    while (this.pending.length > 0 || this.landings.length > 0) {
+      const landing = this.landings.pop();
+      if (landing) {
+        landing.into.push(...heardOf(this.readSkill(landing.skill, 'spawned')));
+        continue;
+      }
       const id = this.pending.pop()!;
       const skill = this.battle.skills[id];
       if (!skill) {
@@ -222,7 +246,15 @@ class SpawnReader {
     for (const [skill, actions] of this.projectileEffects) effects.set(skill, actions);
     for (const [skill, actions] of this.pointEffects) effects.set(skill, actions);
     for (const [skill, duration] of this.pointDurations) durations.set(skill, duration);
-    return { spawns, effects, loaded, durations, models: new Map(), values: this.values };
+    return {
+      spawns,
+      effects,
+      loaded,
+      rendererVfx: new Map(),
+      durations,
+      models: new Map(),
+      values: this.values,
+    };
   }
 
   private queue(skill: string): void {
@@ -239,7 +271,7 @@ class SpawnReader {
     const start = action.start / frameRate;
     switch (action.kind) {
       case 'spawn':
-        return this.spawn(action, start, host);
+        return this.spawn(action, frameRate, start, host);
       case 'projectile':
         return this.launch(action, start, host);
       case 'finishOwner': {
@@ -261,6 +293,22 @@ class SpawnReader {
         return this.shake(action, start, host);
       case 'effect':
         return this.pointEffect(action, frameRate, start);
+      case 'sound': {
+        const { event, stopFade, interrupt, interruptFade } = action;
+        const at = anchorOf(action.target);
+        if (!at) return this.skips.add(`a sound on ${targetName(action.target)}`);
+        const end = action.end / frameRate;
+        return { kind: 'sound', start, end, event, at, stopFade, interrupt, interruptFade };
+      }
+      case 'voice': {
+        const { trigger, interrupt } = action;
+        if (action.target.kind !== 'owner') {
+          return this.skips.add(`a line of ${targetName(action.target)}`);
+        }
+        return { kind: 'voice', start, trigger, interrupt };
+      }
+      case 'damage':
+        return this.hit(action, start);
       case 'animatorParam': {
         const model = this.reading && this.skillModels.get(this.reading);
         const animator = model ? this.entities?.models[model]?.animator : undefined;
@@ -271,6 +319,40 @@ class SpawnReader {
       default:
         return undefined;
     }
+  }
+
+  // What is heard of a hit: on its target, or on whatever its hit box reaches. The viewer's own
+  // search for bodies stands for the hit box's, which finds entities of the other side
+  private hit(action: Action<'damage'>, start: number): SkillSpawnAction | undefined {
+    const { target, sounds } = action;
+    if (sounds.length === 0) return undefined;
+    let search: HGRPSearch | undefined;
+    if (target.kind === 'search') search = target.search;
+    else if (target.kind === 'context') {
+      const found = this.searches.filter(
+        ({ key, start: from }) => key === target.key && from <= action.start,
+      );
+      search = found.at(-1)?.search;
+    } else {
+      const around = anchorOf(target);
+      if (!around) return this.skips.add(`a hit on ${targetName(target)}`);
+      return { kind: 'hit', start, sounds, shapes: undefined, around };
+    }
+    if (search?.finder.kind === 'mainTarget') {
+      return { kind: 'hit', start, sounds, shapes: undefined, around: 'target' };
+    }
+    if (search?.finder.kind !== 'hitBox') return this.skips.add('a hit on what no hit box finds');
+    const { shapes } = search.finder;
+    // All about the caster's root, or all about what the search is centered on
+    const [{ positionRef }] = shapes;
+    const around = positionRef === 0 ? 'owner' : anchorOf(search.center);
+    const placed = shapes.every(
+      (shape) => shape.positionRef === positionRef && shape.positionMount === 'None',
+    );
+    if (!placed || positionRef > 1 || !around) return this.skips.add('a hit box on a mount');
+    const volumes = shapes.flatMap((shape) => hitShapeOf(shape) ?? []);
+    if (volumes.length === 0) return this.skips.add('a hit box sized at run time');
+    return { kind: 'hit', start, sounds, shapes: volumes, around };
   }
 
   // A camera impulse: a 2D shake shakes the view wherever the camera is; another starts at the
@@ -299,9 +381,10 @@ class SpawnReader {
     };
   }
 
-  // An effect played on a target point rather than on the host (the cast's target or a context
-  // target): an entity stands at the point for as long as the effect plays, the effect on its
-  // root. An effect on the host inside a branch the runtime decides is left out:
+  // An effect following an entity the cast spawned is worn by its renderers (its particles are
+  // not drawn). Any other is played on a target point rather than on the host (the cast's target
+  // or a context target): an entity stands at the point for as long as the effect plays, the
+  // effect on its root. An effect on the host inside a branch the runtime decides is left out:
   // SkillEffectSystem plays the host's timeline, which has no branches.
   private pointEffect(
     action: Action<'effect'>,
@@ -317,8 +400,18 @@ class SpawnReader {
       return this.skips.add(`an effect from ${targetName(source)}`);
     }
     if (!effect.name) return this.skips.add('no effect name');
-    if (effect.move !== 'stationary') return this.skips.add('an effect following a target point');
     const anchor = anchorOf(target)!;
+    const onSpawned = target.kind === 'context' && this.spawnedKeys.has(target.key);
+    if (onSpawned && effect.move === 'followTarget') {
+      return {
+        kind: 'wear',
+        start,
+        end: effect.release.byAction ? action.end / frameRate : undefined,
+        effect: effect.name,
+        on: anchor,
+      };
+    }
+    if (effect.move !== 'stationary') return this.skips.add('an effect following a target point');
     // A point has no rotation: the effect looks along world +z unless it looks from its source
     let facing: SkillSpawnDirection;
     switch (effect.direction) {
@@ -507,7 +600,10 @@ class SpawnReader {
 
   // A search whose targets are kept under `key`
   private find(key: string, search: HGRPSearch, start: number): SkillSpawnAction | undefined {
-    if (search.centerMount !== null) return this.skips.add('find around a mount of its center');
+    // The mount None is the entity's root, where a center with no mount stands too
+    if (search.centerMount !== null && search.centerMount !== 'None') {
+      return this.skips.add('find around a mount of its center');
+    }
     const center = anchorOf(search.center);
     const owner = anchorOf(search.owner);
     const finder = this.finder(search, owner);
@@ -597,7 +693,12 @@ class SpawnReader {
   }
 
   // An ability entity born
-  private spawn(action: Action<'spawn'>, start: number, host: Host): SkillSpawnAction | undefined {
+  private spawn(
+    action: Action<'spawn'>,
+    frameRate: number,
+    start: number,
+    host: Host,
+  ): SkillSpawnAction | undefined {
     const template = this.battle.abilityEntities[action.entity];
     if (!template) return this.skips.add('ability entity template not in the export');
     if (typeof template.lifetime === 'object') {
@@ -610,6 +711,8 @@ class SpawnReader {
         return this.skips.add('entity lifetime from a dynamic blackboard value');
       lifetime = duration;
     }
+    if (action.diesWithAction)
+      lifetime = Math.min(lifetime, (action.end - action.start) / frameRate);
     if (action.offsetAlongDirection) return this.skips.add('born offset along a direction');
     if (action.onClosestMeshPoint) return this.skips.add('born on the closest mesh point');
     if (action.turnedFromBone) return this.skips.add('born turned from a bone');
@@ -669,6 +772,7 @@ class SpawnReader {
       kind: 'entity',
       start,
       entity: { id: action.entity, lifetime, tags: template.tags, ...(follows ? { follows } : {}) },
+      ...(action.keptAs ? { key: action.keptAs } : {}),
       skill,
       at,
       facing,
@@ -730,13 +834,16 @@ class SpawnReader {
     start: number,
     host: Host,
   ): SkillSpawnAction | undefined {
-    const projectile = this.projectile(action.projectile, this.handed(action.handed));
+    const projectile = this.projectile(action.projectile, this.handed(action.handed), action);
     if (typeof projectile === 'string') return this.skips.add(projectile);
     const { casts } = action;
-    if (casts.launch || casts.hit || casts.block) {
-      this.skips.add('projectile skills on launch / hit / block not cast');
+    if (casts.launch || casts.block) {
+      this.skips.add('projectile skills on launch / block not cast');
     }
-    if (casts.reach || casts.finish) this.skips.add('projectile skills on reach / finish not cast');
+    if (casts.hit || casts.reach) {
+      this.skips.add('projectile skills on hit / reach only heard, not cast');
+    }
+    if (casts.finish) this.skips.add('projectile skills on finish not cast');
     if (action.from.random || action.to.random) this.skips.add('random emit / hit offset left out');
 
     // A point searched for at the launch is kept under a name of its own, then launched at
@@ -815,11 +922,15 @@ class SpawnReader {
 
   // A projectile template in SkillSpawnSystem's terms, its main and launch effects read as the
   // timeline of the skill it casts; or why it is left out
-  private projectile(id: string, handed: ReadonlyMap<string, number>): ProjectileTemplate | Skip {
-    const key = `${id}|${JSON.stringify([...handed].sort())}`;
+  private projectile(
+    id: string,
+    handed: ReadonlyMap<string, number>,
+    { hitSkill, reachSkill }: Pick<Action<'projectile'>, 'hitSkill' | 'reachSkill'>,
+  ): ProjectileTemplate | Skip {
+    const key = `${id}|${hitSkill}|${reachSkill}|${JSON.stringify([...handed].sort())}`;
     const known = this.projectiles.get(key);
     if (known) return known;
-    const resolved = this.readProjectile(id, handed);
+    const resolved = this.readProjectile(id, handed, hitSkill, reachSkill);
     this.projectiles.set(key, resolved);
     return resolved;
   }
@@ -828,13 +939,15 @@ class SpawnReader {
   private readProjectile(
     id: string,
     handed: ReadonlyMap<string, number>,
+    hitSkill: string | null,
+    reachSkill: string | null,
   ): ProjectileTemplate | Skip {
     const template = this.battle.projectiles[id];
     if (!template) return 'projectile template not in the export';
     if (template.segmented) return 'projectile moves in segments';
     const mode = template.motion;
     if (!mode) return 'projectile has no move mode';
-    const values = [mode.speed, template.finishDuration, template.finishDistance];
+    const values = [mode.speed, template.finishDuration, template.finishDistance, template.radius];
     // A value is the template's, or one its launch hands it
     const num = (value: HGRPValue) => (typeof value === 'number' ? value : handed.get(value.key)!);
     let motion: ProjectileMotion;
@@ -901,6 +1014,13 @@ class SpawnReader {
       ...template.effects.launch.map((effect) => this.projectileEffect(effect, 0, once)),
     ].flatMap((effect) => (effect ? [effect] : []));
     this.projectileEffects.set(skill, effects);
+    const { launch, loop, hit, reach, finish } = template.sounds;
+    const onHit: SkillSpawnAction[] = hit
+      ? [{ kind: 'hit', start: 0, sounds: [hit], shapes: undefined, around: 'target' }]
+      : [];
+    const onReach: SkillSpawnAction[] = [];
+    if (hitSkill) this.landings.push({ skill: hitSkill, into: onHit });
+    if (reachSkill) this.landings.push({ skill: reachSkill, into: onReach });
     return {
       id,
       motion,
@@ -912,6 +1032,15 @@ class SpawnReader {
       finishDuration: num(template.finishDuration),
       finishDistance: num(template.finishDistance),
       skill,
+      radius: num(template.radius),
+      sounds: {
+        launch: launch ?? undefined,
+        loop: loop ?? undefined,
+        reach: reach ?? undefined,
+        finish: finish ?? undefined,
+      },
+      onHit,
+      onReach,
     };
   }
 
@@ -929,6 +1058,17 @@ class SpawnReader {
     return anchor === 'owner' && host === 'spawned' ? ROOT_MOUNTS : this.characterMounts;
   }
 }
+
+// Of a skill's actions, those that make it heard and what they are decided by: what else the skills
+// cast by projectiles as they land would do is not played
+const HEARD: readonly SkillSpawnAction['kind'][] = ['sound', 'hit', 'find', 'keep', 'value'];
+const heardOf = (actions: readonly SkillSpawnAction[]): SkillSpawnAction[] =>
+  actions.flatMap((action): SkillSpawnAction[] => {
+    if (action.kind === 'branch') {
+      return [{ ...action, then: heardOf(action.then), else: heardOf(action.else) }];
+    }
+    return HEARD.includes(action.kind) ? [action] : [];
+  });
 
 // A target -> what it stands on: the host's own skill's target point, its owner, the character
 // (the source of the chain, the main character the player controls), or the targets kept under
@@ -1039,6 +1179,12 @@ function standsOn(action: SkillSpawnAction): string[] {
       return keyOf(action.center);
     case 'keep':
       return keyOf(action.from);
+    case 'wear':
+      return keyOf(action.on);
+    case 'sound':
+      return keyOf(action.at);
+    case 'hit':
+      return keyOf(action.around);
     default:
       return [];
   }

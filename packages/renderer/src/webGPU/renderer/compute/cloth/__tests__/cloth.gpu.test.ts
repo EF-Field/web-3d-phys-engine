@@ -565,7 +565,8 @@ describe('palette_patch.wgsl', () => {
     ];
     await compute.run({ cloth: [job] });
     const world = await read(clothOwner(job), 'world');
-    const palette = await read(instanceKey(job, 's0'), 'palette');
+    // A skin first uploaded writes its first buffer
+    const palette = await read(instanceKey(job, 's0'), 'palette0');
     // world[1] × translate(-0.5): the rotation kept, the translation moved by -0.5 along it
     const m = world.subarray(16, 32);
     const expected = [

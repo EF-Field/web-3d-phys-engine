@@ -76,8 +76,6 @@ export interface CameraControlConfig {
     target: string | undefined;
     // From behind the target, or from its eyes (EyesComponent, systems/rendering/firstPerson.ts)
     view: 'third' | 'first';
-    // Whether the wheel goes on from the nearest distance into the first person, and out of it
-    wheelChangesView: boolean;
     // The point of the target the camera looks at, in its model space
     offset: Vec3;
     distance: number;
@@ -227,7 +225,6 @@ export const DEFAULT_CAMERA_CONTROLS: Record<CameraControlMode, CameraControlCon
     follow: {
       target: undefined,
       view: 'third',
-      wheelChangesView: true,
       offset: [0, 1.4, 0],
       distance: 3.5,
       minDistance: 1,

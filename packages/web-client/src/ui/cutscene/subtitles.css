@@ -1,0 +1,47 @@
+/* Under the workbench's panels, over the picture and its bars. What lies along the bottom of the
+   screen (a transport bar) moves the lines up by --cutscene-subtitles-bottom. */
+#cutscene-subtitles-root {
+  position: fixed;
+  z-index: 800;
+  left: calc(env(safe-area-inset-left, 0px) + 16px);
+  right: calc(env(safe-area-inset-right, 0px) + 16px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--cutscene-subtitles-bottom, 5vh));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2em;
+  pointer-events: none;
+  font-family: system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: clamp(16px, 1vw + 1vh, 34px);
+  line-height: 1.4;
+  text-align: center;
+  color: #fff;
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 0.9),
+    0 1px 6px rgba(0, 0, 0, 0.7);
+}
+
+#cutscene-subtitles-root[hidden] {
+  display: none;
+}
+
+.cutscene-subtitle-speaker,
+.cutscene-subtitle-text {
+  max-width: min(100%, 36em);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.cutscene-subtitle-speaker {
+  font-size: 0.8em;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.cutscene-subtitle-speaker:empty {
+  display: none;
+}
+
+.cutscene-subtitle-text {
+  white-space: pre-line;
+}

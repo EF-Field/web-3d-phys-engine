@@ -34,7 +34,7 @@ export class FlinchSystem extends System {
       const level = Math.min(Math.floor(share * levels.length), levels.length - 1);
       if (flinch.left > 0 && level <= flinch.level) continue;
       const moves = levels[level];
-      const move = moves[Math.floor(Math.random() * moves.length)];
+      const move = moves[Math.floor(this.world.replay.random() * moves.length)];
       graph.trigger(move.trigger);
       flinch.level = level;
       flinch.left = move.seconds;

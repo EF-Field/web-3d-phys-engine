@@ -1,22 +1,12 @@
 import { clipMotionWay } from '@animation/clip/motion';
 import { type AnimProgram, compileAnimGraph } from '@animation/graph/program';
-import { attachHumanoidRig } from '@animation/humanoid/binding';
 import type { MovementTuning } from '@ecs/components/movement/CharacterMovementComponent';
 import type { WanderAct, WanderProps } from '@ecs/components/movement/WanderComponent';
-import { WeatherExposureComponent } from '@ecs/components/environment/WeatherExposureComponent';
-import { Mesh3DComponent } from '@ecs/components/physics/mesh/Mesh3DComponent';
-import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
-import { AnimGraphComponent } from '@ecs/components/rendering/AnimGraphComponent';
-import { ModelBoundsComponent } from '@ecs/components/rendering/ModelBoundsComponent';
-import { MeshRenderComponent } from '@ecs/components/rendering/render/MeshRenderComponent';
-import { SkeletonComponent } from '@ecs/components/rendering/SkeletonComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { roam, roamGraph } from '@ecs/entities/roamer';
 import { type ByteSource, readJson } from '@renderer/assets/download';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
-import { modelBounds } from '@renderer/assets/modelBounds';
-import { AssetLoader, type AssetLoadProgress } from '@renderer/webGPU/core/AssetLoader';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import type { HGRPAssetSet } from '../assets/assetSet';
 import {
@@ -25,12 +15,10 @@ import {
   type HGRPEnemyRow,
 } from '../formats/enemies';
 import type { HGRPMovementSettings } from '../formats/gameplaySettings';
-import type { HGRPPreset } from '../formats/preset';
 import { HGRP_ENEMY_DENSITY } from '../physique/data';
 import { hgrpMovementTuning } from '../readers/movement';
 import type { HGRPBreakable } from './breakable';
-import type { HGRPLoadProgress } from './character';
-import { loadHGRPModel } from './model';
+import type { HGRPLibraryModel } from './libraryModel';
 
 // The set's enemies (`_enemies/`, formats/enemies.ts): models on skeletons of their own, so they go
 // about on their own clips (ecs `roam`) and take no character's.
@@ -43,16 +31,9 @@ export interface HGRPEnemyLibrary {
 
 type EnemyGait = 'stand' | 'walk' | 'run';
 
-export interface HGRPEnemySource {
-  id: string;
-  assetId: string;
+// Its clips are named: its loops by what they are, its moves by their own names
+export interface HGRPEnemySource extends HGRPLibraryModel {
   row: HGRPEnemyRow;
-  model: ByteSource;
-  preset: ByteSource;
-  avatar?: { file: ByteSource; binding: ByteSource };
-  // Its loops by what they are, its moves by their own names
-  clips: { name: string; source: ByteSource }[];
-  textures: Readonly<Record<string, ByteSource>>;
 }
 
 // A move's name in the enemy's clips and its graph: its file's
@@ -126,60 +107,6 @@ export async function openHGRPEnemyLibrary(
       };
     },
   };
-}
-
-/**
- * Loads an enemy's model and clips and puts it in the world, hidden and standing at the origin.
- * `onProgress` hears nothing when the model is loaded already, or another call is loading it.
- */
-export async function loadHGRPEnemy(
-  world: World,
-  source: HGRPEnemySource,
-  onProgress?: (progress: HGRPLoadProgress) => void,
-): Promise<Entity> {
-  const { assetId } = source;
-  let downloaded: AssetLoadProgress | undefined;
-  await loadHGRPModel({
-    model: source.model,
-    assetId,
-    preset: await readJson<HGRPPreset>(source.preset),
-    textures: source.textures,
-    flags: {},
-    onProgress: (progress) => {
-      downloaded = progress;
-      onProgress?.(progress);
-    },
-  });
-  if (downloaded) onProgress?.({ ...downloaded, phase: 'setup' });
-  const model = assetRegistry.getAssetDescriptor<'gltf'>(assetId)?.rawData as GLTFModel | undefined;
-  if (!model) throw new Error(`[hgrp] ${assetId} loaded but is not in the asset registry`);
-  if (source.avatar && !model.humanoid) {
-    const { file, binding } = source.avatar;
-    attachHumanoidRig(model, await readJson(file), await readJson(binding));
-  }
-  await AssetLoader.loadGLTFClips(assetId, source.clips);
-
-  const entity = world.createEntity('object');
-  entity.setLabel(source.id);
-  entity.addComponent(
-    world.createComponent(Mesh3DComponent, {
-      descriptor: { type: 'gltf', primitiveType: 'triangle-list', assetId },
-    }),
-  );
-  entity.addComponent(world.createComponent(ModelBoundsComponent, { bounds: modelBounds(model) }));
-  entity.addComponent(
-    world.createComponent(Transform3DComponent, {
-      position: [0, 0, 0],
-      rotation: [0, 0, 0],
-      scale: [1, 1, 1],
-    }),
-  );
-  entity.addComponent(world.createComponent(SkeletonComponent, {}));
-  entity.addComponent(world.createComponent(AnimGraphComponent, {}));
-  entity.addComponent(world.createComponent(WeatherExposureComponent, {}));
-  entity.addComponent(world.createComponent(MeshRenderComponent, { visible: false }));
-  world.addEntity(entity);
-  return entity;
 }
 
 /** The enemy as what breaks (makeHGRPBreakable). */

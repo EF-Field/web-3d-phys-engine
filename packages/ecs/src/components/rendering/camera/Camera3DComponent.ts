@@ -1,5 +1,6 @@
 import { Component } from '@ecs/core/ecs/Component';
 import { Resolution, Vec2, Vec3, ViewBounds } from '@ecs/types/types';
+import type { CameraFocus, ScreenCover } from '@renderer/frame/types';
 import { SerializedCamera, SerializedRay } from '@renderer/rayTracing/base/types';
 import { CameraControlMode } from './CameraControlTypes';
 
@@ -46,6 +47,10 @@ export class Camera3DComponent extends Component {
   controlMode: CameraControlMode = 'fps';
   near = 0.1;
   far = 1000;
+  // The lens' focus (lensFocus), by whoever has the view; undefined, everything is sharp
+  focus?: CameraFocus;
+  // What is laid over the picture this camera takes; undefined, nothing
+  cover?: ScreenCover;
 
   // view bounds (for ray tracing sampling)
   viewBounds: ViewBounds = {

@@ -3,6 +3,7 @@ import type { AnimationClip, AnimationChannel, AnimationSampler } from '@animati
 import type { GLTFModel, GLTFSkin } from './GltfModel';
 import type { RigNode } from '@animation/rig';
 import { nodePaths } from '@animation/rig';
+import type { ClipSkeleton } from '@animation/retarget/branch';
 import { readAccessorFloats } from './accessor';
 import { readAdditiveReferenceExtras } from '@animation/clip/additive';
 import { readClipMotionExtras } from '@animation/clip/motion';
@@ -17,6 +18,9 @@ import { readHumanoidClipExtras } from '@animation/humanoid/clip';
 // character's node hierarchy, no meshes, and one animation — is joined onto a model by node
 // PATH: the node names from the scene root down, the root itself excluded so a clip exported
 // under another prefab name still matches. It is the key the baker matched the Unity curves on.
+// A scene root is joined by its own name, `/<name>` (no path below a root starts with `/`): a
+// document whose scene holds several roots (a UE skeleton's root bone beside the mesh nodes
+// whose morph weights a clip drives) has no prefab name to strip.
 
 export function convertGLTFAnimations(
   animations: readonly Animation[],
@@ -82,6 +86,29 @@ export function convertGLTFAnimations(
   return { animations: converted, droppedChannels };
 }
 
+/** A document's node hierarchy at rest, and each node's index in it. */
+function documentSkeleton(doc: Document): ClipSkeleton & { nodeIndices: Map<Node, number> } {
+  const root = doc.getRoot();
+  const sourceNodes = root.listNodes();
+  const nodeIndices = new Map<Node, number>(sourceNodes.map((node, i) => [node, i]));
+  const nodes: RigNode[] = sourceNodes.map((node) => ({
+    name: node.getName(),
+    translation: [...node.getTranslation()] as [number, number, number],
+    rotation: [...node.getRotation()] as [number, number, number, number],
+    scale: [...node.getScale()] as [number, number, number],
+    children: node.listChildren().map((child) => nodeIndices.get(child)!),
+  }));
+  const scene = root.getDefaultScene() ?? root.listScenes()[0];
+  const roots = (scene?.listChildren() ?? []).map((node) => nodeIndices.get(node)!);
+  return { nodes, roots, nodeIndices };
+}
+
+/** The skeleton a clip document was baked on. */
+export function clipDocumentSkeleton(doc: Document): ClipSkeleton {
+  const { nodes, roots } = documentSkeleton(doc);
+  return { nodes, roots };
+}
+
 /**
  * Extract the posing data a static load throws away: the node hierarchy (kept as local TRS
  * so animation channels can drive t/r/s independently), the skins' joint lists and inverse
@@ -98,19 +125,7 @@ export function extractGLTFRig(doc: Document, posed = false): Partial<GLTFModel>
     return {};
   }
 
-  const sourceNodes = root.listNodes();
-  const nodeIndices = new Map<Node, number>(sourceNodes.map((node, i) => [node, i]));
-
-  const nodes: RigNode[] = sourceNodes.map((node) => ({
-    name: node.getName(),
-    translation: [...node.getTranslation()] as [number, number, number],
-    rotation: [...node.getRotation()] as [number, number, number, number],
-    scale: [...node.getScale()] as [number, number, number],
-    children: node.listChildren().map((child) => nodeIndices.get(child)!),
-  }));
-
-  const scene = root.getDefaultScene() ?? root.listScenes()[0];
-  const roots = (scene?.listChildren() ?? []).map((node) => nodeIndices.get(node)!);
+  const { nodes, roots, nodeIndices } = documentSkeleton(doc);
 
   const skins: GLTFSkin[] = sourceSkins.map((skin) => ({
     joints: skin.listJoints().map((joint) => nodeIndices.get(joint)!),
@@ -141,6 +156,7 @@ function documentNodePaths(doc: Document): Map<Node, string> {
   const root = doc.getRoot();
   const scene = root.getDefaultScene() ?? root.listScenes()[0];
   for (const node of scene?.listChildren() ?? []) {
+    paths.set(node, `/${node.getName()}`);
     visit(node, '');
   }
   return paths;
@@ -170,7 +186,9 @@ export function modelNodePaths(model: GLTFModel): Map<string, number> {
   if (!model.nodes || !model.roots) {
     throw new Error('the model carries no node hierarchy to join clips onto');
   }
-  return nodePaths(model.nodes, model.roots);
+  const paths = nodePaths(model.nodes, model.roots);
+  for (const root of model.roots) paths.set(`/${model.nodes[root].name}`, root);
+  return paths;
 }
 
 // Append a clip document's animations to a rigged model, channels re-addressed to the model's

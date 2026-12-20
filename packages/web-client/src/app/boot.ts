@@ -14,6 +14,8 @@ import { combatSystems } from '@ecs/systems/combat/bundle';
 import { environmentSystems } from '@ecs/systems/environment/bundle';
 import { Input3DSystem } from '@ecs/systems/interaction/Input3DSystem';
 import { LifecycleSystem } from '@ecs/systems/core/LifecycleSystem';
+import { audioSystems } from '@ecs/systems/audio/bundle';
+import { cutsceneSystems } from '@ecs/systems/cutscene/bundle';
 import { movementSystems } from '@ecs/systems/movement/bundle';
 import { physicsSystems } from '@ecs/systems/physics/bundle';
 import { PooledPropBackend } from '@ecs/systems/physics/props/pooledBackend';
@@ -21,6 +23,8 @@ import { cameraSystems, renderSystems } from '@ecs/systems/rendering/bundle';
 import { paramDefaults } from '@renderer/params/schema';
 import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
+import type { EngineServices } from '@ecs/core/worker/engineWorkers';
+import type { ServicePool } from '@workers/pool';
 import { Game } from '../game/Game';
 import { createBackdrop, floorSettings } from '../stages/backdrop';
 import { CAMERA_HANDLING_PARAMS } from '../ui/camera/handling';
@@ -48,7 +52,8 @@ export interface DebugChrome {
 }
 
 export interface AppOptions {
-  stage: (world: World) => Promise<StageSetup | undefined>;
+  // `workers`: the engine's worker pool, for a stage's own work off the main thread
+  stage: (world: World, workers: ServicePool<EngineServices>) => Promise<StageSetup | undefined>;
   camera?: CameraConfig;
   debugChrome?: DebugChrome;
   // Scene-space debug aids: whether the world axes at the origin show at start (the stage may
@@ -86,9 +91,11 @@ export async function bootApp({
         propChecks: new URLSearchParams(window.location.search).has('propChecks'),
       }),
       movementSystems(),
+      cutsceneSystems(),
       combatSystems(),
       animationSystems(),
       environmentSystems(),
+      audioSystems(),
       cameraSystems({ targetIndicator }),
       renderSystems({ rootElement, rendererExtensions }),
     ]),
@@ -109,7 +116,7 @@ export async function bootApp({
   floorSettings.axes = coordinate;
   createBackdrop(world);
 
-  const setup = await stage(world);
+  const setup = await stage(world, game.workers);
 
   const chrome = setup?.ownsUI ? undefined : debugChrome;
   chrome?.register(world);

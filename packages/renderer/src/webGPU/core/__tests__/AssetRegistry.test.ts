@@ -48,6 +48,21 @@ describe('AssetRegistry lifetime', () => {
     expect(evicted).toEqual([]);
   });
 
+  it('keeps an asset a loader found loaded, until a user of it goes', () => {
+    const { assets, evicted } = registry();
+    expect(assets.reuse('a')).toBe(false);
+    assets.register('a', {} as never, { type: 'gltf', dependencies: [] });
+    assets.acquire('a');
+    assets.release('a');
+    expect(assets.reuse('a')).toBe(true);
+    assets.collect();
+    expect(evicted).toEqual([]);
+    assets.acquire('a');
+    assets.release('a');
+    assets.collect();
+    expect(evicted).toEqual(['a']);
+  });
+
   it('never evicts an asset no one has used yet, nor a persistent one', () => {
     const { assets, evicted } = registry();
     assets.register('loaded_ahead', {} as never, { type: 'gltf', dependencies: [] });

@@ -43,13 +43,13 @@ export interface AnimContribution {
   // included); outside any state, the graph's own clock
   state: string | undefined;
   elapsed: number;
-  // Where the clip's carried frame (AnimationClip.frame) starts from: the frame it carries is
-  // this transform composed with the clip's own; none is the identity
-  origin?: ClipOrigin;
+  // Where the clip stands the character now; absent, where its carried frame
+  // (AnimationClip.frame) does
+  stance?: ClipStance;
 }
 
-/** A transform of a carried frame in the model's space: rotate, then translate. */
-export interface ClipOrigin {
+/** Where a character's own frame stands in the model's space: rotate, then translate. */
+export interface ClipStance {
   translation: vec3;
   rotation: quat;
 }
@@ -441,6 +441,8 @@ export class AnimGraphInstance {
   private clock = 0;
   private phase: PhaseClock = Number.NaN;
   private clockFrom = 0;
+  /** How many times the playhead was sought: a clock that moved by a seek played nothing between. */
+  seeks = 0;
   private phaseFrom: PhaseClock = Number.NaN;
   private readonly machines: MachineState[];
   // The longest inertialization an inertial transition asked since the last take
@@ -567,6 +569,11 @@ export class AnimGraphInstance {
     return duration;
   }
 
+  /** Lets the pose shown before this graph took over decay into its own over `seconds`. */
+  blendIn(seconds: number): void {
+    this.inertialization = seconds;
+  }
+
   /**
    * Starts over as a new instance would: parameters at their defaults, every state machine in
    * its entry state, every clock at 0 — an Animator enabled again after its object was
@@ -584,6 +591,7 @@ export class AnimGraphInstance {
 
   /** Moves every playing clock to `seconds` and ends every crossfade: a seek of the playhead. */
   seek(seconds: number): void {
+    this.seeks++;
     this.clock = this.clockFrom = seconds;
     this.phase = this.phaseFrom = Number.NaN;
     for (const machine of this.machines) {

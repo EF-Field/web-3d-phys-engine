@@ -101,6 +101,52 @@ describe('external glTF clips', () => {
     expect(model.animations?.map((clip) => clip.name)).toEqual(['gacha', 'gacha']);
   });
 
+  it('joins the roots of a scene with several by their names', () => {
+    // A UE skeleton's root bone and a mesh node beside it, both scene roots
+    const model: GLTFModel = {
+      meshes: [],
+      instances: [],
+      nodes: [node('Root', [1]), node('Bip001'), node('2_MI_Face')],
+      roots: [0, 2],
+      skins: [],
+    };
+    const doc = new Document();
+    const root = doc.createNode('Root');
+    root.addChild(doc.createNode('Bip001'));
+    const face = doc.createNode('2_MI_Face');
+    const other = doc.createNode('3_MI_Up');
+    const scene = doc.createScene('scene');
+    for (const top of [root, face, other]) scene.addChild(top);
+    const buffer = doc.createBuffer();
+    const input = doc
+      .createAccessor()
+      .setType('SCALAR')
+      .setArray(new Float32Array([0, 1]))
+      .setBuffer(buffer);
+    const output = doc
+      .createAccessor()
+      .setType('SCALAR')
+      .setArray(new Float32Array([0, 1]))
+      .setBuffer(buffer);
+    const sampler = doc.createAnimationSampler().setInput(input).setOutput(output);
+    const animation = doc.createAnimation('pose').addSampler(sampler);
+    for (const [target, path] of [
+      [root, 'translation'],
+      [face, 'weights'],
+      [other, 'weights'],
+    ] as const) {
+      animation.addChannel(
+        doc.createAnimationChannel().setTargetNode(target).setTargetPath(path).setSampler(sampler),
+      );
+    }
+    const { attached, droppedChannels } = attachGLTFClips(model, doc);
+    expect(attached[0].channels).toEqual([
+      { node: 0, path: 'translation', sampler: 0 },
+      { node: 2, path: 'weights', sampler: 0 },
+    ]);
+    expect(droppedChannels).toBe(1);
+  });
+
   it('refuses a model without a node hierarchy', () => {
     expect(() => attachGLTFClips({ meshes: [], instances: [] }, clipDocument())).toThrow(
       /node hierarchy/,
