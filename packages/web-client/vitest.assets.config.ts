@@ -43,7 +43,9 @@ export default defineConfig({
           args: [
             '--enable-unsafe-webgpu',
             '--enable-gpu',
-            '--use-angle=metal',
+            ...(process.platform === 'darwin'
+              ? ['--use-angle=metal']
+              : ['--use-angle=d3d11', '--disable-dawn-features=use_dxc']),
             '--ignore-gpu-blocklist',
           ],
         },

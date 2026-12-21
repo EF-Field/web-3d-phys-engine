@@ -77,7 +77,7 @@ class PosedCharacter {
     this.layout = JSON.parse(readFileSync(files.layout, 'utf8'));
     const animator: AnimatorFile = JSON.parse(readFileSync(files.animator, 'utf8'));
     const clipName = files.clip
-      .split('/')
+      .split(/[\\/]/)
       .pop()!
       .replace(/\.glb$/, '');
     const state = animator.states.find((candidate) => candidate.clip === clipName);
