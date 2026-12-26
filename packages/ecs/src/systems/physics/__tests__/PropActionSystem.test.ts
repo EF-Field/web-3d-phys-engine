@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { CastEffectsComponent } from '../../../components/combat/CastEffectsComponent';
+import { PropActionsComponent } from '../../../components/physics/PropActionsComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { WakeEmitterComponent } from '../../../components/physics/WakeEmitterComponent';
 import { World } from '../../../core/ecs/World';
 import { PropActionSystem } from '../PropActionSystem';
 
 describe('PropActionSystem wakes', () => {
-  it('stirs the air with a weapon only while its wielder sweeps', () => {
+  it('stirs the air with a weapon only while its wielder sweeps', async () => {
     (World as unknown as { instance: World | null }).instance = null;
     const world = new World();
     const system = new PropActionSystem();
     world.addSystem(system);
+    await world.initSystems();
+    const { actions } = world.single(PropActionsComponent)!;
     const wielder = world.createEntity('object');
     const strikes = new CastEffectsComponent();
     wielder.addComponent(strikes);
@@ -31,7 +34,7 @@ describe('PropActionSystem wakes', () => {
     };
     step(0);
     step(0.05);
-    expect(system.actions.sources).toHaveLength(0);
+    expect(actions.sources).toHaveLength(0);
     strikes.active.push({
       effect: { kind: 'sweep', tier: 'attack', share: 0 },
       seconds: Infinity,
@@ -39,7 +42,7 @@ describe('PropActionSystem wakes', () => {
     });
     step(0.1);
     step(0.15);
-    expect(system.actions.sources).toHaveLength(1);
-    expect(system.actions.sources[0].velocity[0]).toBeCloseTo(3, 5);
+    expect(actions.sources).toHaveLength(1);
+    expect(actions.sources[0].velocity[0]).toBeCloseTo(3, 5);
   });
 });

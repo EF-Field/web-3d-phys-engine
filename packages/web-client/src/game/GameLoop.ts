@@ -11,6 +11,9 @@ import { TickWindow } from './tickWindow';
  */
 export class GameLoop {
   private isRunning: boolean = false;
+  // A caller outside the loop advances the frames itself (a still capture): start() leaves the
+  // live rAF and logic timers off.
+  private manual: boolean = false;
   private lastTime: number = 0;
   private renderTickId: number = 0;
   private logicTimerId: NodeJS.Timeout | null = null;
@@ -73,8 +76,14 @@ export class GameLoop {
     );
   }
 
+  /** Stills advance frames themselves; the live loop stays off until manual is cleared. */
+  setManual(manual: boolean): void {
+    this.manual = manual;
+    if (manual) this.stop();
+  }
+
   start(): void {
-    if (this.isRunning) return;
+    if (this.isRunning || this.manual) return;
 
     this.isRunning = true;
     this.lastTime = performance.now();

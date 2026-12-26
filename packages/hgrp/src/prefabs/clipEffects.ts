@@ -12,12 +12,13 @@ import { clipEffectsCaughtUp } from '@ecs/systems/rendering/particles/settled';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
 import { nodePaths } from '@animation/rig';
 import { ENTITY_VFX_RENDERER_NORMAL } from '@renderer/assets/vfx/entityTypes';
-import type { HGRPVfxDisplayConfig, HGRPVfxTriggers, VfxEffect } from '@renderer/assets/vfx/types';
+import type { VfxEffect } from '@renderer/assets/vfx/types';
 import { afterPresentedFrames } from '@renderer/frame/presented';
 
 import { hgrpPlayingNow } from './animator';
 import type { HGRPContent } from '../content';
-import type { HGRPCharacter } from './character';
+import type { HGRPVfxDisplayConfig, HGRPVfxTriggers } from '../formats/vfxTriggers';
+import { type HGRPCharacter, hgrpCharacterModel } from './character';
 
 // The effects a character's clips bring (`<actor>/vfx.json`, hgrp-cook vfx): its
 // triggers become the character entity's ClipEffectsComponent, which ClipEffectSystem plays
@@ -176,7 +177,9 @@ export function prepareHGRPClipEffects(
     names.map((name) =>
       effects
         .load(name, character.label)
-        .then(async ({ effect, resources, materials }) => {
+        .then(async (loaded) => {
+          if (!loaded) return;
+          const { effect, resources, materials } = loaded;
           if (host && onHelper.has(name))
             await loadRendererVfx(content, character, host, effect.entityVfx);
           if (ofPerformance.has(name) && heldByCamera(effect)) return;
@@ -212,12 +215,26 @@ export async function loadRendererVfx(
       .map((name) =>
         effects
           .loadEntity(name, character.label)
-          .then(({ asset }) => host.register(asset))
+          .then((loaded) => loaded && host.register(loaded.asset))
           .catch((error: unknown) => {
             console.error(`[hgrp] ${character.label}: entity effect ${name} failed to load`, error);
           }),
       ),
   );
+}
+
+/**
+ * Has the character's clip effects be what `content.effects` now gives: the ones held go, and
+ * those of every clip attached load again, to spawn where the playing clip has them.
+ */
+export async function reloadHGRPClipEffects(
+  content: HGRPContent,
+  character: HGRPCharacter,
+): Promise<void> {
+  clipEffectsOf(character)?.effects.clear();
+  restartHGRPClipEffects(character);
+  const clips = hgrpCharacterModel(character)?.animations ?? [];
+  await Promise.all(clips.map(({ name }) => prepareHGRPClipEffects(content, character, name)));
 }
 
 /** The effects the character's display config plays (vfx.json), undefined without one. */
@@ -250,9 +267,13 @@ export function restartHGRPClipEffects(character: HGRPCharacter): void {
  * its clip's playhead (a far seek catches up over a few frames), so a picture taken after it
  * shows the effects the paused clip holds.
  */
-export async function hgrpEffectsSettled(world: World, content: HGRPContent): Promise<void> {
+export async function hgrpEffectsSettled(
+  world: World,
+  content: HGRPContent,
+  waitFrames: (count: number) => Promise<void> = afterPresentedFrames,
+): Promise<void> {
   await content.effects.settled();
   for (let frame = 0; frame < CATCH_UP_FRAMES && !clipEffectsCaughtUp(world); frame++) {
-    await afterPresentedFrames(1);
+    await waitFrames(1);
   }
 }

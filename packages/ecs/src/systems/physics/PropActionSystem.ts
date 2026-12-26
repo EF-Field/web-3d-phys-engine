@@ -4,6 +4,10 @@ import { mat4, vec3 } from 'gl-matrix';
 import { CastEffectsComponent } from '../../components/combat/CastEffectsComponent';
 import { AirWaveComponent } from '../../components/physics/AirWaveComponent';
 import { ForceFieldComponent } from '../../components/physics/ForceFieldComponent';
+import {
+  PropActionsComponent,
+  type PropFrameActions,
+} from '../../components/physics/PropActionsComponent';
 import { WaveComponent, waveFront, waveSpeed } from '../../components/physics/WaveComponent';
 import { VortexComponent } from '../../components/physics/VortexComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
@@ -21,37 +25,9 @@ import {
   forceFieldSource,
 } from '../../entities/areaEffects/forceField';
 import { resolveGLTFModel } from '../animation/skeletonModel';
-import type { AirSource } from './propAir';
-import type {
-  AirWaveInput,
-  BlastInput,
-  HoldInput,
-  KickInput,
-  SweepInput,
-  VortexInput,
-  WindInput,
-} from './props/protocol';
 
 /**
- * What acts on the loose props this frame, for the prop simulation (PropWorldSystem): the moving
- * air — every wake point at its velocity since the last frame — the blast waves running, the
- * kicks dealt, the blades sweeping and the vortices turning, the force fields they lie in, and the
- * sweep strikes going on.
- */
-export interface PropFrameActions {
-  sources: AirSource[];
-  blasts: BlastInput[];
-  kicks: KickInput[];
-  sweeps: SweepInput[];
-  holds: HoldInput[];
-  airWaves: AirWaveInput[];
-  vortices: VortexInput[];
-  winds: WindInput[];
-  strikes: number[];
-}
-
-/**
- * Gathers what acts on the loose props this frame (PropFrameActions) from the frame's final
+ * Gathers what acts on the loose props this frame (PropActionsComponent) from the frame's final
  * poses, what the casts and moves did to the world (WorldActionsComponent: the wakes' air, each
  * kick and blade sweep dealt since the last frame) and what is in it now: the force fields laid
  * in it (ForceFieldComponent), the air waves flying (AirWaveComponent), the vortices turning
@@ -61,24 +37,30 @@ export interface PropFrameActions {
 export class PropActionSystem extends System {
   static readonly systemName = 'PropActionSystem';
 
-  readonly actions: PropFrameActions = {
-    sources: [],
-    blasts: [],
-    kicks: [],
-    sweeps: [],
-    holds: [],
-    airWaves: [],
-    vortices: [],
-    winds: [],
-    strikes: [],
-  };
-  // The serial of the last action of each scene's actions dealt to the props
-  private readonly taken = new WeakMap<WorldActionsComponent, number>();
+  // On the scene's PropActionsComponent, which this system lays and takes away
+  private actions!: PropFrameActions;
+  private actionsEntity: Entity | null = null;
   private readonly placement = mat4.create();
   private readonly point = vec3.create();
 
   constructor() {
     super(PropActionSystem.systemName, SystemPriorities.PROP_ACTIONS, 'render');
+  }
+
+  init(): void {
+    super.init();
+    const entity = this.world.createEntity('other');
+    entity.addComponent(this.world.createComponent(PropActionsComponent, undefined));
+    this.world.addEntity(entity);
+    this.actionsEntity = entity;
+    this.actions = entity.getComponent<PropActionsComponent>(
+      PropActionsComponent.componentName,
+    ).actions;
+  }
+
+  destroy(): void {
+    if (this.actionsEntity) this.world.removeEntity(this.actionsEntity);
+    this.actionsEntity = null;
   }
 
   update(deltaTime: number): void {
@@ -95,10 +77,7 @@ export class PropActionSystem extends System {
   private gatherBlasts(): void {
     const { blasts } = this.actions;
     blasts.length = 0;
-    const unit =
-      this.world
-        .getEntitiesWithComponents([WorldActionsComponent])[0]
-        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    const unit = this.world.single(WorldActionsComponent)?.unit ?? 1;
     for (const entity of this.world.getEntitiesWithComponents([
       WaveComponent,
       Transform3DComponent,
@@ -123,10 +102,7 @@ export class PropActionSystem extends System {
   private gatherVortices(): void {
     const { vortices } = this.actions;
     vortices.length = 0;
-    const unit =
-      this.world
-        .getEntitiesWithComponents([WorldActionsComponent])[0]
-        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    const unit = this.world.single(WorldActionsComponent)?.unit ?? 1;
     for (const entity of this.world.getEntitiesWithComponents([
       VortexComponent,
       Transform3DComponent,
@@ -152,10 +128,7 @@ export class PropActionSystem extends System {
   private gatherWinds(): void {
     const { winds } = this.actions;
     winds.length = 0;
-    const unit =
-      this.world
-        .getEntitiesWithComponents([WorldActionsComponent])[0]
-        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    const unit = this.world.single(WorldActionsComponent)?.unit ?? 1;
     for (const entity of this.world.getEntitiesWithComponents([
       WindMotorComponent,
       Transform3DComponent,
@@ -178,10 +151,7 @@ export class PropActionSystem extends System {
   private gatherAirWaves(): void {
     const { airWaves } = this.actions;
     airWaves.length = 0;
-    const unit =
-      this.world
-        .getEntitiesWithComponents([WorldActionsComponent])[0]
-        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    const unit = this.world.single(WorldActionsComponent)?.unit ?? 1;
     for (const entity of this.world.getEntitiesWithComponents([
       AirWaveComponent,
       Transform3DComponent,
@@ -207,14 +177,15 @@ export class PropActionSystem extends System {
     kicks.length = 0;
     sweeps.length = 0;
     strikes.length = 0;
-    const world = this.world
-      .getEntitiesWithComponents([WorldActionsComponent])[0]
-      ?.tryGetComponent(WorldActionsComponent);
+    const world = this.world.single(WorldActionsComponent);
     if (!world) return;
     const { unit } = world;
     strikes.push(...world.sweeping);
     // A record not read before is read from now on: what was dealt before is not the props'
-    for (const action of dealtSince(world, this.taken.get(world) ?? world.serial)) {
+    for (const action of dealtSince(
+      world,
+      world.taken.get(PropActionSystem.systemName) ?? world.serial,
+    )) {
       switch (action.kind) {
         case 'kick': {
           const v = action.velocity;
@@ -259,17 +230,14 @@ export class PropActionSystem extends System {
           break;
       }
     }
-    this.taken.set(world, world.serial);
+    world.taken.set(PropActionSystem.systemName, world.serial);
   }
 
   // The force fields laid in the world: what they hold on the props in them this frame
   private gatherFields(): void {
     const { holds } = this.actions;
     holds.length = 0;
-    const unit =
-      this.world
-        .getEntitiesWithComponents([WorldActionsComponent])[0]
-        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    const unit = this.world.single(WorldActionsComponent)?.unit ?? 1;
     for (const entity of this.world.getEntitiesWithComponents([
       ForceFieldComponent,
       Transform3DComponent,

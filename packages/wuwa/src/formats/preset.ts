@@ -1,18 +1,20 @@
 import type { UnitySamplerState } from '@renderer/webGPU/core/TextureManager';
 
-// The cooked character set (hgrp-cook `scripts/wuwa/`, contract version 2): the kb's
+// The cooked character set (hgrp-cook `scripts/wuwa/`, contract version 3): the kb's
 // design/wuwa-assets/cooked-contract.md. The material records take hgrp's preset shape (shader,
 // textures, samplers, floats, colors, keywords), so values are read by the same names the
 // calibration tooling uses. Every path is relative to the set's root, two levels above a
 // model's URL.
 
-export const WUWA_PRESET_VERSION = 2;
+export const WUWA_PRESET_VERSION = 3;
 
 /** A glb section: a mesh node drawn with each of its passes in turn, in UE's order. */
 export interface WuwaSection {
   index: number;
-  // The glb mesh node, `<section>_<slot>`
+  // The glb mesh node: `<section>_<slot>`, and `__<part>` after it in a model cut into parts
   node: string;
+  // In a model cut into parts: the node of the uncut section it is a piece of
+  source?: string;
   // Material slots: the section's own first (the glb material's name), then its extra slots
   passes: string[];
   castShadow: boolean;
@@ -92,6 +94,60 @@ export interface WuwaLocalizedName {
   zh?: string;
 }
 
+/**
+ * A node a garment draws. `when` is told of the whole character: a garment's kind is on when one
+ * of that kind is worn, whichever model's, and `ownShoes` when the shoes worn are this model's.
+ * `bodyTriangles` (a stocking's): the body triangle under each of the node's triangles, a
+ * little-endian uint16 each in base64, 65535 for none; what another model's shoes hide of the
+ * body they hide of the stocking by it.
+ */
+export interface WuwaGarmentNode {
+  node: string;
+  when?: WuwaPartCondition;
+  bodyTriangles?: string;
+}
+
+/**
+ * A garment of a wardrobe model: a kind (`top`, `skirt`, `shoes`, `hair`, `face`), the nodes it
+ * draws, the body triangles it hides (`hides`: a bit a triangle of WuwaBody's count, low bit
+ * first, in base64) and the body's underwear it stands in for (WuwaBody node regions).
+ */
+export interface WuwaGarment {
+  id: string;
+  nodes: readonly WuwaGarmentNode[];
+  hides?: string;
+  replaces?: readonly string[];
+  // The share of each region of the body it covers
+  covers?: Readonly<Record<string, number>>;
+}
+
+/**
+ * A body type's wardrobe (`_wardrobe/<body type>/index.json`): the catalog of what can be worn on
+ * its body. A source is a wardrobe model (`_wardrobe/<body type>/<id>/`), an item one garment of
+ * one (`slot`: the garment's kind), read from the model's preset.json when it is worn.
+ */
+export interface WuwaWardrobeIndex {
+  schemaVersion: number;
+  sources: readonly {
+    id: string;
+    name: WuwaPreset['displayName'] | null;
+    skin: WuwaPreset['skin'] | null;
+  }[];
+  // `occupies`: the other slots an item fills (WardrobeEntry.occupies)
+  items: readonly { id: string; slot: string; source: string; occupies?: readonly string[] }[];
+}
+
+/** A body's triangles: `triangles` in all, each node's a run from `firstTriangle` in the node's own order. */
+export interface WuwaBody {
+  triangles: number;
+  nodes: readonly {
+    node: string;
+    region: string;
+    triangles: number;
+    firstTriangle: number;
+  }[];
+}
+
 /** The outfit a cooked model is: its skin id, whether it is the one the character starts in. */
 export interface WuwaSkin {
   id: string;
@@ -121,8 +177,22 @@ export interface WuwaPreset {
   materialSwaps?: readonly WuwaMaterialSwap[];
   // The skeleton's sockets; absent from a preset cooked before them
   sockets?: readonly WuwaSocket[];
+  // The body type whose rig the model is on: models of one body type can exchange slots
+  bodyType?: string;
+  // The face as the shader sees it (texture times SkinColor), linear RGB
+  skinTone?: readonly [number, number, number];
   // What a viewer may show and hide of the model; absent from a preset cooked before them
   parts?: readonly WuwaPart[];
+  // What closes the openings hidden parts leave; only in a model cut into parts
+  fills?: readonly WuwaFill[];
+  // Only in the complete body of a body type, which its wardrobe's garments are worn on: its
+  // nodes in the order its triangles are counted in (what a garment hides is told by that count)
+  body?: WuwaBody;
+  // Only in a model of a wardrobe (`_wardrobe/<body type>/<id>/`): the model as garments worn on
+  // its body type's complete body
+  garments?: readonly WuwaGarment[];
+  // The model each slot is from, in a model put together from several of one body type
+  assembly?: { slots: Readonly<Record<WuwaSlot, string>> };
   // Models carried on the character: weapons, the hulu, outfit meshes of their own
   attachments?: readonly WuwaAttachment[];
   // The weapons and props that are the character's own whatever weapon is equipped
@@ -144,12 +214,40 @@ export interface WuwaSocket {
   scale: readonly [number, number, number];
 }
 
-/** A piece of the model shown and hidden as one: glb mesh nodes, with all their passes. */
+/** What is exchanged between models as one: every part of a slot comes from the same outfit. */
+export type WuwaSlot = 'outfit' | 'face' | 'hair' | 'shoes';
+
+/** Parts by id and whether each has to be on: `{ shoes: false, stockings: true }`. */
+export type WuwaPartCondition = Readonly<Record<string, boolean>>;
+
+/** A glb mesh node a part or a fill draws, with all its passes. */
+export interface WuwaPartNode {
+  node: string;
+  slot?: WuwaSlot;
+  // Drawn only while every part it names is as it says, besides its own part being on
+  when?: WuwaPartCondition;
+  // In a model assembled from several outfits: the one the node came from
+  from?: string;
+}
+
+/**
+ * A piece of the model shown and hidden as one. In a model cut into parts it is a semantic part
+ * (`hair`, `shoes`, `skirt`); in any other, one section.
+ */
 export interface WuwaPart {
   id: string;
-  nodes: readonly string[];
-  // False where other passes depend on it being drawn (the face and eyes: stencil, face shadow)
+  nodes: readonly WuwaPartNode[];
+  // False where hiding it would open the body, or where other passes depend on it being drawn
+  // (the face and eyes: stencil, face shadow)
   hideable: boolean;
+}
+
+/**
+ * Geometry for what a hidden part leaves open (scalp, bare feet, bare legs, shorts): it belongs
+ * to no part and is drawn while its condition holds.
+ */
+export interface WuwaFill extends WuwaPartNode {
+  when: WuwaPartCondition;
 }
 
 /**

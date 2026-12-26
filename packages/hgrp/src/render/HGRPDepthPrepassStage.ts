@@ -4,7 +4,6 @@ import { BindGroupManager } from '@renderer/webGPU/core/BindGroupManager';
 import { GeometryManager } from '@renderer/webGPU/core/GeometryManager';
 import { getOrCreateHGRPMaterialBindGroupLayout } from './HGRPMaterialResources';
 import { MaterialBinder } from '@renderer/webGPU/core/MaterialBinder';
-import { MVPUniformManager, mvpBindingKey } from '@renderer/webGPU/core/MVPUniformManager';
 import {
   RenderPipelineCache,
   RenderPipelineRequest,
@@ -13,11 +12,9 @@ import { createGltfVertexBufferLayout } from '@renderer/webGPU/core/pipeline/ver
 import { hgrpDepthPrepassShaderId, hgrpPassShaderId } from './shaderModules';
 import { ShaderManager } from '@renderer/webGPU/core/shaders/ShaderManager';
 import { Inject, ServiceTokens } from '@renderer/webGPU/core/decorators';
-import { WebGPUContext } from '@renderer/webGPU/core/WebGPUContext';
-import { DrawItem, drawBindGroup } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
+import { DrawItem } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
 import type { ForwardStageGlobals } from '@renderer/webGPU/core/materialFamily';
 import { drawGeometryId } from '@renderer/webGPU/core/drawOwnership';
-import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/shadingResources';
 import { sceneDepthCompare } from '@renderer/frame/sceneDepth';
 
 /**
@@ -45,11 +42,9 @@ export class HGRPDepthPrepassStage {
   private readonly pipelines = new RenderPipelineCache(() => this.device);
 
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
-  @Inject(ServiceTokens.WEBGPU_CONTEXT) private accessor context!: WebGPUContext;
   @Inject(ServiceTokens.SHADER_MANAGER) private accessor shaderManager!: ShaderManager;
   @Inject(ServiceTokens.BIND_GROUP_MANAGER) private accessor bindGroupManager!: BindGroupManager;
   @Inject(ServiceTokens.MATERIAL_BINDER) private accessor materialBinder!: MaterialBinder;
-  @Inject(ServiceTokens.MVP_UNIFORM_MANAGER) private accessor mvpUniformManager!: MVPUniformManager;
   @Inject(ServiceTokens.GEOMETRY_MANAGER) private accessor geometryManager!: GeometryManager;
 
   constructor(private readonly globals: ForwardStageGlobals) {}
@@ -99,47 +94,7 @@ export class HGRPDepthPrepassStage {
    * test Equal against the depth these leave; the caller's encode-state cache is invalid afterwards.
    */
   encode(renderPass: GPURenderPassEncoder, items: DrawItem[], frameData: FrameData): void {
-    if (items.length === 0) {
-      return;
-    }
-
-    renderPass.setBindGroup(3, this.globals.getFrameBindGroup());
-
-    let boundPipeline: GPURenderPipeline | undefined;
-    let boundMaterialKey: string | undefined;
-    let boundGeometryId: string | undefined;
-    let boundMvpKey: string | undefined;
-
-    for (const item of items) {
-      const { renderable } = item;
-      const geometry = item.geometry!;
-
-      if (item.pipeline !== boundPipeline) {
-        renderPass.setPipeline(item.pipeline!);
-        boundPipeline = item.pipeline;
-      }
-      if (renderable.materialKey !== boundMaterialKey) {
-        renderPass.setBindGroup(2, drawBindGroup(item));
-        boundMaterialKey = renderable.materialKey;
-      }
-      if (renderable.geometryId !== boundGeometryId) {
-        renderPass.setVertexBuffer(0, geometry.vertexBuffer);
-        renderPass.setIndexBuffer(geometry.indexBuffer, geometry.indexFormat);
-        boundGeometryId = renderable.geometryId;
-      }
-      const mvpKey = mvpBindingKey(renderable, geometry);
-      if (mvpKey !== boundMvpKey) {
-        const mvpBindGroup = this.mvpUniformManager.updateMVPUniforms(
-          renderable,
-          geometry,
-          frameData,
-        );
-        renderPass.setBindGroup(1, mvpBindGroup);
-        boundMvpKey = mvpKey;
-      }
-
-      renderPass.drawIndexed(geometry.indexCount);
-    }
+    this.globals.encodeItems(renderPass, items, frameData);
   }
 
   private pipelineRequest(material: HGRPMaterialDescriptor): RenderPipelineRequest {
@@ -154,26 +109,12 @@ export class HGRPDepthPrepassStage {
       key: key,
       describe: () => {
         const shaderModule = this.shaderManager.getShaderModule(shaderId);
-
-        const timeLayout = this.bindGroupManager.getBindGroupLayout('timeBindGroupLayout');
-        const mvpLayout = this.bindGroupManager.getBindGroupLayout('mvpBindGroupLayout');
-        if (!timeLayout || !mvpLayout) {
-          throw new Error(
-            'Time/MVP bind group layouts not found for the HGRP depth prepass pipeline',
-          );
-        }
-
         return {
           label: `hgrp_depth_prepass_pipeline:${key}`,
-          layout: this.device.createPipelineLayout({
-            label: `hgrp_depth_prepass_pipeline_layout:${shaderId}`,
-            bindGroupLayouts: [
-              timeLayout,
-              mvpLayout,
-              getOrCreateHGRPMaterialBindGroupLayout(this.bindGroupManager, material.permutation),
-              getOrCreateShadingFrameBindGroupLayout(this.bindGroupManager),
-            ],
-          }),
+          layout: this.globals.pipelineLayout(
+            getOrCreateHGRPMaterialBindGroupLayout(this.bindGroupManager, material.permutation),
+            `hgrp_depth_prepass_pipeline_layout:${shaderId}`,
+          ),
           vertex: {
             module: shaderModule,
             entryPoint: 'vs_main',
@@ -183,12 +124,12 @@ export class HGRPDepthPrepassStage {
           fragment: {
             module: shaderModule,
             entryPoint,
-            targets: [{ format: this.context.getSceneColorFormat(), writeMask: 0 }],
+            targets: [{ format: this.globals.colorFormat(), writeMask: 0 }],
           },
           primitive: { topology: 'triangle-list', cullMode, frontFace: 'ccw' },
           // The stencil stamp is the main draw's: it runs on exactly the pixels this pre-draw keeps.
           depthStencil: {
-            format: this.context.getDepthStencilFormat(),
+            format: this.globals.depthStencilFormat(),
             depthWriteEnabled: true,
             depthCompare: sceneDepthCompare('less'),
           },

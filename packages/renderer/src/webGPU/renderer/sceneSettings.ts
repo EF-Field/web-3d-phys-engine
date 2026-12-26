@@ -115,6 +115,9 @@ export const sceneSettings = {
     depthBias: 0.03,
     normalBias: 1.5,
     strength: 1,
+    // The characters' shadow where the key light does not reach (a room, under a roof): the share
+    // it takes of the light that is there
+    fillStrength: 0.6,
   },
 
   // Material debug view (generated/hgrp_debug_<permutation>.wgsl): show one texture slot of
@@ -184,6 +187,8 @@ export interface ShadowLookup {
   lightViewProj: ArrayLike<number>;
   params: readonly [number, number, number, number];
   lookupOffsets: readonly [number, number];
+  // Of the scene's: sceneSettings.sceneShadow.fillStrength, 0 without characters in their map
+  fillStrength?: number;
 }
 
 export function packSceneLighting(
@@ -223,7 +228,7 @@ export function packSceneLighting(
   if (sceneShadow) {
     out.set(sceneShadow.lightViewProj, 40);
     out.set(sceneShadow.params, 56);
-    out.set([...sceneShadow.lookupOffsets, 0, 0], 60);
+    out.set([...sceneShadow.lookupOffsets, sceneShadow.fillStrength ?? 0, 0], 60);
   } else {
     out.fill(0, 40, 64);
   }

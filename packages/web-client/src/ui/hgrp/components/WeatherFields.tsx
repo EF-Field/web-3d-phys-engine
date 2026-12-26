@@ -5,9 +5,9 @@ import {
 } from '@ecs/components/environment/WeatherComponent';
 import type { WindComponent } from '@ecs/components/environment/WindComponent';
 import { paramDefaults } from '@renderer/params/schema';
-import { SliderField, SwitchField } from './ControlFields';
+import { SliderField, SwitchField } from '../../workbench/ControlFields';
 import { useMessages } from './messages';
-import { ParamFields } from './ParamFields';
+import { ParamFields } from '../../workbench/ParamFields';
 import { WindCompass } from './WindCompass';
 
 interface WeatherFieldsProps {

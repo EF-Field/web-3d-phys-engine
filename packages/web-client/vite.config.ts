@@ -5,6 +5,7 @@ import fs from 'fs-extra';
 import { resolve } from 'path';
 import { defineConfig } from 'vite';
 import { aliasesOf, sourcePlugins } from '../../scripts/vite-sources.ts';
+import { firstScreenPlugins } from './firstScreen.ts';
 import { hgrpAssetManifestDevPlugin } from './hgrpAssets.ts';
 import { looseAssetsPreviewPlugin } from './looseAssets.ts';
 import { polyHavenAssetsDevPlugin } from './polyHavenAssets.ts';
@@ -63,11 +64,11 @@ const layered = (groups: ChunkGroup[]) =>
 // by their hashed file names, so a pair that named each other would take its hashes from each
 // other and come out of two builds of the same code under different names. ecs and renderer do
 // import each other, which is why the engine is one chunk.
-// `app` imports no React either (the stores' React hooks live in `ui`'s components/): one
+// `app` imports no React either (components and the stores' React hooks are `ui`'s): one
 // import of it there makes `app` import `react-vendor`, and the whole React stack, its CSS
 // included, loads with the engine instead of with the lazy UI.
-const HGRP_UI =
-  /[\\/]web-client[\\/]src[\\/]ui[\\/](hgrp[\\/](components[\\/]|styles[\\/]|mount\.tsx)|inspector[\\/])/;
+const UI =
+  /[\\/]web-client[\\/]src[\\/]ui[\\/](.*\.tsx$|hgrp[\\/](components|styles)[\\/]|useFrameTick\.ts$)/;
 // The KTX2 transcoder's script as text, loaded with the first KTX2 file
 const BASIS = /[\\/]assets[\\/]ktx2[\\/]basis(Assets\.ts|[\\/])/;
 const ENGINE =
@@ -76,13 +77,13 @@ const APP = /[\\/]packages[\\/]web-client[\\/]src[\\/]/;
 const HGRP_CHUNKS: ChunkGroup[] = [
   { name: 'engine', test: (id) => ENGINE.test(id) && !BASIS.test(id) },
   { name: 'content', test: /[\\/]packages[\\/](hgrp|reaction)[\\/]src[\\/]/ },
-  { name: 'app', test: (id) => APP.test(id) && !HGRP_UI.test(id) },
+  { name: 'app', test: (id) => APP.test(id) && !UI.test(id) },
 ];
 // The wuwa page's layers: the same, its content the wuwa package and the HGRP reader it shares
 const WUWA_CHUNKS: ChunkGroup[] = [
   { name: 'engine', test: (id) => ENGINE.test(id) && !BASIS.test(id) },
   { name: 'content', test: /[\\/]packages[\\/](wuwa|hgrp)[\\/]src[\\/]/ },
-  { name: 'app', test: APP },
+  { name: 'app', test: (id) => APP.test(id) && !UI.test(id) },
 ];
 // The published pages, by build mode (`--mode hgrp`, `--mode wuwa`): each its own entry alone
 const PAGES: Record<string, { entry: string; chunks: ChunkGroup[] }> = {
@@ -124,6 +125,7 @@ export default defineConfig(({ mode, command }) => {
     plugins: [
       react(),
       ...sourcePlugins(),
+      ...firstScreenPlugins(),
       hgrpAssetManifestDevPlugin(),
       polyHavenAssetsDevPlugin(),
       wuwaAssetManifestDevPlugin(),

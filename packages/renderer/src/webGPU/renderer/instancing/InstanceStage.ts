@@ -25,13 +25,22 @@ import {
   ICON_INSTANCED_SHADER_ID,
 } from '../../core/shaders/create';
 import { ShaderManager } from '../../core/shaders/ShaderManager';
-import { DEFAULT_CUBE_TEXTURE_ID, TextureManager } from '../../core/TextureManager';
+import {
+  DEFAULT_CUBE_TEXTURE_ID,
+  DEFAULT_VOLUME_TEXTURE_ID,
+  TextureManager,
+} from '../../core/TextureManager';
 import { BufferType } from '../../core/types';
 import { WebGPUContext } from '../../core/WebGPUContext';
 import { InstanceDrawItem, isBlended } from '../frame/DrawListBuilder';
 import { cullViewDraw } from '../compute/cull/InstanceCullStage';
 import { growCapacity, INDIRECT_DRAW_BYTES, instanceStreamBuffers } from './instanceStream';
-import { packSurroundings, SURROUNDINGS_FLOATS } from './surroundings';
+import {
+  IRRADIANCE_VOLUME_FLOATS,
+  packIrradianceVolume,
+  packSurroundings,
+  SURROUNDINGS_FLOATS,
+} from './surroundings';
 import { getOrCreateShadingFrameBindGroupLayout } from '../../core/shadingResources';
 import { sceneDepthCompare } from '../../../frame/sceneDepth';
 
@@ -69,6 +78,7 @@ export class InstanceStage {
   private readonly pipelines = new RenderPipelineCache(() => this.device);
   private readonly batchUniformData = new Float32Array(BATCH_UNIFORM_FLOATS);
   private readonly surroundingsData = new Float32Array(SURROUNDINGS_FLOATS);
+  private readonly irradianceData = new Float32Array(IRRADIANCE_VOLUME_FLOATS);
   // An indirect indexed draw's index count, and its first index, base vertex and first instance
   private readonly indirectHead = new Uint32Array(1);
   private readonly indirectTail = new Uint32Array(3);
@@ -309,6 +319,10 @@ export class InstanceStage {
       batch.surroundings?.reflection,
       DEFAULT_CUBE_TEXTURE_ID,
     );
+    const irradiance = this.materialBinder.resolveTexture(
+      batch.irradiance?.texture,
+      DEFAULT_VOLUME_TEXTURE_ID,
+    );
     const id = scoped(batchKey(batch), 'group1');
     return this.bindGroupManager.createBindGroup(id, {
       layout: this.transformLayout(),
@@ -324,6 +338,8 @@ export class InstanceStage {
         { binding: 5, resource: { buffer: this.surroundingsBuffer(batch) } },
         { binding: 6, resource: this.textureManager.viewOf(reflection, 'cube') },
         { binding: 7, resource: this.textureManager.getSampler('linear') },
+        { binding: 8, resource: { buffer: this.irradianceBuffer(batch) } },
+        { binding: 9, resource: this.textureManager.viewOf(irradiance, '3d') },
       ],
       label: id.id,
     });
@@ -343,6 +359,23 @@ export class InstanceStage {
     if (surroundings) {
       packSurroundings(this.surroundingsData, surroundings);
       this.device.queue.writeBuffer(buffer, 0, this.surroundingsData);
+    }
+    return buffer;
+  }
+
+  private irradianceBuffer(batch: InstanceBatch): GPUBuffer {
+    const { irradiance } = batch;
+    const buffer = this.bufferManager.createCustomBuffer(
+      irradiance ? scoped(batchKey(batch), 'irradiance') : persistent('no_irradiance_volume'),
+      {
+        type: BufferType.UNIFORM,
+        size: IRRADIANCE_VOLUME_FLOATS * 4,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      },
+    );
+    if (irradiance) {
+      packIrradianceVolume(this.irradianceData, irradiance);
+      this.device.queue.writeBuffer(buffer, 0, this.irradianceData);
     }
     return buffer;
   }
@@ -367,6 +400,12 @@ export class InstanceStage {
           texture: { sampleType: 'float', viewDimension: 'cube' },
         },
         { binding: 7, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+        { binding: 8, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        {
+          binding: 9,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { sampleType: 'float', viewDimension: '3d' },
+        },
       ],
       label: 'Instance Transform Bind Group Layout',
     });

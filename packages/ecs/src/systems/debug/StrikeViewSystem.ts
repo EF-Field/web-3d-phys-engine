@@ -22,7 +22,7 @@ import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import type { Vec3 } from '../../types/types';
 import { rgba } from '../../utils/color';
-import { PropActionSystem } from '../physics/PropActionSystem';
+import { PropActionsComponent } from '../../components/physics/PropActionsComponent';
 import { arcOf } from '../physics/props/facts/facts';
 import type { SweepInput } from '../physics/props/protocol';
 
@@ -54,7 +54,7 @@ export interface StrikeViewOptions {
 
 /**
  * Draws, of the categories not hidden (StrikeCategory), every volume a strike acts on the props
- * with as the prop simulation takes it (PropActionSystem's actions): each part of a blade's
+ * with as the prop simulation takes it (PropActionsComponent): each part of a blade's
  * sweep (arcOf) as the slab it passes through — the quad between the blade's ends then and now,
  * as thick as the blade — each kick's column and each blast's ball as it sets off and as far as
  * it runs — and the hit areas the moves' data gives (CastEffect `hitArea`), placed on their
@@ -87,10 +87,7 @@ export class StrikeViewSystem extends System {
       };
     }
     this.showHitAreas();
-    const actions = this.world.getSystem<PropActionSystem>(
-      PropActionSystem.systemName,
-      SystemPriorities.PROP_ACTIONS,
-    )?.actions;
+    const actions = this.world.single(PropActionsComponent)?.actions;
     if (!actions) return;
     if (!this.options.hidden.has('sweep')) {
       for (const sweep of actions.sweeps) this.extendTrail(sweep);
@@ -103,10 +100,7 @@ export class StrikeViewSystem extends System {
 
   // The waves set off this frame (none older than nothing): how wide and how far they run
   private showBlasts(): void {
-    const unit =
-      this.world
-        .getEntitiesWithComponents([WorldActionsComponent])[0]
-        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    const unit = this.world.single(WorldActionsComponent)?.unit ?? 1;
     for (const entity of this.world.getEntitiesWithComponents([
       WaveComponent,
       Transform3DComponent,
@@ -134,10 +128,7 @@ export class StrikeViewSystem extends System {
 
   // The hit areas of the moves opened since the last frame, on their casters as they stand now
   private showHitAreas(): void {
-    const unit =
-      this.world
-        .getEntitiesWithComponents([WorldActionsComponent])[0]
-        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    const unit = this.world.single(WorldActionsComponent)?.unit ?? 1;
     for (const caster of this.world.getEntitiesWithComponents([
       CastEffectsComponent,
       Transform3DComponent,

@@ -6,9 +6,9 @@ import { World } from '@ecs/core/ecs/World';
 import { addEffectEntity } from '@ecs/systems/animation/effectEntity';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
 import { nodePaths } from '@animation/rig';
-import type { HGRPVfxDisplayConfig, VfxDisplayEffect } from '@renderer/assets/vfx/types';
 
 import type { HGRPContent } from '../content';
+import type { HGRPVfxDisplayConfig, VfxDisplayEffect } from '../formats/vfxTriggers';
 import type { HGRPCharacter } from './character';
 import { hgrpVfxDisplayConfig } from './clipEffects';
 import type { LoadedVfxEffect } from '../assets/vfxLibrary';
@@ -177,7 +177,8 @@ export function hgrpHasPotentialEffects(character: HGRPCharacter): boolean {
 /**
  * The weapon appear / disappear entity render VFX registered on the character's weapon
  * entities (the weapon's own EntityRenderHelper in the client), played on its transitions by
- * ParameterToggleSystem on the toggle's clock; call again for new weapon entities.
+ * ParameterToggleSystem on the toggle's clock; call again for new weapon entities, or once
+ * effects are switched on or off. With them off the weapon appears and goes at once.
  */
 export async function attachHGRPWeaponVfx(
   world: World,
@@ -187,6 +188,7 @@ export async function attachHGRPWeaponVfx(
   const config = character.displayEffects?.config;
   const slot = character.weapon;
   if (!config || !slot) return;
+  const on = content.effects.enabled;
   const names = [...config.weaponAppear.effects, ...config.weaponDisappear.effects];
   const loaded = await Promise.all(
     names.map((name) =>
@@ -204,12 +206,13 @@ export async function attachHGRPWeaponVfx(
       }) as EntityRenderVfxComponent;
       entity.addComponent(vfx);
     }
+    if (!on) vfx.clear();
     for (const effect of loaded) if (effect) vfx.register(effect.asset);
     const toggle = entity.tryGetComponent(ParameterToggleComponent);
     if (toggle) {
-      toggle.appear = config.weaponAppear.effects;
-      toggle.disappear = config.weaponDisappear.effects;
-      toggle.disappearDuration = config.weaponDisappear.duration;
+      toggle.appear = on ? config.weaponAppear.effects : [];
+      toggle.disappear = on ? config.weaponDisappear.effects : [];
+      toggle.disappearDuration = on ? config.weaponDisappear.duration : 0;
     }
   }
 }

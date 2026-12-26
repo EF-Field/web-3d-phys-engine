@@ -1,6 +1,15 @@
 import * as Accordion from '@radix-ui/react-accordion';
-import { Badge, Button, Popover, Select, Slider, Switch } from '@radix-ui/themes';
-import { ChevronRight, RotateCcw } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  IconButton,
+  Popover,
+  Select,
+  Slider,
+  Switch,
+  Tooltip,
+} from '@radix-ui/themes';
+import { ChevronRight, CircleHelp, RotateCcw } from 'lucide-react';
 import { ReactNode, useState } from 'react';
 
 interface SliderFieldProps {
@@ -160,34 +169,93 @@ export function SwitchField({ label, checked, onCheckedChange, disabled }: Switc
   );
 }
 
-interface SelectOption {
+export interface SelectOption {
   value: string;
   label: string;
+  // The heading it is listed under; options of one group follow one another
+  group?: string;
 }
 
 interface SelectFieldProps {
   label: string;
+  // Told on an icon beside the label
+  hint?: string;
   value: string;
   options: readonly SelectOption[];
   onValueChange: (value: string) => void;
+  // Shown for the value ''
+  placeholder?: string;
+  // A switch beside the choice: whether there is one at all
+  toggle?: { checked: boolean; onCheckedChange: (checked: boolean) => void };
 }
 
-export function SelectField({ label, value, options, onValueChange }: SelectFieldProps) {
+// A tooltip opens under a pointer only: a tap has to open it as well
+function FieldHint({ label, hint }: { label: string; hint: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip content={hint} maxWidth="280px" open={open} onOpenChange={setOpen}>
+      <IconButton
+        size="1"
+        variant="ghost"
+        color="gray"
+        aria-label={label}
+        onClick={(event) => {
+          // Else the click closes it
+          event.preventDefault();
+          setOpen(true);
+        }}
+      >
+        <CircleHelp size={13} />
+      </IconButton>
+    </Tooltip>
+  );
+}
+
+function byGroup(options: readonly SelectOption[]): SelectOption[][] {
+  const groups: SelectOption[][] = [];
+  for (const option of options) {
+    const last = groups.at(-1);
+    if (last && last[0].group === option.group) last.push(option);
+    else groups.push([option]);
+  }
+  return groups;
+}
+
+export function SelectField(props: SelectFieldProps) {
+  const { label, hint, value, options, onValueChange, placeholder, toggle } = props;
   return (
     <div className="hgrp-field-row">
-      <span className="hgrp-field-label" title={label}>
-        {label}
-      </span>
-      <Select.Root size="1" value={value} onValueChange={onValueChange}>
-        <Select.Trigger />
-        <Select.Content position="popper">
-          {options.map((option) => (
-            <Select.Item key={option.value} value={option.value}>
-              {option.label}
-            </Select.Item>
-          ))}
-        </Select.Content>
-      </Select.Root>
+      <div className="hgrp-field-name">
+        <span className="hgrp-field-label" title={label}>
+          {label}
+        </span>
+        {hint && <FieldHint label={label} hint={hint} />}
+      </div>
+      <div className="hgrp-select-control">
+        <Select.Root size="1" value={value} onValueChange={onValueChange}>
+          <Select.Trigger placeholder={placeholder} />
+          <Select.Content position="popper">
+            {byGroup(options).map((group) => (
+              <Select.Group key={group[0].value}>
+                {group[0].group !== undefined && <Select.Label>{group[0].group}</Select.Label>}
+                {group.map((option) => (
+                  <Select.Item key={option.value} value={option.value}>
+                    {option.label}
+                  </Select.Item>
+                ))}
+              </Select.Group>
+            ))}
+          </Select.Content>
+        </Select.Root>
+        {toggle && (
+          <Switch
+            size="1"
+            aria-label={label}
+            checked={toggle.checked}
+            onCheckedChange={toggle.onCheckedChange}
+          />
+        )}
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { BufferManager } from './BufferManager';
 import { SHADER_PARAMS_BINDING, shaderParamsLayout } from './shaders/params';
-import { BufferType } from './types';
+import { BindGroupLayoutVisibility, BufferType } from './types/constant';
 import { persistent } from './resourceGraph';
 
 export const MATERIAL_BIND_GROUP_LAYOUT_ID = 'materialBindGroupLayout';
@@ -14,15 +14,17 @@ export const MATERIAL_BIND_GROUP_LAYOUT_ID = 'materialBindGroupLayout';
 // This array is the only declaration of that layout. Both live creation sites (BindGroupManager's
 // defaults and WebGPURenderer.init) go through it, because BindGroupManager caches layouts by id:
 // a second entry list would silently win or lose depending on which site ran first.
+// The visibility enum, not GPUShaderStage: a browser without WebGPU lacks that global, and reading it
+// here would fail the page's imports before anything can say so.
 export const MATERIAL_BIND_GROUP_LAYOUT_ENTRIES: GPUBindGroupLayoutEntry[] = [
   {
     binding: 0,
-    visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+    visibility: BindGroupLayoutVisibility.VERTEX_FRAGMENT,
     buffer: { type: 'uniform' },
   },
   {
     binding: SHADER_PARAMS_BINDING,
-    visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+    visibility: BindGroupLayoutVisibility.VERTEX_FRAGMENT,
     buffer: { type: 'uniform' },
   },
 ];

@@ -43,6 +43,9 @@ const DISPLAY_PARAMS = {
     options: ['30', '60', 'display'],
     default: isMobileDevice() ? '60' : 'display',
   },
+  // Particles, trails and overlays; off, their files are not even read. A phone has little
+  // memory and GPU time to spare for them
+  effects: { type: 'bool', default: !isMobileDevice() },
 } as const satisfies ParamSchema;
 
 const IMAGE_PARAMS = {
@@ -100,6 +103,7 @@ interface PreferenceCamera {
 let activeCamera: () => PreferenceCamera | undefined = () => undefined;
 
 const WRITERS: { [G in PreferenceGroup]: (values: PreferenceState[G]) => void } = {
+  // `effects` is the stage's to follow: loading and dropping them is its own work
   display: ({ pixelRatio, frameCap }) => {
     workbenchLoop?.setRenderFrameRate(frameCap === 'display' ? 0 : Number(frameCap));
     workbenchWorld

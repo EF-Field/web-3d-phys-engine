@@ -22,15 +22,10 @@ export class VortexSystem extends System {
 
   update(deltaTime: number): void {
     if (!(deltaTime > 0)) return;
-    const field = this.world
-      .getEntitiesWithComponents([AirFlowComponent])[0]
-      ?.tryGetComponent(AirFlowComponent)?.field;
+    const field = this.world.single(AirFlowComponent)?.field;
     // Metres: the cells of the grid that carries the air, none without one
     const cell = field ? field.cellSize : Infinity;
-    const unit =
-      this.world
-        .getEntitiesWithComponents([WorldActionsComponent])[0]
-        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    const unit = this.world.single(WorldActionsComponent)?.unit ?? 1;
     for (const entity of this.world.getEntitiesWithComponents([
       VortexComponent,
       Transform3DComponent,

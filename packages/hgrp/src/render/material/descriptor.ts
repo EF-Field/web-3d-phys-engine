@@ -133,6 +133,23 @@ export function hgrpFixedDepthCompare(variant: HGRPShaderVariant): GPUCompareFun
   return HGRP_FIXED_PASS_STATE[variant]?.depthCompare;
 }
 
+// Unity's CompareFunction enum, the value space of a material's _ZTest. 'less' stands in for
+// Disabled and for a material that carries no _ZTest.
+const UNITY_COMPARE_FUNCTION: Record<number, GPUCompareFunction> = {
+  1: 'never',
+  2: 'less',
+  3: 'equal',
+  4: 'less-equal',
+  5: 'greater',
+  6: 'not-equal',
+  7: 'greater-equal',
+  8: 'always',
+};
+
+export function unityCompareFunction(value: number | undefined): GPUCompareFunction {
+  return (value !== undefined && UNITY_COMPARE_FUNCTION[value]) || 'less';
+}
+
 // The variants whose authored shader has a SHADOWCASTER pass: the character shaders. No effect
 // shader has one (vfxbasev2, vfxice, the distortion shaders: ForwardOnly / Distortion only),
 // so an opaque effect mesh casts nothing however it is drawn.

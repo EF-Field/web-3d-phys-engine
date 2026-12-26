@@ -25,6 +25,13 @@
   gap: 10px;
 }
 
+.hgrp-select-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .hgrp-field-block {
   display: flex;
   flex-direction: column;
@@ -44,6 +51,38 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.hgrp-field-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hgrp-wardrobe-section > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--hgrp-border);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.hgrp-wardrobe-section > summary > .hgrp-mono {
+  margin-left: auto;
+  color: var(--hgrp-text-muted);
+}
+
+.hgrp-wardrobe-section[open] > summary > svg {
+  transform: rotate(90deg);
+}
+
+.hgrp-wardrobe-section > .hgrp-section-stack {
+  padding: 8px 0 4px 18px;
 }
 
 .hgrp-field-label-muted {

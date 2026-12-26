@@ -49,9 +49,7 @@ export class SequenceCameraSystem extends System {
   }
 
   update(): void {
-    const scene = this.world
-      .getEntitiesWithComponents([CutsceneComponent])[0]
-      ?.tryGetComponent(CutsceneComponent);
+    const scene = this.world.single(CutsceneComponent);
     const tracked = !scene && this.trackPose();
     for (const entity of this.world.getEntitiesWithComponents([
       Camera3DComponent,

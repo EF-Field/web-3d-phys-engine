@@ -29,6 +29,8 @@ import { gpuTimingSettings } from '@renderer/frame/gpuTimings';
 import { cameraViews } from '../../camera/views';
 import { usePerformance } from '../../hgrp/components/hooks';
 import { useMessages } from '../../hgrp/components/messages';
+import { useBooting } from '../LoadProgress';
+import { RosterOpening } from '../Roster';
 
 // `?layout=mobile` / `?layout=desktop` pick a workbench regardless of the device
 export function usesMobileUI(): boolean {
@@ -240,17 +242,21 @@ export function CameraMovePad() {
   );
 }
 
-/** The camera group's button that raises the pad; the pad itself sits at the screen's bottom right. */
+/**
+ * Panning the camera on a phone: its own control in the screen's bottom right corner, since
+ * nothing else on a phone moves the orbit target. The pad opens above the button, which stays
+ * under the thumb that closes it.
+ */
 export function CameraMoveControl() {
   const [open, setOpen] = useState(false);
   const t = useMessages().mobile.move;
   return (
-    <>
-      <RoundButton small label={t.toggle} active={open} onClick={() => setOpen(!open)}>
-        <Move size={16} />
-      </RoundButton>
+    <div className="hgrp-mobile-pan">
       {open && <CameraMovePad />}
-    </>
+      <RoundButton label={t.toggle} active={open} onClick={() => setOpen(!open)}>
+        <Move size={18} />
+      </RoundButton>
+    </div>
   );
 }
 
@@ -282,6 +288,7 @@ export function MobileStatus({
 
 export function MobileEmptyStage({ onPick }: { onPick: () => void }) {
   const t = useMessages().mobile;
+  if (useBooting()) return null;
   return (
     <div className="hgrp-empty-stage" role="status">
       <div className="hgrp-empty-stage-card hgrp-glass-panel">
@@ -340,33 +347,15 @@ export function MobilePassTimes() {
   );
 }
 
-const ADVICE_STORAGE_KEY = 'workbench.mobile-advice.v1';
-
-function adviceSeen(): boolean {
-  try {
-    return localStorage.getItem(ADVICE_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-/** Whether the phone advice is still to be shown, and what puts it away for good. */
+/** Whether the phone advice is still to be shown on this visit, and what puts it away. */
 export function useMobileAdvice(): [boolean, () => void] {
-  const [open, setOpen] = useState(() => !adviceSeen());
-  const dismiss = () => {
-    try {
-      localStorage.setItem(ADVICE_STORAGE_KEY, '1');
-    } catch {
-      // storage unavailable: it shows again on the next visit
-    }
-    setOpen(false);
-  };
-  return [open, dismiss];
+  const [open, setOpen] = useState(true);
+  return [open, () => setOpen(false)];
 }
 
 /**
- * What a phone's user is told once: the rendering can be turned down in the settings, and the
- * whole workbench is the desktop page's.
+ * What a phone's user is told on every visit: what is turned down by default and that the
+ * settings change it, and that the whole workbench is the desktop page's.
  */
 export function MobileAdvice({
   onSettings,
@@ -588,6 +577,7 @@ export function MobileRosterGrid({
           <Search size={14} />
         </TextField.Slot>
       </TextField.Root>
+      <RosterOpening entries={entries} />
       <div className="hgrp-mobile-roster">
         {filtered.map((entry) => (
           <div

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { HGRP_SCENERY, type HGRPSceneryId } from '../../../stages/hgrp/scenery';
+import type { HGRPSceneryId } from '../../../stages/hgrp/scenery';
 import { getStageDebugOptions, hgrpStage, selectScenery, setStageGlobalScale } from '../store';
 import { getWorkbenchWorld } from '../../workbench/world';
 import {
@@ -8,8 +8,9 @@ import {
   SelectField,
   SliderField,
   SwitchField,
-} from './ControlFields';
+} from '../../workbench/ControlFields';
 import { useScenery, useText } from './hooks';
+import { sceneryOptions } from './sceneryName';
 import { useMessages } from './messages';
 import { WeatherFields } from './WeatherFields';
 import { BackdropFields, EnvironmentFields } from '../../workbench/sceneFields';
@@ -21,18 +22,13 @@ function SceneryFields() {
   const scenes = useScenery((state) => state.scenes);
   const variant = useScenery((state) => state.variant);
   const variants = useScenery((state) => state.variants);
-  const options: { id: HGRPSceneryId | 'none'; label: string }[] = [
-    { id: 'none', label: t.sets.none },
-    ...HGRP_SCENERY.map((entry) => ({ id: entry.id, label: t.sets[entry.id] })),
-    ...scenes.map((entry) => ({ id: entry.id, label: entry.name })),
-  ];
 
   return (
     <>
       <SelectField
         label={t.set}
         value={selected}
-        options={options.map(({ id, label }) => ({
+        options={sceneryOptions(scenes, t.sets).map(({ id, label }) => ({
           value: id,
           label: loading === id ? t.setLoading(label) : label,
         }))}

@@ -1,4 +1,4 @@
-import { FrameData, RenderData } from '@renderer/frame/types';
+import { FrameData, RenderData } from '../../../frame/types';
 import { preparedBindGroup } from '../frame/DrawListBuilder';
 import { growByTransformedBox } from '../../../geometry/bounds';
 import { mat4, vec3 } from 'gl-matrix';
@@ -7,13 +7,16 @@ import { BindGroupManager } from '../../core/BindGroupManager';
 import { Inject, ServiceTokens } from '../../core/decorators';
 import { GeometryManager } from '../../core/GeometryManager';
 import type { FamilyDepthHooks, MaterialFamilies, MaterialFamily } from '../../core/materialFamily';
-import { MVPUniformManager, mvpBindingKey } from '../../core/MVPUniformManager';
+import { MVPUniformManager } from '../../core/MVPUniformManager';
+import { DrawBindings } from '../frame/encodeDrawItems';
 import { RenderPipelineCache, RenderPipelineRequest } from '../../core/pipeline/PipelineCache';
 import { createGltfVertexBufferLayout } from '../../core/pipeline/vertexLayouts';
 import gltfMorphingShader from '../../core/shaders/core/gltf_morphing.wgsl';
 import gltfSkinningShader from '../../core/shaders/core/gltf_skinning.wgsl';
 import unityUvShader from '../../core/shaders/core/unity_uv.wgsl';
 import characterShadowShader from '../../core/shaders/passes/character_shadow.wgsl';
+import depthClipTypesShader from '../../core/shaders/passes/depth_clip_types.wgsl';
+import depthClipNoneShader from '../../core/shaders/passes/depth_clip_none.wgsl';
 import { BufferType } from '../../core/types';
 import { BufferManager } from '../../core/BufferManager';
 import { sceneSettings } from '../sceneSettings';
@@ -126,8 +129,8 @@ export class CharacterShadowPass {
     for (const { renderable, family, depth, cutout, clips } of this.casters(frameData)) {
       compiling.push(this.pipelines.compile(this.pipelineRequest(family, cutout, clips)));
       this.geometryManager.drawGeometry(drawGeometryId(renderable), renderable.geometryData);
-      if (cutout) await depth.bindShadowCutout(renderable);
-      if (clips) await depth.bindClip(renderable);
+      if (cutout) await depth.cutout!.bind(renderable);
+      if (clips) await depth.clip!.bind(renderable);
     }
     await Promise.all(compiling);
   }
@@ -148,11 +151,11 @@ export class CharacterShadowPass {
       const { renderable, depth, cutout, clips } = draw;
       const key = renderable.materialKey;
       if (cutout) {
-        draw.cutoutGroup = cutouts.get(key) ?? (await depth.bindShadowCutout(renderable));
+        draw.cutoutGroup = cutouts.get(key) ?? (await depth.cutout!.bind(renderable));
         cutouts.set(key, draw.cutoutGroup);
       }
       if (clips) {
-        draw.dissolveGroup = dissolves.get(key) ?? (await depth.bindClip(renderable));
+        draw.dissolveGroup = dissolves.get(key) ?? (await depth.clip!.bind(renderable));
         dissolves.set(key, draw.dissolveGroup);
       }
     }
@@ -232,8 +235,8 @@ export class CharacterShadowPass {
     let boundPipeline: GPURenderPipeline | undefined;
     let boundCutout: GPUBindGroup | undefined;
     let boundDissolve: GPUBindGroup | undefined;
-    let boundGeometryId: string | undefined;
-    let boundMvpKey: string | undefined;
+    // The depth-only layout binds the transforms at group 0
+    const bindings = new DrawBindings(this.mvpUniformManager, 0);
     for (const draw of ordered) {
       const { renderable, family } = draw;
       const cutout = draw.cutout ? preparedBindGroup(draw.cutoutGroup, renderable) : undefined;
@@ -260,19 +263,8 @@ export class CharacterShadowPass {
         drawGeometryId(renderable),
         renderable.geometryData,
       );
-      const mvpKey = mvpBindingKey(renderable, geometry);
-      if (mvpKey !== boundMvpKey) {
-        renderPass.setBindGroup(
-          0,
-          this.mvpUniformManager.updateMVPUniforms(renderable, geometry, frameData),
-        );
-        boundMvpKey = mvpKey;
-      }
-      if (renderable.geometryId !== boundGeometryId) {
-        renderPass.setVertexBuffer(0, geometry.vertexBuffer);
-        renderPass.setIndexBuffer(geometry.indexBuffer, geometry.indexFormat);
-        boundGeometryId = renderable.geometryId;
-      }
+      bindings.bindTransform(renderPass, renderable, geometry, frameData);
+      bindings.bindGeometry(renderPass, renderable, geometry);
       renderPass.drawIndexed(geometry.indexCount);
     }
   }
@@ -289,8 +281,8 @@ export class CharacterShadowPass {
           renderable,
           family,
           depth,
-          cutout: depth.shadowCutout(renderable.material),
-          clips: depth.clips(renderable.material),
+          cutout: depth.cutout?.applies(renderable.material) ?? false,
+          clips: depth.clip?.applies(renderable.material) ?? false,
         });
       }
     }
@@ -350,7 +342,14 @@ export class CharacterShadowPass {
     if (!shaderModule) {
       shaderModule = this.device.createShaderModule({
         label: 'character_shadow_shader',
-        code: `${gltfMorphingShader}\n${gltfSkinningShader}\n${unityUvShader}\n${depth.clipWgsl()}\n${characterShadowShader}`,
+        code: [
+          gltfMorphingShader,
+          gltfSkinningShader,
+          unityUvShader,
+          depthClipTypesShader,
+          depth.clip?.wgsl() ?? depthClipNoneShader,
+          characterShadowShader,
+        ].join('\n'),
       });
       this.shaderModules.set(family, shaderModule);
     }
@@ -359,7 +358,7 @@ export class CharacterShadowPass {
       ? getOrCreateCharacterShadowCutoutBindGroupLayout(this.bindGroupManager)
       : getOrCreateEmptyBindGroupLayout(this.bindGroupManager);
     const bindGroupLayouts = dissolve
-      ? [mvpLayout, this.cameraLayout(), cutoutLayout, depth.clipLayout()]
+      ? [mvpLayout, this.cameraLayout(), cutoutLayout, depth.clip!.layout()]
       : cutout
         ? [mvpLayout, this.cameraLayout(), cutoutLayout]
         : [mvpLayout, this.cameraLayout()];

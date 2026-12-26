@@ -21,7 +21,8 @@
     "meshoptimizer": "0.22.0",
     "mikktspace": "^1.1.1",
     "mmd-parser": "1.0.4",
-    "primitive-geometry": "2.11.0"
+    "primitive-geometry": "2.11.0",
+    "zstddec": "^0.3.4"
   },
   "license": "MIT"
 }

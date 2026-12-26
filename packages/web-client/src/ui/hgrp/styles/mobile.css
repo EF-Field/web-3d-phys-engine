@@ -108,12 +108,27 @@ html.hgrp-mobile-page body {
   gap: 10px;
 }
 
-/* Bottom right, clear of the transport on the left and of the right rail above */
-.hgrp-mobile-move-pad {
+/* The pan control owns the bottom right corner, clear of the transport on the left and of the
+   right rail above: one tap brings the pad up, which opens over the button that raised it */
+.hgrp-mobile-pan {
   position: fixed;
   z-index: 2;
   right: calc(var(--hgrp-mobile-safe-right) + 12px);
   bottom: calc(var(--hgrp-mobile-safe-bottom) + 16px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+/* A short landscape screen runs the right rail down that edge: the control keeps clear of it */
+@media (orientation: landscape) and (max-height: 540px) {
+  .hgrp-mobile-pan {
+    right: calc(var(--hgrp-mobile-safe-right) + 64px);
+  }
+}
+
+.hgrp-mobile-move-pad {
   display: flex;
   gap: 10px;
   padding: 8px;
@@ -474,7 +489,7 @@ html.hgrp-mobile-page body {
   }
 }
 
-/* ---- The advice a phone's user is given once ---- */
+/* ---- The advice a phone's user is given on every visit ---- */
 
 .hgrp-mobile-advice {
   color: var(--hgrp-text-muted);

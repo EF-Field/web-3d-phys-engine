@@ -1,4 +1,4 @@
-import { VertexFormat } from '@renderer/geometry';
+import { VertexFormat } from '../../../../geometry';
 import type { ParamDefinition, ParamSchema } from '../../../../params/schema';
 
 /** One runtime parameter of a shader module (a field of its ParamSchema). */

@@ -148,14 +148,18 @@ const meters = new Set<{ track(): ByteReport }>();
  * Counts every download (fetchBytes) that starts while it is open, whoever asks for it: what a
  * load takes off the network is then one figure, with no step of the load reporting its own.
  * Loads that run side by side each count what starts during them, a file both wait for included.
- * `onChange` hears a download start as well as its bytes arrive.
+ * `onChange` hears a download start as well as its bytes arrive, until the meter is closed: one
+ * still under way then is no longer the load's.
  */
 export function meterDownloads(onChange: () => void): DownloadMeter {
-  const tally = new DownloadTally(onChange);
+  const changed = () => {
+    if (meters.has(meter)) onChange();
+  };
+  const tally = new DownloadTally(changed);
   const meter = {
     track(): ByteReport {
       const report = tally.track();
-      onChange();
+      changed();
       return report;
     },
   };

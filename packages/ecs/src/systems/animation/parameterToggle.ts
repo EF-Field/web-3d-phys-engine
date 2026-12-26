@@ -32,7 +32,7 @@ export function settledToggleState(value: number, shownAtMost: number): ToggleSt
 }
 
 /**
- * One frame of the state machine. `vfxTime` is the seconds since the last transition (m_vfxTime),
+ * One frame of the state machine. `vfxTime` is the seconds since the last transition,
  * `delta` the frame's time step. Returns the frame's transitions in order (a prop put away with a
  * disappear delay shorter than the frame goes through both) and the state's time after the frame.
  */

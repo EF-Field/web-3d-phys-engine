@@ -1,6 +1,6 @@
 import { Button } from '@radix-ui/themes';
 import { getStageDebugOptions } from '../store';
-import { SelectField, SliderField, SwitchField } from './ControlFields';
+import { SelectField, SliderField, SwitchField } from '../../workbench/ControlFields';
 import { useMessages } from './messages';
 
 /** The shading debug views: a lighting term, a texture slot or a frame target in place of the picture. */

@@ -161,6 +161,8 @@ export async function loadHGRPSkillEffects(
 ): Promise<void> {
   void skills.sounds?.bank.load(skills.sounds.files);
   const needs = skillNeeds(skills, skillIds ?? skills.bySkill.keys());
+  // Not asked for, so that they still load once effects are on
+  if (!content.effects.enabled) needs.effects.clear();
   const fresh: { effects: string[]; models: string[] } = { effects: [], models: [] };
   const wornEffects = new Set([...needs.worn.values()].flatMap((names) => [...names]));
   const waits: Promise<void>[] = [];
@@ -173,7 +175,9 @@ export async function loadHGRPSkillEffects(
       fresh.effects.push(name);
       load = content.effects
         .load(name, character.label)
-        .then(async ({ effect, resources }) => {
+        .then(async (loaded) => {
+          if (!loaded) return;
+          const { effect, resources } = loaded;
           if (wornEffects.has(name))
             await loadWornVfx(content, character, skills, effect.entityVfx);
           skills.effects.set(name, { effect, resources });
@@ -235,6 +239,12 @@ export async function loadHGRPSkillEffects(
     return model && vfx.length > 0 ? [{ assetId: model.assetId, vfx }] : [];
   });
   await preloadEntities([], effects, [...new Set(models)], worn);
+}
+
+/** Forgets the effects loaded for `skills`, so that casts play none until they load again. */
+export function dropHGRPSkillEffects(skills: HGRPSkillVfx): void {
+  skills.effects.clear();
+  for (const key of skills.loads.keys()) if (key.startsWith('effect:')) skills.loads.delete(key);
 }
 
 /**
@@ -308,7 +318,8 @@ async function loadWornVfx(
   await Promise.all(
     names.map(async (name) => {
       if (!rendererVfx.has(name)) {
-        rendererVfx.set(name, (await content.effects.loadEntity(name, character.label)).asset);
+        const loaded = await content.effects.loadEntity(name, character.label);
+        if (loaded) rendererVfx.set(name, loaded.asset);
       }
     }),
   );

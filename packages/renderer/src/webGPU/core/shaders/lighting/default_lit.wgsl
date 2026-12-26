@@ -100,14 +100,32 @@ fn default_lit_indirect(
     return (irradiance * diffuse + reflected) * s.occlusion;
 }
 
-fn default_lit(s: DefaultLitSurface, view: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
+// The key light, the local lights and an indirect light (default_lit_indirect's)
+fn default_lit_under(
+    s: DefaultLitSurface,
+    view: vec3<f32>,
+    world_position: vec3<f32>,
+    irradiance: vec3<f32>,
+    reflection: vec3<f32>,
+) -> vec3<f32> {
+    let shadow = sample_scene_shadows(world_position, s.normal);
     let key = default_lit_brdf(s, view, key_light_dir()) *
-        (sample_scene_shadow(world_position, s.normal) * scene_lighting.light_color.rgb);
-    let indirect = default_lit_indirect(
+        (shadow.key * scene_lighting.light_color.rgb);
+    // Where the scene keeps the key light out, the characters shadow the rest
+    var fill = 1.0;
+    if shadow.scene < 1.0 {
+        fill = mix(sample_characters_fill_shadow(world_position, s.normal), 1.0, shadow.scene);
+    }
+    let indirect = default_lit_indirect(s, view, irradiance, reflection);
+    return key + (default_lit_local_lights(s, view, world_position) + indirect) * fill;
+}
+
+fn default_lit(s: DefaultLitSurface, view: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
+    return default_lit_under(
         s,
         view,
+        world_position,
         env_irradiance(s.normal),
         env_cube(reflect(-view, s.normal), s.roughness),
     );
-    return key + default_lit_local_lights(s, view, world_position) + indirect;
 }

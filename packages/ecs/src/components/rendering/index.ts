@@ -13,7 +13,7 @@ export * from './DamageTextComponent';
 export * from './EffectMeshComponent';
 export * from './EntityRenderVfxComponent';
 export * from './LightSource3DComponent';
-export * from './HGRPLightComponent';
+export * from './LightFamilyDataComponent';
 export * from './LightGroupsComponent';
 export * from './PMXAnimationComponent';
 export * from './PMXBoneComponent';

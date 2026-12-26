@@ -127,7 +127,11 @@ A glTF-material batch is lit by the scene's key light and baked environment, or,
 lights flagged `LightData.lightsScenery` are added either way. They sit in the one punctual light
 buffer after the material families' (`renderer/sceneLights.ts`): a light that does both is in it
 twice, since a family scales its copy. The counts are `SceneLighting.env_params.w` (families') and
-`frame_params.w` (scenery's). A batch whose glTF material has `alphaMode: 'blend'` is drawn after
+`frame_params.w` (scenery's). Where the key light does not reach — in `surroundings`, or under the
+scene's own shadow — the characters shadow the light that is there instead, softly and along the key
+light's direction (`sceneSettings.sceneShadow.fillStrength`). A batch with an `irradiance` takes its
+indirect light from that volume of baked probes where they reach: the volume says how the light is
+spread over the set, `ambientIntensity` how bright it is (`lighting/irradiance_volume.wgsl`). A batch whose glTF material has `alphaMode: 'blend'` is drawn after
 the solid ones, writes no depth and casts no shadow (`isBlended`, `frame/DrawListBuilder.ts`).
 
 ## Visibility is an entry condition, not a draw-list filter

@@ -1,7 +1,12 @@
-import { Loader2 } from 'lucide-react';
+import { Loader2, TriangleAlert } from 'lucide-react';
 import type { AssetLoadProgress } from '@renderer/webGPU/core/AssetLoader';
 import type { ReactNode } from 'react';
-import type { Messages } from '../hgrp/components/messages';
+import { useStore } from 'zustand';
+import { bootStatus, isBooted } from '../../app/bootStatus';
+import { wardrobeLoads } from '../../stages/wardrobeLoad';
+import { type Messages, useMessages } from '../hgrp/components/messages';
+import { GPUFailureDialog, gpuFailureText } from './GPUFailureDialog';
+import { setLoadFraction, type SetProgress } from './setProgress';
 
 /** A load as the model loader reports it, and a stage's setting up of what it loaded after. */
 export interface LoadProgress extends Omit<AssetLoadProgress, 'phase'> {
@@ -13,10 +18,15 @@ export function megabytes(bytes: number): string {
 }
 
 // Determinate while bytes are counted; once everything is in, the remaining steps have no
-// measurable size and the bar sweeps instead
+// measurable size and the bar sweeps instead. `total` holds only the files whose size has arrived,
+// most of them small ones told of once whole, so the bytes alone read as done from the first file on:
+// the files still to come hold the figure back
 export function loadFraction(progress: LoadProgress): number | undefined {
   if (progress.phase !== 'download') return undefined;
-  return progress.total > 0 ? Math.min(1, progress.loaded / progress.total) : 0;
+  const { loaded, total, files, filesDone } = progress;
+  if (total === 0) return 0;
+  const bytes = Math.min(1, loaded / total);
+  return Math.min(bytes, (filesDone + bytes) / Math.max(1, files));
 }
 
 export function loadPhaseText(progress: LoadProgress, t: Messages['load']): string {
@@ -70,6 +80,86 @@ export function LoadCard({
       {details}
     </div>
   );
+}
+
+/** What the page is still opening its stage with, or why the stage will not open. */
+export function BootCard() {
+  const { renderer, assets, error, gpuFailure } = useStore(bootStatus);
+  const t = useMessages().load;
+  if (error) {
+    return (
+      <div className="hgrp-load-toast hgrp-glass-panel" role="alert">
+        <div className="hgrp-load-toast-row">
+          <TriangleAlert size={13} />
+          <span className="hgrp-load-toast-name">
+            {gpuFailure ? gpuFailureText(gpuFailure, t.gpu).title : t.stageFailed}
+          </span>
+        </div>
+        <LoadDetail>{error}</LoadDetail>
+        {gpuFailure && <GPUFailureDialog reason={gpuFailure} error={error} />}
+      </div>
+    );
+  }
+  if (renderer && assets) return null;
+  const step = (name: string, done: boolean) => `${name} · ${done ? t.stepDone : t.stepRunning}`;
+  return (
+    <LoadCard
+      label={t.openingStage}
+      value={undefined}
+      details={
+        <>
+          <LoadDetail>{step(t.renderer, renderer)}</LoadDetail>
+          <LoadDetail>{step(t.assetSet, assets)}</LoadDetail>
+        </>
+      }
+    />
+  );
+}
+
+/** Whether the stage is still opening: there is nothing yet to pick from. */
+export function useBooting(): boolean {
+  return !useStore(bootStatus, (state) => isBooted(state) || state.error !== '');
+}
+
+/** The set (a scene) being put on the stage; without progress, the bar sweeps. */
+export function SetLoadCard({ name, progress }: { name: string; progress?: SetProgress }) {
+  const t = useMessages().load;
+  return (
+    <LoadCard
+      label={t.loading(name)}
+      value={progress && setLoadFraction(progress)}
+      details={
+        <LoadDetail>
+          {progress
+            ? t.download(
+                megabytes(progress.loadedBytes),
+                megabytes(progress.totalBytes),
+                progress.done,
+                progress.total,
+              )
+            : t.preparingSet}
+        </LoadDetail>
+      }
+    />
+  );
+}
+
+/** A card for each character whose change of clothes is loading; `nameOf` by the id it loads under. */
+export function WardrobeLoadCards({ nameOf }: { nameOf: (id: string) => string }) {
+  const loads = useStore(wardrobeLoads);
+  const t = useMessages().load;
+  return Object.entries(loads).map(([id, progress]) => (
+    <LoadCard
+      key={id}
+      label={t.dressing(nameOf(id))}
+      value={loadFraction(progress)}
+      details={
+        <LoadDetail>
+          {progress.phase === 'download' ? loadPhaseText(progress, t) : t.preparingSet}
+        </LoadDetail>
+      }
+    />
+  ));
 }
 
 /** The stack of load cards under the top bar. */

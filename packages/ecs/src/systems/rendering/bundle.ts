@@ -1,4 +1,5 @@
 import { systemBundle, type SystemBundle } from '../../core/ecs/SystemBundle';
+import type { GPUFailure } from '@renderer/webGPU/core/GPUFailure';
 import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
 import { CameraShakeSystem } from './CameraShakeSystem';
 import { EffectMeshSystem } from './EffectMeshSystem';
@@ -25,6 +26,8 @@ export function cameraSystems({ targetIndicator }: { targetIndicator: boolean })
 export interface RenderSystemsOptions {
   rootElement: HTMLElement;
   rendererExtensions?: RendererExtensions;
+  // The renderer draws nothing from then on
+  onDeviceLost?: (failure: GPUFailure) => void;
 }
 
 // The renderer and what feeds its frame beyond the meshes: particles, effect meshes, per-entity
@@ -32,6 +35,7 @@ export interface RenderSystemsOptions {
 export function renderSystems({
   rootElement,
   rendererExtensions,
+  onDeviceLost,
 }: RenderSystemsOptions): SystemBundle {
   return systemBundle('render', [
     new ParticleSimulationSystem(),
@@ -39,6 +43,6 @@ export function renderSystems({
     new EffectMeshSystem(),
     new EntityRenderVfxSystem(),
     new LightGroupSystem(),
-    new WebGPURenderSystem(rootElement, rendererExtensions),
+    new WebGPURenderSystem(rootElement, rendererExtensions, onDeviceLost),
   ]);
 }

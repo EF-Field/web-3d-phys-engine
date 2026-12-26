@@ -18,7 +18,7 @@ import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
 import { readJson } from '@renderer/assets/download';
 
-import type { HGRPCharacter } from './character';
+import { type HGRPCharacter, hgrpClothOn } from './character';
 
 function animatorOf(character: HGRPCharacter): AnimatorStateComponent | undefined {
   const entity = character.entity;
@@ -157,10 +157,9 @@ export function playHGRPClipOver(character: HGRPCharacter, clip: string, loop: b
 }
 
 /**
- * Turns the bone cloth on or off for the clip the character plays: under its own clips as
- * `ownClipCloth` says, under any other as `borrowedClipCloth` does. With no clip picked the
- * character moves under its own animator (its states, its locomotion), which counts as its own,
- * as does a clip played over it.
+ * Turns the bone cloth on or off for the clip the character plays, one of its own or a borrowed
+ * one (hgrpClothOn). With no clip picked the character moves under its own animator (its states,
+ * its locomotion), which counts as its own, as does a clip played over it.
  */
 export function applyHGRPClipCloth(character: HGRPCharacter): void {
   const entity = character.entity;
@@ -171,7 +170,7 @@ export function applyHGRPClipCloth(character: HGRPCharacter): void {
     clip === undefined ||
     entity.tryGetComponent(AnimGraphComponent)?.over !== undefined ||
     character.source.clips.some((source) => source.own && source.name === clip);
-  cloth.enabled = own ? character.ownClipCloth : character.borrowedClipCloth;
+  cloth.enabled = hgrpClothOn(character, own ? 'own' : 'borrowed');
 }
 
 /** Runs or pauses the character's playback clocks. */

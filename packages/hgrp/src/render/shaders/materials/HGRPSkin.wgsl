@@ -44,9 +44,15 @@ fn fs_main(
     );
     let n = snow.normal;
     let fresnel = hgrp_stylized_fresnel(input.uv0, input.uv1, normalize(input.world_normal), n, view_dir);
+    // From the nape's tint to the throat's, by where between the two (their alphas) this is
+    let nape = hgrp_material.neck_tint_back;
+    let throat = hgrp_material.neck_tint;
+    let forward = saturate((input.rest_position.z - nape.a) / max(throat.a - nape.a, 1e-4));
+    let neck_end = mix(nape.rgb, throat.rgb, forward);
+    let neck = mix(neck_end, vec3<f32>(1.0), input.color.a);
     var inputs = hgrp_shade_inputs(
         input.uv0,
-        hgrp_base_sample(input.uv0),
+        hgrp_base_sample(input.uv0) * vec4<f32>(neck, 1.0),
         n,
         view_dir,
         0.0,

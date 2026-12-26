@@ -29,9 +29,7 @@ export class WaveSystem extends System {
 
   update(deltaTime: number): void {
     if (!(deltaTime > 0)) return;
-    const out = this.world
-      .getEntitiesWithComponents([WorldActionsComponent])[0]
-      ?.tryGetComponent(WorldActionsComponent);
+    const out = this.world.single(WorldActionsComponent);
     for (const entity of this.world.getEntitiesWithComponents([
       WaveComponent,
       Transform3DComponent,

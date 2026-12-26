@@ -60,7 +60,7 @@ camera.addComponent(
   }),
 );
 
-camera.addComponent(new ActiveCameraTag());
+camera.addComponent(world.createComponent(ActiveCameraTag, {}));
 
 camera.addComponent(
   world.createComponent(Input3DComponent, {

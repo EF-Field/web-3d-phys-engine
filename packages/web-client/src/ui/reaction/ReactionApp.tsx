@@ -13,8 +13,8 @@ import {
   type ReactionSetting,
   type ReactionSettings,
 } from '../../stages/reactionScenario';
-import { LazyAccordion, SliderField } from '../hgrp/components/ControlFields';
-import { ParamFields } from '../hgrp/components/ParamFields';
+import { LazyAccordion, SliderField } from '../workbench/ControlFields';
+import { ParamFields } from '../workbench/ParamFields';
 import { AirSlice } from './AirSlice';
 
 // The schema's labels are the display text already

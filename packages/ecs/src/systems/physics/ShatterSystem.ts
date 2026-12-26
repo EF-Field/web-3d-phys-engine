@@ -1,7 +1,7 @@
 import { Physics } from '@physics';
 import { mat4, vec3 } from 'gl-matrix';
 import { AirFlowComponent } from '../../components/physics/AirFlowComponent';
-import { BreakableComponent } from '../../components/physics/BreakableComponent';
+import { BreakableComponent, type BreakPattern } from '../../components/physics/BreakableComponent';
 import { ShardsComponent } from '../../components/physics/ShardsComponent';
 import { SpatialGridComponent } from '../../components/physics/SpatialGridComponent';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
@@ -48,6 +48,11 @@ export class ShatterSystem extends System {
   static readonly systemName = 'ShatterSystem';
   /** Shards the world holds at once: past it the bodies broken first go. */
   mostShards = 12000;
+  /**
+   * The patterns bodies break in, by what is cut and how finely (makeBreakable): a mesh always
+   * breaks alike, so it is cut once for the world.
+   */
+  readonly patterns = new Map<string, Promise<BreakPattern>>();
   private readonly placement = mat4.create();
 
   constructor() {
@@ -60,12 +65,8 @@ export class ShatterSystem extends System {
       Transform3DComponent,
     ]);
     if (breakables.length === 0) return;
-    const out = this.world
-      .getEntitiesWithComponents([WorldActionsComponent])[0]
-      ?.tryGetComponent(WorldActionsComponent);
-    const grids = this.world
-      .getEntitiesWithComponents([SpatialGridComponent])[0]
-      ?.tryGetComponent(SpatialGridComponent);
+    const out = this.world.single(WorldActionsComponent);
+    const grids = this.world.single(SpatialGridComponent);
     if (!out || !grids) return;
     if (!grids.tracks(BREAKABLE)) {
       grids.track(BREAKABLE, {
@@ -85,9 +86,7 @@ export class ShatterSystem extends System {
     }
     const actions = dealtSince(out, since);
     if (actions.length > 0) {
-      const flow = this.world
-        .getEntitiesWithComponents([AirFlowComponent])[0]
-        ?.tryGetComponent(AirFlowComponent)?.field;
+      const flow = this.world.single(AirFlowComponent)?.field;
       const struck = this.struckBy(actions, grids);
       if (struck.size > 0) this.strike(struck, placedZones(this.world, flow), out.unit);
     }

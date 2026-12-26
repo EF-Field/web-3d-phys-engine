@@ -7,7 +7,7 @@ body {
   overflow: hidden;
   background-color: #1a1a1a;
 }
-/* Covers the bundle download, before any script runs; bootApp() removes it */
+/* Covers the bundle download, before any script runs, until the UI is up (bootApp) */
 #boot-splash {
   position: fixed;
   inset: 0;
@@ -33,6 +33,12 @@ body {
   border: 2px solid rgba(255, 255, 255, 0.12);
   border-top-color: #f2c21b;
   animation: boot-spin 0.8s linear infinite;
+}
+#boot-splash.failed {
+  text-transform: none;
+}
+#boot-splash.failed::before {
+  content: none;
 }
 @keyframes boot-spin {
   to {

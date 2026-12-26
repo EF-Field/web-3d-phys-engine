@@ -17,7 +17,7 @@ export class SpatialGridSystem extends System {
   }
 
   init(): void {
-    if (!this.world.getEntitiesWithComponents([SpatialGridComponent])[0]) {
+    if (!this.world.single(SpatialGridComponent)) {
       const entity = this.world.createEntity('other');
       entity.addComponent(this.world.createComponent(SpatialGridComponent, undefined));
       this.world.addEntity(entity);

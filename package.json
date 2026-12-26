@@ -9,6 +9,7 @@
     "build": "tsc && pnpm --filter @web-3d-phys-engine/web-client build",
     "preview": "pnpm --filter @web-3d-phys-engine/web-client preview",
     "preview:https": "pnpm --filter @web-3d-phys-engine/web-client preview:https",
+    "shot": "node scripts/shot.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",

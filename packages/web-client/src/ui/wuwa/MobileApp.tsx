@@ -20,7 +20,7 @@ import { type WuwaControls, wuwaPortrait, wuwaStage } from '../../stages/wuwa';
 import { Portrait } from '../hgrp/components/Portrait';
 import { wuwaCharacterName, wuwaSkinName } from '../../stages/wuwa/manifest';
 import { CAMERA_VIEW_PRESETS, cameraViews } from '../camera/views';
-import { LazyAccordion, ResetButton, SwitchField } from '../hgrp/components/ControlFields';
+import { LazyAccordion, ResetButton, SwitchField } from '../workbench/ControlFields';
 import { useText } from '../hgrp/components/hooks';
 import { LanguageMenuContent } from '../hgrp/components/LanguageMenu';
 import { useMessages } from '../hgrp/components/messages';
@@ -58,7 +58,7 @@ import { DepthPrepassField, DisplayFields } from '../workbench/DisplayFields';
 import { captureScene } from '../workbench/screenshot';
 import { BackdropFields, EnvironmentFields, LightingFields } from '../workbench/sceneFields';
 import { CharacterTab } from './CharacterTab';
-import { wuwaLayout } from './WuwaApp';
+import { LoadToast, wuwaLayout } from './WuwaApp';
 
 type SheetId = 'roster' | 'character' | 'clips' | 'looks' | 'views' | 'settings';
 
@@ -153,7 +153,6 @@ export function WuwaMobileApp({ controls }: { controls: WuwaControls }) {
                   >
                     <RotateCcw size={16} />
                   </RoundButton>
-                  <CameraMoveControl />
                   <RoundButton
                     small
                     label={t.views}
@@ -207,6 +206,7 @@ export function WuwaMobileApp({ controls }: { controls: WuwaControls }) {
                 onSpeed={(speed) => controls.setPlayback(focused, { speed })}
               />
             )}
+            <CameraMoveControl />
             {advice && !sheet ? (
               <MobileAdvice
                 onSettings={() => {
@@ -363,27 +363,5 @@ function DisplaySettings() {
         }}
       />
     </div>
-  );
-}
-
-function LoadToast() {
-  const loading = useStore(wuwaStage, (s) => s.loading);
-  const progress = useStore(wuwaStage, (s) => s.progress);
-  const t = useMessages().load;
-  if (loading.length === 0) return null;
-  return (
-    <LoadStack>
-      {loading.map((id) => {
-        const load = progress[id];
-        return (
-          <LoadCard
-            key={id}
-            label={t.loading(id)}
-            value={load && loadFraction(load)}
-            details={load && <LoadDetail>{loadPhaseText(load, t)}</LoadDetail>}
-          />
-        );
-      })}
-    </LoadStack>
   );
 }

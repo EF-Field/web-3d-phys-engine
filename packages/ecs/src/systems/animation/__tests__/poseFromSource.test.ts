@@ -1,7 +1,7 @@
-import { quat } from 'gl-matrix';
+import { quat, vec3 } from 'gl-matrix';
 import { describe, expect, it } from 'vitest';
 import type { RigNode } from '@animation/rig';
-import { nodesByName, poseFromSource } from '../poseFromSource';
+import { framesFromSource, nodesByName, poseFromSource } from '../poseFromSource';
 
 const node = (
   name: string,
@@ -40,7 +40,8 @@ describe('poseFromSource', () => {
     from.rotations.set([...turn, ...turn]);
     const out = pose(3);
     out.rotations.set([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]);
-    poseFromSource(out, target, from, source, nodesByName(target, source));
+    const map = nodesByName(target, source);
+    poseFromSource(out, target, from, source, map, framesFromSource(target, source, map));
     expect([...out.translations.subarray(6, 9)]).toEqual([0, 1.5, 0]);
     expect([...out.rotations.subarray(8, 12)].map((v) => +v.toFixed(5))).toEqual(
       [...turn].map((v) => +v.toFixed(5)),
@@ -50,5 +51,27 @@ describe('poseFromSource', () => {
       [...expected].map((v) => +v.toFixed(5)),
     );
     expect([...out.rotations.subarray(0, 4)]).toEqual([0, 0, 0, 1]);
+  });
+
+  it('turns the motion into the frame of a parent that rests another way up', () => {
+    const up = (name: string, rotation: [number, number, number, number]): RigNode[] => [
+      { ...node('Root', rotation), translation: [0, 0, 0], children: [1] },
+      { ...node(name), translation: [0, 0, 0] },
+    ];
+    const zUp = up('hips', [roll[0], roll[1], roll[2], roll[3]]);
+    const yUp = up('hips', [0, 0, 0, 1]);
+    const from = pose(2);
+    // Up by 1 and forward by 2 in the model's space, turned about its vertical
+    from.translations.set([0, 0, 0, 0, 1, 2]);
+    const yaw = quat.setAxisAngle(quat.create(), [0, 1, 0], Math.PI / 3);
+    from.rotations.set([0, 0, 0, 1, ...yaw]);
+    const out = pose(2);
+    const map = nodesByName(zUp, yUp);
+    poseFromSource(out, zUp, from, yUp, map, framesFromSource(zUp, yUp, map));
+    const inModel = vec3.transformQuat(vec3.create(), out.translations.subarray(3, 6), roll);
+    expect([...inModel].map((v) => +v.toFixed(5))).toEqual([0, 1, 2]);
+    const turned = quat.multiply(quat.create(), roll, out.rotations.subarray(4, 8));
+    const expected = quat.multiply(quat.create(), yaw, roll);
+    expect(Math.abs(quat.dot(turned, expected))).toBeCloseTo(1, 5);
   });
 });

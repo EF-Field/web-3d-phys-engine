@@ -30,7 +30,12 @@ import { exitHGRPControl } from './control';
 import { type HGRPCutsceneLight, loadHGRPCutsceneLight } from './cutsceneSky';
 import { hgrpEnemyEntities } from './enemies';
 import { leaveHGRPPreviewEyes } from './previewEyes';
-import { hasHGRPCutsceneLevels, type HGRPCutsceneSet, loadHGRPCutsceneSet } from './scenery';
+import {
+  atReadingRate,
+  hasHGRPCutsceneLevels,
+  type HGRPCutsceneSet,
+  loadHGRPCutsceneSet,
+} from './scenery';
 
 // The set's cutscenes on the stage. One at a time takes the stage over: whoever plays in it is
 // loaded if need be, everyone else is out of the picture, and the end gives the stage back as it
@@ -74,8 +79,6 @@ export interface HGRPCutsceneOpenOptions {
   holdAt?: number;
   level?: boolean;
 }
-
-const LEVEL_REPORT_MS = 100;
 
 let playing: Entity | undefined;
 
@@ -145,16 +148,9 @@ async function open(
   const report = (load: HGRPCutsceneLoad) => {
     if (isOpening()) hgrpCutscenes.setState({ load });
   };
-  let told = 0;
-  const reportLevel = (progress: HGRPSceneProgress) => {
-    // It is heard of at every chunk of thousands of files
-    const now = performance.now();
-    if (progress.done === progress.total) report({ stage: 'setup' });
-    else if (now - told >= LEVEL_REPORT_MS) {
-      told = now;
-      report({ stage: 'level', ...progress });
-    }
-  };
+  const reportLevel = atReadingRate((progress) =>
+    report(progress.done === progress.total ? { stage: 'setup' } : { stage: 'level', ...progress }),
+  );
   const clear = () => {
     light?.remove();
     set?.remove();

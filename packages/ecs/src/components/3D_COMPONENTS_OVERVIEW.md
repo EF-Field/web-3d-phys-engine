@@ -42,7 +42,7 @@ const customMesh = Mesh3DComponent.createMesh(vertices, indices);
 **Usage Example**:
 
 ```typescript
-const transform = new Transform3DComponent({
+const transform = world.createComponent(Transform3DComponent, {
   position: [0, 0, 0],
   rotation: [0, 0, 0],
   scale: [1, 1, 1],
@@ -104,7 +104,9 @@ in the entity's frame. `WebGPURenderSystem` extracts every enabled, drawn light 
 `FrameData.scene.lights` (`lightExtraction.ts`). A light rides another entity through a
 `SocketComponent` and is drawn with it through a `VisibilityParentComponent`; a
 `LightGroupsComponent` on any entity cross-fades sets of lights (`LightGroupSystem` writes each
-light's `weight`). `HGRPLightComponent` carries the HGRP character shading's extra inputs.
+light's `weight`). `LightFamilyDataComponent` carries what a material family's shading reads of the
+light beyond it (`LightShadingData`: the shared `LightShading` and each family's own
+`FamilyLightData`), passed through to the frame's light as it is.
 
 **Usage Example**:
 
@@ -137,33 +139,46 @@ lightEntity.addComponent(world.createComponent(Transform3DComponent, { position:
 
 ```typescript
 // Create a 3D cube entity
-const cubeEntity = world.createEntity();
-cubeEntity.addComponent(Mesh3DComponent.createBox(1, 1, 1));
+// Components come from their pools (world.createComponent), never `new`
+const cubeEntity = world.createEntity('object');
 cubeEntity.addComponent(
-  new Transform3DComponent({
+  world.createComponent(Mesh3DComponent, {
+    descriptor: { type: 'box', params: { sx: 1, sy: 1, sz: 1 } },
+  }),
+);
+cubeEntity.addComponent(
+  world.createComponent(Transform3DComponent, {
     position: [0, 0, 0],
     rotation: [0, 0, 0],
     scale: [1, 1, 1],
   }),
 );
-cubeEntity.addComponent(new MeshRenderComponent());
-cubeEntity.addComponent(new MaterialComponent({ material }));
+cubeEntity.addComponent(world.createComponent(MeshRenderComponent, {}));
+cubeEntity.addComponent(world.createComponent(MaterialComponent, { material }));
 
 // Create a 3D scene with camera and lights
-const cameraEntity = world.createEntity();
-cameraEntity.addComponent(Camera3DComponent.createMainCamera());
+const cameraEntity = world.createEntity('camera');
 cameraEntity.addComponent(
-  new Transform3DComponent({
+  world.createComponent(Camera3DComponent, {
+    fov: 75,
+    aspectRatio: 16 / 9,
+    projectionMode: 'perspective',
+  }),
+);
+cameraEntity.addComponent(
+  world.createComponent(Transform3DComponent, {
     position: [0, 0, 5],
     rotation: [0, 0, 0],
     scale: [1, 1, 1],
   }),
 );
 
-const lightEntity = world.createEntity();
-lightEntity.addComponent(new LightSource3DComponent({ type: LightType.DIRECTIONAL }));
+const lightEntity = world.createEntity('object');
 lightEntity.addComponent(
-  new Transform3DComponent({
+  world.createComponent(LightSource3DComponent, { type: LightType.DIRECTIONAL }),
+);
+lightEntity.addComponent(
+  world.createComponent(Transform3DComponent, {
     position: [0, 10, 0],
     rotation: [0, 0, 0],
     scale: [1, 1, 1],

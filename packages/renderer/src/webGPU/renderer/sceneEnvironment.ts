@@ -91,6 +91,9 @@ export const sceneEnvironment = {
   // Whether the environment is drawn behind the scene (passes/SkyStage.ts) in place of
   // sceneSettings.clearColor
   background: false,
+  // Whether the background shows the sky at the horizon all the way down, in place of the
+  // environment's own ground: a set that ends in mid-air fades into haze past its edge
+  endlessHorizon: false,
 };
 
 /** The source the bake should hold now: the HDRI once one is loaded, else the atmosphere. */

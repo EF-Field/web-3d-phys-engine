@@ -5,19 +5,15 @@ import { Inject, ServiceTokens } from '@renderer/webGPU/core/decorators';
 import { drawGeometryId } from '@renderer/webGPU/core/drawOwnership';
 import { GeometryManager } from '@renderer/webGPU/core/GeometryManager';
 import type { FamilyStageDraws, ForwardStageGlobals } from '@renderer/webGPU/core/materialFamily';
-import { MVPUniformManager } from '@renderer/webGPU/core/MVPUniformManager';
 import {
   RenderPipelineCache,
   type RenderPipelineRequest,
 } from '@renderer/webGPU/core/pipeline/PipelineCache';
 import { createGltfVertexBufferLayout } from '@renderer/webGPU/core/pipeline/vertexLayouts';
 import { ShaderManager } from '@renderer/webGPU/core/shaders/ShaderManager';
-import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/shadingResources';
-import { WebGPUContext } from '@renderer/webGPU/core/WebGPUContext';
 import type { DrawItem } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
 import type { WuwaMaterialDescriptor } from './material/descriptor';
 import { WuwaMaterialBinder } from './binder';
-import { encodeItems } from './encodeItems';
 import { wuwaMaterialBindGroupLayout } from './resources';
 
 /** The stage lists of the parts something shows through (MaterialDrawRoute.stageLists). */
@@ -69,10 +65,8 @@ function targetOf(draw: ThroughDraw, format: GPUTextureFormat): GPUColorTargetSt
  */
 export class WuwaThroughPasses {
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
-  @Inject(ServiceTokens.WEBGPU_CONTEXT) private accessor context!: WebGPUContext;
   @Inject(ServiceTokens.SHADER_MANAGER) private accessor shaderManager!: ShaderManager;
   @Inject(ServiceTokens.BIND_GROUP_MANAGER) private accessor bindGroupManager!: BindGroupManager;
-  @Inject(ServiceTokens.MVP_UNIFORM_MANAGER) private accessor mvpUniformManager!: MVPUniformManager;
   @Inject(ServiceTokens.GEOMETRY_MANAGER) private accessor geometryManager!: GeometryManager;
 
   private readonly pipelines = new RenderPipelineCache(() => this.device);
@@ -110,9 +104,7 @@ export class WuwaThroughPasses {
     for (const [list, steps] of LISTS) {
       for (const item of draws.get(list) ?? NO_DRAWS) {
         for (const step of steps) {
-          encodeItems(renderPass, [item], frameData, {
-            mvpUniformManager: this.mvpUniformManager,
-            frameBindGroup: this.globals.getFrameBindGroup(),
+          this.globals.encodeItems(renderPass, [item], frameData, {
             stencilReference: 0,
             pipelineOf: () => this.pipelines.get(this.request(step, item)),
           });
@@ -131,32 +123,22 @@ export class WuwaThroughPasses {
       describe: () => {
         const module = this.shaderManager.getShaderModule(shaderId);
         if (!module) throw new Error(`Wuwa shader module ${shaderId} not compiled`);
-        const timeLayout = this.bindGroupManager.getBindGroupLayout('timeBindGroupLayout');
-        const mvpLayout = this.bindGroupManager.getBindGroupLayout('mvpBindGroupLayout');
-        if (!timeLayout || !mvpLayout) {
-          throw new Error('Time/MVP bind group layouts not found for the wuwa through pipelines');
-        }
         return {
           label: `wuwa_through_pipeline:${key}`,
-          layout: this.device.createPipelineLayout({
-            label: 'wuwa_through_pipeline_layout',
-            bindGroupLayouts: [
-              timeLayout,
-              mvpLayout,
-              wuwaMaterialBindGroupLayout(this.bindGroupManager),
-              getOrCreateShadingFrameBindGroupLayout(this.bindGroupManager),
-            ],
-          }),
+          layout: this.globals.pipelineLayout(
+            wuwaMaterialBindGroupLayout(this.bindGroupManager),
+            'wuwa_through_pipeline_layout',
+          ),
           vertex: { module, entryPoint: 'vs_main', buffers: [createGltfVertexBufferLayout()] },
           fragment: {
             module,
             entryPoint: 'fs_main',
             constants: { WUWA_THROUGH_STEP: STEP[draw] },
-            targets: [targetOf(draw, this.context.getSceneColorFormat())],
+            targets: [targetOf(draw, this.globals.colorFormat())],
           },
           primitive: { topology: 'triangle-list', cullMode, frontFace: 'ccw' },
           depthStencil: {
-            format: this.context.getDepthStencilFormat(),
+            format: this.globals.depthStencilFormat(),
             depthWriteEnabled: draw === 'depth',
             // The surface lies on the depth just laid, or on the opaque walk's own texels
             depthCompare: draw === 'depth' ? sceneDepthCompare('less') : 'equal',

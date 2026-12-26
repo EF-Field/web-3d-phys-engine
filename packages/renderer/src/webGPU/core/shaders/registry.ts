@@ -5,11 +5,25 @@
 // The glob options must stay an inline object literal: Vite analyses the call statically.
 const wgslFiles = import.meta.glob<string>('./**/*.wgsl', { eager: true, import: 'default' });
 
-export const shaderFragmentRegistry = new Map<string, string>(
-  Object.entries(wgslFiles).map(
-    ([path, source]) => [path.replace(/^\.\//, ''), source] as [string, string],
-  ),
-);
+/**
+ * A glob's .wgsl sources keyed by include path: each file's path below `root` (the glob's own
+ * prefix), under `prefix`. The glob itself stays with the caller — Vite expands it statically,
+ * relative to the file that holds it.
+ */
+export function shaderFileTree(
+  files: Readonly<Record<string, string>>,
+  root = './',
+  prefix = '',
+): Map<string, string> {
+  const tree = new Map<string, string>();
+  for (const [path, source] of Object.entries(files)) {
+    if (!path.startsWith(root)) throw new Error(`Shader file ${path} is outside ${root}`);
+    tree.set(prefix + path.slice(root.length), source);
+  }
+  return tree;
+}
+
+export const shaderFragmentRegistry = shaderFileTree(wgslFiles);
 
 /** Supplies fragments the renderer's files do not hold; `lookup` reads those files. */
 export type ShaderFragmentSource = (

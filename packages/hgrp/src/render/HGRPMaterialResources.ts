@@ -9,6 +9,7 @@ import {
   hgrpTextureBindings,
 } from './material';
 import { BindGroupManager } from '@renderer/webGPU/core/BindGroupManager';
+import { BindGroupLayoutVisibility } from '@renderer/webGPU/core/types/constant';
 import { persistent } from '@renderer/webGPU/core/resourceGraph';
 
 /**
@@ -26,25 +27,27 @@ import { persistent } from '@renderer/webGPU/core/resourceGraph';
 // declarations are hand-written in passes/hgrp_outline.wgsl.
 export const HGRP_OUTLINE_BIND_GROUP_LAYOUT_ID = 'hgrpOutlineBindGroupLayout';
 
+// The visibility enum, not GPUShaderStage: a browser without WebGPU lacks that global, and reading it
+// here would fail the page's imports before anything can say so.
 export const HGRP_OUTLINE_BIND_GROUP_ENTRIES: readonly GPUBindGroupLayoutEntry[] = [
   {
     binding: 0,
-    visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+    visibility: BindGroupLayoutVisibility.VERTEX_FRAGMENT,
     buffer: { type: 'uniform' },
   },
   {
     binding: 1,
-    visibility: GPUShaderStage.FRAGMENT,
+    visibility: BindGroupLayoutVisibility.FRAGMENT,
     texture: { sampleType: 'float' },
   },
   {
     binding: 2,
-    visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+    visibility: BindGroupLayoutVisibility.VERTEX_FRAGMENT,
     sampler: { type: 'filtering' },
   },
   {
     binding: 3,
-    visibility: GPUShaderStage.VERTEX,
+    visibility: BindGroupLayoutVisibility.VERTEX,
     texture: { sampleType: 'float' },
   },
 ];

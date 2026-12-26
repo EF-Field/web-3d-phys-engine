@@ -1,6 +1,7 @@
 import type { GLTFModel } from '@renderer/assets/GltfModel';
 import type { ByteSource } from '@renderer/assets/download';
 import type { GLTFDocumentEdits } from '@renderer/assets/gltfEdits';
+import { forEachSkinnedMaterial } from '@renderer/assets/skinJoints';
 import {
   createDefaultHGRPMaterial,
   createHGRPMaterialFromPreset,
@@ -81,17 +82,9 @@ export function loadHGRPModel(config: HGRPModelLoad): Promise<void> {
 // Materials that shade in a joint's frame (the face shader, in the head's) learn their joint
 // from the skin they are drawn with.
 function resolveObjectFrames(model: GLTFModel, headJoint: string | undefined): void {
-  const { skins, nodes } = model;
-  if (!skins || !nodes) return;
-  for (const instance of model.instances) {
-    if (instance.skinIndex === undefined) {
-      continue;
-    }
-    const jointNames = skins[instance.skinIndex].joints.map((node) => nodes[node].name);
-    for (const primitive of model.meshes[instance.meshIndex].primitives) {
-      if (primitive.material.materialType === 'hgrp') {
-        hgrpResolveObjectFrame(primitive.material, jointNames, headJoint);
-      }
-    }
-  }
+  forEachSkinnedMaterial(
+    model,
+    (material) => (material.materialType === 'hgrp' ? material : undefined),
+    (material, jointNames) => hgrpResolveObjectFrame(material, jointNames, headJoint),
+  );
 }

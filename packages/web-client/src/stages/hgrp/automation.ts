@@ -1,13 +1,21 @@
-import type { RenderCapture } from '@ecs/systems/rendering/WebGPURenderSystem';
-import { applyCapture, captureStill } from '../../capture/session';
 import { World } from '@ecs/core/ecs/World';
+import { outfitOf } from '@ecs/wardrobe/outfit';
 import { GPUTimingReport, gpuTimingSettings, nextGPUTimings } from '@renderer/frame/gpuTimings';
-import { afterPresentedFrames } from '@renderer/frame/presented';
-import { taaSettleFrames } from '@renderer/webGPU/renderer/passes/TAAPass';
-import { sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
+import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
+import type { GLTFModel } from '@renderer/assets/GltfModel';
 
-import { CAMERA_VIEW_PRESETS, cameraViews } from '../../ui/camera/views';
 import {
+  applyStageSurroundings,
+  applyStageView,
+  installStageAutomation,
+  type StageAutomation,
+  type StageCatalog,
+  type StageFrameWaiter,
+} from '../automation';
+import type { PartSubject } from '../bodyPart';
+import { oneOf } from '../request';
+import {
+  notifyInspectorChange,
   seekPlayback,
   selectClipForCharacter,
   selectLookPreset,
@@ -15,8 +23,9 @@ import {
   setAboutOpen,
   setPlaybackPlaying,
   setStageGlobalScale,
+  workbench,
 } from '../../ui/hgrp/store';
-import { setUIHidden } from '../../ui/visibility';
+import { WARDROBE_HEAD_SLOTS } from '../../ui/hgrp/wardrobeNames';
 import {
   hgrpClipFor,
   hgrpContent,
@@ -27,15 +36,16 @@ import {
 } from './characters';
 import { sceneEnvironment } from '@renderer/webGPU/renderer/sceneEnvironment';
 import { HGRP_HDRIS, HGRPHdriId, hgrpEnvironment, selectHGRPEnvironment } from './environment';
-import { enterHGRPControl, exitHGRPControl, previewHGRPSkills } from './control';
+import { enterHGRPControl, exitHGRPControl, hgrpControlled, previewHGRPSkills } from './control';
 import { endHGRPCutscene, hgrpCutscenes, openHGRPCutscene } from './cutscene';
-import { focusHGRPCharacter } from './focus';
+import { focusedHGRPCharacter, focusHGRPCharacter } from './focus';
 import { HGRP_LIGHT_PAGES, HGRPLightPage, setHGRPLightPage } from './lightPage';
 import { lookPresets } from './lookPresets';
 import { HGRPSceneRequest, parseHGRPSceneRequest } from './sceneRequest';
-import { HGRP_SCENERY, HGRPSceneryId, hgrpScenery } from './scenery';
+import { HGRP_SCENERY, HGRPSceneryId, hgrpScenery, openingHGRPScenery } from './scenery';
 import { chooseHGRPClipState, pickHGRPPlayingClip } from '@hgrp/prefabs/animator';
 import { ensureHGRPClip } from '@hgrp/prefabs/character';
+import { leaveHGRPWardrobe, wearHGRPItems } from './wardrobe';
 import { hgrpWeather, hgrpWeatherLoaded } from './weather';
 import {
   hgrpEffectsSettled,
@@ -43,35 +53,12 @@ import {
   restartHGRPClipEffects,
 } from '@hgrp/prefabs/clipEffects';
 
-// The stage as an automated client sees it: a scene request (sceneRequest.ts) applied in full,
-// then a ready signal once the picture it asked for is on screen and stable, so a screenshot
-// taken on the signal is reproducible. Two channels carry the signal:
+// This stage's side of the automation every character stage has (../automation.ts): its own
+// request vocabulary (sceneRequest.ts) applied. window.hgrp is window.stage with more:
 //
-//   <html data-hgrp-ready="0|1|error">  (data-hgrp-error holds the message on "error")
-//   window.hgrp.ready                   the page URL's request, applied
-//   window.hgrp.apply(request)          a later request, resolved once it is on screen
-//   window.hgrp.gpuTimings()            GPU milliseconds per pass, averaged over the next
-//                                       window of frames (timing stays on afterwards)
-//   window.hgrp.logCompute()            the same with each compute job timed on its own, logged
-//   window.hgrp.capture(capture)        the picture drawn against a background (the scene,
-//                                       transparent or a key colour) as a PNG; the background
-//                                       stays set, capture(null) returns to the scene
-//
-// Requests run one at a time, in call order.
-
-const DEGREES = Math.PI / 180;
-
-// Frames that may still have been in flight when the request finished: a render() started
-// before the last change can complete after it, and the orbit camera lands its pose on the next
-// logic tick.
-const IN_FLIGHT_FRAMES = 4;
-
-function oneOf<T extends string>(kind: string, value: string, valid: readonly T[]): T {
-  if (!(valid as readonly string[]).includes(value)) {
-    throw new Error(`[hgrp] unknown ${kind} "${value}"; one of: ${valid.join(', ')}`);
-  }
-  return value as T;
-}
+//   window.hgrp.gpuTimings()   GPU milliseconds per pass, averaged over the next window of frames
+//                              (timing stays on afterwards)
+//   window.hgrp.logCompute()   the same with each compute job timed on its own, logged
 
 function characterNamed(name: string): HGRPStageCharacter {
   const character = hgrpStage.characters.find(
@@ -87,21 +74,74 @@ function characterNamed(name: string): HGRPStageCharacter {
   return character!;
 }
 
+// Whose parts a request frames: the focused character, else the first on stage
+function partSubject(): PartSubject | undefined {
+  const character = focusedHGRPCharacter() ?? onStage()[0];
+  const model =
+    character &&
+    (assetRegistry.getAssetDescriptor<'gltf'>(character.assetId)?.rawData as GLTFModel | undefined);
+  if (!character?.entity || !model) return undefined;
+  return {
+    entity: character.entity,
+    model,
+    jointName: ({ side, bone }) => ['Bip001', side, bone].filter(Boolean).join('_'),
+  };
+}
+
 function onStage(): HGRPStageCharacter[] {
   return hgrpStage.characters.filter(hgrpOnStage);
 }
 
-async function applyRequest(world: World, request: HGRPSceneRequest): Promise<void> {
+/**
+ * Puts on each of `characters` the items of its wardrobe among `items`, and nothing else of it but
+ * its own face and hair where none are named;
+ * one whose wardrobe has none of them is drawn as the set has it. Resolves once what they wear is
+ * loaded and drawn. An item none of them can wear throws.
+ */
+async function wearItems(
+  world: World,
+  characters: readonly HGRPStageCharacter[],
+  items: readonly string[],
+): Promise<void> {
+  const wearers = characters.flatMap((character) =>
+    character.wardrobe
+      ? [{ character, catalog: character.wardrobe.catalog, own: character.wardrobe.own }]
+      : [],
+  );
+  const known = new Set(wearers.flatMap(({ catalog }) => catalog.map(({ id }) => id)));
+  for (const item of items) oneOf('wardrobe item', item, [...known]);
+  await Promise.all(
+    wearers.map(({ character, catalog, own }) => {
+      if (!catalog.some(({ id }) => items.includes(id))) {
+        return leaveHGRPWardrobe(character, notifyInspectorChange);
+      }
+      const unnamed = (slot: string) =>
+        (WARDROBE_HEAD_SLOTS.includes(slot) ? own[slot] : undefined) ?? '';
+      const change = outfitOf(catalog, items, unnamed);
+      return wearHGRPItems(world, character, change, notifyInspectorChange);
+    }),
+  );
+}
+
+async function applyRequest(
+  world: World,
+  request: HGRPSceneRequest,
+  waitFrames: StageFrameWaiter,
+): Promise<void> {
   // A request is of the stage, which a cutscene has taken over
   endHGRPCutscene(world);
   if (request.scale !== undefined) setStageGlobalScale(request.scale);
   // A set opens with its own look, which a look the request names then replaces
+  // It loads beside everything else the request asks for
+  let scenery: Promise<void> | undefined;
   if (request.scenery !== undefined) {
-    await selectScenery(
+    scenery = selectScenery(
       world,
       oneOf<HGRPSceneryId | 'none'>('scenery', request.scenery, ['none', ...sceneryIds()]),
       request.sceneryVariant,
     );
+    // Awaited below; a failure before then is not an unhandled one
+    scenery.catch(() => undefined);
   }
   if (request.look !== undefined) {
     selectLookPreset(
@@ -146,13 +186,13 @@ async function applyRequest(world: World, request: HGRPSceneRequest): Promise<vo
       weather.snowIntensity = request.snow;
     }
   }
-  if (request.clock !== undefined) {
-    sceneSettings.shaderClock = request.clock === 'live' ? undefined : request.clock;
+  if (request.lift && (request.control ?? hgrpControlled()) && request.control !== 'none') {
+    throw new Error('[hgrp] lift lowers the floor a controlled character walks on');
   }
-  if (request.ui !== undefined) {
-    setUIHidden(!request.ui);
-    if (!request.ui) setAboutOpen(false, { remember: false });
-  }
+  // A lift is refused in a set, which hides the floor once it is in
+  if (request.lift !== undefined) await scenery;
+  applyStageSurroundings(request);
+  if (request.ui === false) setAboutOpen(false, { remember: false });
 
   if (request.characters !== undefined) {
     const wanted = request.characters.map(characterNamed);
@@ -162,8 +202,12 @@ async function applyRequest(world: World, request: HGRPSceneRequest): Promise<vo
     await Promise.all(wanted.map((character) => setHGRPCharacterVisible(world, character, true)));
     focusHGRPCharacter(wanted[0]?.assetId, false);
   }
+  await scenery;
 
   const posed = onStage();
+  if (request.wear !== undefined) {
+    await wearItems(world, posed, request.wear === 'none' ? [] : request.wear);
+  }
   if (request.clip !== undefined) {
     for (const character of posed) {
       const clip = hgrpClipFor(character, request.clip);
@@ -199,29 +243,7 @@ async function applyRequest(world: World, request: HGRPSceneRequest): Promise<vo
     for (const character of posed) restartHGRPClipEffects(character);
   }
 
-  const views = cameraViews();
-  if (request.camera) {
-    const { azimuth, elevation, distance, target } = request.camera;
-    views.setPose(
-      { azimuth: azimuth * DEGREES, elevation: elevation * DEGREES, distance, target },
-      { animate: false },
-    );
-  } else if (request.view === 'face') {
-    views.face({ animate: false });
-  } else if (request.view === 'home') {
-    views.focus({ resetAngles: true, animate: false });
-  } else if (request.view !== undefined) {
-    if (!views.preset(request.view, { animate: false })) {
-      oneOf('view', request.view, [
-        ...CAMERA_VIEW_PRESETS.map((preset) => preset.id),
-        'face',
-        'home',
-      ]);
-    }
-  } else if (request.characters !== undefined) {
-    // A new cast is framed from the home angles, landed rather than flown to
-    views.focus({ resetAngles: true, animate: false });
-  }
+  await applyStageView(request, partSubject, waitFrames);
 
   if (request.cutscene !== undefined) {
     const ids = hgrpCutscenes.getState().list.map(({ id }) => id);
@@ -238,53 +260,19 @@ async function applyRequest(world: World, request: HGRPSceneRequest): Promise<vo
     await enterHGRPControl(world, characterNamed(character), bodyType);
   }
 
-  await hgrpEffectsSettled(world, hgrpContent());
-  await afterPresentedFrames(IN_FLIGHT_FRAMES + taaSettleFrames());
-}
-
-let queue: Promise<void> = Promise.resolve();
-
-function markReady(state: '0' | '1' | 'error', error?: unknown): void {
-  const root = document.documentElement;
-  root.dataset.hgrpReady = state;
-  if (state === 'error') {
-    root.dataset.hgrpError = error instanceof Error ? error.message : String(error);
-  } else {
-    delete root.dataset.hgrpError;
-  }
-}
-
-function apply(world: World, request: HGRPSceneRequest | (() => HGRPSceneRequest)) {
-  const run = queue.then(async () => {
-    markReady('0');
-    try {
-      await applyRequest(world, typeof request === 'function' ? request() : request);
-      markReady('1');
-    } catch (error) {
-      markReady('error', error);
-      console.error(error);
-      throw error;
-    }
-  });
-  queue = run.catch(() => undefined);
-  return run;
+  await hgrpEffectsSettled(world, hgrpContent(), waitFrames);
 }
 
 /** Applies `request` after the requests before it; resolves once its picture is on screen. */
-export function requestHGRPScene(world: World, request: HGRPSceneRequest): Promise<void> {
-  return apply(world, request);
+export function requestHGRPScene(request: HGRPSceneRequest): Promise<void> {
+  if (!window.hgrp) throw new Error('[hgrp] the stage takes no requests yet');
+  return window.hgrp.apply(request);
 }
 
-/** What a request can name: the roster with each character's own clips, and the presets. */
+// What a request can name of this stage's own
 function catalog() {
   return {
-    characters: hgrpStage.characters.map((character) => ({
-      name: character.label,
-      onStage: hgrpOnStage(character),
-      clips: character.source.clips.filter((clip) => clip.own).map((clip) => clip.name),
-    })),
     looks: lookPresets().map((preset) => preset.id),
-    views: [...CAMERA_VIEW_PRESETS.map((preset) => preset.id), 'face', 'home'],
     hdris: HGRP_HDRIS.map((hdri) => hdri.id),
     scenery: sceneryIds(),
     pages: [...HGRP_LIGHT_PAGES],
@@ -292,14 +280,10 @@ function catalog() {
   };
 }
 
-export interface HGRPAutomation {
-  ready: Promise<void>;
-  apply(request: HGRPSceneRequest): Promise<void>;
-  parse(search: string): HGRPSceneRequest;
-  catalog: typeof catalog;
+export interface HGRPAutomation extends StageAutomation<HGRPSceneRequest> {
+  catalog(): StageCatalog & ReturnType<typeof catalog>;
   gpuTimings(): Promise<GPUTimingReport>;
   logCompute(): Promise<void>;
-  capture(capture: RenderCapture | null): Promise<Blob | undefined>;
 }
 
 declare global {
@@ -308,38 +292,33 @@ declare global {
   }
 }
 
-/**
- * Applies the page URL's request once the renderer presents its first frame (the device and
- * the managers a character load needs exist from then on), and exposes the automation API.
- * Resolves once the request is on screen.
- */
-export function installHGRPAutomation(world: World): Promise<void> {
-  markReady('0');
-  const ready = afterPresentedFrames(1).then(() =>
-    apply(world, () => parseHGRPSceneRequest(window.location.search)),
-  );
-  // The rejection is reported through data-hgrp-ready; a client that never awaits `ready`
-  // must not see an unhandled rejection
-  ready.catch(() => undefined);
-  window.hgrp = {
-    ready,
-    apply: (request) => apply(world, request),
+/** Puts the page URL's request on screen and exposes the API; resolves once it is there. */
+export function installHGRPAutomation(world: World, opened: Promise<void>): Promise<void> {
+  const automation = installStageAutomation<HGRPSceneRequest>(world, {
+    alias: 'hgrp',
+    opened,
     parse: parseHGRPSceneRequest,
-    catalog,
+    apply: (request, waitFrames) => applyRequest(world, request, waitFrames),
+    opening: (request) => ({
+      scenery: openingHGRPScenery(workbench.getState().layout.openingScenery),
+      ...definedOf(request),
+    }),
+    characters: () =>
+      hgrpStage.characters.map((character) => ({
+        name: character.label,
+        onStage: hgrpOnStage(character),
+        // Known once the character is loaded
+        wardrobe: character.wardrobe?.catalog.map((item) => item.id) ?? [],
+        clips: character.source.clips.filter((clip) => clip.own).map((clip) => clip.name),
+      })),
+  });
+  window.hgrp = {
+    ...automation,
+    catalog: () => ({ ...automation.catalog(), ...catalog() }),
     gpuTimings: nextGPUTimings,
     logCompute,
-    capture: async (capture) => {
-      if (!capture) {
-        await applyCapture(world, null);
-        return undefined;
-      }
-      const frame = await captureStill(world, capture);
-      const { encodePNG } = await import('@renderer/capture/png');
-      const png = await encodePNG(frame, capture.background.kind === 'transparent');
-      return new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' });
-    },
   };
-  return ready;
+  return automation.ready;
 }
 
 async function logCompute(): Promise<void> {
@@ -363,6 +342,11 @@ async function logCompute(): Promise<void> {
       `  ${'forward'.padEnd(20)} ${(passes.forward ?? 0).toFixed(2)} ms`,
     ].join('\n'),
   );
+}
+
+// A parsed request names every field, those the URL leaves out as undefined
+function definedOf(request: HGRPSceneRequest): HGRPSceneRequest {
+  return Object.fromEntries(Object.entries(request).filter(([, value]) => value !== undefined));
 }
 
 function sceneryIds(): HGRPSceneryId[] {

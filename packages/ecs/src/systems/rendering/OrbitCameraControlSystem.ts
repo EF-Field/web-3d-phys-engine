@@ -14,7 +14,6 @@ import { Entity } from '@ecs/core/ecs/Entity';
 import { System } from '@ecs/core/ecs/System';
 import { CameraTargetIndicator } from '@ecs/helpers/CameraTargetIndicator';
 import { Vec3 } from '@ecs/types/types';
-import { isTypingTarget } from '../../utils/sceneSurface';
 import { wheelZoomFactor } from './wheelZoom';
 
 /**
@@ -43,13 +42,6 @@ export class OrbitCameraControlSystem extends System {
   private showTargetIndicator: boolean = true;
   // Without the marker the system creates no entity for it and leaves its key unbound
   private readonly targetIndicatorEnabled: boolean;
-  // A lock pins a camera's orbit target to a point its owner tracks (the framed subject).
-  // Every input that would move the target is off while it holds, so turning and zooming keep
-  // the subject in the middle of the frame.
-  private readonly targetLocks = new Map<
-    Entity,
-    () => readonly [number, number, number] | undefined
-  >();
 
   constructor({ targetIndicator = true }: { targetIndicator?: boolean } = {}) {
     super('OrbitCameraControlSystem', SystemPriorities.INPUT, 'logic', { clock: 'presentation' });
@@ -58,7 +50,6 @@ export class OrbitCameraControlSystem extends System {
 
   init(): void {
     if (!this.targetIndicatorEnabled) return;
-    document.addEventListener('keydown', this.handleKeyDown, { passive: false });
 
     // Initialize target indicator
     this.targetIndicator = new CameraTargetIndicator(this.world, this);
@@ -66,8 +57,10 @@ export class OrbitCameraControlSystem extends System {
   }
 
   destroy(): void {
-    document.removeEventListener('keydown', this.handleKeyDown);
-    this.targetLocks.clear();
+    for (const entity of this.world.getEntitiesWithComponents([CameraControlComponent])) {
+      entity.getComponent<CameraControlComponent>(CameraControlComponent.componentName).targetLock =
+        undefined;
+    }
     // Destroy target indicator
     if (this.targetIndicator) {
       this.targetIndicator.destroyIndicator();
@@ -118,7 +111,7 @@ export class OrbitCameraControlSystem extends System {
 
     if (!config || !state) return;
 
-    const lock = this.targetLocks.get(entity);
+    const lock = control.targetLock;
 
     // Handle mouse input for rotation and zoom
     this.handleMouseInput(entity, control, input, config, state, lock !== undefined);
@@ -145,6 +138,16 @@ export class OrbitCameraControlSystem extends System {
 
     this.approachGoal(config, state, deltaTime);
 
+    this.placeCamera(transform, camera, config, state);
+  }
+
+  /** Puts the camera where its orbit state says. */
+  private placeCamera(
+    transform: Transform3DComponent,
+    camera: Camera3DComponent,
+    config: NonNullable<CameraControlConfig['orbit']>,
+    state: NonNullable<CameraControlState['orbit']>,
+  ): void {
     // Update camera position based on orbit parameters
     this.updateCameraPosition(transform, camera, config, state);
 
@@ -326,7 +329,8 @@ export class OrbitCameraControlSystem extends System {
 
   /**
    * Move the camera to (part of) a view. Animated by default — the view becomes the goal
-   * and the damping carries the camera there; `animate: false` lands it this tick.
+   * and the damping carries the camera there; `animate: false` puts it there at once, so it
+   * holds where no logic tick follows (a still).
    */
   setView(entity: Entity, view: Partial<OrbitView>, options: { animate?: boolean } = {}): void {
     const control = entity.getComponent<CameraControlComponent>(
@@ -343,6 +347,12 @@ export class OrbitCameraControlSystem extends System {
     }
     if (options.animate === false) {
       control.updateOrbitState(clamped);
+      const transform = entity.getComponent<Transform3DComponent>(
+        Transform3DComponent.componentName,
+      );
+      const camera = entity.getComponent<Camera3DComponent>(Camera3DComponent.componentName);
+      const state = control.getOrbitState();
+      if (transform && camera && state) this.placeCamera(transform, camera, config, state);
     } else {
       control.setOrbitGoal(clamped);
     }
@@ -395,15 +405,12 @@ export class OrbitCameraControlSystem extends System {
     entity: Entity,
     point: (() => readonly [number, number, number] | undefined) | undefined,
   ): void {
-    if (point) {
-      this.targetLocks.set(entity, point);
-    } else {
-      this.targetLocks.delete(entity);
-    }
+    const control = entity.tryGetComponent(CameraControlComponent);
+    if (control) control.targetLock = point;
   }
 
   isTargetLocked(entity: Entity): boolean {
-    return this.targetLocks.has(entity);
+    return entity.tryGetComponent(CameraControlComponent)?.targetLock !== undefined;
   }
 
   /** Back to the view the stage set up (CameraControlComponent.setOrbitHome). */
@@ -493,17 +500,6 @@ export class OrbitCameraControlSystem extends System {
     }
   }
 
-  private handleKeyDown = (event: KeyboardEvent): void => {
-    if (isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
-    switch (event.key) {
-      case 't':
-      case 'T':
-        // toggle target indicator visibility
-        this.toggleTargetIndicator();
-        break;
-    }
-  };
-
   // The wheel the input took since the last step: a zoom, toward the cursor when the config
   // says so
   private zoom(entity: Entity, input: Input3DComponent): void {
@@ -527,7 +523,7 @@ export class OrbitCameraControlSystem extends System {
     // Dolly toward the cursor: the point under the cursor on the target's plane keeps its
     // place on screen when the target slides toward it by the share of the distance that
     // was removed (a focal-plane dolly, which needs no depth).
-    if (config.zoomToCursor && previous > 0 && !this.targetLocks.has(entity)) {
+    if (config.zoomToCursor && previous > 0 && !this.isTargetLocked(entity)) {
       const camera = entity.getComponent<Camera3DComponent>(Camera3DComponent.componentName);
       if (!camera) return;
       const underCursor = pointOnTargetPlane(

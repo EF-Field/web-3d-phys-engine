@@ -1,4 +1,5 @@
 import type { ReadonlyVec3 } from 'gl-matrix';
+import { soundRandom } from './random';
 import { type LaidSound, laySounds } from './events';
 import type { SoundBank } from './SoundBank';
 import { onSoundVolumes, soundVolume, type SoundKind } from './volumes';
@@ -232,7 +233,7 @@ export class SoundEmitter {
           const laid = laySounds(action.play, at + (action.delay ?? 0), {
             switches: this.switches,
             memory: bank.memory,
-            random: Math.random,
+            random: soundRandom,
           });
           posting.play(laid, this.player, bank, action.fade ?? 0);
           break;

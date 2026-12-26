@@ -28,14 +28,23 @@ import type { MaterialBinder, MaterialSource } from '@renderer/webGPU/core/Mater
 import { scoped } from '@renderer/webGPU/core/resourceGraph';
 import { TextureManager } from '@renderer/webGPU/core/TextureManager';
 import { BufferType } from '@renderer/webGPU/core/types';
+import type { FamilyDefaultTexel } from '@renderer/webGPU/core/materialFamily';
 import { getOrCreateCharacterShadowCutoutBindGroupLayout } from '@renderer/webGPU/core/shadingResources';
 
-// The renderer's default textures (WebGPURenderer.createDefaultGLTFTextures) that stand in for
-// an empty HGRP slot; a slot without `unset` falls back to white.
+// Unity's built-in "bump" (0.5, 0.5, 1, 0.5): the Properties default of an HGRP data slot
+// whose alpha is part of the formula (the fur direction map's strand length). The renderer
+// creates it from the family's defaultTextures.
+export const HGRP_DEFAULT_TEXTURES: Readonly<Record<string, FamilyDefaultTexel>> = {
+  hgrp_default_bump: [128, 128, 255, 128],
+};
+
+// The default textures that stand in for an empty HGRP slot: the renderer's own
+// (WebGPURenderer.createDefaultGLTFTextures) and the family's; a slot without `unset` falls back
+// to white.
 const HGRP_UNSET_TEXTURE_IDS: Readonly<Record<HGRPUnsetTexture, string>> = {
   white: 'gltf_default_white',
   black: 'gltf_default_black',
-  bump: 'gltf_default_bump',
+  bump: 'hgrp_default_bump',
 };
 
 /**

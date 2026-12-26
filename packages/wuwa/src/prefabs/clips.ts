@@ -1,12 +1,12 @@
 import { restPoseReference } from '@animation/clip/additive';
+import { clipCloses } from '@animation/clip/closure';
 import type { AnimationClip } from '@animation/clip/types';
-import type { AnimGraphDef, AnimNodeDef } from '@animation/graph/graph';
+import type { AnimGraphDef } from '@animation/graph/graph';
 import type { AnimClipSource } from '@animation/graph/program';
 import { singleClipGraph } from '@animation/graph/singleClip';
 import type { ByteSource } from '@renderer/assets/download';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
-import { quat, vec3 } from 'gl-matrix';
 
 /** A row of a character's clips/index.json, as far as playing it goes (kb cooked-contract §6). */
 export interface WuwaClipFile {
@@ -95,61 +95,31 @@ export function wuwaClipGraph(
 ): AnimGraphDef {
   const ribbons = ribbonsOf(rows, clip);
   const body = clips(clip);
-  const replays = loop && body !== undefined && !closes(body);
+  const replays = loop && body !== undefined && !clipCloses(body);
   return {
-    ...(replays
-      ? { name: clip, root: replayed(clip, 1, REPLAY_BLEND) }
-      : singleClipGraph(clip, { loop })),
+    ...singleClipGraph(clip, {
+      loop,
+      replay: replays ? { blend: REPLAY_BLEND, inertial: true } : undefined,
+    }),
     layers: ribbons.map(({ name }) => {
       const length = clips(name)?.duration ?? 0;
+      // A ribbon clip starts over with its body, whatever its own length
+      const replay =
+        replays && length > 0
+          ? { blend: 0, inertial: false, lengths: body.duration / length }
+          : undefined;
       return {
         name,
         blending: 'additive' as const,
-        root:
-          replays && length > 0
-            ? replayed(name, body.duration / length)
-            : { kind: 'clip' as const, clip: name, loop },
+        root: singleClipGraph(name, { loop, replay }).root,
       };
     }),
   };
 }
 
-// Seconds the pose a clip ended in takes to decay into its start
+// Seconds the pose a clip ended in takes to decay into its start: the root's, it inertializes the
+// whole pose, the layers included
 const REPLAY_BLEND = 0.25;
-
-// `clip` entered again each time it has played `lengths` of its own length, held at its end until
-// then. `blend` is the root's to ask: it inertializes the whole pose, the layers included.
-function replayed(clip: string, lengths: number, blend = 0): AnimNodeDef {
-  return {
-    kind: 'stateMachine',
-    entry: clip,
-    states: { [clip]: { kind: 'clip', clip, loop: false } },
-    transitions: [
-      { from: clip, to: clip, exitTime: lengths, duration: blend, inertial: blend > 0 },
-    ],
-  };
-}
-
-// How far a joint's local transform may be apart at a clip's two ends for the clip to count as
-// closed: the set's loops lie well under, its one-shot clips tens of degrees over
-const CLOSED_ROTATION = (3 * Math.PI) / 180;
-const CLOSED_TRANSLATION = 0.01;
-
-// Whether the clip ends in the pose it starts in
-function closes(clip: AnimationClip): boolean {
-  return clip.channels.every(({ path, sampler }) => {
-    if (path !== 'rotation' && path !== 'translation') return true;
-    const { output } = clip.samplers[sampler];
-    if (path === 'translation') {
-      const first = output.subarray(0, 3);
-      const last = output.subarray(output.length - 3);
-      return vec3.distance(first as vec3, last as vec3) <= CLOSED_TRANSLATION;
-    }
-    const first = quat.normalize(quat.create(), output.subarray(0, 4) as quat);
-    const last = quat.normalize(quat.create(), output.subarray(output.length - 4) as quat);
-    return 2 * Math.acos(Math.min(1, Math.abs(quat.dot(first, last)))) <= CLOSED_ROTATION;
-  });
-}
 
 function rowOf(rows: readonly WuwaClipFile[], clip: string): WuwaClipFile {
   const row = rows.find((candidate) => candidate.name === clip);

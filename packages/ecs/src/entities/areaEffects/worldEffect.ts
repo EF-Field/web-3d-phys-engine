@@ -1,6 +1,7 @@
 import { Physics } from '@physics';
 import { vec3 } from 'gl-matrix';
 import type { MoveTier } from '../../components/combat/CastEffectsComponent';
+import type { ForceFieldPulse } from '../../components/physics/ForceFieldComponent';
 import type { WaveMedium } from '../../components/physics/WaveComponent';
 import type { KickAway, KickLob } from '../../components/physics/WorldActionsComponent';
 import type { Entity } from '../../core/ecs/Entity';
@@ -20,16 +21,17 @@ import { createWindMotorEntity } from './windMotor';
  *   into the ground (BlastComponent);
  * - `impulse`: every prop in `region` gains `velocity`, or that of its own throw to one place
  *   or away from where it is laid: a launch, a push, a pull (ImpulseComponent);
- * - `field`: a force field over `region` for `seconds` once its `delay` is over, a radial law's
- *   source where it is laid (ForceFieldComponent);
+ * - `field`: a force field over `region` for `seconds` once its `delay` is over (without, until
+ *   it is removed), in the pulses of `pulse` if given, a radial law's source where it is laid
+ *   (ForceFieldComponent);
  * - `heat`: matter at `temperature` K fills `region` for `seconds` (HeatFieldComponent);
  * - `wind`: the air about where it is laid blows as its motor has it, for `seconds`
  *   (WindMotorComponent);
  * - `shatter`: every body that can break with any of it in `region` does, its shards bursting at
  *   `energy` J/kg or the body's own (ShatterComponent);
  * - `wave`: a wave through the ground or the air alone (WaveComponent);
- * - `airBlade`: an air blade about `arc` (points x, y, z) flying forward, as strong as its `tier`
- *   (AirWaveComponent).
+ * - `airBlade`: an air blade about `arc` (points x, y, z, metres) flying along `way` (forward
+ *   where not given), as strong as its `tier` (AirWaveComponent).
  */
 export type WorldEffect =
   | { kind: 'blast'; energy: number; ground: number }
@@ -46,7 +48,8 @@ export type WorldEffect =
       law: Physics.Field.Law;
       damping: number;
       delay?: number;
-      seconds: number;
+      seconds?: number;
+      pulse?: ForceFieldPulse;
     }
   | {
       kind: 'heat';
@@ -58,7 +61,7 @@ export type WorldEffect =
   | { kind: 'wind'; motor: Physics.Wind.Motor; seconds: number }
   | { kind: 'shatter'; region: Physics.Volume.Shape; energy?: number }
   | { kind: 'wave'; medium: WaveMedium; energy: number; width?: number }
-  | { kind: 'airBlade'; arc: number[]; tier: MoveTier };
+  | { kind: 'airBlade'; arc: number[]; way?: Physics.Vec3; tier: MoveTier };
 
 /** Where an effect is laid: world units, the way its forward (+z) faces, world units a metre. */
 export interface EffectPlace {
@@ -99,7 +102,7 @@ export function createWorldEffect(
       });
     }
     case 'field': {
-      const { law, damping, delay = 0, seconds } = effect;
+      const { law, damping, delay = 0, seconds, pulse } = effect;
       return createForceFieldEntity(world, {
         at,
         region: regionOf(effect.region),
@@ -107,7 +110,8 @@ export function createWorldEffect(
           law.kind === 'uniform' ? { ...law, acceleration: turn(law.acceleration, facing) } : law,
         damping,
         delay,
-        seconds: delay + seconds,
+        seconds: seconds === undefined ? undefined : delay + seconds,
+        pulse,
       });
     }
     case 'heat':
@@ -126,7 +130,7 @@ export function createWorldEffect(
       const arc = effect.arc.flatMap((_, i) =>
         i % 3 === 0 ? turn([effect.arc[i], effect.arc[i + 1], effect.arc[i + 2]], facing) : [],
       );
-      const blade = airBladeOf(arc, turn([0, 0, 1], facing), effect.tier);
+      const blade = airBladeOf(arc, turn(effect.way ?? [0, 0, 1], facing), effect.tier);
       return blade && createAirWaveEntity(world, { ...blade, anchor: at, unit });
     }
   }

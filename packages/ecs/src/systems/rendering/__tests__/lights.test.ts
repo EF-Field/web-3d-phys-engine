@@ -1,8 +1,13 @@
-import { LightType, type PointLightData, type SpotLightData } from '@renderer/frame/types';
+import {
+  type FamilyLightData,
+  LightType,
+  type PointLightData,
+  type SpotLightData,
+} from '@renderer/frame/types';
 import { mat4 } from 'gl-matrix';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
-import { HGRPLightComponent } from '../../../components/rendering/HGRPLightComponent';
+import { LightFamilyDataComponent } from '../../../components/rendering/LightFamilyDataComponent';
 import { LightGroupsComponent } from '../../../components/rendering/LightGroupsComponent';
 import { LightSource3DComponent } from '../../../components/rendering/LightSource3DComponent';
 import { SocketComponent } from '../../../components/rendering/SocketComponent';
@@ -68,12 +73,9 @@ describe('light entities', () => {
     const host = addHost();
     const light = addLight(host, LightType.SPOT);
     light.addComponent(
-      world.createComponent(HGRPLightComponent, {
-        nprType: 1,
-        nprParams: [0.5, 0, 0, 0],
-        falloffExponent: -1,
-        specularIntensity: 1,
-        authoredIntensity: 1,
+      world.createComponent(LightFamilyDataComponent, {
+        // A family's field, whatever it is, rides the light as it is
+        data: { family: { nprType: 1 } } as unknown as Partial<FamilyLightData>,
       }),
     );
     await world.updateRender(1 / 60);
@@ -82,7 +84,7 @@ describe('light entities', () => {
     expect(round(spot.position)).toEqual([12, 1, 0]);
     expect(round(spot.direction)).toEqual([1, 0, 0]);
     expect(spot).toMatchObject({ range: 3, innerCone: 20, outerCone: 40, weight: 1 });
-    expect(spot.hgrp).toMatchObject({ nprType: 1, nprParams: [0.5, 0, 0, 0] });
+    expect(spot).toMatchObject({ family: { nprType: 1 } });
   });
 
   it('is drawn with its host', async () => {

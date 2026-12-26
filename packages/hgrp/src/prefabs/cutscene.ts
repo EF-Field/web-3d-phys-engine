@@ -49,7 +49,7 @@ import { readHGRPCameraTrack } from '../readers/cameraTrack';
 import { hgrpFacialEmotion } from '../readers/emotion';
 import { hgrpPerformedClip } from '../readers/performedClip';
 import { applyHGRPClipCloth } from './animator';
-import { ensureHGRPClip, type HGRPCharacter } from './character';
+import { ensureHGRPClip, type HGRPCharacter, hgrpClothOn } from './character';
 import { type HGRPLibraryModel, loadHGRPLibraryModel } from './libraryModel';
 import { loadHGRPModel } from './model';
 import { loadHGRPWeapon } from './weapon';
@@ -130,7 +130,7 @@ export async function loadHGRPCutscene(
   const faces = new Map<string, FacialSampler>();
   const cameras = new Map<string, CameraTrack>();
   const published = new Set(
-    cutscene.actors.some(({ kind }) => kind === 'effect')
+    content.effects.enabled && cutscene.actors.some(({ kind }) => kind === 'effect')
       ? await listVfxEffects(content.effects.library)
       : [],
   );
@@ -178,8 +178,10 @@ export async function loadHGRPCutscene(
     [
       ...cutscene.actors.map(async (actor) => {
         if (actor.kind === 'effect') {
+          if (!content.effects.enabled) return;
           if (!published.has(actor.asset)) return void missing.push(`effect ${actor.asset}`);
-          effects.set(actor.id, await content.effects.load(actor.asset, reader));
+          const loaded = await content.effects.load(actor.asset, reader);
+          if (loaded) effects.set(actor.id, loaded);
           return;
         }
         const performer = await performerOf(actor);
@@ -219,7 +221,7 @@ export async function loadHGRPCutscene(
   }
   for (const character of characters) {
     const cloth = character.entity?.tryGetComponent(ClothComponent);
-    if (cloth) cloth.enabled = character.ownClipCloth;
+    if (cloth) cloth.enabled = hgrpClothOn(character, 'own');
   }
 
   const effectEntities = cutscene.actors.flatMap((actor) => {
@@ -489,8 +491,9 @@ async function dress(
     (name) => published.has(name) || void missing.push(`${id}: look ${name}`),
   );
   const loaded = await Promise.all(names.map((name) => content.effects.loadEntity(name, reader)));
-  for (const { asset } of loaded) surface.register(asset);
-  return loaded.map(({ asset }) => asset);
+  const assets = loaded.flatMap((look) => (look ? [look.asset] : []));
+  for (const asset of assets) surface.register(asset);
+  return assets;
 }
 
 async function faceOf(

@@ -13,7 +13,6 @@ import {
   type WuwaMaterialDescriptor,
   type WuwaTextureSlot,
 } from './material/descriptor';
-import { wuwaCalibration } from './calibration';
 import { WUWA_MATERIAL_LAYOUT, WUWA_OUTLINE_LAYOUT, type WuwaParamValues } from './material/params';
 import {
   WUWA_MATERIAL_BINDINGS,
@@ -22,6 +21,7 @@ import {
   wuwaMaterialBindGroupLayout,
   wuwaOutlineBindGroupLayout,
 } from './resources';
+import type { WuwaRenderSettings } from './settings';
 
 /**
  * The bind groups of the wuwa materials: the main pass's group 2 and the outline hull's. Their
@@ -57,6 +57,8 @@ export class WuwaMaterialBinder {
 
   private scratch = new ArrayBuffer(0);
 
+  constructor(private readonly settings: WuwaRenderSettings) {}
+
   ensureMaterialBindGroup(source: MaterialSource): GPUBindGroup {
     const material = source.material as WuwaMaterialDescriptor;
     const materialId = dataKey(source, source.materialKey);
@@ -78,7 +80,7 @@ export class WuwaMaterialBinder {
         ]),
       ],
     }));
-    this.write(buffer, WUWA_MATERIAL_LAYOUT, { ...material.params, ...wuwaCalibration });
+    this.write(buffer, WUWA_MATERIAL_LAYOUT, { ...material.params, ...this.settings.calibration });
     return bindGroup;
   }
 
@@ -104,7 +106,10 @@ export class WuwaMaterialBinder {
         ],
       }),
     );
-    this.write(buffer, WUWA_OUTLINE_LAYOUT, { ...material.outline?.params, ...wuwaCalibration });
+    this.write(buffer, WUWA_OUTLINE_LAYOUT, {
+      ...material.outline?.params,
+      ...this.settings.calibration,
+    });
     return bindGroup;
   }
 

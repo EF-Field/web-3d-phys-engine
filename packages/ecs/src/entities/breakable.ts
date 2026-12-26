@@ -16,8 +16,10 @@ import {
   breakPattern,
 } from '../components/physics/BreakableComponent';
 import { Mesh3DComponent } from '../components/physics/mesh/Mesh3DComponent';
+import { SystemPriorities } from '../constants/systemPriorities';
 import type { Entity } from '../core/ecs/Entity';
 import type { World } from '../core/ecs/World';
+import { ShatterSystem } from '../systems/physics/ShatterSystem';
 
 /** How a body breaks (BreakableProps), whatever it is. */
 export interface BreakOptions extends Omit<BreakableProps, 'pattern' | 'mass'> {
@@ -42,9 +44,8 @@ export interface BreakableBody {
 
 type Patterns = Map<string, Promise<BreakPattern>>;
 
-// By what is cut and how finely: a mesh always breaks alike. A custom mesh is known by its
-// vertices alone, and its patterns go with them
-const named: Patterns = new Map();
+// A custom mesh is known by its vertices alone, and its patterns go with them; the others' are the
+// world's (ShatterSystem.patterns)
 const custom = new WeakMap<object, Patterns>();
 
 /**
@@ -67,7 +68,12 @@ export async function makeBreakable(
   const { descriptor } = mesh;
   const cut: ShardCut = { size: size / scale, most };
   const fineness = `${cut.size}:${most}`;
-  let patterns = named;
+  const shatter = world.getSystem<ShatterSystem>(
+    ShatterSystem.systemName,
+    SystemPriorities.SHATTER,
+  );
+  if (!shatter) throw new Error('[makeBreakable] the world has no ShatterSystem to break it');
+  let patterns = shatter.patterns;
   let key: string;
   if (descriptor.type === 'gltf') {
     key = `${descriptor.assetId}:${fineness}`;

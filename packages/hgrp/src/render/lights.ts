@@ -3,13 +3,13 @@ import { LightType } from '@renderer/frame/types';
 import type { FamilyLightHooks } from '@renderer/webGPU/core/materialFamily';
 import type { HGRPLightRigSettings } from './settings';
 
-// The punctual lights the HGRP character shading reads: the frame's lights that carry HGRP
-// shading inputs (`hgrp`) — the asset set's per-character Character Info lights (`lighting.json`,
-// 41-67 per character), which the shading walks as `_LightDataBuffer_PunctualLightData`
-// (hgrp-shading-model §1.11).
+// The punctual lights the HGRP character shading reads: the frame's lights that carry shading
+// inputs (LightData.shading) — the asset set's per-character Character Info lights
+// (`lighting.json`, 41-67 per character), a scene's and an effect's lights — which the shading
+// walks as `_LightDataBuffer_PunctualLightData` (hgrp-shading-model §1.11).
 //
-// `nprType` selects which of the four character-light formulas applies, and `nprParams`
-// is that type's parameter row — the light's `m_lightNPRData`, whose meaning per type was
+// `type` selects which of the four character-light formulas applies (`m_lightNPRType`), and
+// `params` is that type's parameter row — the light's `m_lightNPRData`, whose meaning per type was
 // pinned against the named HGRP fields over the whole roster:
 //
 //   0 diffuse  (contrast, autoLimit, -, -)          wrap floor, blowout normalization
@@ -24,25 +24,11 @@ import type { HGRPLightRigSettings } from './settings';
 // assets' metres, as authored: the shading converts the world distance into that space through
 // the draw's own model scale, like every other HGRP length.
 
-/** HGRPLightComponent as extracted: what the character shading reads of a light. */
-export interface HGRPLightData {
-  nprType: number;
-  nprParams: readonly [number, number, number, number];
-  falloffExponent: number;
-  specularIntensity: number;
-}
-
-declare module '@renderer/frame/types' {
-  interface FamilyLightData {
-    hgrp: HGRPLightData;
-  }
-}
-
 const NPR_TYPE_FOG = 4;
 
-function typeEnabled(rig: HGRPLightRigSettings, nprType: number): boolean {
+function typeEnabled(rig: HGRPLightRigSettings, type: number): boolean {
   const { types } = rig;
-  switch (nprType) {
+  switch (type) {
     case 0:
       return types.diffuse;
     case 1:
@@ -62,9 +48,9 @@ function typeEnabled(rig: HGRPLightRigSettings, nprType: number): boolean {
 function takes(rig: HGRPLightRigSettings, light: LightData): boolean {
   return (
     rig.enabled &&
-    light.hgrp !== undefined &&
+    light.shading !== undefined &&
     light.type !== LightType.DIRECTIONAL &&
-    typeEnabled(rig, light.hgrp.nprType)
+    typeEnabled(rig, light.shading.type)
   );
 }
 
@@ -84,16 +70,16 @@ export function hgrpLightHooks(rig: HGRPLightRigSettings): FamilyLightHooks {
   return {
     lightScale: (light) => (takes(rig, light) ? rig.intensityScale : undefined),
     packShading: (light, out, at) => {
-      const npr = light.hgrp!;
-      out[at + 0] = npr.falloffExponent;
-      out[at + 1] = npr.nprType;
-      out[at + 2] = npr.specularIntensity;
+      const shading = light.shading!;
+      out[at + 0] = shading.falloffExponent;
+      out[at + 1] = shading.type;
+      out[at + 2] = shading.specularIntensity;
       out[at + 3] = 0;
       out[at + 4] =
-        npr.nprType === NPR_TYPE_FOG ? npr.nprParams[0] * light.weight : npr.nprParams[0];
-      out[at + 5] = npr.nprParams[1];
-      out[at + 6] = npr.nprParams[2];
-      out[at + 7] = npr.nprParams[3];
+        shading.type === NPR_TYPE_FOG ? shading.params[0] * light.weight : shading.params[0];
+      out[at + 5] = shading.params[1];
+      out[at + 6] = shading.params[2];
+      out[at + 7] = shading.params[3];
     },
   };
 }

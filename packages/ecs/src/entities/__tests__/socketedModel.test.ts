@@ -1,6 +1,8 @@
 import { mat4 } from 'gl-matrix';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Mesh3DComponent } from '../../components/physics/mesh/Mesh3DComponent';
+import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
+import { PoseSourceComponent } from '../../components/rendering/PoseSourceComponent';
 import { SkeletonComponent } from '../../components/rendering/SkeletonComponent';
 import { SocketComponent } from '../../components/rendering/SocketComponent';
 import { VisibilityParentComponent } from '../../components/rendering/VisibilityParentComponent';
@@ -52,5 +54,28 @@ describe('createSocketedModel', () => {
       skinned: true,
     });
     expect(entity.tryGetComponent(SkeletonComponent)).toBeDefined();
+  });
+
+  it('poses a model from its source at the host origin', () => {
+    const entity = createSocketedModel(world, {
+      label: 'host/outfit',
+      assetId: 'outfit',
+      host: 'host',
+      poseSource: 'host',
+    });
+    expect([...entity.components.keys()]).toEqual([
+      Mesh3DComponent.componentName,
+      Transform3DComponent.componentName,
+      SkeletonComponent.componentName,
+      PoseSourceComponent.componentName,
+      SocketComponent.componentName,
+      VisibilityParentComponent.componentName,
+      MeshRenderComponent.componentName,
+    ]);
+    expect(entity.getComponent<PoseSourceComponent>(PoseSourceComponent.componentName).source).toBe(
+      'host',
+    );
+    const socket = entity.getComponent<SocketComponent>(SocketComponent.componentName);
+    expect([socket.node, [...socket.local]]).toEqual([undefined, [...mat4.create()]]);
   });
 });

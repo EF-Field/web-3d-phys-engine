@@ -48,10 +48,7 @@ export class ForceFieldViewSystem extends System {
   }
 
   update(): void {
-    const unit =
-      this.world
-        .getEntitiesWithComponents([WorldActionsComponent])[0]
-        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    const unit = this.world.single(WorldActionsComponent)?.unit ?? 1;
     // Where each part is and how large, world units; a part a field has none of is left out
     const wanted: Record<ForceFieldPart, [Physics.Vec3, number][]> = {
       source: [],

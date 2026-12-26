@@ -1,9 +1,10 @@
-import { HGRPLightComponent } from '@ecs/components/rendering/HGRPLightComponent';
+import { LightFamilyDataComponent } from '@ecs/components/rendering/LightFamilyDataComponent';
 import { LightGroupsComponent } from '@ecs/components/rendering/LightGroupsComponent';
 import { LightSource3DComponent } from '@ecs/components/rendering/LightSource3DComponent';
 import { SocketComponent } from '@ecs/components/rendering/SocketComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
+import { AuthoredLightComponent } from '@hgrp/prefabs/AuthoredLightComponent';
 import type { HGRPCharacter } from '@hgrp/prefabs/character';
 import { hgrpStage } from './characters';
 
@@ -87,17 +88,18 @@ export function hgrpRigLights(
   for (const member of members) {
     const entity = rigLight(world, member.light);
     const source = entity?.tryGetComponent(LightSource3DComponent);
-    const npr = entity?.tryGetComponent(HGRPLightComponent);
-    if (!entity || !source || !npr) continue;
+    const npr = entity?.tryGetComponent(LightFamilyDataComponent)?.data.shading;
+    const authored = entity?.tryGetComponent(AuthoredLightComponent);
+    if (!entity || !source || !npr || !authored) continue;
     const label = entity.getLabel();
     lights.push({
       id: member.light,
       name: label.slice(label.lastIndexOf('/') + 1),
-      type: NPR_TYPE_NAMES[npr.nprType] ?? 'other',
+      type: NPR_TYPE_NAMES[npr.type] ?? 'other',
       enabled: source.enabled,
       intensity: source.intensity,
-      authoredIntensity: npr.authoredIntensity,
-      fogAlpha: npr.nprType === NPR_TYPE_FOG ? npr.nprParams[0] : undefined,
+      authoredIntensity: authored.intensity,
+      fogAlpha: npr.type === NPR_TYPE_FOG ? npr.params[0] : undefined,
       follows: entity.tryGetComponent(SocketComponent)?.node !== undefined,
       weight: source.weight,
     });
@@ -125,10 +127,10 @@ export function resetHGRPRigLights(world: World, character: HGRPCharacter): void
     for (const member of members) {
       const entity = rigLight(world, member.light);
       const source = entity?.tryGetComponent(LightSource3DComponent);
-      const npr = entity?.tryGetComponent(HGRPLightComponent);
-      if (!source || !npr) continue;
+      const authored = entity?.tryGetComponent(AuthoredLightComponent);
+      if (!source || !authored) continue;
       source.enabled = true;
-      source.intensity = npr.authoredIntensity;
+      source.intensity = authored.intensity;
     }
   }
 }

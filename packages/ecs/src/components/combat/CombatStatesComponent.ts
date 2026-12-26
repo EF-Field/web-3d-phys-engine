@@ -46,14 +46,17 @@ export type CombatLifetime =
   | { kind: 'endless' };
 
 /**
- * A point a character's combat passes: a state entering or exiting (of any reason, or of
- * `reason`), or a cast of `skill` reaching `at` seconds of its timeline — a marker, which
- * neither begins nor ends anything by itself.
+ * A point a character's combat passes: a state entering (whatever led to it, or the cast of
+ * `cause`) or exiting (of any reason, or of `reason`), a cast of `skill` reaching `at` seconds
+ * of its timeline — a marker —, or a press of a key a key state puts the instant skill `skill`
+ * on (one with nothing to play) — a signal. A marker and a signal neither begin nor end
+ * anything by themselves.
  */
 export type CombatEvent =
-  | { kind: 'enter'; state: CombatStateKind; id: string }
+  | { kind: 'enter'; state: CombatStateKind; id: string; cause?: string }
   | { kind: 'exit'; state: CombatStateKind; id: string; reason?: CombatExitReason }
-  | { kind: 'marker'; skill: string; at: number };
+  | { kind: 'marker'; skill: string; at: number }
+  | { kind: 'signal'; skill: string };
 
 /** What a hook does when its event comes. */
 export type CombatAction =
@@ -112,7 +115,8 @@ export class CombatStatesComponent extends Component {
   static componentName = 'CombatStates';
 
   modes: ReadonlyMap<string, CombatModeDef> = new Map();
-  // The hooks by event: `enter|mode|id`, `exit|cast|id`; a skill's markers by time
+  // The hooks by event: `enter|mode|id`, `exit|cast|id`, `signal|skill`; a skill's markers by
+  // time
   private hooks = new Map<string, CombatHook[]>();
   markers: ReadonlyMap<string, readonly CombatHook[]> = new Map();
   // The states on, oldest first
@@ -132,9 +136,15 @@ export class CombatStatesComponent extends Component {
     reason?: CombatExitReason,
   ): readonly CombatHook[] {
     const hooks = this.hooks.get(`${event}|${state.kind}|${state.id}`) ?? [];
-    return reason === undefined
-      ? hooks
-      : hooks.filter((hook) => hook.on.kind !== 'exit' || (hook.on.reason ?? reason) === reason);
+    return hooks.filter(({ on }) => {
+      if (on.kind === 'enter') return on.cause === undefined || on.cause === state.cause;
+      return on.kind !== 'exit' || on.reason === undefined || on.reason === reason;
+    });
+  }
+
+  /** The hooks of a press of a key casting the instant skill `skill`. */
+  signalHooks(skill: string): readonly CombatHook[] {
+    return this.hooks.get(`signal|${skill}`) ?? [];
   }
 
   /** The states on of `kind` (and `id`). */
@@ -179,7 +189,11 @@ export class CombatStatesComponent extends Component {
     for (const hook of hooks) {
       const { on } = hook;
       const [index, key] =
-        on.kind === 'marker' ? [markers, on.skill] : [byEvent, `${on.kind}|${on.state}|${on.id}`];
+        on.kind === 'marker'
+          ? [markers, on.skill]
+          : on.kind === 'signal'
+            ? [byEvent, `signal|${on.skill}`]
+            : [byEvent, `${on.kind}|${on.state}|${on.id}`];
       index.set(key, [...(index.get(key) ?? []), hook]);
     }
     for (const list of markers.values()) {

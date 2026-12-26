@@ -1,11 +1,11 @@
 import { GLTFMaterial } from '../../../assets/GltfModel';
-import { GeometryData } from '@renderer/geometry/GeometryFactory';
+import { GeometryData } from '../../../geometry/GeometryFactory';
 import {
   FamilyMaterialDescriptor,
   MaterialPipelineFacts,
   PMXMaterialRouting,
   WebGPUMaterialDescriptor,
-} from '@renderer/material/types';
+} from '../../../material/types';
 import type { MaterialFamilies } from '../materialFamily';
 import { Inject, Injectable, ServiceTokens } from '../decorators';
 import { WebGPUResourceManager } from '../ResourceManager';

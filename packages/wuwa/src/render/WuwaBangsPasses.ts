@@ -5,15 +5,12 @@ import { Inject, ServiceTokens } from '@renderer/webGPU/core/decorators';
 import { drawGeometryId } from '@renderer/webGPU/core/drawOwnership';
 import { GeometryManager } from '@renderer/webGPU/core/GeometryManager';
 import type { FamilyStageDraws, ForwardStageGlobals } from '@renderer/webGPU/core/materialFamily';
-import { MVPUniformManager } from '@renderer/webGPU/core/MVPUniformManager';
 import {
   RenderPipelineCache,
   type RenderPipelineRequest,
 } from '@renderer/webGPU/core/pipeline/PipelineCache';
 import { createGltfVertexBufferLayout } from '@renderer/webGPU/core/pipeline/vertexLayouts';
 import { ShaderManager } from '@renderer/webGPU/core/shaders/ShaderManager';
-import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/shadingResources';
-import { WebGPUContext } from '@renderer/webGPU/core/WebGPUContext';
 import type { DrawItem } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
 import {
   WUWA_FACE_SHADOW_LAYOUT,
@@ -24,7 +21,6 @@ import {
 } from './material/bangs';
 import type { WuwaMaterialDescriptor } from './material/descriptor';
 import { WuwaMaterialBinder } from './binder';
-import { encodeItems } from './encodeItems';
 import {
   WUWA_STENCIL_TEXTURES,
   wuwaFaceShadowBindGroupLayout,
@@ -154,10 +150,8 @@ export const WUWA_OUTSIDE_STAMP_REF = CLEAR_REF;
  */
 export class WuwaBangsPasses {
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
-  @Inject(ServiceTokens.WEBGPU_CONTEXT) private accessor context!: WebGPUContext;
   @Inject(ServiceTokens.SHADER_MANAGER) private accessor shaderManager!: ShaderManager;
   @Inject(ServiceTokens.BIND_GROUP_MANAGER) private accessor bindGroupManager!: BindGroupManager;
-  @Inject(ServiceTokens.MVP_UNIFORM_MANAGER) private accessor mvpUniformManager!: MVPUniformManager;
   @Inject(ServiceTokens.GEOMETRY_MANAGER) private accessor geometryManager!: GeometryManager;
 
   private readonly pipelines = new RenderPipelineCache(() => this.device);
@@ -263,9 +257,7 @@ export class WuwaBangsPasses {
   ): void {
     if (!items) return;
     let boundBlend: number | undefined;
-    encodeItems(renderPass, items, frameData, {
-      mvpUniformManager: this.mvpUniformManager,
-      frameBindGroup: this.globals.getFrameBindGroup(),
+    this.globals.encodeItems(renderPass, items, frameData, {
       stencilReference: stencilRefOf(mode),
       pipelineOf: ({ renderable }) =>
         this.pipelines.get(this.request(mode, renderable.material as WuwaMaterialDescriptor)),
@@ -287,18 +279,13 @@ export class WuwaBangsPasses {
       describe: () => {
         const module = this.shaderManager.getShaderModule(shaderId);
         if (!module) throw new Error(`Wuwa shader module ${shaderId} not compiled`);
-        const timeLayout = this.bindGroupManager.getBindGroupLayout('timeBindGroupLayout');
-        const mvpLayout = this.bindGroupManager.getBindGroupLayout('mvpBindGroupLayout');
-        if (!timeLayout || !mvpLayout) {
-          throw new Error('Time/MVP bind group layouts not found for the wuwa bangs pipelines');
-        }
         const materialLayout =
           mode === 'stamp'
             ? wuwaStencilBindGroupLayout(this.bindGroupManager)
             : mode === 'faceShadowStamp'
               ? wuwaFaceShadowBindGroupLayout(this.bindGroupManager)
               : wuwaMaterialBindGroupLayout(this.bindGroupManager);
-        const format = this.context.getSceneColorFormat();
+        const format = this.globals.colorFormat();
         const target: GPUColorTargetState =
           mode === 'faceShadowed' || mode === 'veil'
             ? {
@@ -318,20 +305,12 @@ export class WuwaBangsPasses {
               : 'less';
         return {
           label: `wuwa_bangs_pipeline:${key}`,
-          layout: this.device.createPipelineLayout({
-            label: `wuwa_bangs_pipeline_layout:${mode}`,
-            bindGroupLayouts: [
-              timeLayout,
-              mvpLayout,
-              materialLayout,
-              getOrCreateShadingFrameBindGroupLayout(this.bindGroupManager),
-            ],
-          }),
+          layout: this.globals.pipelineLayout(materialLayout, `wuwa_bangs_pipeline_layout:${mode}`),
           vertex: { module, entryPoint: 'vs_main', buffers: [createGltfVertexBufferLayout()] },
           fragment: { module, entryPoint: 'fs_main', targets: [target] },
           primitive: { topology: 'triangle-list', cullMode, frontFace: 'ccw' },
           depthStencil: {
-            format: this.context.getDepthStencilFormat(),
+            format: this.globals.depthStencilFormat(),
             depthWriteEnabled: depthWrite,
             depthCompare: sceneDepthCompare(depthCompare),
             ...stencilOf(mode),

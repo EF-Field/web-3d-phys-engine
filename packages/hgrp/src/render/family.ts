@@ -20,6 +20,7 @@ import {
   hgrpStencilRef,
   hgrpStencilRole,
   isHGRPShaderId,
+  unityCompareFunction,
 } from './material';
 import type { MaterialPipelineFacts } from '@renderer/material/types';
 import { BindGroupManager } from '@renderer/webGPU/core/BindGroupManager';
@@ -36,16 +37,12 @@ import type {
   MaterialDrawRoute,
   MaterialFamily,
 } from '@renderer/webGPU/core/materialFamily';
-import {
-  type MaterialDepthFacts,
-  materialFloat,
-  unityCompareFunction,
-} from '@renderer/webGPU/core/pipeline/types';
+import type { MaterialDepthFacts } from '@renderer/webGPU/core/pipeline/types';
 import type { ShaderModule } from '@renderer/webGPU/core/shaders/types/shader';
 import { createHGRPRenderSettings, type HGRPRenderSettings } from './settings';
 import { hgrpLightHooks } from './lights';
 import { HGRP_STAGE_LIST, HGRPForwardStage } from './HGRPForwardStage';
-import { HGRPMaterialBinder } from './HGRPMaterialBinder';
+import { HGRP_DEFAULT_TEXTURES, HGRPMaterialBinder } from './HGRPMaterialBinder';
 import {
   deriveHGRPShaderModule,
   hgrpPassShaderId,
@@ -58,6 +55,7 @@ export class HGRPMaterialFamily implements MaterialFamily {
   readonly materialType = 'hgrp';
 
   readonly lights: FamilyLightHooks;
+  readonly defaultTextures = HGRP_DEFAULT_TEXTURES;
 
   constructor(readonly settings: HGRPRenderSettings) {
     this.lights = hgrpLightHooks(settings.lights);
@@ -99,15 +97,11 @@ export class HGRPMaterialFamily implements MaterialFamily {
     const predrawn = this.predrawn(material);
     return {
       depthWrite: blend
-        ? materialFloat(material, hgrpDepthWriteProperty(material.variant)) === 1
+        ? material.floats[hgrpDepthWriteProperty(material.variant)] === 1
         : !predrawn,
       depthCompare:
         hgrpFixedDepthCompare(material.variant) ??
-        (blend
-          ? unityCompareFunction(materialFloat(material, '_ZTest'))
-          : predrawn
-            ? 'equal'
-            : 'less'),
+        (blend ? unityCompareFunction(material.floats._ZTest) : predrawn ? 'equal' : 'less'),
       stencil: hgrpStencilRole(material),
       shaderId:
         this.settings.furVertexLighting && hgrpFurShells(material)
@@ -211,15 +205,22 @@ export class HGRPMaterialFamily implements MaterialFamily {
     castsCharacterShadow: (material) =>
       hgrpCastsCharacterShadow(material as HGRPMaterialDescriptor),
     // Alpha-tested materials cast through the cutout pipeline (render/material hgrpShadowCutout)
-    shadowCutout: (material) => material.alphaMode === 'mask',
-    bindShadowCutout: (source) => this.binder.ensureShadowCutoutBindGroup(source),
+    cutout: {
+      applies: (material) => material.alphaMode === 'mask',
+      bind: (source) => this.binder.ensureShadowCutoutBindGroup(source),
+    },
     // The character dissolve clips the depth as it clips the color (render/material
     // characterDissolve)
-    clips: (material) =>
-      hgrpPermutationEnables((material as HGRPMaterialDescriptor).permutation, 'characterDissolve'),
-    clipWgsl: () => hgrpDissolveClipWgsl(),
-    clipLayout: () => getOrCreateHGRPDissolveClipBindGroupLayout(this.bindGroupManager),
-    bindClip: (source) => this.binder.ensureDissolveClipBindGroup(source),
+    clip: {
+      applies: (material) =>
+        hgrpPermutationEnables(
+          (material as HGRPMaterialDescriptor).permutation,
+          'characterDissolve',
+        ),
+      wgsl: () => hgrpDissolveClipWgsl(),
+      layout: () => getOrCreateHGRPDissolveClipBindGroupLayout(this.bindGroupManager),
+      bind: (source) => this.binder.ensureDissolveClipBindGroup(source),
+    },
   };
 
   applyOverride(

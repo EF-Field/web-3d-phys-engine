@@ -16,10 +16,7 @@ export interface TextAtlasLook {
  * Lines of text drawn into an image, one centred line per cell of a single column, top to
  * bottom: cell `i` is `lines[i]`. A line wider than its cell is drawn narrower to fit.
  */
-export function createTextAtlas(
-  lines: readonly string[],
-  look: TextAtlasLook,
-): ImageData {
+export function createTextAtlas(lines: readonly string[], look: TextAtlasLook): ImageData {
   const { cellWidth, cellHeight } = look;
   const canvas = new OffscreenCanvas(cellWidth, cellHeight * Math.max(1, lines.length));
   const context = canvas.getContext('2d');

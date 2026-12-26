@@ -48,7 +48,7 @@ import {
   updateItem,
   type EditorItemRef,
 } from '../editor';
-import { SliderField, SwitchField } from './ControlFields';
+import { SliderField, SwitchField } from '../../workbench/ControlFields';
 import { ToggleIconButton } from './ToggleIconButton';
 import { useEditor, useEditorTime } from './hooks';
 import { useMessages } from './messages';

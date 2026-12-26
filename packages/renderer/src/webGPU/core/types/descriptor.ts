@@ -1,5 +1,5 @@
-import { WebGPUMaterialDescriptor } from '@renderer/material/types';
-import { GeometryType } from '@renderer/geometry';
+import { WebGPUMaterialDescriptor } from '../../../material/types';
+import { GeometryType } from '../../../geometry';
 import { mat4 } from 'gl-matrix';
 import { BufferType, ResourceType } from './constant';
 import { GeometryParams } from './geometry';

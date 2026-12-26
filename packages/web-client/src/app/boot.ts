@@ -19,17 +19,21 @@ import { cutsceneSystems } from '@ecs/systems/cutscene/bundle';
 import { movementSystems } from '@ecs/systems/movement/bundle';
 import { physicsSystems } from '@ecs/systems/physics/bundle';
 import { PooledPropBackend } from '@ecs/systems/physics/props/pooledBackend';
+import { SystemPriorities } from '@ecs/constants/systemPriorities';
+import { OrbitCameraControlSystem } from '@ecs/systems/rendering/OrbitCameraControlSystem';
 import { cameraSystems, renderSystems } from '@ecs/systems/rendering/bundle';
 import { paramDefaults } from '@renderer/params/schema';
 import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
-import type { EngineServices } from '@ecs/core/worker/engineWorkers';
+import { afterPresentedFrames } from '@renderer/frame/presented';
 import type { ServicePool } from '@workers/pool';
 import { Game } from '../game/Game';
+import type { AppServices } from '../game/workers';
 import { createBackdrop, floorSettings } from '../stages/backdrop';
 import { CAMERA_HANDLING_PARAMS } from '../ui/camera/handling';
 import { installCameraViews } from '../ui/camera/views';
 import { registerShortcut } from '../ui/shortcuts';
+import { bootStatus, reportStageFailure } from './bootStatus';
 
 // What every page entry shares: the engine systems, the camera, the floor and the debug chrome,
 // around one stage the entry picks.
@@ -38,6 +42,9 @@ import { registerShortcut } from '../ui/shortcuts';
 // camera pane, key list) would show, and the two would overlap on screen
 export interface StageSetup {
   ownsUI?: boolean;
+  // Settles once the stage's asset set is open. A stage mounts its UI and returns without waiting
+  // for it, so that the set opens beside the renderer; bootApp resolves after both
+  opened?: Promise<void>;
   // Once the game runs: what needs the renderer (a texture decoded for the device's formats)
   // starts here, not in the stage function, which runs before the systems initialize
   started?(): void;
@@ -53,7 +60,7 @@ export interface DebugChrome {
 
 export interface AppOptions {
   // `workers`: the engine's worker pool, for a stage's own work off the main thread
-  stage: (world: World, workers: ServicePool<EngineServices>) => Promise<StageSetup | undefined>;
+  stage: (world: World, workers: ServicePool<AppServices>) => Promise<StageSetup | undefined>;
   camera?: CameraConfig;
   debugChrome?: DebugChrome;
   // Scene-space debug aids: whether the world axes at the origin show at start (the stage may
@@ -66,7 +73,22 @@ export interface AppOptions {
   rendererExtensions?: RendererExtensions;
 }
 
-export async function bootApp({
+export async function bootApp(options: AppOptions): Promise<Game> {
+  try {
+    return await openApp(options);
+  } catch (error) {
+    reportStageFailure(error);
+    // Still up when it failed before there was a UI to say so
+    const splash = document.getElementById('boot-splash');
+    if (splash) {
+      splash.className = 'failed';
+      splash.textContent = bootStatus.getState().error;
+    }
+    throw error;
+  }
+}
+
+async function openApp({
   stage,
   camera: cameraConfig,
   debugChrome,
@@ -75,7 +97,6 @@ export async function bootApp({
   cameraShortcuts,
   rendererExtensions,
 }: AppOptions): Promise<Game> {
-  document.getElementById('boot-splash')?.remove();
   const rootElement = document.body;
 
   const game = new Game();
@@ -97,7 +118,14 @@ export async function bootApp({
       environmentSystems(),
       audioSystems(),
       cameraSystems({ targetIndicator }),
-      renderSystems({ rootElement, rendererExtensions }),
+      renderSystems({
+        rootElement,
+        rendererExtensions,
+        onDeviceLost: (failure) => {
+          game.getGameLoop().stop();
+          reportStageFailure(failure);
+        },
+      }),
     ]),
   );
   if (targetIndicator) {
@@ -106,6 +134,10 @@ export async function bootApp({
       key: 'T',
       group: 'camera',
       description: { en: 'Show or hide the orbit target marker', zh: '显示或隐藏环绕目标点标记' },
+      handler: () =>
+        world
+          .getSystem<OrbitCameraControlSystem>('OrbitCameraControlSystem', SystemPriorities.INPUT)
+          ?.toggleTargetIndicator(),
     });
   }
 
@@ -117,17 +149,23 @@ export async function bootApp({
   createBackdrop(world);
 
   const setup = await stage(world, game.workers);
+  document.getElementById('boot-splash')?.remove();
 
   const chrome = setup?.ownsUI ? undefined : debugChrome;
   chrome?.register(world);
 
-  // Initialize the game
-  await game.initialize();
-
-  chrome?.mount(camera);
-
-  game.start();
-  setup?.started?.();
+  const run = async () => {
+    await game.initialize();
+    chrome?.mount(camera);
+    game.start();
+    setup?.started?.();
+    void afterPresentedFrames(1).then(() => bootStatus.setState({ renderer: true }));
+  };
+  const open = async () => {
+    await setup?.opened;
+    bootStatus.setState({ assets: true });
+  };
+  await Promise.all([run(), open()]);
 
   // @ts-expect-error - Adding game to window for debugging purposes
   window.game = game;

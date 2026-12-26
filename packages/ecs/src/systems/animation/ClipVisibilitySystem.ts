@@ -14,7 +14,7 @@ import { System } from '../../core/ecs/System';
  */
 export class ClipVisibilitySystem extends System {
   constructor() {
-    super('ClipVisibilitySystem', SystemPriorities.ANIMATION_DRIVEN, 'render');
+    super('ClipVisibilitySystem', SystemPriorities.CLIP_VISIBILITY, 'render');
   }
 
   update(): void {

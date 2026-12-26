@@ -58,6 +58,8 @@ export const floorSettings = {
   offset: [0, 0] as [number, number],
   // The plane's height and the side of the patch drawn under the camera, world units
   height: -1,
+  // How far below that height the floor is drawn; what stands on it stays where it is
+  drop: 0,
   size: 400,
   // Radial fade into the clear color, world units from the camera's target
   fadeStart: 12,
@@ -166,10 +168,10 @@ function createAxes(world: World): Entity {
 /** Push floorSettings onto the floor; call after editing them. */
 export function applyFloorSettings(): void {
   if (!floorTransform || !floorRender || !floorMaterial || !floorCollider) return;
-  const { mode, colorA, colorB, cellSize, offset, height, size, fadeStart, fadeEnd, axes } =
+  const { mode, colorA, colorB, cellSize, offset, height, drop, size, fadeStart, fadeEnd, axes } =
     floorSettings;
   if (axesRender) axesRender.visible = axes;
-  floorTransform.setPosition([0, height, 0]);
+  floorTransform.setPosition([0, height - drop, 0]);
   floorTransform.setScale([size / FLOOR_MESH_SIZE, 1, size / FLOOR_MESH_SIZE]);
   floorRender.visible = mode !== 'hidden';
   floorCollider.enabled = mode !== 'hidden';

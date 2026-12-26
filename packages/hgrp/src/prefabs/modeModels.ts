@@ -3,21 +3,14 @@
 // convertModeModels), so it plays nothing of its own: it is posed from the character's
 // skeleton (PoseSourceComponent) and carried at its origin, and entering its mode shows it in
 // place of the character's body (CombatStatesComponent).
-import { mat4 } from 'gl-matrix';
 import { readJson } from '@renderer/assets/download';
 import type { GLTFModel } from '@renderer/assets/GltfModel';
 import type { HGRPPreset } from '../formats/preset';
 import { loadHGRPModel } from './model';
-import { Mesh3DComponent } from '@ecs/components/physics/mesh/Mesh3DComponent';
-import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import { ModeModelsComponent } from '@ecs/components/rendering/ModeModelsComponent';
-import { PoseSourceComponent } from '@ecs/components/rendering/PoseSourceComponent';
-import { SkeletonComponent } from '@ecs/components/rendering/SkeletonComponent';
-import { SocketComponent } from '@ecs/components/rendering/SocketComponent';
-import { VisibilityParentComponent } from '@ecs/components/rendering/VisibilityParentComponent';
-import { MeshRenderComponent } from '@ecs/components/rendering/render/MeshRenderComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
+import { createSocketedModel } from '@ecs/entities/socketedModel';
 import { preloadEntities } from '@ecs/systems/rendering/preload';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import type { HGRPBattle } from '../formats/battle';
@@ -87,7 +80,12 @@ async function attach(
         console.error(`[hgrp] ${label} failed to load`, error);
         return undefined;
       }
-      const entity = modeModelEntity(world, host, label, assetId);
+      const entity = createSocketedModel(world, {
+        label,
+        assetId,
+        host: host.id,
+        poseSource: host.id,
+      });
       const drawn = assetRegistry.getAssetDescriptor<'gltf'>(assetId)?.rawData as GLTFModel;
       attachHGRPEyes(world, entity, drawn, preset.headJoint);
       return { modes, entity };
@@ -105,32 +103,6 @@ async function attach(
       openings: hgrpModeOpenings(battle),
     }),
   );
-}
-
-function modeModelEntity(world: World, host: Entity, label: string, assetId: string): Entity {
-  const entity = world.createEntity('object');
-  entity.setLabel(label);
-  entity.addComponent(
-    world.createComponent(Mesh3DComponent, {
-      descriptor: { type: 'gltf', primitiveType: 'triangle-list', assetId },
-    }),
-  );
-  entity.addComponent(
-    world.createComponent(Transform3DComponent, {
-      position: [0, 0, 0],
-      rotation: [0, 0, 0],
-      scale: [1, 1, 1],
-    }),
-  );
-  entity.addComponent(world.createComponent(SkeletonComponent, {}));
-  entity.addComponent(world.createComponent(PoseSourceComponent, { source: host.id }));
-  entity.addComponent(
-    world.createComponent(SocketComponent, { host: host.id, local: mat4.create() }),
-  );
-  entity.addComponent(world.createComponent(VisibilityParentComponent, { parent: host.id }));
-  entity.addComponent(world.createComponent(MeshRenderComponent, { visible: false }));
-  world.addEntity(entity);
-  return entity;
 }
 
 // The character's own mesh instances, the props mounted on it left out: those stay with it

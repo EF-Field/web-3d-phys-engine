@@ -1,7 +1,8 @@
-import type { ReadonlyMat4 } from 'gl-matrix';
+import { mat4, type ReadonlyMat4 } from 'gl-matrix';
 import type { ClipSocket, SocketPlace } from '../components/rendering/SocketComponent';
 import { Mesh3DComponent } from '../components/physics/mesh/Mesh3DComponent';
 import { Transform3DComponent } from '../components/physics/Transform3DComponent';
+import { PoseSourceComponent } from '../components/rendering/PoseSourceComponent';
 import { SkeletonComponent } from '../components/rendering/SkeletonComponent';
 import { SocketComponent } from '../components/rendering/SocketComponent';
 import { VisibilityParentComponent } from '../components/rendering/VisibilityParentComponent';
@@ -16,9 +17,9 @@ export interface SocketedModelProps {
   // The posed entity carrying it, and the node of its pose it sits on (its model origin when
   // undefined)
   host: string;
-  node: number | undefined;
-  // Column-major 4x4, relative to `node`
-  local: ReadonlyMat4;
+  node?: number;
+  // Column-major 4x4, relative to `node`; the identity when undefined
+  local?: ReadonlyMat4;
   // Other sockets by the host's clip (SocketComponent.byClip)
   byClip?: readonly ClipSocket[];
   // Where it rests while put away (SocketComponent.stow)
@@ -27,6 +28,9 @@ export interface SocketedModelProps {
   visibilityPart?: number;
   // Posed from its own skeleton
   skinned?: boolean;
+  // The entity whose skeleton poses it by joint name (PoseSourceComponent): a skinned model
+  // that moves as its source does
+  poseSource?: string;
 }
 
 /**
@@ -49,16 +53,21 @@ export function createSocketedModel(world: World, props: SocketedModelProps): En
       scale: [1, 1, 1],
     }),
   );
+  if (props.skinned || props.poseSource !== undefined) {
+    entity.addComponent(world.createComponent(SkeletonComponent, {}));
+  }
+  if (props.poseSource !== undefined) {
+    entity.addComponent(world.createComponent(PoseSourceComponent, { source: props.poseSource }));
+  }
   entity.addComponent(
     world.createComponent(SocketComponent, {
       host: props.host,
       node: props.node,
-      local: props.local,
+      local: props.local ?? mat4.create(),
       byClip: props.byClip,
       stow: props.stow,
     }),
   );
-  if (props.skinned) entity.addComponent(world.createComponent(SkeletonComponent, {}));
   entity.addComponent(
     world.createComponent(VisibilityParentComponent, {
       parent: props.host,

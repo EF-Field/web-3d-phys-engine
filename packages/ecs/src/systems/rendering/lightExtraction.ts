@@ -1,7 +1,7 @@
 import { mat3, mat4, vec3 } from 'gl-matrix';
 import { LightData, LightType } from '@renderer/frame/types';
 import { Transform3DComponent } from '../../components/physics/Transform3DComponent';
-import { HGRPLightComponent } from '../../components/rendering/HGRPLightComponent';
+import { LightFamilyDataComponent } from '../../components/rendering/LightFamilyDataComponent';
 import { LightSource3DComponent } from '../../components/rendering/LightSource3DComponent';
 import type { World } from '../../core/ecs/World';
 import { isDrawn } from './visibility';
@@ -25,19 +25,13 @@ export function extractLights(world: World): LightData[] {
     const matrix = entity
       .getComponent<Transform3DComponent>(Transform3DComponent.componentName)
       .getWorldMatrix(scratchWorld);
-    const hgrp = entity.tryGetComponent(HGRPLightComponent);
     const base = {
       color: light.color,
       intensity: light.intensity,
       weight: light.weight,
       castShadow: light.castShadows,
       lightsScenery: light.lightsScenery,
-      hgrp: hgrp && {
-        nprType: hgrp.nprType,
-        nprParams: hgrp.nprParams,
-        falloffExponent: hgrp.falloffExponent,
-        specularIntensity: hgrp.specularIntensity,
-      },
+      ...entity.tryGetComponent(LightFamilyDataComponent)?.data,
     };
     const position = mat4.getTranslation(vec3.create(), matrix);
     const direction = vec3.transformMat3(

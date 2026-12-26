@@ -37,15 +37,13 @@ pnpm dev
 ### Tests
 
 **Vitest is the only test runner** (Jest was removed 2026-12-03). There is **no root `test`
-script** and no root vitest config — tests run per package. Five packages have a Vitest setup:
-ecs (`packages/ecs/vitest.config.ts`, node environment + setup file), renderer
-(`packages/renderer/vitest.config.ts`, node environment, mirrors the ecs aliases/loaders),
-animation (`packages/animation/vitest.config.ts`, node environment, its own alias only) and
-web-client (`packages/web-client/vitest.config.ts`, node environment, the renderer's aliases;
-the stage modules' pure data resolution), factory (`packages/factory/vitest.config.ts`, node
-environment, its own alias only), physics (`packages/physics/vitest.config.ts`, node environment,
-its own alias only) and hgrp (`packages/hgrp/vitest.config.ts`, node
-environment, every alias below web-client):
+script** and no root vitest config — tests run per package. Every source package has a Vitest
+setup (`packages/<name>/vitest.config.ts`, node environment, the aliases of what the package
+may import, `aliasesOf('<name>')`): ecs (+ setup file), renderer (the ecs loaders), animation,
+factory, physics, workers (their own alias only), kernels (+ physics), reaction (what its
+`core/` reaches: physics, kernels, workers and, of ecs, the spatial grid alone), hgrp and wuwa
+(the engine packages they sit on, never each other) and web-client (the stage modules' pure data
+resolution):
 
 ```bash
 pnpm --filter @web-3d-phys-engine/ecs test:run        # all ecs tests
@@ -61,6 +59,10 @@ pnpm --filter @web-3d-phys-engine/hgrp test           # the asset set, formats a
 pnpm --filter @web-3d-phys-engine/factory test        # factory simulation: layout, graph, tick
 pnpm --filter @web-3d-phys-engine/reaction test       # reaction core: enthalpy, ledger, states, fire
 pnpm --filter @web-3d-phys-engine/physics test        # physics formulas: drag laws, grid sampling
+pnpm --filter @web-3d-phys-engine/kernels test        # the wasm kernels against the physics formulas
+pnpm --filter @web-3d-phys-engine/workers test        # the worker pool over in-process endpoints
+pnpm --filter @web-3d-phys-engine/wuwa test           # wuwa formats, readers, prefabs, material family
+pnpm --filter @web-3d-phys-engine/wuwa exec vitest run src/render   # wuwa material family and shaders
 pnpm --filter @web-3d-phys-engine/ecs test:gpu        # the GPU factory tick against the CPU reference
 pnpm --filter @web-3d-phys-engine/ecs test:speed      # timed suites, alone (the spatial grid's 1 ms budget)
 pnpm --filter @web-3d-phys-engine/reaction test:gpu   # the surface kernels against the CPU step
@@ -101,11 +103,15 @@ Test infrastructure caveats:
 2. `pnpm lint`
 3. `pnpm --filter @web-3d-phys-engine/ecs test:run` (when ecs is touched);
    `pnpm --filter @web-3d-phys-engine/hgrp exec vitest run src/render`
-   (when the HGRP material contract, its shaders or the material family are touched)
+   (when the HGRP material contract, its shaders or the material family are touched);
+   `pnpm --filter @web-3d-phys-engine/wuwa exec vitest run src/render` (the wuwa family)
 4. WGSL (when shaders or the HGRP contract are touched): `HGRP_WGSL_OUT=<dir> pnpm --filter
    @web-3d-phys-engine/hgrp exec vitest run src/render/__tests__/shaderCatalog` writes every composed HGRP
    permutation, the pass shaders of each and the outline, then `for f in <dir>/*.wgsl; do naga "$f"; done` validates them offline (`naga` from
-   `cargo install naga-cli`) — a WGSL error otherwise surfaces only in the browser
+   `cargo install naga-cli`) — a WGSL error otherwise surfaces only in the browser. The wuwa
+   family likewise (when its shaders are touched): `WUWA_WGSL_OUT=<dir> pnpm --filter
+   @web-3d-phys-engine/wuwa exec vitest run src/render/__tests__/shaderCatalog`, then `naga` over
+   `<dir>/*.wgsl`
 5. `pnpm --filter @web-3d-phys-engine/web-client exec vite build` — catches resolution/bundling
    errors that typecheck cannot
 6. Rendering behavior can only be confirmed in the browser — ask the user to check.
@@ -157,7 +163,7 @@ went into carving one working tree into six per-problem commits.
 
 ### Monorepo layout and module resolution (read this first)
 
-Ten source packages plus an asset submodule:
+Eleven source packages plus an asset submodule:
 
 - `packages/ecs` — ECS core plus all game components/systems (including the render *systems*).
 - `packages/animation` — animation data and evaluation, no GPU and no ECS: the clip model and
@@ -285,12 +291,18 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   CPU rayTracing subsystem. Material families the engine does not define plug in through
   `MaterialFamily` (`webGPU/core/materialFamily.ts`), handed to the renderer at creation
   (`RendererExtensions`); their descriptors join the frame contract's material unions by
-  augmenting `FamilyMaterialDescriptors` (`material/types.ts`).
-- `packages/hgrp` — the Arknights: Endfield asset set on the engine: the published set and its
-  manifest (`assets/`: the file-kind table, `HGRPAssetSet` — the one way a cooked file is
-  located and read — the character sources, the weapon library and the roster), what a set's
+  augmenting `FamilyMaterialDescriptors` (`material/types.ts`). A published asset set of any
+  family is the renderer's too (`assets/set/`): `AssetSet` / `openAssetSet` over an
+  `AssetManifest` (each file's `FileLocation`: loose at its URL or in a pack), the packs read
+  through a `PackReader` (`packReaderOf`, `unsealBlob`, `importPackKey`; zstd through
+  `zstddec`) — the one way a cooked file is located and read.
+- `packages/hgrp` — the Arknights: Endfield asset set on the engine: the set's own side of the
+  published set (`assets/`: the file-kind table of its manifest, `HGRPAssetSet extends AssetSet`
+  — `filesOf` a kind, the effect library's `vfxSource` — the character sources, the weapon
+  library and the roster), what a set's
   characters share (`content.ts`: `HGRPContent` — the set, the weapon library, `HGRPEffects`,
-  the battle and gameplay setting reads), the cooked files' types (`formats/`; the battle contract a
+  the battle and gameplay setting reads), the cooked files' types (`formats/`, the effect
+  triggers' `vfxTriggers.ts` among them; the battle contract a
   set delivers is described in `packages/hgrp/docs/battle-contract.md`), the pure readers
   that translate them into engine vocabulary (`readers/`: combat, movement, squad, skill
   timelines, effect actions, skill spawns and cameras, locomotion sets, Animator controllers;
@@ -304,21 +316,35 @@ source's radial one with a soft core; `Physics.Field.accelerationAt`), fluid dra
   conventions (`frames.ts`: the x mirror, `Quaternion.Euler`, sRGB), and the HGRP material
   family the renderer draws it with (`render/`: the material contract tables in `material/`,
   the family's own WGSL in `shaders/` — the same include paths as the renderer's, resolved
-  through the family — the module factory, binder, bind group layouts and forward stages;
+  through the family — the module factory, binder, bind group layouts and forward stages,
+  the Unity CompareFunction its materials' depth tests are read from, `unityCompareFunction`;
   `createHGRPMaterialFamily` is registered by the stage that boots the renderer). `formats/`
   and `readers/` never import `render/`. It imports
   ecs / renderer / animation and none of them imports it. The web-client HGRP stage keeps only
   the viewer: roster and layout (`HGRPStageCharacter extends HGRPCharacter`), when a character
   shows and what it enters with, modes, the light page, URL automation, looks.
-- `packages/web-client` — Vite app: entry point, demo stages, the HGRP React workbench.
+- `packages/wuwa` — the Wuthering Waves character set on the engine: the cooked preset's
+  format (`formats/preset.ts`; a preset of another contract version is refused), the readers
+  (`readers/wardrobe.ts`: the body, catalog and items the ecs wardrobe dresses from), the
+  prefabs that build a character from the set (`prefabs/`: the model and its materials through
+  `AssetLoader.loadFamilyModel`, its parts and sections, the wardrobe's dressed body, carried
+  attachments and their clips, the clip graph, material swaps) and the wuwa material family
+  (`render/`: the material descriptor and layers in `material/`, its own WGSL in `shaders/`, the
+  binder and bind group layouts, its forward stage and passes — the depth pre-draw, the bangs'
+  HETA passes, the through passes — and the render settings, whose `calibration` holds the
+  values the shader dump does not; `createWuwaMaterialFamily` is registered by the stage that
+  boots the renderer). It imports ecs / renderer / animation and none of them imports it; the
+  web-client wuwa stage holds the set's manifest and asset set (`stages/wuwa/`) and the viewer.
+- `packages/web-client` — Vite app: entry points, demo stages, the character stages' React
+  workbench.
 - `packages/gltf-samples` — git submodule of Khronos glTF sample assets (no package.json).
-- The asset converter (export → the formats `packages/hgrp` reads, clip bake, KTX2 encoding)
-  lives in the private repository `hgrp-cook`, beside this checkout; it writes into the
-  gitignored `packages/web-client/assets/hgrp/`. Its format docs (clip files, humanoid clips)
+- The asset converter (export → the formats `packages/hgrp` and `packages/wuwa` read, clip bake,
+  KTX2 encoding) lives in the private repository `hgrp-cook`, beside this checkout; it writes into
+  the gitignored `packages/web-client/assets/hgrp/` and `assets/wuwa/`. Its format docs (clip files, humanoid clips)
   live there too.
 
 **Nothing is ever built as a package.** All cross-package imports go through the `@ecs/*` /
-`@renderer/*` / `@animation/*` / `@factory/*` / `@physics/*` / `@kernels/*` / `@workers/*` / `@reaction/*` / `@hgrp/*` aliases straight to source; the workspace packages are one compilation unit split
+`@renderer/*` / `@animation/*` / `@factory/*` / `@physics/*` / `@kernels/*` / `@workers/*` / `@reaction/*` / `@hgrp/*` / `@wuwa/*` aliases straight to source; the workspace packages are one compilation unit split
 across directories. Package-name imports (`@web-3d-phys-engine/*`) do not appear in source, and
 ecs/renderer deliberately declare no workspace dependency on each other (doing so created a pnpm
 cyclic-dependency warning). `packages/renderer`'s `main: dist` + `tsc -b` build script is
@@ -337,11 +363,12 @@ documented in `docs/toolchain.md` — read it before touching module/resolution 
 
 ### The ecs ↔ renderer coupling
 
-Target rule: dependencies flow one way — `web-client → hgrp → ecs → renderer → animation →
-(third-party only)`; ecs, hgrp and web-client also import animation and factory directly
+Target rule: dependencies flow one way — `web-client → {hgrp, wuwa, reaction} → ecs → renderer →
+animation → (third-party only)`; ecs, hgrp and web-client also import animation and factory directly
 (`packages/factory`, like animation, imports no other package; the renderer never imports it);
-`packages/physics`, `packages/kernels` and `packages/workers` import no other package and any package may import them; and an `@hgrp`
-import below web-client is a layering violation. `packages/animation`
+`packages/physics`, `packages/kernels` and `packages/workers` import no other package and any package may import them; an `@hgrp`
+or `@wuwa` import anywhere but web-client is a layering violation, and hgrp and wuwa never
+import each other. `packages/animation`
 imports no other package: a `@renderer` / `@ecs` import there is a layering violation.
 The renderer owns its input vocabulary (`geometry/`, `assets/`, `material/`, `frame/` — the
 `FrameData` contract lives in `@renderer/frame/types`), and its only remaining `@ecs` imports are
@@ -408,6 +435,20 @@ any new renderer→ecs import as a layering violation, not a convenience.
   (`CastEffectSystem`), and which move lays what is a row of hgrp's `HGRP_MOVE_EFFECTS`
   (`readers/castEffects.ts`): giving a move an explosion is a row there, never new code. Design:
   the kb's `design/physics/area-effects.md`.
+- **A body is dressed from a wardrobe** (`wardrobe/outfit.ts`, `entities/wardrobe.ts`): a complete
+  body, items worn over it by slot (`Outfit`: slot → item id), each item mesh nodes of the model
+  it comes from (its source). `dressBody` draws of each source the nodes of its items worn and of
+  the body the triangles they leave showing (an item's `hides` bitmap, `replaces` regions; a node's
+  `under` table has what covers the body cover it too), computed when the outfit changes, never per
+  frame; every source and the body follow the leading source's shared joints
+  (`PoseSourceComponent.follows`). An outfit is named by its items through `outfitOf` (the
+  catalog's slots, what an unnamed slot wears given); a worn model's skin is brought to the
+  wearer's tone by `skinToneRatio` (`wardrobe/skin.ts`); `releaseUnwornSources` takes off stage
+  the wardrobe's sources nothing wears any more. A model that moves as another skeleton does,
+  carried on it or not, is `createSocketedModel` with a `poseSource` (`node` / `local` optional).
+  None of it knows a game: a set's reader gives the body, the
+  catalog and the items (wuwa: `readers/wardrobe.ts`). Design: the kb's
+  `design/wuwa-assets/part-assembly.md`.
 - **A cutscene plays through one entry**: `playCutscene` / `endCutscene` (`entities/cutscene.ts`)
   take the entities cast as its actors over — where they stand, what poses them, whether they are
   seen — and put all of it back. Its `CutsceneComponent` holds the one clock, which
@@ -426,18 +467,21 @@ any new renderer→ecs import as a layering violation, not a convenience.
   SystemManager. Systems register with a `SystemPriorities` value (lower = earlier;
   per-group ranges `group * 1000`, step 10 inside a group, so a new system takes a free value
   without shifting the others; SPATIAL_GRID=0 … PHYSICS=3000 … RENDER=19000, see
-  `packages/ecs/src/constants/systemPriorities.ts`)
-  and a `systemType` of `'logic' | 'render' | 'both'`, which routes them into `updateLogic` /
+  `packages/ecs/src/constants/systemPriorities.ts`; no two systems that depend on each other
+  share a value) and a `systemType` of `'logic' | 'render' | 'both'`, which routes them into `updateLogic` /
   `updateRender`. `World` is a pseudo-singleton (`World.instance`); constructing a second one
   returns a broken object.
-- Components are keyed by **static `componentName` string**, not class identity.
+- Components are keyed by **static `componentName` string**, not class identity. A component
+  the scene holds once (its actions, its air, its grids) is read through `world.single(C)`, on
+  whichever entity carries it.
 - **Object pooling is load-bearing**: `PoolManager` + `ObjectPool` with `reset()`/`recreate()`.
   Pooled entity/component classes are registered in the hardcoded lists in
   `packages/ecs/src/core/pool/constants.ts` (`EntityPoolList`, `ComponentPoolList`). A new pooled
   component **must** be added there, or `world.createComponent` silently falls back to plain
   construction. Those lists are ecs's own classes; another package's are pooled by the world
   on request, `World.poolComponents(classes)`: a package lists its classes in one place
-  (reaction: `ecs/components.ts`, `REACTION_COMPONENTS`) and its system bundle names them
+  (reaction: `ecs/components.ts`, `REACTION_COMPONENTS`; hgrp: `components.ts`,
+  `HGRP_COMPONENTS`, which the HGRP stage pools) and its system bundle names them
   (`SystemBundle.components`), so they are pooled as the bundle is added; a stage that lays
   such a component before any bundle calls `poolComponents` itself. A removed entity's
   components all go back to their pools, so one of a class with no pool warns.
@@ -465,8 +509,11 @@ which extracts per-entity render data, assembles `FrameData`, and calls
 - **DI via TC39 stage-3 native decorators** (`experimentalDecorators: false` — the modern
   decorator API, not the legacy one). **Injection is automatic, registration is explicit**
   (2026-09-03): a class declares what it needs with `@Inject(ServiceTokens.X) accessor y!: T`,
-  and every service is constructed and registered in one table,
-  `provideRendererServices()` in `webGPU/core/services.ts`. Tokens carry their service type
+  and a service registers itself with `@Injectable(ServiceTokens.X)` when its class is
+  defined, the container constructing it on first resolve; `RENDERER_SERVICES` in
+  `webGPU/core/services.ts` is the one list of services (referencing each class is what makes
+  its module load), and `provideRendererServices()` there hands the container the values it
+  cannot build (device, context, material families). Tokens carry their service type
   (`Token<T>`), so a token/field type mismatch is a compile error; `resolve` throws rather
   than returning `undefined`; `@Inject` also records the declaration, so
   `validateDependencies()` reports a missing provider at wiring time instead of on whatever
@@ -478,7 +525,7 @@ which extracts per-entity render data, assembles `FrameData`, and calls
   back is the cycle described under Domain Notes.
 - Specialized managers under `webGPU/core/`: Buffer/BindGroup/Texture/Geometry/Material/
   MVPUniform/Time managers, `ResourceManager` (registry + metadata), `GPUResourceCoordinator`
-  (cross-cutting cache/lifecycle), `AssetLoader` (static; PMX, and glTF read by the asset service
+  (cross-cutting cache/lifecycle), `AssetLoader` (static; glTF read by the asset service
   `assets/worker/` on the engine's worker pool — glb and clip parsing, KTX2 transcoding — so
   `@gltf-transform` stays off the main thread) vs `AssetRegistry` (CPU-side registry, deliberately
   separate from GPU resource creation).
@@ -500,7 +547,9 @@ which extracts per-entity render data, assembles `FrameData`, and calls
   (driven by `WebGPURenderSystem.preload`) resolves hidden draws' geometry, bindings and every
   pass's pipelines off the frame (`createRenderPipelineAsync`; pass-private pipelines through
   `core/pipeline/PipelineCache`) — the HGRP stage keeps a character hidden until it is done.
-- **No render graph.** `WebGPURenderer.renderTick` is a single forward pass, encoded from
+- **No render graph.** `WebGPURenderer.renderTick` encodes one fixed chain of passes, called in
+  order in code (compute, the shadow maps, depth prepass, forward, then exposure, depth of field,
+  bloom, tonemap, the anti-aliasing stages, sharpen and the blit that presents); the forward stretch is a single forward pass, encoded from
   sorted flat draw lists (opaque state-sorted, transparent back-to-front; async prepare, then
   fully synchronous encode). No grouping structure — state dedup comes from sort order.
 - **Frame contract & identity keys (core design)**: every `RenderData` carries three required
@@ -512,6 +561,20 @@ which extracts per-entity render data, assembles `FrameData`, and calls
   (+ joint palette, morph targets and weights — the depth prepass and shadow pass bind it at 0),
   2/3/4 = material/texture/animation depending on material type (PMX: 2=material+textures,
   3=animation; regular: 2=textures, 3=material).
+- **A material family brings only what is its own** (`MaterialFamily`, `core/materialFamily.ts`;
+  its pipelines bind 0 time, 1 transforms, 2 the family's group, 3 the renderer's shading frame).
+  Its forward stage gets the renderer's toolbox, `ForwardStageGlobals` (`getFrameBindGroup`,
+  `pipelineLayout(group2, label)`, `colorFormat`, `depthStencilFormat`, `encodeItems`;
+  `renderer/frame/stageGlobals.ts`, over `DrawBindings` / `encodeDrawItems` of
+  `renderer/frame/encodeDrawItems.ts`), and an outline hull is `describeHullPipeline`
+  (`core/pipeline/hullPipeline.ts`), never a family's own layout or encode loop. Its depth-only
+  draws are `FamilyDepthHooks` (`inDepthPrepass`, `castsCharacterShadow`, optional `cutout` and
+  `clip`; without a clip the passes splice `passes/depth_clip_types.wgsl` +
+  `depth_clip_none.wgsl`); `particleShaderId`, `lights` and `createForwardStage` are optional
+  too, and the 1x1 textures its unbound slots read are its `defaultTextures`. What a stylized
+  shading takes of a light beyond the light itself is `LightData.shading` (`LightShading`,
+  `@renderer/frame/types`), carried by ecs's `LightFamilyDataComponent` with each family's
+  `FamilyLightData`; a family packs it through its light hooks.
 
 ### Shader (WGSL) system
 
@@ -520,7 +583,8 @@ fragment paths, spliced by `ShaderCompiler` at runtime. The engine's WGSL lives 
 `packages/renderer/src/webGPU/core/shaders/` (`core/`, `math/`, `lighting/`, `bindings/`
 snake_case, `materials/` PascalCase, `passes/`, `compute/`); see `shaders/README.md`. A
 material family keeps its own under the same key space (the HGRP family's:
-`packages/hgrp/src/render/shaders/`), reached through `MaterialFamily.shaderFragment`.
+`packages/hgrp/src/render/shaders/`; the wuwa family's: `packages/wuwa/src/render/shaders/`),
+reached through `MaterialFamily.shaderFragment`.
 
 **A shader's parameters are declared, not plumbed** (2026-09-03): a module's `runtimeParams`
 table (a `ParamSchema`, `renderer/src/params/`; `create.ts`, typed per shader in
@@ -537,12 +601,14 @@ first creates the bind group. The same `ParamSchema` (2026-12-10) declares any p
 user edits — field types incl. colour, range, enum and palette, defaults, ranges, label keys:
 `params/layout.ts` derives a WGSL struct + packer from it (a module's further blocks are
 `ShaderModule.paramStructs`, e.g. the procedural material's), and web-client's `ParamFields`
-derives the controls. Blocks that never reach the GPU (weather, floor, leaf fall) use it too.
+(`ui/workbench/ParamFields.tsx`) derives the controls. Blocks that never reach the GPU (weather, floor, leaf fall) use it too.
 A new tunable = one schema row, no hand-written control.
 
 **Adding a shader = one `.wgsl` file + one factory entry** (2026-09-02): `registry.ts` globs
 `shaders/**/*.wgsl` (`import.meta.glob`, inlined as strings by the Vite `wgsl-loader` plugin;
-keys are paths relative to `shaders/`, e.g. `lighting/scene_light.wgsl`), and `create.ts` holds
+keys are paths relative to `shaders/`, e.g. `lighting/scene_light.wgsl`; every package's glob —
+the families', reaction's library — is made a tree of include paths by the same
+`shaderFileTree`), and `create.ts` holds
 one factory per fixed shader plus the `createShaderModules()` catalog `ShaderManager` registers
 from. Ids the catalog does not list are **derived on demand** (`createDerivedShaderModule`).
 **Nothing is compiled at startup**: `ShaderManager` compiles a module the first time a pipeline
@@ -582,6 +648,14 @@ either; `cameraShortcuts` off leaves the digits and F/G/L/Home to the stage, as 
 builds `hgrp.html` alone. The canvas itself is created imperatively by `WebGPURenderSystem`. Keyboard
 shortcuts are declared in one table, `ui/shortcuts.ts` (`?` lists them); `H` hides every overlay.
 
+**The UI is up before the stage opens**: a character stage's function mounts its workbench and
+returns, its asset set opening beside the renderer (`StageSetup.opened`), so nothing the workbench
+renders may assume the set is open. `app/bootStatus.ts` holds what is still opening, and the shared
+load cards (`ui/workbench/LoadProgress.tsx`: `BootCard`, `SetLoadCard`, `LoadCard`) show it. The
+workbench is a lazy chunk the page preloads (`firstScreen.ts`, which also puts the splash's style
+into the page): code the stages import never imports a component, or React's stylesheet is back in the
+page's head, holding back the splash.
+
 **The HGRP stage's whole UI is a React 19 workbench** (`ui/hgrp/`: top bar, roster, clip
 transport, inspector drawer; in control mode the transport gives way to a state machine panel), built on `@radix-ui/themes` + `cmdk` with plain CSS files under
 `ui/hgrp/styles/` — no Tailwind, no CSS-in-JS. The stage module (`stages/hgrp/*`) stays the
@@ -593,11 +667,16 @@ primitives. A stage that mounts its own UI returns `{ ownsUI: true }`, and `boot
 the generic debug chrome (entity/spawn tabs, camera pane, key list). Feature list and design
 notes: learnings `architecture.md` "HGRP React 工作台".
 
-**The HGRP stage is drivable by URL** for automated screenshot comparison: one parameter table
-(`stages/hgrp/sceneRequest.ts` — characters, clip + paused time, camera preset/pose, look,
-HDRI, light page, frozen shader clock, UI off), applied by `stages/hgrp/automation.ts`, which
-sets `<html data-hgrp-ready="1">` once the requested picture is on screen and stable and exposes
-`window.hgrp.apply(request)` / `catalog()` for further frames without a reload.
+**The character stages (hgrp, wuwa) are drivable by URL** for pictures an agent can compare: one
+shared vocabulary (`stages/request.ts` — characters, wardrobe, clip + paused time, body part /
+camera preset / pose, floor drop, frozen shader clock, UI off), to which `stages/hgrp/sceneRequest.ts`
+adds that stage's own (look, HDRI, light page, weather, ...). `stages/automation.ts` applies it,
+sets `<html data-stage-ready="1">` once the requested picture is on screen and stable, and exposes
+`window.stage.apply(request)` / `catalog()` / `capture()` for further frames without a reload
+(`window.hgrp` and `data-hgrp-ready` are the same for the HGRP stage, with its extras).
+`pnpm shot` (`scripts/shot.mjs`, `--help`) is the client: it takes a sheet of angles of a body part
+from the running dev server, beside an asset swapped for a trial file or an earlier sheet. Use it
+rather than a script of your own.
 
 **Exports** (`capture/`, the workbench's Export tab): stills, video and recorded runs rendered
 frame by frame. The renderer's `CapturePass` makes the picture (as it is, transparent, over a key
@@ -605,7 +684,7 @@ colour) and reads it back; encoders load on first use only.
 
 **Every panel is React, on the workbench's stack** (user rule, 2026-12-18: tweakpane is gone and
 not to come back): `@radix-ui/themes` + `cmdk` and the field components of
-`ui/hgrp/components/ControlFields.tsx`, for the development entry's debug chrome too.
+`ui/workbench/ControlFields.tsx`, for the development entry's debug chrome too.
 **`main.ts` mounts no panel of a stage's** (user convention, 2026-09-03) — the global camera panel
 (`ui/cameraPanel.tsx`) is the one exception; every other tab is registered by the stage that owns
 its content, via `registerDebugTab({ id, label, render })` (`ui/debugPanel.tsx`). **No widgets exist
@@ -634,12 +713,17 @@ server too): what a phone is tested on, the dev server's unbundled modules being
 for one.
 
 **HGRP assets never enter the bundle.** The stage discovers its roster at runtime from an asset
-manifest at `VITE_HGRP_MANIFEST` (contract and the one table of published file kinds:
-`@hgrp/assets/manifest.ts`). In dev, `hgrpAssets.ts`'s plugin generates it per request from
+manifest at `VITE_HGRP_MANIFEST` (the contract is the engine's asset manifest,
+`@renderer/assets/set/manifest.ts`; the one table of published file kinds is hgrp's,
+`@hgrp/assets/manifest.ts`; the wuwa set's manifest is the same contract, `stages/wuwa/manifest.ts`). In dev, `hgrpAssets.ts`'s plugin generates it per request from
 the gitignored `assets/hgrp/`, so a newly converted character appears on reload. A deployment
 publishes the set separately under content-hashed names and points the build at its hashed
 manifest, so an unchanged asset keeps its URL and every cache of it across app builds; the
-deploy tooling itself is machine-local (`deploy/`, git-excluded).
+deploy tooling itself is machine-local (`deploy/`, git-excluded). How a published set's
+packs are opened is the build's own choice in `web-client/src/app/buildPackSource.ts`: the built-in
+reader for a build given the pack key (`VITE_HGRP_KEY`, `VITE_WUWA_KEY`), and with neither the set
+is served as loose files (dev). A deployment's build may carry its own reader there, run by the
+app worker pool's `packSource` service (`web-client/src/app/buildPackServices.ts`).
 
 `docs/gltf-sample-assets.md` maps the Khronos sample library to renderer feature gaps (core-spec
 gaps, extension tiers, hero-asset requirement checklists) — consult it when picking glTF test
@@ -921,7 +1005,8 @@ Non-obvious specifics that are easy to get wrong:
   (`FacialSystem`, FACIAL), then
   `SkeletonPoseSystem` (SKELETON_POSE) composes world matrices and palettes; later slots
   read the result (and what the playing state plays, `AnimGraphComponent.current`, never the
-  skeleton — `SkeletonComponent` holds the pose buffers and what blends them across frames, never what plays): `ANIMATION_DRIVEN` decides state from the clip's parameters, then `SocketSystem`
+  skeleton — `SkeletonComponent` holds the pose buffers and what blends them across frames, never what plays): the SKILLS group's visibility systems decide state from what the clips wrote
+  (PARAMETER_VISIBILITY, SKILL_PARTS, PARAMETER_TOGGLE, CLIP_VISIBILITY, each its own slot), then `SocketSystem`
   (SOCKETS) carries an entity on a node of another
   entity's pose (`SocketComponent`: an HGRP weapon in a hand) by writing
   `Transform3DComponent.parentMatrix` — the frame that entity's own TRS is expressed in. A layer adds to the sampled pose, so the sampling stage must define

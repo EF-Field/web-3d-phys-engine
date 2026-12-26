@@ -1,5 +1,6 @@
 import { ServiceTokens } from './decorators/DIContainer';
 
+import { GPUFailure } from './GPUFailure';
 import { WebGPUContextOptions } from './types';
 
 // GPUSupportedLimits exposes every limit as a getter on its prototype, so Object.entries /
@@ -25,7 +26,6 @@ const ARCHITECTURE_LIMITS = [
   'maxBindingsPerBindGroup',
   'maxUniformBufferBindingSize',
   'maxStorageBufferBindingSize',
-  // the only limit the renderer asks to raise above the WebGPU default
   'maxComputeWorkgroupStorageSize',
 ] as const;
 
@@ -46,6 +46,7 @@ export class WebGPUContext {
   // options
   private powerPreference: GPUPowerPreference = 'high-performance';
   private forceFallbackAdapter: boolean = false;
+  private onDeviceLost?: (failure: GPUFailure) => void;
 
   constructor() {
     this.checkWebGPUSupport();
@@ -56,7 +57,7 @@ export class WebGPUContext {
    */
   private checkWebGPUSupport(): void {
     if (!navigator.gpu) {
-      throw new Error('WebGPU not supported in this browser');
+      throw new GPUFailure('unsupported', 'WebGPU not supported in this browser');
     }
   }
 
@@ -73,6 +74,7 @@ export class WebGPUContext {
     this.canvas = canvas ?? null;
     this.powerPreference = options.powerPreference || 'high-performance';
     this.forceFallbackAdapter = options.forceFallbackAdapter || false;
+    this.onDeviceLost = options.onDeviceLost;
 
     try {
       // 1. request GPU adapter
@@ -107,7 +109,7 @@ export class WebGPUContext {
 
     const adapter = await navigator.gpu.requestAdapter(adapterOptions);
     if (!adapter) {
-      throw new Error('No GPU adapter found');
+      throw new GPUFailure('noAdapter', 'No GPU adapter found');
     }
 
     this.adapter = adapter;
@@ -142,10 +144,10 @@ export class WebGPUContext {
       requiredLimits: options?.requiredLimits ?? {},
     };
 
-    const device = await this.adapter.requestDevice(deviceOptions);
-    if (!device) {
-      throw new Error('Failed to create GPU device');
-    }
+    const device = await this.adapter.requestDevice(deviceOptions).catch((error: unknown) => {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new GPUFailure('noDevice', `Failed to create GPU device: ${detail}`, { cause: error });
+    });
 
     this.device = device;
     this.features = device.features;
@@ -195,23 +197,15 @@ export class WebGPUContext {
 
   /**
    * handle device lost
+   *
+   * Every buffer, texture and pipeline of the renderer's services went with the device, so a new
+   * one alone would draw nothing: the owner is told, and opens the page's stage anew.
    */
-  private async handleDeviceLost(info: GPUDeviceLostInfo): Promise<void> {
+  private handleDeviceLost(info: GPUDeviceLostInfo): void {
+    // destroy(): given up, not lost
+    if (info.reason === 'destroyed') return;
     console.error('Device lost:', info);
-
-    // clean up resources
-    this.device = null;
-    this.context = null;
-
-    // try to reinitialize
-    if (this.canvas) {
-      try {
-        await this.initialize(this.canvas);
-        console.log('WebGPU context reinitialized after device loss');
-      } catch (error) {
-        console.error('Failed to reinitialize WebGPU context:', error);
-      }
-    }
+    this.onDeviceLost?.(new GPUFailure('deviceLost', info.message || 'GPU device lost'));
   }
 
   /**

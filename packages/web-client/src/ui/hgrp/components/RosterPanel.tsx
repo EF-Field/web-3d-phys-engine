@@ -15,11 +15,11 @@ import {
 } from '../store';
 import { Portrait } from './Portrait';
 import { useMessages } from './messages';
-import { useCutscenes, useLocale, useWorkbench } from './hooks';
+import { useCutscenes, useLocale, useRosterCharacters, useWorkbench } from './hooks';
 import { type RosterEntry, RosterPanel as Roster } from '../../workbench/Roster';
 
 export function RosterPanel() {
-  const characters = useWorkbench((state) => state.characters);
+  const characters = useRosterCharacters();
   const open = useWorkbench((state) => state.layout.rosterOpen);
   const controlling = useWorkbench((state) => state.control.controlled !== undefined);
   const loads = useLoads();

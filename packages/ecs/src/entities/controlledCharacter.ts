@@ -275,7 +275,9 @@ export function takeCharacterControl(
       world.createComponent(CombatStatesComponent, { modes: combat.modes, hooks: combat.hooks }),
     );
     entity.addComponent(world.createComponent(CastEffectsComponent, undefined));
-    if (combat.body) entity.addComponent(new MotionSourceComponent(combat.body));
+    if (combat.body) {
+      entity.addComponent(world.createComponent(MotionSourceComponent, combat.body));
+    }
     if (combat.moves || combat.dives) {
       entity.addComponent(
         world.createComponent(SkillMovesComponent, {

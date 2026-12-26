@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { BreakableComponent } from '../../components/physics/BreakableComponent';
 import { Mesh3DComponent } from '../../components/physics/mesh/Mesh3DComponent';
 import { World } from '../../core/ecs/World';
+import { ShatterSystem } from '../../systems/physics/ShatterSystem';
 import { type BreakableBody, makeBreakable } from '../breakable';
 
 const BREAKS = {
@@ -20,6 +21,7 @@ const BREAKS = {
 
 describe('makeBreakable on a mesh that is no glTF model', () => {
   const world = new World();
+  world.addSystem(new ShatterSystem());
   // The asset workers' job, here
   const run = vi.fn(
     async (_kind: string, job: { meshes: ShardMesh[]; textures: ShardTexture[]; cut: ShardCut }) =>

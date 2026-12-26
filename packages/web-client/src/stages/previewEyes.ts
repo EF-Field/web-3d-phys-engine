@@ -53,6 +53,7 @@ export function enterPreviewEyes(world: World, subject: PreviewEyesSubject): voi
   };
   preview = { ...from, target: entity.id };
   CameraModeManager.switchToFollowMode(
+    world,
     camera.entity,
     { target: entity.id, offset: [...subject.anchor] },
     // Level; the head's own facing gives the yaw

@@ -73,8 +73,8 @@ import {
   SelectField,
   SliderField,
   SwitchField,
-} from './ControlFields';
-import { ParamFields } from './ParamFields';
+} from '../../workbench/ControlFields';
+import { ParamFields } from '../../workbench/ParamFields';
 import { useText } from './hooks';
 import { useMessages } from './messages';
 

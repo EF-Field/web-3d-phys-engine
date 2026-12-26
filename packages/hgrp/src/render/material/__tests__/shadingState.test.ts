@@ -1,7 +1,9 @@
+import type { GLTFModel } from '@renderer/assets/GltfModel';
 import { describe, expect, it } from 'vitest';
 import {
   applyHGRPShading,
   createHGRPMaterialFromPreset,
+  hgrpMaterialsOf,
   hgrpShadingDiffers,
   HGRP_TUNABLE_FLOATS,
   snapshotHGRPShading,
@@ -48,5 +50,19 @@ describe('HGRP shading state', () => {
       materials: { cloth: { floats: { _NotATunable: 3 }, colors: {} } },
     });
     expect(material.floats._NotATunable).toBeUndefined();
+  });
+
+  it('lists the materials of the drawn instances alone', () => {
+    const [seen, unseen] = ['seen', 'unseen'].map((name) => ({
+      ...cloth(),
+      materialName: name,
+      materialKey: name,
+    }));
+    const model = {
+      meshes: [{ primitives: [{ material: seen }] }, { primitives: [{ material: unseen }] }],
+      instances: [{ meshIndex: 0 }, { meshIndex: 1 }],
+    } as unknown as GLTFModel;
+    expect(hgrpMaterialsOf(model)).toEqual([seen, unseen]);
+    expect(hgrpMaterialsOf(model, (instance) => instance === 0)).toEqual([seen]);
   });
 });

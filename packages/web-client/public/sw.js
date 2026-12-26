@@ -6,6 +6,12 @@ const CACHE = 'hgrp-assets';
 // The directory the asset manifest lives in, passed at registration (src/app/assetCache.ts)
 const prefix = new URL(self.location.href).searchParams.get('assets');
 
+// A host may answer for a file it does not have with a page of its own, status 200 (a deployment
+// still spreading over the edge does): no file of the set is HTML, and such an answer kept under
+// the file's name would never leave
+const isFile = (response) =>
+  response.ok && !(response.headers.get('Content-Type') ?? '').startsWith('text/html');
+
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 
@@ -17,13 +23,13 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const hit = await cache.match(request);
-      if (hit) return hit;
+      if (hit && isFile(hit)) return hit;
       // Past the HTTP cache: this store is the one copy, pruned by the manifest; an HTTP-cache
       // copy would double the disk use and outlive every prune (the page cannot evict it)
       const response = await fetch(request, { cache: 'no-store' });
       // Stored from a clone while the original streams to the page, so download progress
       // still counts bytes as they arrive
-      if (response.ok) event.waitUntil(cache.put(request, response.clone()));
+      if (isFile(response)) event.waitUntil(cache.put(request, response.clone()));
       return response;
     }),
   );

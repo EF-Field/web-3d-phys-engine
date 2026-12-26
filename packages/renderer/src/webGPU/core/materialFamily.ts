@@ -5,6 +5,7 @@ import type { MaterialSource } from './MaterialBinder';
 import type { MaterialDepthFacts } from './pipeline/types';
 import type { ShaderModule } from './shaders/types/shader';
 import type { DrawItem } from '../renderer/frame/DrawListBuilder';
+import type { DrawItemEncoding } from '../renderer/frame/encodeDrawItems';
 
 /** The forward walk a material's main draw joins. */
 export type DrawWalk = 'opaque' | 'transparent' | 'distortion' | 'afterDistortion' | 'late';
@@ -34,7 +35,8 @@ export type FamilyStageDraws = ReadonlyMap<string, DrawItem[]>;
 export type ForwardAnchor = 'beforeOpaque' | 'afterOpaque' | 'afterTransparent';
 
 /**
- * What a family's forward stage needs that the container cannot provide.
+ * What a family's forward stage draws with: the forward pass's bind group convention, targets
+ * and draw encoding.
  *
  * The group-3 bind group carries the per-frame shading globals (the prepass depth texture, the
  * scene lighting, the debug view). It is rebuilt whenever that texture is recreated, so it is
@@ -42,25 +44,51 @@ export type ForwardAnchor = 'beforeOpaque' | 'afterOpaque' | 'afterTransparent';
  */
 export interface ForwardStageGlobals {
   getFrameBindGroup(): GPUBindGroup;
+  /** A stage pipeline's layout: time (0), transforms (1), the family's `group2`, shading frame (3). */
+  pipelineLayout(group2: GPUBindGroupLayout, label: string): GPUPipelineLayout;
+  colorFormat(): GPUTextureFormat;
+  depthStencilFormat(): GPUTextureFormat;
+  /** Encodes prepared items (geometry and group 2 resolved) under the shading frame group. */
+  encodeItems(
+    renderPass: GPURenderPassEncoder,
+    items: readonly DrawItem[],
+    frameData: FrameData,
+    encoding?: DrawItemEncoding,
+  ): void;
+}
+
+/**
+ * The clip that keeps a family's depth-only draw to the pixels its color draw keeps (a dissolve).
+ * The depth-only passes splice its WGSL — `depth_clip` and what it reads — after the
+ * renderer's `DepthClipVertexOutput` (shaders/passes/depth_clip_types.wgsl), and bind its group
+ * (DEPTH_CLIP_GROUP) under `layout`.
+ */
+export interface FamilyDepthClip {
+  applies(material: MaterialPipelineFacts): boolean;
+  wgsl(): string;
+  layout(): GPUBindGroupLayout;
+  bind(source: MaterialSource): GPUBindGroup;
+}
+
+/**
+ * The alpha test of a family's shadow casters, bound under the shadow pass's own cutout layout
+ * (group 2, shadingResources getOrCreateCharacterShadowCutoutBindGroupLayout).
+ */
+export interface FamilyShadowCutout {
+  applies(material: MaterialPipelineFacts): boolean;
+  bind(source: MaterialSource): GPUBindGroup;
 }
 
 /**
  * A family's materials in the renderer's depth-only passes: the depth prepass (the scene depth
- * the shading samples) and the character shadow map. Membership is the family's; so is the
- * clip that keeps a depth-only draw to the pixels its color draw keeps (a dissolve), which the
- * passes splice in as WGSL (`clipWgsl`: `depth_clip` and its `DepthClipVertexOutput`, group 3
- * bound by `bindClip` under `clipLayout`). An alpha-tested shadow caster binds its cutout
- * texture under the shadow pass's own cutout layout (group 2).
+ * the shading samples) and the character shadow map. Membership is the family's; so are the
+ * clip and the cutout, where its materials have them — without them every member draws solid.
  */
 export interface FamilyDepthHooks {
   inDepthPrepass(material: MaterialPipelineFacts): boolean;
   castsCharacterShadow(material: MaterialPipelineFacts): boolean;
-  shadowCutout(material: MaterialPipelineFacts): boolean;
-  bindShadowCutout(source: MaterialSource): GPUBindGroup;
-  clips(material: MaterialPipelineFacts): boolean;
-  clipWgsl(): string;
-  clipLayout(): GPUBindGroupLayout;
-  bindClip(source: MaterialSource): GPUBindGroup;
+  readonly cutout?: FamilyShadowCutout;
+  readonly clip?: FamilyDepthClip;
 }
 
 /**
@@ -121,8 +149,11 @@ export interface MaterialFamily {
   materialLayout(shaderId: string): GPUBindGroupLayout;
   /** Group 2 of a material's draws, its uniforms written for this frame. */
   bindMaterial(source: MaterialSource): GPUBindGroup;
-  /** The shader a particle batch of a family material draws with, given its vertex streams. */
-  particleShaderId(material: MaterialPipelineFacts, streams: readonly VfxVertexStream[]): string;
+  /**
+   * The shader a particle batch of a family material draws with, given its vertex streams; none
+   * if the family's materials draw no particles.
+   */
+  particleShaderId?(material: MaterialPipelineFacts, streams: readonly VfxVertexStream[]): string;
 
   /**
    * Where a material's draws go. A particle batch of the material draws in the transparent
@@ -136,6 +167,12 @@ export interface MaterialFamily {
   readonly depth?: FamilyDepthHooks;
   /** The punctual lights the family shades with; none if it takes none. */
   readonly lights?: FamilyLightHooks;
+  /**
+   * The textures the family's unbound slots read beyond the renderer's own defaults: 1x1
+   * rgba8unorm texels by texture id, created with the renderer. The ids share the renderer's
+   * texture namespace.
+   */
+  readonly defaultTextures?: Readonly<Record<string, FamilyDefaultTexel>>;
 
   /**
    * A material of the family under a runtime property override (an entity VFX, an effect
@@ -180,6 +217,9 @@ export interface ShaderLibrary {
   shaderFragment(path: string): string | undefined;
 }
 
+/** A default texture's one texel, as rgba8unorm bytes. */
+export type FamilyDefaultTexel = readonly [number, number, number, number];
+
 /** What a renderer is created with beyond the device and canvas. */
 export interface RendererExtensions {
   readonly materialFamilies?: readonly MaterialFamily[];
@@ -219,6 +259,21 @@ export class MaterialFamilies {
       if (scale !== undefined) return { hooks: family.lights!, scale };
     }
     return undefined;
+  }
+
+  /** The families' default textures; one id two families declare must hold the same texel. */
+  defaultTextures(): ReadonlyMap<string, FamilyDefaultTexel> {
+    const textures = new Map<string, FamilyDefaultTexel>();
+    for (const family of this.all) {
+      for (const [id, texel] of Object.entries(family.defaultTextures ?? {})) {
+        const known = textures.get(id);
+        if (known && known.some((value, i) => value !== texel[i])) {
+          throw new Error(`Default texture '${id}' is declared with two different texels`);
+        }
+        textures.set(id, texel);
+      }
+    }
+    return textures;
   }
 
   shaderModules(): ShaderModule[] {

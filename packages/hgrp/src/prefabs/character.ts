@@ -1,3 +1,4 @@
+import type { HGRPWardrobe } from './dress';
 import { readJson } from '@renderer/assets/download';
 import { Mesh3DComponent } from '@ecs/components/physics/mesh/Mesh3DComponent';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
@@ -110,6 +111,10 @@ export interface HGRPCharacterProps {
   maxPotential: boolean;
 }
 
+/** The clips cloth is switched apart for: a character's own, and those borrowed from elsewhere. */
+export type HGRPClothClips = 'own' | 'borrowed';
+type HGRPClothOverrides = Partial<Record<HGRPClothClips, boolean>>;
+
 /**
  * A character of the asset set as its prefabs build it: who it is (assetId, label, source),
  * what the user chose for it (weaponVisible, maxPotential, its body type and physique), and what loading it built (the
@@ -127,9 +132,12 @@ export class HGRPCharacter {
   weaponVisible = true;
   // Whether the bone cloth simulates under the character's own clips, which carry their
   // secondary motion baked, and under a clip borrowed from another character or a motion file
-  // (applyHGRPClipCloth)
-  ownClipCloth = false;
-  borrowedClipCloth = false;
+  // (applyHGRPClipCloth): what the user set for every character, `clothByDefault` where they have
+  // not, and over both what they set for this one (hgrpClothOn)
+  ownClipCloth: boolean | undefined = undefined;
+  borrowedClipCloth: boolean | undefined = undefined;
+  clothByDefault = false;
+  clothOverrides: HGRPClothOverrides = {};
   // Max potential unlocked: the CharacterNPR_VFX layer and the potential effects
   // are on
   maxPotential: boolean;
@@ -149,6 +157,9 @@ export class HGRPCharacter {
   displayEffects: HGRPCharacterDisplayEffects | undefined = undefined;
   // The entities the world weapons stand as (worldWeapons.ts), while the skills are attached
   worldWeapons: Entity[] = [];
+  // The wardrobe that fits it with what it wears (dress.ts); undefined for a character the set
+  // has none for
+  wardrobe: HGRPWardrobe | undefined = undefined;
   // The rig's head joint by node name (the preset's); known once the model is loaded
   headJoint: string | undefined = undefined;
   // The model's bind-pose bounds, its mounted weapons and props left out; known once the model
@@ -186,6 +197,7 @@ export class HGRPCharacter {
     this.weapon = undefined;
     this.displayEffects = undefined;
     this.worldWeapons = [];
+    this.wardrobe = undefined;
     this.headJoint = undefined;
     this.bounds = undefined;
     this.anchor = [0, 0, 0];
@@ -193,6 +205,17 @@ export class HGRPCharacter {
     this.skills = undefined;
     this.sounds = undefined;
   }
+}
+
+/** Whether the character's bone cloth is on under its own clips, or under borrowed ones. */
+export function hgrpClothOn(character: HGRPCharacter, clips: HGRPClothClips): boolean {
+  return character.clothOverrides[clips] ?? hgrpClothInherited(character, clips);
+}
+
+/** The same where the user set nothing for this character alone. */
+export function hgrpClothInherited(character: HGRPCharacter, clips: HGRPClothClips): boolean {
+  const everywhere = clips === 'own' ? character.ownClipCloth : character.borrowedClipCloth;
+  return everywhere ?? character.clothByDefault;
 }
 
 /** The character's registered model; undefined until it is loaded. */
@@ -285,7 +308,7 @@ function createCharacterEntity(
     weightCurve: animatorHash('MagicaClothWeight'),
   });
   // Nothing picked yet: the character moves under its own animator
-  cloth.enabled = character.ownClipCloth;
+  cloth.enabled = hgrpClothOn(character, 'own');
   entity.addComponent(cloth);
 
   // No material: an HGRP primitive is drawn from the material joined onto it at load time.

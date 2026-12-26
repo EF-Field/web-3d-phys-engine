@@ -1,5 +1,6 @@
 import type { GLTFModel, GLTFPrimitiveMaterial } from '@renderer/assets/GltfModel';
 import { type ByteSource, readJson } from '@renderer/assets/download';
+import { forEachSkinnedMaterial } from '@renderer/assets/skinJoints';
 import { AssetLoader, type AssetLoadProgress } from '@renderer/webGPU/core/AssetLoader';
 import { type WuwaPreset, WUWA_PRESET_VERSION } from '../formats/preset';
 import {
@@ -70,14 +71,7 @@ export function resolveWuwaObjectFrames(
   headJoint: string | undefined,
   materialOf: (material: GLTFPrimitiveMaterial) => WuwaMaterialDescriptor | undefined = ownMaterial,
 ): void {
-  const { skins, nodes } = model;
-  if (!skins || !nodes) return;
-  for (const instance of model.instances) {
-    if (instance.skinIndex === undefined) continue;
-    const jointNames = skins[instance.skinIndex].joints.map((node) => nodes[node].name);
-    for (const primitive of model.meshes[instance.meshIndex].primitives) {
-      const material = materialOf(primitive.material);
-      if (material) wuwaResolveObjectFrame(material, jointNames, headJoint);
-    }
-  }
+  forEachSkinnedMaterial(model, materialOf, (material, jointNames) =>
+    wuwaResolveObjectFrame(material, jointNames, headJoint),
+  );
 }

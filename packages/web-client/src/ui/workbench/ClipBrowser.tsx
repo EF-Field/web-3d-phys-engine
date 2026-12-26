@@ -1,7 +1,7 @@
 import { Command } from 'cmdk';
 import { Search } from 'lucide-react';
 import { type ReactNode, useMemo, useState } from 'react';
-import { CLIP_CATEGORIES } from '../hgrp/clipCategories';
+import { CLIP_CATEGORIES } from './clipCategories';
 import { useLocale } from '../hgrp/components/hooks';
 import { useMessages } from '../hgrp/components/messages';
 import {

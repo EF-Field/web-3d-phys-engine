@@ -5,19 +5,15 @@ import { Inject, ServiceTokens } from '@renderer/webGPU/core/decorators';
 import { drawGeometryId } from '@renderer/webGPU/core/drawOwnership';
 import { GeometryManager } from '@renderer/webGPU/core/GeometryManager';
 import type { ForwardStageGlobals } from '@renderer/webGPU/core/materialFamily';
-import { MVPUniformManager } from '@renderer/webGPU/core/MVPUniformManager';
 import {
   RenderPipelineCache,
   type RenderPipelineRequest,
 } from '@renderer/webGPU/core/pipeline/PipelineCache';
 import { createGltfVertexBufferLayout } from '@renderer/webGPU/core/pipeline/vertexLayouts';
 import { ShaderManager } from '@renderer/webGPU/core/shaders/ShaderManager';
-import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/shadingResources';
-import { WebGPUContext } from '@renderer/webGPU/core/WebGPUContext';
 import type { DrawItem } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
 import type { WuwaMaterialDescriptor } from './material/descriptor';
 import { WuwaMaterialBinder } from './binder';
-import { encodeItems } from './encodeItems';
 import { wuwaMaterialBindGroupLayout } from './resources';
 
 /** The stage list of the opaque walk's parts whose depth is laid ahead of it. */
@@ -47,10 +43,8 @@ function clips(material: WuwaMaterialDescriptor): boolean {
  */
 export class WuwaDepthPredraw {
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
-  @Inject(ServiceTokens.WEBGPU_CONTEXT) private accessor context!: WebGPUContext;
   @Inject(ServiceTokens.SHADER_MANAGER) private accessor shaderManager!: ShaderManager;
   @Inject(ServiceTokens.BIND_GROUP_MANAGER) private accessor bindGroupManager!: BindGroupManager;
-  @Inject(ServiceTokens.MVP_UNIFORM_MANAGER) private accessor mvpUniformManager!: MVPUniformManager;
   @Inject(ServiceTokens.GEOMETRY_MANAGER) private accessor geometryManager!: GeometryManager;
 
   private readonly pipelines = new RenderPipelineCache(() => this.device);
@@ -78,9 +72,7 @@ export class WuwaDepthPredraw {
 
   /** Must precede the opaque walk, whose main draws test Equal against the depth this leaves. */
   encode(renderPass: GPURenderPassEncoder, items: DrawItem[], frameData: FrameData): void {
-    encodeItems(renderPass, items, frameData, {
-      mvpUniformManager: this.mvpUniformManager,
-      frameBindGroup: this.globals.getFrameBindGroup(),
+    this.globals.encodeItems(renderPass, items, frameData, {
       stencilReference: 0,
       pipelineOf: (item) => this.pipelines.get(this.request(item)),
     });
@@ -97,22 +89,12 @@ export class WuwaDepthPredraw {
       describe: () => {
         const module = this.shaderManager.getShaderModule(shaderId);
         if (!module) throw new Error(`Wuwa shader module ${shaderId} not compiled`);
-        const timeLayout = this.bindGroupManager.getBindGroupLayout('timeBindGroupLayout');
-        const mvpLayout = this.bindGroupManager.getBindGroupLayout('mvpBindGroupLayout');
-        if (!timeLayout || !mvpLayout) {
-          throw new Error('Time/MVP bind group layouts not found for the wuwa depth pre-draw');
-        }
         return {
           label: `wuwa_predraw_pipeline:${key}`,
-          layout: this.device.createPipelineLayout({
-            label: 'wuwa_predraw_pipeline_layout',
-            bindGroupLayouts: [
-              timeLayout,
-              mvpLayout,
-              wuwaMaterialBindGroupLayout(this.bindGroupManager),
-              getOrCreateShadingFrameBindGroupLayout(this.bindGroupManager),
-            ],
-          }),
+          layout: this.globals.pipelineLayout(
+            wuwaMaterialBindGroupLayout(this.bindGroupManager),
+            'wuwa_predraw_pipeline_layout',
+          ),
           vertex: { module, entryPoint: 'vs_main', buffers: [createGltfVertexBufferLayout()] },
           // The pass's color attachment must be declared; nothing is written to it
           fragment: clipping
@@ -120,16 +102,16 @@ export class WuwaDepthPredraw {
                 module,
                 entryPoint: 'fs_main',
                 constants: { WUWA_THROUGH_STEP: STEP_PREDRAW },
-                targets: [{ format: this.context.getSceneColorFormat(), writeMask: 0 }],
+                targets: [{ format: this.globals.colorFormat(), writeMask: 0 }],
               }
             : {
                 module,
                 entryPoint: 'fs_depth_solid',
-                targets: [{ format: this.context.getSceneColorFormat(), writeMask: 0 }],
+                targets: [{ format: this.globals.colorFormat(), writeMask: 0 }],
               },
           primitive: { topology: 'triangle-list', cullMode, frontFace: 'ccw' },
           depthStencil: {
-            format: this.context.getDepthStencilFormat(),
+            format: this.globals.depthStencilFormat(),
             depthWriteEnabled: true,
             depthCompare: sceneDepthCompare('less'),
           },

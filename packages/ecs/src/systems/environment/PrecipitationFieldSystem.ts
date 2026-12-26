@@ -17,12 +17,8 @@ export class PrecipitationFieldSystem extends System {
   }
 
   update(): void {
-    const weather = this.world
-      .getEntitiesWithComponents([WeatherComponent])[0]
-      ?.tryGetComponent(WeatherComponent);
-    const wind = this.world
-      .getEntitiesWithComponents([WindComponent])[0]
-      ?.tryGetComponent(WindComponent);
+    const weather = this.world.single(WeatherComponent);
+    const wind = this.world.single(WindComponent);
     for (const entity of this.world.getEntitiesWithComponents([
       PrecipitationFieldComponent,
       InstanceRenderComponent,

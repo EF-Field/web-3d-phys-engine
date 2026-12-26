@@ -6,6 +6,7 @@ import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import { createScenery, createSceneryPieces, type SceneryGround } from '@ecs/entities/scenery';
 import { preloadEntities } from '@ecs/systems/rendering/preload';
+import { isMobileDevice } from '@ecs/utils/platform';
 import { createTerrain, type TerrainParams } from '@ecs/entities/terrain';
 import { srgbToLinear } from '@hgrp/frames';
 import { HGRP_CUTSCENE_SCENE, type HGRPScene } from '@hgrp/formats/scene';
@@ -159,7 +160,19 @@ export interface HGRPSceneEntry {
   id: `scene:${string}`;
   name: string;
   file: string;
+  // The look it opens with
+  look?: string;
+  // How far it is turned about its spawn point, degrees
+  yaw?: number;
 }
+
+// The set the stage opens on, of an asset set that has it
+const OPENING_SCENE = 'indie_dg004';
+// How published scenes are shown. A figure enters a level looking at what it is about, and on the
+// stage looks at the camera: a level turned round has that behind the figure, in the picture.
+const SCENE_VIEWS: Readonly<Record<string, Pick<HGRPSceneEntry, 'look' | 'yaw'>>> = {
+  [OPENING_SCENE]: { look: 'day', yaw: 180 },
+};
 
 const LABEL_PREFIX = 'scenery:';
 // The circle about the camera's target a set is cleared from (its ground excepted), as a
@@ -186,6 +199,8 @@ export interface HGRPSceneryState {
   variants: readonly string[];
   // The set whose parts are being fetched
   loading: HGRPSceneryId | undefined;
+  // How far its files have come; undefined where that is not known, and once they are all in
+  progress: HGRPSceneProgress | undefined;
   // The asset set's static scenes, listed once it is open
   scenes: readonly HGRPSceneEntry[];
 }
@@ -206,6 +221,7 @@ export const hgrpScenery = createStore<HGRPSceneryState>()(() => ({
   variant: undefined,
   variants: [],
   loading: undefined,
+  progress: undefined,
   scenes: [],
 }));
 
@@ -215,9 +231,39 @@ export async function listHGRPScenes(): Promise<void> {
   const entries = (cut: boolean) =>
     scenes
       .filter(({ kind }) => (kind === HGRP_CUTSCENE_SCENE) === cut)
-      .map(({ id, name, file }): HGRPSceneEntry => ({ id: `scene:${id}`, name, file }));
+      .map(({ id, name, file }): HGRPSceneEntry => ({
+        id: `scene:${id}`,
+        name,
+        file,
+        ...SCENE_VIEWS[id],
+      }));
   cutsceneScenes = entries(true);
   hgrpScenery.setState({ scenes: entries(false) });
+}
+
+/**
+ * The set the stage opens on: the one the user chose, else the stage's own; none when the asset
+ * set does not have it, and on a phone, whose memory a set's textures can exhaust.
+ */
+export function openingHGRPScenery(chosen?: HGRPSceneryId | 'none'): HGRPSceneryId | 'none' {
+  if (chosen !== undefined && hasHGRPScenery(chosen)) return chosen;
+  if (isMobileDevice()) return 'none';
+  const id = `scene:${OPENING_SCENE}` as const;
+  return hasHGRPScenery(id) ? id : 'none';
+}
+
+function hasHGRPScenery(id: HGRPSceneryId | 'none'): boolean {
+  return (
+    id === 'none' ||
+    [...HGRP_SCENERY, ...hgrpScenery.getState().scenes].some((entry) => entry.id === id)
+  );
+}
+
+/** The look a set opens with, when it names one. */
+export function lookOfHGRPScenery(id: HGRPSceneryId | 'none'): string | undefined {
+  const set = HGRP_SCENERY.find((entry) => entry.id === id);
+  if (set) return 'look' in set ? set.look : undefined;
+  return hgrpScenery.getState().scenes.find((entry) => entry.id === id)?.look;
 }
 
 // Selections run one after another, so a set is only ever removed once it is built: a set built
@@ -286,7 +332,7 @@ async function showHGRPScenery(
   if (scenery) floorSettings.mode = 'hidden';
   else if (shown.length > 0 && floorSettings.mode === 'hidden') floorSettings.mode = 'checker';
   applyFloorSettings();
-  setHGRPSky({ openAir: scenery?.sky ?? false });
+  setHGRPSky({ openAir: scenery?.sky ?? false, floating: false });
   if (!scenery) return;
 
   const parts: readonly ScenePart[] = scenery.parts;
@@ -330,24 +376,25 @@ const setLabel = (id: string, variant: string | undefined) =>
 
 // A published scene is placed with its spawn point on the stage's ground at the origin. One
 // without lights of its own is open to the sky (its windows and open courts show the
-// environment); a room is closed. It declares no ground: the cooked scene carries nothing that
-// tells a floor from a wall.
+// environment) and ends where its geometry does; a room is closed.
 async function showHGRPScene(
   world: World,
   entry: HGRPSceneEntry,
   variant: string | undefined,
 ): Promise<void> {
-  floorSettings.mode = 'hidden';
-  applyFloorSettings();
   hgrpScenery.setState({ loading: entry.id });
   try {
     const loaded = await loadHGRPScene(hgrpContent().assets, entry.file, {
       variant,
-      placement: ({ spawn: { position: at } }) => stageFrame([-at[0], -at[1], -at[2]]),
+      onProgress: atReadingRate((progress) =>
+        hgrpScenery.setState({
+          progress: progress.done === progress.total ? undefined : progress,
+        }),
+      ),
+      placement: ({ spawn: { position: at } }) => stageFrame([-at[0], -at[1], -at[2]], entry.yaw),
     });
-    setHGRPSky({ openAir: !loaded.scene.lights });
     const label = setLabel(entry.id, loaded.variant);
-    createSceneryPieces(world, {
+    const pieces = createSceneryPieces(world, {
       label,
       pieces: loaded.pieces,
       assets: loaded.assets,
@@ -356,6 +403,19 @@ async function showHGRPScene(
       // cleared with them
       ...(loaded.scene.lights && { cameraClearance: undefined }),
     });
+    // The stage's floor stays in the picture until the set can be drawn
+    const standing = switchOf(pieces);
+    standing.off();
+    try {
+      await preloadEntities([pieces]);
+    } catch (error) {
+      world.removeEntity(pieces);
+      throw error;
+    }
+    floorSettings.mode = 'hidden';
+    applyFloorSettings();
+    setHGRPSky({ openAir: !loaded.scene.lights, floating: true });
+    standing.back();
     addHGRPSceneLights(world, loaded, label);
     leaveRoom = applyRoomBloom(loaded.scene);
     const { selected, variant: asked } = hgrpScenery.getState();
@@ -367,15 +427,37 @@ async function showHGRPScene(
       });
     }
   } finally {
-    hgrpScenery.setState({ loading: undefined });
+    hgrpScenery.setState({ loading: undefined, progress: undefined });
   }
 }
 
-/** Layout metres, from a point of them, to the world: the stage's scale on its ground. */
-function stageFrame(origin: [number, number, number]): mat4 {
+const REPORT_MS = 100;
+
+/**
+ * A load is heard of at every chunk of thousands of files: hands on what a reader can follow, and
+ * the end.
+ */
+export function atReadingRate(
+  report: (progress: HGRPSceneProgress) => void,
+): (progress: HGRPSceneProgress) => void {
+  let told = 0;
+  return (progress) => {
+    const now = performance.now();
+    if (progress.done < progress.total && now - told < REPORT_MS) return;
+    told = now;
+    report(progress);
+  };
+}
+
+/**
+ * Layout metres, from a point of them, to the world: the stage's scale on its ground, turned by
+ * `yaw` degrees about the point.
+ */
+function stageFrame(origin: [number, number, number], yaw = 0): mat4 {
   const { globalScale, groundY } = hgrpStage;
   const frame = mat4.fromTranslation(mat4.create(), [0, groundY, 0]);
   mat4.scale(frame, frame, [globalScale, globalScale, globalScale]);
+  mat4.rotateY(frame, frame, (yaw * Math.PI) / 180);
   return mat4.translate(frame, frame, origin);
 }
 
@@ -468,17 +550,17 @@ function cutsceneSet(
     show() {
       const stage = shownSet(world).map(switchOf);
       const { mode } = floorSettings;
-      const { openAir } = hgrpEnvironment;
+      const { openAir, floating } = hgrpEnvironment;
       for (const set of stage) set.off();
       floorSettings.mode = 'hidden';
       applyFloorSettings();
-      setHGRPSky({ openAir: !loaded.scene.lights });
+      setHGRPSky({ openAir: !loaded.scene.lights, floating: true });
       const unbloom = applyRoomBloom(loaded.scene);
       lights = addHGRPSceneLights(world, loaded, cutsceneSetLabel(loaded));
       standing.back();
       giveBack = () => {
         unbloom();
-        setHGRPSky({ openAir });
+        setHGRPSky({ openAir, floating });
         floorSettings.mode = mode;
         applyFloorSettings();
         for (const set of stage) set.back();

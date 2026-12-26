@@ -1,4 +1,5 @@
 import { vec3 } from 'gl-matrix';
+import { soundRandom } from '../../audio/random';
 import { type IdleTalk, IdleTalkComponent } from '../../components/audio/IdleTalkComponent';
 import { SpeakerComponent } from '../../components/audio/SpeakerComponent';
 import { SkillCastComponent } from '../../components/combat/SkillCastComponent';
@@ -83,7 +84,7 @@ export class IdleTalkSystem extends System {
   private speakUp(waited: readonly Talker[], there: ReadonlyMap<string, Talker>): void {
     const others = waited.filter(({ idle }) => idle.talk.name !== this.last);
     const from = others.length > 0 ? others : waited;
-    const { idle, speaker } = from[Math.floor(Math.random() * from.length)];
+    const { idle, speaker } = from[Math.floor(soundRandom() * from.length)];
     this.quiet = 0;
     this.open = this.elapsed + idle.talk.pause;
 
@@ -95,8 +96,8 @@ export class IdleTalkSystem extends System {
           this.elapsed >= (this.had.get(talk) ?? 0) &&
           talk.lines.every((line) => there.has(line.speaker)),
       );
-    if (talks.length > 0 && Math.random() * (alone + together) >= alone) {
-      const talk = talks[Math.floor(Math.random() * talks.length)];
+    if (talks.length > 0 && soundRandom() * (alone + together) >= alone) {
+      const talk = talks[Math.floor(soundRandom() * talks.length)];
       this.had.set(talk, this.elapsed + talk.cooldown);
       this.talking = { talk, next: 0 };
       this.goOn(there);

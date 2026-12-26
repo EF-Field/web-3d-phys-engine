@@ -68,7 +68,7 @@ camera.addComponent(
 );
 
 // Mark as active camera
-camera.addComponent(new ActiveCameraTag());
+camera.addComponent(world.createComponent(ActiveCameraTag, {}));
 
 // Add input controls
 camera.addComponent(

@@ -2,7 +2,7 @@ import { ForceFieldComponent } from '@ecs/components/physics/ForceFieldComponent
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
-import { createForceFieldEntity } from '@ecs/entities/areaEffects/forceField';
+import { createWorldEffect } from '@ecs/entities/areaEffects/worldEffect';
 import { debugViewShown, hideDebugView, showDebugView } from '@ecs/systems/debug/bundle';
 import { Physics } from '@physics';
 import type { ParamSchema, ParamValues } from '@renderer/params/schema';
@@ -82,18 +82,22 @@ export function addHGRPAttractor(world: World, settings: AttractorSettings): voi
     core: CORE,
     falloff: 'inverseSquare',
   };
-  const entity = createForceFieldEntity(world, {
-    at: [ground[0], ground[1] + height, ground[2]],
-    region: {
-      kind: 'sphere',
-      center: [0, 0, 0],
-      radius: Physics.Field.reach(law, settings.floor * Physics.const.GRAVITY) * unit,
+  const entity = createWorldEffect(
+    world,
+    {
+      kind: 'field',
+      region: {
+        kind: 'sphere',
+        center: [0, 0, 0],
+        radius: Physics.Field.reach(law, settings.floor * Physics.const.GRAVITY),
+      },
+      law,
+      damping: settings.damping,
+      pulse: { period: settings.pulsePeriod, on: settings.pulseOn },
     },
-    law,
-    damping: settings.damping,
-    pulse: { period: settings.pulsePeriod, on: settings.pulseOn },
-  });
-  entity.setLabel(ATTRACTOR);
+    { at: [ground[0], ground[1] + height, ground[2]], unit },
+  );
+  entity?.setLabel(ATTRACTOR);
 }
 
 /** Takes the newest attractor away, or every one. */

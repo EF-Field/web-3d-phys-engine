@@ -44,10 +44,7 @@ export class WaveViewSystem extends System {
   }
 
   update(): void {
-    const unit =
-      this.world
-        .getEntitiesWithComponents([WorldActionsComponent])[0]
-        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    const unit = this.world.single(WorldActionsComponent)?.unit ?? 1;
     for (const entity of this.world.getEntitiesWithComponents([
       WaveComponent,
       Transform3DComponent,

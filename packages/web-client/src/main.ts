@@ -1,7 +1,7 @@
-import type { EngineServices } from '@ecs/core/worker/engineWorkers';
 import type { ServicePool } from '@workers/pool';
 import { World } from '@ecs';
 import { bootApp, type CameraConfig, type DebugChrome, type StageSetup } from './app/boot';
+import type { AppServices } from './game/workers';
 import { createFactoryStage, FACTORY_CAMERA } from './stages/factory';
 import { createGeometryStage } from './stages/geometry';
 import { createGLTFStage } from './stages/gltf';
@@ -121,7 +121,7 @@ const debugChrome: DebugChrome = {
 
 async function createStage(
   world: World,
-  workers: ServicePool<EngineServices>,
+  workers: ServicePool<AppServices>,
 ): Promise<StageSetup | undefined> {
   switch (stage) {
     case 'geometry':
@@ -141,14 +141,14 @@ async function createStage(
       await createGLTFStage(world);
       break;
     case 'particles':
-      await createParticlesStage(world);
+      await createParticlesStage(world, workers);
       break;
     case 'wuwa':
-      return createWuwaStage(world, mountWuwaWorkbench);
+      return createWuwaStage(world, mountWuwaWorkbench, workers);
     case 'reaction':
       return createReactionStage(world, mountReactionUI);
     case 'factory':
-      return createFactoryStage(world, mountFactoryUI);
+      return createFactoryStage(world, mountFactoryUI, workers);
     case 'endfield':
     case 'hgrp':
       return createHGRPStage(world, mountHGRPWorkbench, workers);

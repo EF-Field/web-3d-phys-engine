@@ -758,9 +758,9 @@ export class ParticleEffectSimulation {
         intensity: state.intensity,
         weight,
         castShadow: false,
-        hgrp: {
-          nprType: light.npr.type,
-          nprParams: [...state.params] as [number, number, number, number],
+        shading: {
+          type: light.shading.type,
+          params: [...state.params] as [number, number, number, number],
           falloffExponent: state.falloffExponent,
           specularIntensity: light.specularIntensity,
         },

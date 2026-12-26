@@ -37,7 +37,7 @@ export async function spawnHGRPWeaponEffects(
 ): Promise<void> {
   const slot = character.weapon;
   const host = character.entity;
-  if (!slot || !host || !weapon.effectsPath) return;
+  if (!slot || !host || !weapon.effectsPath || !content.effects.enabled) return;
   const entities = slot.entities;
   const file = await content.assets.json<HGRPWeaponEffectsFile>(
     weapon.effectsPath,

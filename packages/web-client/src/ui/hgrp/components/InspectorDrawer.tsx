@@ -1,5 +1,6 @@
+import type { ReactNode } from 'react';
 import { Inspector } from '../../workbench/Inspector';
-import { setInspectorOpen, setInspectorTab } from '../store';
+import { INSPECTOR_TABS, type InspectorTabId, setInspectorOpen, setInspectorTab } from '../store';
 import { CameraTab } from './CameraTab';
 import { CharacterTab } from './CharacterTab';
 import { DebugTab } from './DebugTab';
@@ -11,6 +12,17 @@ import { StageTab } from './StageTab';
 import { useMessages } from './messages';
 import { useWorkbench } from './hooks';
 
+const TAB_CONTENT: Record<InspectorTabId, () => ReactNode> = {
+  stage: () => <StageTab />,
+  scene: () => <SceneTab />,
+  character: () => <CharacterTab />,
+  camera: () => <CameraTab />,
+  physics: () => <PhysicsTab />,
+  mmd: () => <MmdTab />,
+  export: () => <ExportTab />,
+  debug: () => <DebugTab />,
+};
+
 export function InspectorDrawer() {
   const open = useWorkbench((state) => state.layout.inspectorOpen);
   const activeTab = useWorkbench((state) => state.layout.inspectorTab);
@@ -18,16 +30,7 @@ export function InspectorDrawer() {
   if (!open) return null;
   return (
     <Inspector
-      tabs={[
-        { id: 'stage', label: t.stage, render: () => <StageTab /> },
-        { id: 'scene', label: t.scene, render: () => <SceneTab /> },
-        { id: 'character', label: t.character, render: () => <CharacterTab /> },
-        { id: 'camera', label: t.camera, render: () => <CameraTab /> },
-        { id: 'physics', label: t.physics, render: () => <PhysicsTab /> },
-        { id: 'mmd', label: t.mmd, render: () => <MmdTab /> },
-        { id: 'export', label: t.export, render: () => <ExportTab /> },
-        { id: 'debug', label: t.debug, render: () => <DebugTab /> },
-      ]}
+      tabs={INSPECTOR_TABS.map((id) => ({ id, label: t[id], render: TAB_CONTENT[id] }))}
       active={activeTab}
       onActiveChange={setInspectorTab}
       onClose={() => setInspectorOpen(false)}

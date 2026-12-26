@@ -1,5 +1,6 @@
 import { BindGroupManager } from '@renderer/webGPU/core/BindGroupManager';
 import { persistent } from '@renderer/webGPU/core/resourceGraph';
+import type { FamilyDefaultTexel } from '@renderer/webGPU/core/materialFamily';
 import { WUWA_TEXTURE_SLOTS, type WuwaTextureSlot } from './material/descriptor';
 
 // The family's bind group layouts and the WGSL that declares them, from one table each, so the
@@ -26,13 +27,19 @@ export function wuwaSamplerName(slot: string): string {
   return `${slot}_sampler`;
 }
 
-// What an unbound slot reads (the renderer's default glTF textures): a missing normal map is
-// flat, a missing mask lights everything, a missing highlight adds nothing, a missing TypeMask
-// weighs no ramp in
+// The family's own default texture, which the renderer creates from defaultTextures: a flat
+// normal (0.5, 0.5, 1) with alpha 0.5
+export const WUWA_DEFAULT_TEXTURES: Readonly<Record<string, FamilyDefaultTexel>> = {
+  wuwa_default_normal: [128, 128, 255, 128],
+};
+
+// What an unbound slot reads (the renderer's default glTF textures and the family's): a missing
+// normal map is flat, a missing mask lights everything, a missing highlight adds nothing, a
+// missing TypeMask weighs no ramp in
 export const WUWA_UNSET_TEXTURE: Record<WuwaTextureSlot, string> = {
   main_tex: 'gltf_default_white',
   mask_tex: 'gltf_default_white',
-  normal_tex: 'gltf_default_bump',
+  normal_tex: 'wuwa_default_normal',
   ramp_tex: 'gltf_default_white',
   height_light_tex: 'gltf_default_black',
   type_mask_tex: 'gltf_default_black',

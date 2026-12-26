@@ -198,6 +198,39 @@ describe('CombatModeSystem', () => {
     expect(params.get('mode:m')).toBe(false);
   });
 
+  it('closes a mode on the signal its cause put on the key, and leaves the key alone for another', async () => {
+    const opens = (skill: string): CombatHook => ({
+      on: { kind: 'enter', state: 'cast', id: skill },
+      action: { kind: 'openMode', mode: 'm', lifetime: { kind: 'seconds', seconds: 9 } },
+    });
+    const states = replace(
+      [{ id: 'm', layer: '0', keys: { skill: 'sk_mode' } }],
+      [
+        opens('ult'),
+        opens('sk'),
+        {
+          on: { kind: 'enter', state: 'mode', id: 'm', cause: 'ult' },
+          action: {
+            kind: 'changeKey',
+            change: { key: 'ultimate', skill: 'out', lifetime: { kind: 'owner' } },
+          },
+        },
+        { on: { kind: 'signal', skill: 'out' }, action: { kind: 'closeMode', mode: 'm' } },
+      ],
+    );
+    cast.begin('sk');
+    expect(await frame()).toMatchObject({ skill: 1, ultimate: 0 });
+    cast.begin('ult');
+    expect(await frame()).toMatchObject({ skill: 1, ultimate: -1 });
+    cast.end();
+    intent.ultimate = true;
+    await frame();
+    // The press is taken: it casts nothing, and the next one is the ultimate's again
+    expect(intent.ultimate).toBe(false);
+    expect(states.states).toEqual([]);
+    expect(await frame()).toMatchObject({ skill: 0, ultimate: 0 });
+  });
+
   it('asks no jump for a signal outside the window that listens for it', async () => {
     cast.begin('ult');
     await frame();

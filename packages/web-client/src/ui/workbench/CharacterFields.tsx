@@ -7,7 +7,7 @@ import {
   SliderField,
   SwitchField,
   Vec3Field,
-} from '../hgrp/components/ControlFields';
+} from './ControlFields';
 import { useMessages } from '../hgrp/components/messages';
 
 // The pieces of an inspector's character tab, the same in every workbench: which character the

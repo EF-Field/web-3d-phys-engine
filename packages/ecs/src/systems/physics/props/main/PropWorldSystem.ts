@@ -17,7 +17,7 @@ import type { Vec3 } from '../../../../types/types';
 import { CollisionWorldSystem } from '../../CollisionWorldSystem';
 import { placedZones } from '../../physicsZones';
 import { SpatialGridComponent } from '../../../../components/physics/SpatialGridComponent';
-import { PropActionSystem } from '../../PropActionSystem';
+import { PropActionsComponent } from '../../../../components/physics/PropActionsComponent';
 import { PropAnomalyLog } from '../simulation/anomalies';
 import type { PropBackend } from '../backend';
 import { type RegisteredField, registeredField } from './registeredField';
@@ -147,13 +147,8 @@ export class PropWorldSystem extends System {
       CollisionWorldSystem.systemName,
       this.priority,
     );
-    const actions = this.world.getSystem<PropActionSystem>(
-      PropActionSystem.systemName,
-      this.priority,
-    )?.actions;
-    this.airFlow = this.world
-      .getEntitiesWithComponents([AirFlowComponent])[0]
-      ?.getComponent<AirFlowComponent>(AirFlowComponent.componentName).field;
+    const actions = this.world.single(PropActionsComponent)?.actions;
+    this.airFlow = this.world.single(AirFlowComponent)?.field;
     const input = this.pending;
     this.owed += deltaTime;
     this.syncFields();
@@ -267,9 +262,7 @@ export class PropWorldSystem extends System {
       () => {
         this.pending.fields.push({ kind: 'remove', id });
       },
-      this.world
-        .getEntitiesWithComponents([SpatialGridComponent])[0]
-        ?.getComponent<SpatialGridComponent>(SpatialGridComponent.componentName).index,
+      this.world.single(SpatialGridComponent)?.index,
     );
     this.pending.fields.push({
       kind: 'add',
@@ -328,10 +321,7 @@ export class PropWorldSystem extends System {
     input.flow = this.writeFlow();
     input.zones = placedZones(this.world, input.flow);
     input.view = this.view();
-    input.simple =
-      this.world
-        .getEntitiesWithComponents([SimplePhysicsComponent])[0]
-        ?.tryGetComponent(SimplePhysicsComponent)?.config ?? SIMPLE_PHYSICS;
+    input.simple = this.world.single(SimplePhysicsComponent)?.config ?? SIMPLE_PHYSICS;
     this.running = this.call(backend, input);
   }
 

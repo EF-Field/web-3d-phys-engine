@@ -1,20 +1,26 @@
 import { mat4, type ReadonlyMat4, vec3 } from 'gl-matrix';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
-import { HGRPLightComponent } from '@ecs/components/rendering/HGRPLightComponent';
+import { LightFamilyDataComponent } from '@ecs/components/rendering/LightFamilyDataComponent';
 import { LightSource3DComponent } from '@ecs/components/rendering/LightSource3DComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
 import type { World } from '@ecs/core/ecs/World';
 import type { SceneryPiece } from '@ecs/entities/scenery';
 import { type DownloadProgress, DownloadTally } from '@renderer/assets/download';
 import { gltfGeometryId, type GLTFMaterial, type GLTFModel } from '@renderer/assets/GltfModel';
-import { type InstanceSurroundings, LightType } from '@renderer/frame/types';
+import {
+  type InstanceIrradiance,
+  type InstanceSurroundings,
+  LightType,
+} from '@renderer/frame/types';
 import { AssetLoader } from '@renderer/webGPU/core/AssetLoader';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
 import type { HGRPAssetSet } from '../assets/assetSet';
+import { AuthoredLightComponent } from './AuthoredLightComponent';
 import {
   HGRP_SCENE_SCHEMA_VERSION,
   type HGRPScene,
   type HGRPSceneIndex,
+  type HGRPSceneIrradiance,
   type HGRPSceneLight,
   type HGRPSceneMaterial,
   type HGRPSceneReflection,
@@ -24,7 +30,7 @@ const ROOT = '_scenes/';
 const RERUN = 'hgrp-cook convert --scenes-only';
 const ROW_FLOATS = 12;
 // RGBA half floats
-const REFLECTION_TEXEL_BYTES = 8;
+const HALF4_BYTES = 8;
 
 /**
  * The scenes an asset set publishes: those its scene index lists and it holds, a deployment keeping
@@ -133,7 +139,7 @@ export async function loadHGRPScene(
     return id.then((assetId) => (assets.add(assetId), assetId));
   };
 
-  const [rows, models, materials, surroundings] = await Promise.all([
+  const [rows, models, materials, surroundings, irradiance] = await Promise.all([
     source(scene.instances)
       .read()
       // A copy: the bytes may sit in a pack at an offset Float32Array cannot view
@@ -158,6 +164,11 @@ export async function loadHGRPScene(
       loadReflection(scene.reflection, source).then((reflection) => {
         assets.add(reflection);
         return surroundingsOf(scene.reflection!, reflection, toWorld);
+      }),
+    scene.irradiance &&
+      loadIrradiance(scene.irradiance, source).then((volume) => {
+        assets.add(volume);
+        return irradianceOf(scene.irradiance!, volume, toWorld);
       }),
   ]);
 
@@ -186,8 +197,10 @@ export async function loadHGRPScene(
       geometryData: primitive.geometry,
       material: materials[batch.material],
       matrices,
+      ground: batch.ground,
       emission: emissionOf(scene.materials[batch.material]),
       surroundings,
+      irradiance,
     };
   });
   const lights = (scene.lights ?? []).filter(shown).map((light): HGRPSceneLight => ({
@@ -238,13 +251,19 @@ export function addHGRPSceneLights(
       }),
     );
     entity.addComponent(
-      world.createComponent(HGRPLightComponent, {
-        nprType: light.npr.type,
-        nprParams: light.npr.params,
-        falloffExponent: light.falloffExponent,
-        specularIntensity: light.specular,
-        authoredIntensity: light.intensity,
+      world.createComponent(LightFamilyDataComponent, {
+        data: {
+          shading: {
+            type: light.npr.type,
+            params: light.npr.params,
+            falloffExponent: light.falloffExponent,
+            specularIntensity: light.specular,
+          },
+        },
       }),
+    );
+    entity.addComponent(
+      world.createComponent(AuthoredLightComponent, { intensity: light.intensity }),
     );
     world.addEntity(entity);
     return entity;
@@ -264,7 +283,7 @@ async function loadReflection(
         format: 'rgba16float',
         width: size,
         height: size,
-        bytesPerTexel: REFLECTION_TEXEL_BYTES,
+        bytesPerTexel: HALF4_BYTES,
         cube: true,
         levels: mips,
         data: await source(file).read(),
@@ -273,6 +292,44 @@ async function loadReflection(
     );
   }
   return assetId;
+}
+
+async function loadIrradiance(
+  { file, size: [width, height, depth] }: HGRPSceneIrradiance,
+  source: (path: string) => { read(): Promise<Uint8Array> },
+): Promise<string> {
+  const assetId = `scene:${file}`;
+  if (!assetRegistry.getAssetDescriptor(assetId)) {
+    assetRegistry.register<'texture'>(
+      assetId,
+      {
+        kind: 'raw',
+        format: 'rgba16float',
+        width,
+        height,
+        bytesPerTexel: HALF4_BYTES,
+        depth: 3 * depth,
+        data: await source(file).read(),
+      },
+      { type: 'texture', dependencies: [] },
+    );
+  }
+  return assetId;
+}
+
+function irradianceOf(
+  { size, origin, spacing, reference }: HGRPSceneIrradiance,
+  texture: string,
+  toWorld: ReadonlyMat4,
+): InstanceIrradiance {
+  const cellsToWorld = mat4.translate(mat4.create(), toWorld, origin);
+  mat4.scale(cellsToWorld, cellsToWorld, [spacing, spacing, spacing]);
+  return {
+    texture,
+    size,
+    toCells: mat4.invert(mat4.create(), cellsToWorld)!,
+    reference,
+  };
 }
 
 function surroundingsOf(

@@ -12,10 +12,13 @@ export interface HGRPUltimateState {
   // switches it), the seconds cap each opening. `keys` maps keys while it is on beyond the
   // mode's own mapping (a variant the data selects by a condition it does not carry); a buff of
   // `pausedBy` stops its clock for the length of the action creating the buff (the buff's own
-  // length is not in the data)
+  // length is not in the data). The ultimate key pressed again ends the mode its ultimate
+  // opened: it casts `exit`, the skill the character leaves the mode with, or without one just
+  // closes it
   mode?: {
     id: string;
     seconds?: number;
+    exit?: string;
     keys?: Partial<Record<SkillKey, string>>;
     pausedBy?: readonly string[];
   };
@@ -43,10 +46,22 @@ export const HGRP_ULTIMATE_STATES: Readonly<Record<string, HGRPUltimateState>> =
   chr_0027_tangtang: { mode: { id: 'ult', seconds: 15 } },
   // The user's cap (2026-12-07): the mode's buff has no end of its own; the finishing skills
   // still end it earlier
-  chr_0034_typhoea: { mode: { id: 'floating', seconds: 30 } },
+  chr_0034_typhoea: {
+    mode: { id: 'floating', seconds: 30, exit: 'chr_0034_typhoea_normal_skill_floating_end' },
+  },
   // Provisional: the data's 10 s is extended by every attack in the mode, by an amount it does
-  // not hold
-  chr_0030_zhuangfy: { mode: { id: 'UltMode', seconds: 30 } },
+  // not hold. What puts the skill keys' variants on the keys is not in the data either
+  chr_0030_zhuangfy: {
+    mode: {
+      id: 'UltMode',
+      seconds: 30,
+      exit: 'chr_0030_zhuangfy_ultimate_skill_end',
+      keys: {
+        skill: 'chr_0030_zhuangfy_normal_skill_ult',
+        comboSkill: 'chr_0030_zhuangfy_combo_skill_ult',
+      },
+    },
+  },
   // While the field the ultimate raises lives, the ultimate key casts the finisher, which maps
   // the key back
   chr_0032_lizhiyan: {

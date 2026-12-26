@@ -41,9 +41,7 @@ export class CastEffectSystem extends System {
   }
 
   update(): void {
-    const unit = this.world
-      .getEntitiesWithComponents([WorldActionsComponent])[0]
-      ?.tryGetComponent(WorldActionsComponent)?.unit;
+    const unit = this.world.single(WorldActionsComponent)?.unit;
     if (unit === undefined) return;
     for (const caster of this.world.getEntitiesWithComponents([CastEffectsComponent])) {
       const casts = caster.getComponent<CastEffectsComponent>(CastEffectsComponent.componentName);

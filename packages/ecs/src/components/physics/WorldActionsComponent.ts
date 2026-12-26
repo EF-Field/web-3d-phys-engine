@@ -115,6 +115,9 @@ export class WorldActionsComponent extends Component {
   dealt: DealtAction[] = [];
   serial = 0;
   sweeping: number[] = [];
+  // The serial of the last action each reader took, by the reader's name. Kept through a reset,
+  // as the serial is: a reader goes on from where it left off
+  readonly taken = new Map<string, number>();
 
   constructor() {
     super(WorldActionsComponent.componentName);

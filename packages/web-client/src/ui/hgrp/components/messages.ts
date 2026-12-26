@@ -51,6 +51,7 @@ const en = {
     collapse: 'Collapse roster',
     title: 'Characters',
     ariaLabel: 'Character roster',
+    opening: 'Reading the characters…',
     filter: 'Filter characters…',
     focus: 'focus',
     loadAndFocus: 'load and focus',
@@ -67,7 +68,49 @@ const en = {
     openCutscenes: 'Watch a cutscene',
   },
   load: {
+    openingStage: 'Opening the stage',
+    stageFailed: 'The stage did not open',
+    gpu: {
+      reload: 'Reload the page',
+      detail: 'Error',
+      unsupported: {
+        title: 'This browser has no WebGPU',
+        about: 'The viewer draws with WebGPU, which this browser does not offer.',
+        steps: [
+          'Update the browser to its latest version, then restart it.',
+          'If it still fails, open this page in a current desktop Chrome or Edge.',
+          'Opened inside a chat app? Open the link in the system browser instead.',
+        ],
+      },
+      unavailable: {
+        title: 'The browser could not reach the GPU',
+        about:
+          'WebGPU is there, but the browser gives it no graphics card. This can follow a browser update or a graphics crash, and a restart often clears it.',
+        steps: [
+          'Quit the browser completely (every window, not just this tab; on a Mac, ⌘Q), then open this page again.',
+          'Turn on “Use graphics acceleration when available” in the browser settings (Chrome: chrome://settings/system), then restart it.',
+          'Update the graphics driver and the system. In Chrome, chrome://gpu shows whether WebGPU is available.',
+          'If it still fails, try a current desktop Chrome or Edge.',
+        ],
+      },
+      lost: {
+        title: 'The connection to the GPU was lost',
+        about:
+          'The picture has stopped: the graphics driver restarted, or video memory ran out. Reloading starts the stage again.',
+        steps: [
+          'Reload the page.',
+          'If it happens again, close other pages and programs that use the graphics card, and bring fewer characters on stage.',
+          'If the page no longer opens after reloading, quit the browser completely and open it again.',
+        ],
+      },
+    },
+    renderer: 'Renderer',
+    assetSet: 'Asset list',
+    stepRunning: 'loading…',
+    stepDone: 'ready',
+    preparingSet: 'Preparing the picture',
     loading: (name: string) => `Loading ${name}`,
+    dressing: (name: string) => `Changing what ${name} wears`,
     download: (loadedMB: string, totalMB: string, filesDone: number, files: number) =>
       `${loadedMB} / ${totalMB} MB · ${filesDone}/${files} files`,
     processing: (totalMB: string) => `Building materials · ${totalMB} MB`,
@@ -95,6 +138,22 @@ const en = {
       debug: 'Debug',
       export: 'Export',
     },
+    about: {
+      stage:
+        'How the picture looks: save and switch lighting presets, adjust lighting and shadows, exposure and grading, anti-aliasing, sharpening and bloom.',
+      scene:
+        'What is around the characters: the set, rain, snow and wind, the sky and ambient light, the background and floor.',
+      character:
+        'Each character on stage: the light rig, placement and weapon, cloth and physique, the wardrobe, materials.',
+      camera:
+        'Quick views, field of view and orbit; third-person control of the focused character starts here too.',
+      physics:
+        'Things to play with: enemies and objects to shatter, cubes, leaves, fire, clouds and attractors.',
+      mmd: 'Play a local .vmd motion on the focused character, or cut and join several in the editor.',
+      export:
+        'Save a PNG, transparent if you like, record the screen, or record your play and render it to video afterwards.',
+      debug: 'For developers: shading debug views and the ECS entity list.',
+    },
   },
   corner: {
     ariaLabel: 'Control mode, settings and about',
@@ -119,9 +178,10 @@ const en = {
     },
     emptyTitle: 'No character on stage',
     advice:
-      'On a phone the scene renders at 60 frames a second and 2× pixel density. If the device ' +
-      'runs hot or slow, lower either in the settings. For the best and the complete ' +
-      'experience, open this page on a computer.',
+      'On a phone visual effects (VFX) are off by default, and the scene renders at up to 60 ' +
+      'frames a second and 2× pixel density. Effects can be turned on in the settings; if the ' +
+      'device runs hot or slow, lower the frame rate or pixel density there. For the best and ' +
+      'the complete experience, open this page on a computer.',
     adviceSettings: 'Open settings',
     adviceDismiss: 'Got it',
     pickCharacter: 'Choose a character',
@@ -154,13 +214,27 @@ const en = {
     close: 'Close settings',
     groups: {
       display: 'Quality & performance',
+      opening: 'Opening the page',
       camera: 'Camera handling',
       characters: 'Characters & control',
+      bodies: 'Base bodies',
       sound: 'Sound',
+      inspector: 'Inspector guide',
     },
+    openingScene: 'Default scene',
+    openingSite: (name: string) => `Site default (${name})`,
+    openingHint:
+      'Shown from the next time you open the page. To change the scene now, use the Scene tab of the inspector.',
+    bodyOwn: "The body's own",
+    bodiesHint:
+      'Each build has its own, shared by every character of it: what shows where one wears nothing there, once it has changed clothes.',
+    bodiesLoading: 'Loading…',
+    noBodyParts: 'The asset set has no other parts for this build.',
     volume: 'Volume',
     volumes: { muted: 'Mute', master: 'Everything', voice: 'Voices', effect: 'Effects' },
     intro: 'Kept in this browser for every visit, whatever scene or look is up.',
+    inspectorIntro:
+      'The inspector is the panel on the right that adjusts what is on stage now. Open it with P or the button in the corner; click a row to go to that tab.',
     reset: 'Restore defaults',
     quality: 'Picture quality',
     antiAliasing: { off: 'Off', fxaa: 'FXAA', taa: 'TAA', 'taa+fxaa': 'TAA + FXAA' },
@@ -175,6 +249,9 @@ const en = {
   },
   performance: {
     cap: 'Render frame rate cap',
+    effects: 'Visual effects (VFX)',
+    effectsHint:
+      'The effects of motions, weapons, skills and cutscenes; off, they are not downloaded either',
     capDisplay: 'Max',
     capDisplayHint: 'The display refresh rate',
     fps: (fps: number) => `${fps} FPS`,
@@ -493,7 +570,14 @@ const en = {
     ownCloth: 'Cloth simulation under its own clips',
     cloth: 'Cloth simulation under borrowed clips',
     clothHint:
-      'A character’s own clips have their cloth motion baked; the simulation is its own GPU pass, set apart for its own clips and for clips from other characters or motion files.',
+      'Keeps skirts and hair clear of the body. The simulation is its own GPU pass, on by default while a character is in parts, except on phones, and set apart for a character’s own clips and for clips from other characters or motion files. This is the default for every character; one set for a single character, under Physics in the character panel, goes before it.',
+    ownClips: 'Own clips',
+    borrowedClips: 'Borrowed clips',
+    clothInherited: (on: boolean) => `As in settings (${on ? 'on' : 'off'})`,
+    clothOn: 'On',
+    clothOff: 'Off',
+    clothOverrideHint:
+      'Settings > Characters & control holds the default for every character. On or off here is for this character only and goes before it; “As in settings” follows it again. Borrowed clips are those of other characters and motion files.',
     wisdGreaterWill: 'Intellect over will (A type)',
     offset: 'Offset (m)',
     rotation: 'Rotation (deg)',
@@ -869,6 +953,7 @@ const zh: Messages = {
     collapse: '收起角色列表',
     title: '角色',
     ariaLabel: '角色列表',
+    opening: '正在读取角色…',
     filter: '筛选角色…',
     focus: '聚焦',
     loadAndFocus: '加载并聚焦',
@@ -885,7 +970,48 @@ const zh: Messages = {
     openCutscenes: '看过场',
   },
   load: {
+    openingStage: '正在打开舞台',
+    stageFailed: '舞台没能打开',
+    gpu: {
+      reload: '重新加载页面',
+      detail: '错误信息',
+      unsupported: {
+        title: '这个浏览器不支持 WebGPU',
+        about: '查看器用 WebGPU 绘制画面，当前浏览器没有提供这项功能。',
+        steps: [
+          '把浏览器更新到最新版本，然后重启浏览器。',
+          '仍然不行，请换用最新的桌面版 Chrome 或 Edge 打开本页。',
+          '如果是在微信、QQ 等应用里打开的，请改用系统浏览器打开链接。',
+        ],
+      },
+      unavailable: {
+        title: '浏览器没能连上显卡',
+        about:
+          '浏览器支持 WebGPU，但没有找到可用的显卡。浏览器更新后或显卡进程崩溃后可能出现这种情况，重启浏览器通常可以恢复。',
+        steps: [
+          '完全退出浏览器再重新打开本页：要关闭所有窗口，不只是这个标签页；Mac 上按 ⌘Q。',
+          '在浏览器设置里打开「使用图形加速功能（如果可用）」（Chrome 地址：chrome://settings/system），然后重启浏览器。',
+          '更新显卡驱动和系统。Chrome 可以在 chrome://gpu 查看 WebGPU 是否可用。',
+          '仍然不行，请换用最新的桌面版 Chrome 或 Edge。',
+        ],
+      },
+      lost: {
+        title: '与显卡的连接中断了',
+        about: '画面已经停止，可能是显卡驱动重启或显存不足。重新加载页面可以重新打开舞台。',
+        steps: [
+          '重新加载页面。',
+          '如果反复出现，请关闭其他占用显卡的网页和程序，并减少同时上场的角色。',
+          '如果重新加载后打不开，请完全退出浏览器再重新打开。',
+        ],
+      },
+    },
+    renderer: '渲染器',
+    assetSet: '素材列表',
+    stepRunning: '载入中…',
+    stepDone: '就绪',
+    preparingSet: '正在准备画面',
     loading: (name) => `正在加载${name}`,
+    dressing: (name) => `正在为${name}换装`,
     download: (loadedMB, totalMB, filesDone, files) =>
       `${loadedMB} / ${totalMB} MB · ${filesDone}/${files} 个文件`,
     processing: (totalMB) => `构建材质 · ${totalMB} MB`,
@@ -913,6 +1039,16 @@ const zh: Messages = {
       debug: '调试',
       export: '导出',
     },
+    about: {
+      stage: '调整画面效果：保存和切换光照预设，调光照与阴影、曝光与调色、抗锯齿、锐化和泛光。',
+      scene: '布置角色周围的环境：切换布景，调雨雪和风、天空与环境光、背景与地面。',
+      character: '设置场上的每个角色：灯光组、摆放与武器、布料与体格、衣柜换装、材质。',
+      camera: '切换快捷视角，调视野和机位；也从这里进入第三人称操控。',
+      physics: '往场景里放可以互动的东西：可击碎的敌人和物体、方块、落叶、火、云、吸引子。',
+      mmd: '在当前角色上播放本地的 .vmd 动作，或打开编辑器剪辑、拼接多段动作。',
+      export: '保存 PNG 截图（可透明背景）、实时录屏，或录下操作后再渲染成视频。',
+      debug: '供开发时使用：着色调试视图和 ECS 实体列表。',
+    },
   },
   corner: {
     ariaLabel: '操控模式、设置与关于',
@@ -937,7 +1073,8 @@ const zh: Messages = {
     },
     emptyTitle: '还没有角色上场',
     advice:
-      '手机上默认以 60 帧、2× 像素密度渲染。如果发热或卡顿，可以在设置里调低这两项。' +
+      '手机上默认关闭特效（VFX），并以最高 60 帧、2× 像素密度渲染。特效可以在设置里打开；' +
+      '如果发热或卡顿，可以在设置里调低帧率和像素密度。' +
       '想要最好、最完整的体验，请用电脑打开本页。',
     adviceSettings: '打开设置',
     adviceDismiss: '知道了',
@@ -971,13 +1108,26 @@ const zh: Messages = {
     close: '关闭设置',
     groups: {
       display: '画质与性能',
+      opening: '打开页面时',
       camera: '相机操作',
       characters: '角色与操控',
+      bodies: '素体部位',
       sound: '声音',
+      inspector: '检查器介绍',
     },
+    openingScene: '默认场景',
+    openingSite: (name) => `网站默认（${name}）`,
+    openingHint: '下次打开页面时生效。想现在就换场景，请到检查器的「场景」页。',
+    bodyOwn: '素体自带',
+    bodiesHint:
+      '每个体型单独设置，同体型的所有角色共用。角色换过装后，没穿东西的部位显示这里选的。',
+    bodiesLoading: '加载中…',
+    noBodyParts: '这个体型还没有可替换的部位。',
     volume: '音量',
     volumes: { muted: '静音', master: '总音量', voice: '语音', effect: '音效' },
     intro: '保存在此浏览器中，每次打开都生效，不随场景或光照预设改变。',
+    inspectorIntro:
+      '检查器是右侧的面板，用来调整当前舞台上的内容。按 P 或点角落里的检查器按钮打开；点下面任意一行可直接打开对应的标签页。',
     reset: '恢复默认',
     quality: '画质',
     antiAliasing: { off: '关闭', fxaa: 'FXAA', taa: 'TAA', 'taa+fxaa': 'TAA + FXAA' },
@@ -992,6 +1142,8 @@ const zh: Messages = {
   },
   performance: {
     cap: '渲染帧率上限',
+    effects: '特效（VFX）',
+    effectsHint: '动作、武器、技能和过场的特效；关闭时也不会下载',
     capDisplay: '最高',
     capDisplayHint: '显示器刷新率',
     fps: (fps: number) => `${fps} FPS`,
@@ -1291,7 +1443,14 @@ const zh: Messages = {
     ownCloth: '自身动作启用布料模拟',
     cloth: '跨角色动作启用布料模拟',
     clothHint:
-      '角色自己的动作已经烘焙好布料运动。模拟单独占一个 GPU 计算步骤，自身动作和跨角色动作（其他角色的动作或动作文件）分开开关。',
+      '让裙摆和头发避开身体。模拟单独占一个 GPU 计算步骤，默认只在角色部件化时打开，手机上不自动打开；自身动作和跨角色动作（其他角色的动作或动作文件）分开开关。这里是所有角色的默认值，角色面板「物理」里单独设置的角色以单独设置为准。',
+    ownClips: '自身动作',
+    borrowedClips: '跨角色动作',
+    clothInherited: (on) => `跟随全局（${on ? '开' : '关'}）`,
+    clothOn: '开',
+    clothOff: '关',
+    clothOverrideHint:
+      '「设置 → 角色与操控」里的布料模拟是所有角色的默认值。在这里选「开」或「关」只对这个角色生效，并且优先于全局；选「跟随全局」就恢复默认。跨角色动作指其他角色的动作或动作文件。',
     wisdGreaterWill: '智识高于意志（A 型）',
     offset: '偏移（米）',
     rotation: '旋转（度）',

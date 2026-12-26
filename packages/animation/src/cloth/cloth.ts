@@ -452,6 +452,7 @@ export function poseClothColliders(
   rig: ClothRig,
   world: ArrayLike<number>,
   out: Float32Array,
+  growth?: Float32Array,
 ): void {
   const { colliders } = rig;
   for (let c = 0; c < colliders.count; c++) {
@@ -476,8 +477,8 @@ export function poseClothColliders(
       out[o + 5] /= length;
       out[o + 6] /= length;
     }
-    out[o + 3] = colliders.radiusA[c];
-    out[o + 7] = colliders.radiusB[c];
+    out[o + 3] = Math.max(0, colliders.radiusA[c] + (growth?.[c * 2] ?? 0));
+    out[o + 7] = Math.max(0, colliders.radiusB[c] + (growth?.[c * 2 + 1] ?? 0));
   }
 }
 

@@ -56,6 +56,7 @@ describe('first person', () => {
     camera.addComponent(world.createComponent(ActiveCameraTag, {}));
     world.addEntity(camera);
     CameraModeManager.switchToFollowMode(
+      world,
       camera,
       { target: character.id, offset: [0, 1.5, 0] },
       { yaw: Math.PI, pitch: 0 },

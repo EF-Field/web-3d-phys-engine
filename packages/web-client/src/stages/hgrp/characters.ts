@@ -2,7 +2,7 @@ import type { StrikeViewOptions } from '@ecs/systems/debug/StrikeViewSystem';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import { ModelBoundsComponent } from '@ecs/components/rendering/ModelBoundsComponent';
 import { RootFrameComponent } from '@ecs/components/rendering/RootFrameComponent';
-import { entityWorldScale, jointWorldPosition, type WorldSphere } from '@ecs/utils/worldBounds';
+import type { WorldSphere } from '@ecs/utils/worldBounds';
 import { MeshRenderComponent } from '@ecs/components/rendering/render/MeshRenderComponent';
 import { World } from '@ecs/core/ecs/World';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
@@ -13,8 +13,14 @@ import { quat, vec3 } from 'gl-matrix';
 
 import { retainCachedAssets } from '../../app/assetCache';
 import { openBuildHGRPAssets } from '../../app/hgrpAssetSet';
+import type { PackSourcePool } from '../../app/buildPackServices';
+import { headSphere, rowSlots } from '../lineup';
 import type { HGRPAssetSet } from '@hgrp/assets/assetSet';
-import { type HGRPClipSource, readHGRPCharacterSources } from '@hgrp/assets/sources';
+import {
+  hgrpBaseBodies,
+  type HGRPClipSource,
+  readHGRPCharacterSources,
+} from '@hgrp/assets/sources';
 import { type HGRPContent, openHGRPContent } from '@hgrp/content';
 import { type HGRPCharacterPicture, readCharacterPicture } from '@hgrp/readers/characterVolume';
 import {
@@ -32,7 +38,9 @@ import {
 import { HGRPCharacter, setHGRPMaxPotential as setMaxPotential } from '@hgrp/prefabs/character';
 import { loadHGRPCharacter, unloadHGRPCharacter } from '@hgrp/prefabs/lifecycle';
 import { equipHGRPWeapon } from '@hgrp/prefabs/weapon';
+import { drawHGRPOutfit } from './bodyParts';
 import { hgrpLightRig } from './lightPage';
+import { applyHGRPPartsCloth } from './partsCloth';
 import { setHGRPWeatherSource } from './weather';
 import { gameText, type Text, untranslated } from '../../ui/i18n/text';
 
@@ -81,6 +89,8 @@ export class HGRPStageCharacter extends HGRPCharacter {
   // What the data calls it and its head card (roster.ts); undefined for a folder the data does not
   // name
   identity: HGRPCharacterIdentity | undefined = undefined;
+  // A base body of the wardrobe standing on its own: loaded by name, not offered in the roster
+  baseBody = false;
   visible = false;
   // Layout-space ground point of the slot (y is always 0), assigned by the row layout
   slot: readonly [number, number, number] = [0, 0, 0];
@@ -103,6 +113,11 @@ export const hgrpStage = {
   // Ground plane height (main.ts createPlane); the characters' feet sit here.
   groundY: -1,
   characters: [] as HGRPStageCharacter[],
+  // How the user has clips move cloth, which a character of the roster starts with; undefined, as
+  // each clip has it
+  clipCloth: {} as { own?: boolean; borrowed?: boolean },
+  // Whether effects are loaded and drawn (setHGRPEffects)
+  effects: true,
   // The published asset set the roster was read from, and what its characters share
   content: undefined as HGRPContent | undefined,
   // How the set's character screen finishes its picture; undefined when the set has none
@@ -123,8 +138,8 @@ const CHARACTER_GAP = 0.5;
 // (hgrp-cook convert) appears in the Stage tab without a code change. Only locations are
 // listed — the preset JSON is read at load time, so an unswitched character costs nothing
 // but its row in the list.
-async function openStageAssets(): Promise<HGRPAssetSet> {
-  const assets = await openBuildHGRPAssets();
+async function openStageAssets(workers: PackSourcePool): Promise<HGRPAssetSet> {
+  const assets = await openBuildHGRPAssets(workers);
   void retainCachedAssets(assets.urls());
   return assets;
 }
@@ -150,18 +165,27 @@ export function setHGRPStageScale(scale: number): void {
   sceneSettings.worldUnitsPerMetre = scale;
 }
 
-export async function resetHGRPStage(): Promise<void> {
+export async function resetHGRPStage(workers: PackSourcePool): Promise<void> {
   setHGRPStageScale(hgrpScaleFromUrl());
-  const assets = await openStageAssets();
-  hgrpStage.content = await openHGRPContent(assets);
-  const volume = await hgrpStage.content.characterVolume();
+  const assets = await openStageAssets(workers);
+  const content = await openHGRPContent(assets);
+  content.effects.enabled = hgrpStage.effects;
+  hgrpStage.content = content;
+  const volume = await content.characterVolume();
   hgrpStage.characterPicture = volume && readCharacterPicture(volume);
   const identities = await loadHGRPRoster(assets);
   const byRelease = compareHGRPRelease(identities);
   const characters = readRoster(assets).sort((a, b) => byRelease(a.label, b.label));
-  for (const character of characters) character.identity = identities.get(character.label);
+  const baseBodies = new Set(hgrpBaseBodies(assets));
+  for (const character of characters) {
+    character.identity = identities.get(character.label);
+    character.baseBody = baseBodies.has(character.label);
+    character.ownClipCloth = hgrpStage.clipCloth.own;
+    character.borrowedClipCloth = hgrpStage.clipCloth.borrowed;
+  }
   hgrpStage.characters = characters;
   setHGRPWeatherSource(assets);
+  emitStageChange();
 }
 
 export function hgrpScaleFromUrl(): number {
@@ -209,14 +233,11 @@ function emitStageChange(): void {
 export function hgrpCharacterHeadSphere(character: HGRPStageCharacter): WorldSphere | undefined {
   const entity = character.entity;
   const bounds = entity?.tryGetComponent(ModelBoundsComponent);
-  const scale = entity && entityWorldScale(entity);
   const model = assetRegistry.getAssetDescriptor<'gltf'>(character.assetId)?.rawData as
     | GLTFModel
     | undefined;
   const node = model?.nodes?.findIndex((candidate) => candidate.name === character.headJoint) ?? -1;
-  const center = entity && jointWorldPosition(entity, node);
-  if (!bounds || !scale || !center) return undefined;
-  return { center, radius: (bounds.max[1] - bounds.min[1]) * 0.09 * scale };
+  return entity && bounds && headSphere(entity, node, bounds);
 }
 
 /**
@@ -323,6 +344,16 @@ export async function loadHGRPStageCharacter(
     clip: requestedClipOf(character)?.name,
     onProgress: notifyLoadProgress,
   });
+  const { wardrobe } = character;
+  if (wardrobe?.self) {
+    await drawHGRPOutfit(
+      hgrpContent(),
+      wardrobe,
+      wardrobe.outfit,
+      () => character.wardrobe === wardrobe,
+    );
+  }
+  applyHGRPPartsCloth(character);
   homeHGRPCharacter(world, character);
 }
 
@@ -388,14 +419,11 @@ export async function setHGRPCharacterVisible(
 // instead of leaving a hole in the arrangement.
 export function relayoutHGRPStage(): void {
   const onStage = hgrpStage.characters.filter(hgrpOnStage);
-  const totalWidth =
-    onStage.reduce((sum, character) => sum + character.width, 0) +
-    CHARACTER_GAP * Math.max(onStage.length - 1, 0);
-  let cursorX = -totalWidth / 2;
-  for (const character of onStage) {
-    character.slot = [cursorX + character.width / 2, 0, 0];
-    cursorX += character.width + CHARACTER_GAP;
-  }
+  const slots = rowSlots(
+    onStage.map((character) => character.width),
+    CHARACTER_GAP,
+  );
+  onStage.forEach((character, i) => (character.slot = [slots[i], 0, 0]));
   applyAllHGRPPlacements();
 }
 

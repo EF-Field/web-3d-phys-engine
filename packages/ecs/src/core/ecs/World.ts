@@ -10,6 +10,7 @@ import { isSystemBundle, type SystemBundle } from './SystemBundle';
 import {
   ComponentConstructor,
   ComponentProps,
+  ComponentType,
   EntityType,
   IComponent,
   ISystem,
@@ -423,6 +424,14 @@ export class World implements IWorld {
       node.version = this.structureVersion;
     }
     return node.entities;
+  }
+
+  /**
+   * The component of a class the scene holds once (its actions, its air, its grids), on whichever
+   * entity carries it; undefined when none does.
+   */
+  single<T extends IComponent>(type: ComponentType<T>): T | undefined {
+    return this.getEntitiesWithComponents([type])[0]?.tryGetComponent(type);
   }
 
   getEntitiesByType(type: EntityType): Entity[] {

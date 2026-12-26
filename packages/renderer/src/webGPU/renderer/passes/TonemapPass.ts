@@ -84,6 +84,7 @@ export class TonemapPass {
     screenEffects: SceneScreenEffects,
     camera: CameraData | undefined,
     matte: boolean,
+    bloom = true,
   ): void {
     const pipeline = this.ensurePipeline();
     const bindGroup = this.ensureBindGroup();
@@ -92,8 +93,10 @@ export class TonemapPass {
     this.settingsData[0] = sceneExposure();
     this.settingsData[1] = sceneSettings.tonemap === 'kuro' ? 1 : 0;
     packBloomThreshold(bloomSettings.threshold, this.settingsData, 4);
-    this.settingsData[8] = bloomSettings.intensity;
-    this.settingsData[9] = bloomSettings.subtract;
+    // Zero intensity makes the composite the scene colour; the sampler still needs a valid
+    // input (a low-quality capture binds a transparent texel instead of building the chain).
+    this.settingsData[8] = bloom ? bloomSettings.intensity : 0;
+    this.settingsData[9] = bloom ? bloomSettings.subtract : 0;
     this.settingsData.set(bloomSettings.tint, 12);
     this.packScreenEffects(screenEffects, camera);
     this.settingsData[32] = matte ? 1 : 0;

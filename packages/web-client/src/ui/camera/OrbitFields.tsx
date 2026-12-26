@@ -1,7 +1,7 @@
 import type { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
 import type { Camera3DComponent } from '@ecs/components/rendering/camera/Camera3DComponent';
 import type { CameraControlComponent } from '@ecs/components/rendering/camera/CameraControlComponent';
-import { SliderField, Vec3Field } from '../hgrp/components/ControlFields';
+import { SliderField, Vec3Field } from '../workbench/ControlFields';
 
 export interface OrbitFieldsText {
   target: string;

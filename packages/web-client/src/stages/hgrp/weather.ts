@@ -51,12 +51,12 @@ export function hgrpWeatherLoaded(): Promise<void> {
 }
 
 /**
- * The scene's weather entity, with the WaterInteractSettings once the cooked weather data is
- * read, and the character rain textures handed to the renderer. Without cooked weather data
+ * The scene's weather entity, with the WaterInteractSettings once the asset set is open and its
+ * cooked weather data read, and the character rain textures handed to the renderer. Without cooked weather data
  * the entity has no settings: the clips' soak events and the rain wet nothing, and only the
  * preview shows the shading.
  */
-export function installHGRPWeather(world: World): void {
+export function installHGRPWeather(world: World, opened: Promise<void>): void {
   const entity = world.createEntity('object');
   entity.setLabel('weather');
   const weather = world.createComponent(WeatherComponent, {}) as WeatherComponent;
@@ -65,7 +65,11 @@ export function installHGRPWeather(world: World): void {
   world.addEntity(entity);
   installHGRPPrecipitationFields(world);
   installHGRPLeafFall(world);
-  loaded = loadWeather(weather);
+  // A set that does not open is the boot's to report
+  loaded = opened.then(
+    () => loadWeather(weather),
+    () => undefined,
+  );
 }
 
 async function loadWeather(weather: WeatherComponent): Promise<void> {

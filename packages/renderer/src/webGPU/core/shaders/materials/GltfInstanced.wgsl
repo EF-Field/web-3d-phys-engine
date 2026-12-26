@@ -5,7 +5,8 @@
 // bones at the instance's frame. With an emission, the emissive map's red channel glows in the
 // instance's colour, its green and blue channels in the batch's. Shaded by the scene's Default Lit model (key light and the
 // baked environment, lighting/default_lit.wgsl), or by its own surroundings
-// (lighting/surroundings.wgsl); a ghost batch is that colour tinted and
+// (lighting/surroundings.wgsl), or by the light baked over its set
+// (lighting/irradiance_volume.wgsl); a ghost batch is that colour tinted and
 // see-through.
 
 struct InstanceInput {
@@ -236,6 +237,9 @@ fn fs_main(input: InstancedVertexOutput) -> @location(0) vec4<f32> {
     var lit: vec3<f32>;
     if surroundings.center.w > 0.0 {
         lit = default_lit_in_surroundings(surface, view, input.world_position);
+    } else if in_irradiance_volume(input.world_position) {
+        lit = default_lit_in_irradiance_volume(
+            surface, view, input.world_position, normalize(input.world_normal));
     } else {
         lit = default_lit(surface, view, input.world_position);
     }

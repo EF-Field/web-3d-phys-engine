@@ -38,6 +38,21 @@ export function instancesOn(model: GLTFModel, node: number, share: number): numb
   });
 }
 
+/** The model's skinned mesh instances any of `nodes` moves a vertex of. */
+export function instancesMovedBy(model: GLTFModel, nodes: ReadonlySet<number>): Set<number> {
+  const moved = new Set<number>();
+  model.instances.forEach(({ meshIndex, skinIndex }, index) => {
+    const skin = skinIndex === undefined ? undefined : model.skins?.[skinIndex];
+    if (!skin) return;
+    for (const { geometry } of model.meshes[meshIndex].primitives) {
+      eachWeight(geometry, (_, joint) => {
+        if (nodes.has(skin.joints[joint])) moved.add(index);
+      });
+    }
+  });
+  return moved;
+}
+
 /**
  * The middle of the skinned `instances`' vertices in the model's rest pose, in the frame of
  * `node`: the node's posed world matrix takes it to where it is drawn. Undefined when they have

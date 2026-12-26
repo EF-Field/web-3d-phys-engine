@@ -11,10 +11,10 @@ import type { WuwaClipFile } from '../clips';
 import { type AnimatedModel, restWorldMatrices, type RigNode } from '@animation/rig';
 import { mat4, vec3 } from 'gl-matrix';
 import { describe, expect, it, vi } from 'vitest';
-import type { WuwaAttachment, WuwaPreset } from '../../formats/preset';
-import { wuwaAttachmentPlace, wuwaReplacedParts } from '../attachments';
+import { type WuwaAttachment, type WuwaPreset, WUWA_PRESET_VERSION } from '../../formats/preset';
+import { wuwaAttachmentPlace, wuwaReplacedSections } from '../attachments';
 import { wuwaCarried } from '../fixedProps';
-import { setWuwaPartVisible, wuwaParts } from '../parts';
+import { drawWuwaParts, wuwaDrawnNodes, wuwaParts } from '../parts';
 
 const node = (
   name: string,
@@ -40,7 +40,7 @@ const model: AnimatedModel = {
 };
 
 const preset: WuwaPreset = {
-  schemaVersion: 2,
+  schemaVersion: WUWA_PRESET_VERSION,
   character: 'Test',
   sections: [
     { index: 0, node: '0_MI_Bangs', passes: ['MI_Bangs'], castShadow: true },
@@ -57,8 +57,8 @@ const preset: WuwaPreset = {
     },
   ],
   parts: [
-    { id: 'Bangs', nodes: ['0_MI_Bangs'], hideable: true },
-    { id: 'Face', nodes: ['1_MI_Face'], hideable: false },
+    { id: 'Bangs', nodes: [{ node: '0_MI_Bangs' }], hideable: true },
+    { id: 'Face', nodes: [{ node: '1_MI_Face' }], hideable: false },
   ],
 };
 
@@ -150,38 +150,86 @@ describe('wuwaAttachmentPlace', () => {
   });
 });
 
-describe('wuwaReplacedParts', () => {
-  it('names the carrier parts an outfit mesh draws again', () => {
+describe('wuwaReplacedSections', () => {
+  it('names the sections an outfit mesh draws again', () => {
     const extra: WuwaPreset = {
       ...preset,
-      sections: [{ index: 0, node: '0_MI_Face', passes: ['MI_Face', 'OL_Face'], castShadow: true }],
+      sections: [
+        { index: 0, node: '0_MI_Face__a', passes: ['MI_Face', 'OL_Face'], castShadow: true },
+        { index: 1, node: '0_MI_Face__b', passes: ['MI_Face'], castShadow: true },
+      ],
     };
-    expect(wuwaReplacedParts([{ id: 'Bangs' }, { id: 'Face' }], extra)).toEqual(['Face']);
+    expect(wuwaReplacedSections(extra)).toEqual(['Face']);
   });
 });
 
 describe('wuwaParts', () => {
   it('finds the mesh instances of each part', () => {
-    expect(wuwaParts(preset, model)).toEqual([
-      { id: 'Bangs', hideable: true, instances: [0] },
-      { id: 'Face', hideable: false, instances: [1] },
+    expect(wuwaParts(preset, model)).toEqual({
+      parts: [
+        { id: 'Bangs', hideable: true },
+        { id: 'Face', hideable: false },
+      ],
+      nodes: [
+        { node: '0_MI_Bangs', instances: [0], part: 'Bangs', when: undefined, section: 'Bangs' },
+        { node: '1_MI_Face', instances: [1], part: 'Face', when: undefined, section: 'Face' },
+      ],
+    });
+  });
+
+  it('hides a part, and a section an outfit mesh draws in its place', () => {
+    const parts = wuwaParts(preset, model);
+    const render = { setInstanceVisible: vi.fn() };
+    drawWuwaParts(render as never, parts, new Set(['Bangs']), new Set(['Face']));
+    expect(render.setInstanceVisible.mock.calls).toEqual([
+      [0, false],
+      [1, false],
     ]);
   });
 
-  it('hides a hideable part and refuses the face', () => {
-    const [bangs, face] = wuwaParts(preset, model);
-    const render = { setInstanceVisible: vi.fn() };
-    setWuwaPartVisible(render as never, bangs, false);
-    expect(render.setInstanceVisible).toHaveBeenCalledWith(0, false);
-    expect(() => setWuwaPartVisible(render as never, face, false)).toThrow();
+  // A model cut into parts: shoes over stockings over the leg, each opening with its fill
+  it('draws a node while its part is on and its condition holds', () => {
+    const node = (part: string | undefined, when?: Record<string, boolean>) => ({
+      node: '',
+      instances: [],
+      part,
+      when,
+      section: 'Down',
+    });
+    const cut = {
+      parts: ['shoes', 'stockings', 'hair'].map((id) => ({ id, hideable: true })),
+      nodes: [
+        node('shoes'),
+        node('stockings', { shoes: false }),
+        node(undefined, { shoes: false, stockings: false }),
+        node(undefined, { shoes: false, stockings: true }),
+        // A part the model does not have counts as off
+        node(undefined, { bangs: false }),
+        node('hair', { bangs: true }),
+      ],
+    };
+    const drawn = (...hidden: string[]) => wuwaDrawnNodes(cut, new Set(hidden));
+    expect(drawn()).toEqual([true, false, false, false, true, false]);
+    expect(drawn('shoes')).toEqual([false, true, false, true, true, false]);
+    expect(drawn('shoes', 'stockings')).toEqual([false, false, true, false, true, false]);
   });
 
-  // The cooked set, where it is present: every part names a section of the preset
-  const root = path.resolve(__dirname, '../../../../web-client/assets/wuwa');
+  // The cooked set, where it is present: every part names a section of the preset. The folder is
+  // the dev server's (WUWA_ASSET_ROOT, wuwaAssets.ts); a model of another contract version is
+  // another checkout's
+  const root = path.resolve(
+    __dirname,
+    '../../../../web-client',
+    process.env.WUWA_ASSET_ROOT ?? 'assets/wuwa',
+  );
+  const versionOf = (id: string) =>
+    (JSON.parse(fs.readFileSync(path.join(root, id, 'preset.json'), 'utf8')) as WuwaPreset)
+      .schemaVersion;
   const cooked = fs.existsSync(root)
     ? fs
         .readdirSync(root)
         .filter((id) => !id.startsWith('_') && fs.existsSync(path.join(root, id, 'preset.json')))
+        .filter((id) => versionOf(id) === WUWA_PRESET_VERSION)
     : [];
   it.skipIf(cooked.length === 0)('matches the cooked presets', () => {
     for (const id of cooked) {
@@ -190,9 +238,15 @@ describe('wuwaParts', () => {
       ) as WuwaPreset;
       const sections = new Set(read.sections.map((section) => section.node));
       expect(read.parts, id).toBeDefined();
-      for (const part of read.parts ?? []) {
-        for (const name of part.nodes) expect(sections.has(name), `${id} ${name}`).toBe(true);
+      const drawn = [...(read.parts ?? []).flatMap((part) => part.nodes), ...(read.fills ?? [])];
+      for (const { node, when } of drawn) {
+        expect(sections.has(node), `${id} ${node}`).toBe(true);
+        // A condition on a part the model lacks is allowed: that part counts as off
+        for (const on of Object.values(when ?? {}))
+          expect(typeof on, `${id} ${node}`).toBe('boolean');
       }
+      // Every section is some part's or a fill, or nothing could switch it off
+      expect(new Set(drawn.map(({ node }) => node)), id).toEqual(sections);
       const bones = new Set(read.sockets?.map((socket) => socket.bone));
       expect(bones.size, id).toBeGreaterThan(0);
       // Every attachment's files are in the set and its bones in the rig

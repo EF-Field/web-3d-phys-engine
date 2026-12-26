@@ -21,10 +21,21 @@ export class CameraControlComponent extends Component {
   private state: CameraControlState;
   // The view `resetOrbitView` returns to: the one the stage set up, remembered on request
   private orbitHome?: OrbitView;
+  // Pins the orbit target to a point its owner tracks (the framed subject), read every tick;
+  // OrbitCameraControlSystem sets it and turns off whatever would move the target while it holds
+  targetLock: (() => readonly [number, number, number] | undefined) | undefined = undefined;
 
   constructor(props: CameraControlProps = {}) {
     super('CameraControl');
 
+    const mode = props.mode ?? 'fps';
+    this.config = this.mergeConfig(DEFAULT_CAMERA_CONTROLS[mode], props.config ?? {});
+    this.state = this.createInitialState();
+  }
+
+  // Taken from a pool it is made anew from its props, as the constructor makes it
+  recreate(props: CameraControlProps = {}): void {
+    this.reset();
     const mode = props.mode ?? 'fps';
     this.config = this.mergeConfig(DEFAULT_CAMERA_CONTROLS[mode], props.config ?? {});
     this.state = this.createInitialState();
@@ -379,8 +390,10 @@ export class CameraControlComponent extends Component {
    */
   reset(): void {
     super.reset();
-    this.config = DEFAULT_CAMERA_CONTROLS.fps;
+    // A copy: setMode writes the mode into the config, which must not reach the defaults
+    this.config = this.mergeConfig(DEFAULT_CAMERA_CONTROLS.fps, {});
     this.state = this.createInitialState();
     this.orbitHome = undefined;
+    this.targetLock = undefined;
   }
 }

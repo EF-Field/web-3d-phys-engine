@@ -44,14 +44,10 @@ export class AirWaveSystem extends System {
 
   update(deltaTime: number): void {
     if (!(deltaTime > 0)) return;
-    const out = this.world
-      .getEntitiesWithComponents([WorldActionsComponent])[0]
-      ?.tryGetComponent(WorldActionsComponent);
+    const out = this.world.single(WorldActionsComponent);
     if (!out) return;
     const { unit } = out;
-    const flow = this.world
-      .getEntitiesWithComponents([AirFlowComponent])[0]
-      ?.tryGetComponent(AirFlowComponent)?.field;
+    const flow = this.world.single(AirFlowComponent)?.field;
     const collision = this.world.getSystem<CollisionWorldSystem>(
       CollisionWorldSystem.systemName,
       this.priority,

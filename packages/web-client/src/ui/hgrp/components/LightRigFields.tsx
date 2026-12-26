@@ -1,7 +1,7 @@
 import type { HGRPCharacter } from '@hgrp/prefabs/character';
 import { useState } from 'react';
 import { getStageDebugOptions, resetLookSection } from '../store';
-import { ResetButton, SelectField, SliderField, SwitchField } from './ControlFields';
+import { ResetButton, SelectField, SliderField, SwitchField } from '../../workbench/ControlFields';
 import { useMessages } from './messages';
 
 /** The lights the loaded characters' rigs feed the shading, of the rig badge's count. */

@@ -7,7 +7,7 @@ import {
 import { Button } from '@radix-ui/themes';
 import { useState } from 'react';
 import type { DebugTab } from './debugPanel';
-import { SliderField } from './hgrp/components/ControlFields';
+import { SliderField } from './workbench/ControlFields';
 import preset from '../presets/pmx-shading.json';
 
 const STORAGE_KEY = 'pmx-shading-params';

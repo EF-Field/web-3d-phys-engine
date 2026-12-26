@@ -89,6 +89,7 @@ export const SystemPriorities = {
   COLLISION_WORLD: base(SystemGroup.POSE) + 5, // Bring the collision world up to the colliders' components (added, removed, enabled, moved)
   CHARACTER_MOVEMENT: base(SystemGroup.POSE) + 10, // Move characters from their intent and the root motion just played
   FACIAL: base(SystemGroup.POSE) + 20, // Layer the face (emotion, face clip, blink) on the sampled pose
+  STANCE: base(SystemGroup.POSE) + 22, // Stand the skeletons in what they wear on their feet (feet turned, body lowered)
   FOOT_IK: base(SystemGroup.POSE) + 25, // Plant the feet on the ground under them (legs and pelvis of the local pose)
   SKELETON_POSE: base(SystemGroup.POSE) + 30, // Compose the local pose into world matrices and joint palettes
 
@@ -102,25 +103,30 @@ export const SystemPriorities = {
   CAMERA_SHAKE: base(SystemGroup.SKILLS) + 12, // Shake the active camera's view with the impulses the casts set off, the camera placed
   CLIP_EFFECTS: base(SystemGroup.SKILLS) + 20, // Spawn what the playing clip brings, before the sockets place it
   SKILL_EFFECTS: base(SystemGroup.SKILLS) + 30, // Spawn and place what the cast skill's timeline brings
-  ANIMATION_DRIVEN: base(SystemGroup.SKILLS) + 40, // Decide state from what the clips wrote this frame (parameters): visibility, toggles
-  SOCKETS: base(SystemGroup.SKILLS) + 50, // Place carried entities on their host's composed pose
-  WAVES: base(SystemGroup.SKILLS) + 51, // Run the waves on through the ground and the air, throw what rests where a ground wave's front passes, remove those run past their reach; before this frame's impacts set new ones off
-  CAST_EFFECTS: base(SystemGroup.SKILLS) + 52, // Lay what the casts do to the world (blasts, impulses, fields, heat) where they center, entities of their own
-  VORTICES: base(SystemGroup.SKILLS) + 53, // Age the vortices the blades shed, carry them on the air, remove those gone still; before this frame's loops are shed
-  MOTION_EFFECTS: base(SystemGroup.SKILLS) + 54, // Deal what the bodies and blades do to the world (sweeps, the walk's wake) from the frame's final poses
-  AIR_WAVES: base(SystemGroup.SKILLS) + 55, // Move the air waves the sweeps threw: slow and widen them, turn them off the ground, hand the air what they lose
-  BURSTS: base(SystemGroup.SKILLS) + 56, // Set off the blasts and impulses laid this frame, whatever laid them, and remove them
-  SHATTER: base(SystemGroup.SKILLS) + 56, // Break the bodies a blow of this frame was too hard for into loose props, before the props' changes go to the simulation; right after the bursts, whose slot it shares
-  PROP_ACTIONS: base(SystemGroup.SKILLS) + 57, // Gather what acts on the loose props from the frame's final poses: the wakes' air and what the casts do
-  PROP_WORLD: base(SystemGroup.SKILLS) + 58, // Send the frame's prop changes and actions to the prop simulation; draw its latest result
-  STRIKE_VIEW: base(SystemGroup.SKILLS) + 59, // Leave the volumes the strikes act on the props with drawn in the world, fading, when asked to
-  PROP_EMITTERS: base(SystemGroup.SKILLS) + 60, // Let the weather's props fall (leaves) at the rate the prop simulation just moved on
-  FIELD_WELL_VIEW: base(SystemGroup.SKILLS) + 61, // Show where the force fields bring things to rest and how calm it is there, when asked to
-  FORCE_FIELD_VIEW: base(SystemGroup.SKILLS) + 62, // Show the sources of the force fields, when asked to
-  WAVE_VIEW: base(SystemGroup.SKILLS) + 63, // Show the waves' fronts where they have run to, when asked to
-  PROP_LAUNCHERS: base(SystemGroup.SKILLS) + 64, // Throw the launchers' props at the controlled character at the rate the prop simulation just moved on
-  VORTEX_VIEW: base(SystemGroup.SKILLS) + 65, // Show the vortices the blades shed where their air turns now, when asked to
-  AIR_WAVE_VIEW: base(SystemGroup.SKILLS) + 66, // Show the air waves where they are now, when asked to
+  // Decide state from what the clips wrote this frame (parameters): visibility, toggles
+  PARAMETER_VISIBILITY: base(SystemGroup.SKILLS) + 40, // Show and hide the model parts the animation parameters drive (instance visibility)
+  SKILL_PARTS: base(SystemGroup.SKILLS) + 50, // Show and hide the model parts the cast's windows switch (instance visibility); after the parameters', so a window wins where both switch a part
+  PARAMETER_TOGGLE: base(SystemGroup.SKILLS) + 60, // Show and hide the props the clip's parameters put out and away (their visibility)
+  CLIP_VISIBILITY: base(SystemGroup.SKILLS) + 70, // Show and hide what the drivers' clips bring out, after the toggles their drivers may be
+  WEATHER_EXPOSURE: base(SystemGroup.SKILLS) + 80, // Wet and dry what the weather reaches
+  SOCKETS: base(SystemGroup.SKILLS) + 100, // Place carried entities on their host's composed pose
+  WAVES: base(SystemGroup.SKILLS) + 110, // Run the waves on through the ground and the air, throw what rests where a ground wave's front passes, remove those run past their reach; before this frame's impacts set new ones off
+  CAST_EFFECTS: base(SystemGroup.SKILLS) + 120, // Lay what the casts do to the world (blasts, impulses, fields, heat) where they center, entities of their own
+  VORTICES: base(SystemGroup.SKILLS) + 130, // Age the vortices the blades shed, carry them on the air, remove those gone still; before this frame's loops are shed
+  MOTION_EFFECTS: base(SystemGroup.SKILLS) + 140, // Deal what the bodies and blades do to the world (sweeps, the walk's wake) from the frame's final poses
+  AIR_WAVES: base(SystemGroup.SKILLS) + 150, // Move the air waves the sweeps threw: slow and widen them, turn them off the ground, hand the air what they lose
+  BURSTS: base(SystemGroup.SKILLS) + 160, // Set off the blasts and impulses laid this frame, whatever laid them, and remove them
+  SHATTER: base(SystemGroup.SKILLS) + 170, // Break the bodies a blow of this frame was too hard for into loose props, before the props' changes go to the simulation; after the bursts, whose blows it takes
+  PROP_ACTIONS: base(SystemGroup.SKILLS) + 180, // Gather what acts on the loose props from the frame's final poses: the wakes' air and what the casts do
+  PROP_WORLD: base(SystemGroup.SKILLS) + 190, // Send the frame's prop changes and actions to the prop simulation; draw its latest result
+  STRIKE_VIEW: base(SystemGroup.SKILLS) + 200, // Leave the volumes the strikes act on the props with drawn in the world, fading, when asked to
+  PROP_EMITTERS: base(SystemGroup.SKILLS) + 210, // Let the weather's props fall (leaves) at the rate the prop simulation just moved on
+  FIELD_WELL_VIEW: base(SystemGroup.SKILLS) + 220, // Show where the force fields bring things to rest and how calm it is there, when asked to
+  FORCE_FIELD_VIEW: base(SystemGroup.SKILLS) + 230, // Show the sources of the force fields, when asked to
+  WAVE_VIEW: base(SystemGroup.SKILLS) + 240, // Show the waves' fronts where they have run to, when asked to
+  PROP_LAUNCHERS: base(SystemGroup.SKILLS) + 250, // Throw the launchers' props at the controlled character at the rate the prop simulation just moved on
+  VORTEX_VIEW: base(SystemGroup.SKILLS) + 260, // Show the vortices the blades shed where their air turns now, when asked to
+  AIR_WAVE_VIEW: base(SystemGroup.SKILLS) + 270, // Show the air waves where they are now, when asked to
 
   PARTICLES: base(SystemGroup.EFFECTS) + 0, // Simulate particle effects on the frame's final transforms (sockets placed)
   EFFECT_WIND: base(SystemGroup.EFFECTS) + 5, // Run the playing effects' wind motors as winds of the world, where their clips pose them

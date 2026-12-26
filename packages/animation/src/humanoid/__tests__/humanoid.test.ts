@@ -1,7 +1,7 @@
 import { quat, vec3 } from 'gl-matrix';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   bodyOrientation,
   bodyTransform,
@@ -103,7 +103,11 @@ describe('muscle space', () => {
 // with --humanoid-src copies it beside the model).
 const avatarPath = resolve(__dirname, '../../../../web-client/assets/hgrp/yvonne/avatar.json');
 describe.skipIf(!existsSync(avatarPath))('yvonne avatar', () => {
-  const rig = parseAvatar(JSON.parse(readFileSync(avatarPath, 'utf8')));
+  // Read once the suite runs: the describe body runs at collection even when skipped
+  let rig: ReturnType<typeof parseAvatar>;
+  beforeAll(() => {
+    rig = parseAvatar(JSON.parse(readFileSync(avatarPath, 'utf8')));
+  });
 
   it('has every human bone but eyes and jaw, and unit masses', () => {
     const missing = HUMAN_BONES.filter((_, i) => rig.bones[i] < 0);

@@ -1,5 +1,5 @@
-import { GeometryData, GeometryPrimitiveOptions, GeometryType } from '@renderer/geometry';
-import { PMXModel } from '@renderer/assets/PMXModel';
+import { GeometryData, GeometryPrimitiveOptions, GeometryType } from '../../../geometry';
+import { PMXModel } from '../../../assets/PMXModel';
 
 /**
  * Geometry cache item

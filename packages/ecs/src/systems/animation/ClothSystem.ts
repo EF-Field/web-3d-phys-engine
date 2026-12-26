@@ -35,7 +35,8 @@ const WEIGHT_FALL_RATE = 6;
  *
  * It runs on the presentation clock: while the world's time is stopped the pose and the
  * character hold still, and the cloth keeps settling onto them at the frame's pace. Otherwise
- * it steps with the world's time, scale included.
+ * it steps with the world's time, scale included. A frame in which no time passes at all (a
+ * still) shows the cloth in its animated pose.
  */
 export class ClothSystem extends System {
   // Per rig and clip, which particles the clip animates: the weight curve asks the garment to
@@ -57,9 +58,7 @@ export class ClothSystem extends System {
   update(frameDelta: number): void {
     const step = this.world.simulationStep(frameDelta);
     const deltaTime = step > 0 ? step : frameDelta;
-    const wind = this.world
-      .getEntitiesWithComponents([WindComponent])[0]
-      ?.getComponent<WindComponent>(WindComponent.componentName);
+    const wind = this.world.single(WindComponent);
     const entities = this.world.getEntitiesWithComponents([
       ClothComponent,
       SkeletonComponent,
@@ -70,7 +69,7 @@ export class ClothSystem extends System {
       const skeleton = entity.getComponent<SkeletonComponent>(SkeletonComponent.componentName);
       const model = resolveGLTFModel(entity);
       const rig = model?.cloth;
-      if (!cloth.enabled || !rig || !skeleton.initialized) {
+      if (!this.runs(cloth) || !rig || !skeleton.initialized) {
         // Stale once it resumes: the next frame restarts from the animated pose
         cloth.hasPrevious = false;
         continue;
@@ -84,6 +83,12 @@ export class ClothSystem extends System {
       job.wind[2] = direction[2] * speed;
       job.wind[3] = this.world.simulationTime;
     }
+  }
+
+  // Whether the cloth is to be simulated: switched on, and its wearer's with it
+  private runs({ enabled, wearer }: ClothComponent): boolean {
+    if (!enabled || wearer === undefined) return enabled;
+    return this.world.getEntityById(wearer)?.tryGetComponent(ClothComponent)?.enabled === true;
   }
 
   private createJob(entity: Entity, model: GLTFModel, rig: ClothRig): ClothJob {
@@ -136,7 +141,7 @@ export class ClothSystem extends System {
     const world = skeleton.worldMatrices!;
     poseClothParticles(rig, world, job.anim);
     [job.colliders, job.previousColliders] = [job.previousColliders, job.colliders];
-    poseClothColliders(rig, world, job.colliders);
+    poseClothColliders(rig, world, job.colliders, cloth.colliderGrowth);
     for (const palette of job.palettes) palette.matrices = skeleton.palettes[palette.skinIndex];
 
     const current = entity
@@ -148,8 +153,8 @@ export class ClothSystem extends System {
 
     // Where a world-fixed point of last frame now sits in model space: last world, then this
     // frame's inverse
-    let reset = !cloth.hasPrevious;
-    if (cloth.hasPrevious) {
+    let reset = !cloth.hasPrevious || deltaTime <= 0;
+    if (!reset) {
       mat4.multiply(this.delta, this.inverse, cloth.previousWorld);
       mat4.getRotation(this.rotation, this.delta);
       mat4.getTranslation(this.translation, this.delta);

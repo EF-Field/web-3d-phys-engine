@@ -7,6 +7,7 @@ import { loadHGRPFactory } from '@hgrp/prefabs/factory';
 import { sceneSettings } from '@renderer/webGPU/renderer/sceneSettings';
 import type { CameraConfig, StageSetup } from '../../app/boot';
 import { openBuildHGRPAssets } from '../../app/hgrpAssetSet';
+import type { PackSourcePool } from '../../app/buildPackServices';
 import { applyFloorSettings, floorSettings } from '../backdrop';
 import { installFactoryInput } from './interaction';
 import { FactorySession } from './session';
@@ -29,6 +30,7 @@ export type FactoryUIMount = (session: FactorySession) => () => void;
 export async function createFactoryStage(
   world: World,
   mountUI: FactoryUIMount,
+  workers: PackSourcePool,
 ): Promise<StageSetup> {
   showFactoryGround();
   world.addSystems(factorySystems());
@@ -38,7 +40,7 @@ export async function createFactoryStage(
     ownsUI: true,
     started: () => {
       installFactoryInput(world, session);
-      loadFactory(world, session).catch((error) => {
+      loadFactory(world, session, workers).catch((error) => {
         console.error('[factory] the factory did not load', error);
         session.fail(error);
       });
@@ -65,8 +67,12 @@ function showFactoryGround(): void {
   applyFloorSettings();
 }
 
-async function loadFactory(world: World, session: FactorySession): Promise<void> {
-  const assets = await openBuildHGRPAssets();
+async function loadFactory(
+  world: World,
+  session: FactorySession,
+  workers: PackSourcePool,
+): Promise<void> {
+  const assets = await openBuildHGRPAssets(workers);
   const { catalog, rules, visuals } = await loadHGRPFactory(assets);
   const factory = new FactoryWorld(rules, { tickMs: TICK_MS });
   if (!session.loadSaved(factory)) layStarterLine(factory);

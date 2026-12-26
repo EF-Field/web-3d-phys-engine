@@ -107,8 +107,8 @@ export function restLight(light: VfxLight, out: LightState): void {
   out.range = light.range;
   out.spotAngle = light.spotAngle;
   out.innerSpotAngle = light.innerSpotAngle;
-  out.falloffExponent = light.npr.falloffExponent;
-  for (let c = 0; c < 4; c++) out.params[c] = light.npr.params[c];
+  out.falloffExponent = light.shading.falloffExponent;
+  for (let c = 0; c < 4; c++) out.params[c] = light.shading.params[c];
 }
 
 /**

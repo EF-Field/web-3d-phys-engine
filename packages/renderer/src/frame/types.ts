@@ -1,5 +1,5 @@
 import type { ClothRig } from '@animation/cloth/cloth';
-import { mat4 } from 'gl-matrix';
+import { mat4, type ReadonlyMat4 } from 'gl-matrix';
 import { GLTFMaterial } from '../assets/GltfModel';
 import { VfxVertexStream } from '../assets/vfx/types';
 import type { FactoryJob, InstanceStream } from './factory';
@@ -94,6 +94,21 @@ export enum LightType {
  */
 export interface FamilyLightData {}
 
+/**
+ * The inputs a stylized character shading takes of a light, as its family's light hooks pack
+ * them: which of its light formulas applies (`type`), that formula's parameter row, the distance
+ * falloff exponent and the specular multiplier. What each means is the family's.
+ */
+export interface LightShading {
+  type: number;
+  params: readonly [number, number, number, number];
+  falloffExponent: number;
+  specularIntensity: number;
+}
+
+/** What a light carries beside the light itself for the families' shading. */
+export type LightShadingData = Pick<BaseLightData, 'shading' | keyof FamilyLightData>;
+
 export interface BaseLightData extends Partial<FamilyLightData> {
   type: LightType;
   color: Vec3; // Linear RGB, before intensity
@@ -104,6 +119,7 @@ export interface BaseLightData extends Partial<FamilyLightData> {
   castShadow: boolean;
   // Lights the Default Lit surfaces (the scenery) too, not only the material family that takes it
   lightsScenery?: boolean;
+  shading?: LightShading;
 }
 
 export interface DirectionalLightData extends BaseLightData {
@@ -405,6 +421,26 @@ export interface InstanceSurroundings {
   irradiance: Float32Array; // 7 × vec4
 }
 
+/**
+ * The indirect light baked at every place of a set, in place of the scene's one environment: how it
+ * is spread over the set, and its colour. How bright it is as a whole stays the scene's ambient
+ * intensity. The key light and the local lights are not in it. Past its probes the scene's
+ * environment lights as it does elsewhere.
+ */
+export interface InstanceIrradiance {
+  /**
+   * A registered 3D texture, RGBA half floats, `size` probes in x and y and three times `size` in z:
+   * the red, green and blue channels' slabs one after the other. A probe holds per channel the
+   * irradiance of a white surface facing n, along the volume's axes, as `dot(rgba, (n, 1))`.
+   */
+  texture: string;
+  size: Vec3;
+  // World space to probes along the volume's axes, the first at 0; the irradiance is along them too
+  toCells: ReadonlyMat4;
+  // The irradiance, by luminance, that stands for the scene's ambient intensity
+  reference: number;
+}
+
 // A texture of equal cells over a batch's base color, laid onto the mesh's second UV set: one
 // mesh showing a different picture per instance (an item's icon on a crate)
 export interface InstanceAtlas {
@@ -498,6 +534,8 @@ export interface InstanceBatch {
   emission?: InstanceEmission;
   // Lit by these in place of the scene's key light and environment: a glTF material's batch only
   surroundings?: InstanceSurroundings;
+  // Lit by it in place of the scene's environment: a glTF material's batch without surroundings
+  irradiance?: InstanceIrradiance;
   // World-space box around every instance: a batch with one is skipped while it lies outside
   // the camera's view; one without is always drawn
   bounds?: { min: Vec3; max: Vec3 };

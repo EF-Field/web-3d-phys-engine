@@ -1,4 +1,4 @@
-import type { ShaderFragmentSource } from '@renderer/webGPU/core/shaders/registry';
+import { type ShaderFragmentSource, shaderFileTree } from '@renderer/webGPU/core/shaders/registry';
 import { hgrpGeneratedFragment } from '../material/wgsl';
 
 // The family's .wgsl files, keyed by their path relative to this directory: the same key space
@@ -7,9 +7,7 @@ import { hgrpGeneratedFragment } from '../material/wgsl';
 // inline object literal.
 const files = import.meta.glob<string>('./**/*.wgsl', { eager: true, import: 'default' });
 
-const HGRP_SHADER_FILES: ReadonlyMap<string, string> = new Map(
-  Object.entries(files).map(([path, source]) => [path.replace(/^\.\//, ''), source]),
-);
+const HGRP_SHADER_FILES: ReadonlyMap<string, string> = shaderFileTree(files);
 
 /** One of the family's .wgsl files, by its include path. */
 export function hgrpShaderFile(path: string): string | undefined {

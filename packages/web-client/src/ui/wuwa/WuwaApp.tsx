@@ -21,7 +21,7 @@ import { wuwaCharacterName, wuwaSkinName } from '../../stages/wuwa/manifest';
 import { OrbitFields } from '../camera/OrbitFields';
 import { ViewFields } from '../camera/ViewFields';
 import { cameraViews } from '../camera/views';
-import { LazyAccordion } from '../hgrp/components/ControlFields';
+import { LazyAccordion } from '../workbench/ControlFields';
 import { useLocale, useText } from '../hgrp/components/hooks';
 import { AboutDialog } from '../hgrp/components/AboutDialog';
 import { WUWA_ABOUT } from './aboutText';
@@ -46,12 +46,14 @@ import { ClipBrowser } from '../workbench/ClipBrowser';
 import { EmptyStageHint } from '../workbench/EmptyStageHint';
 import {
   LoadBar,
+  BootCard,
   LoadCard,
   LoadDetail,
   LoadStack,
   ProgressBar,
   loadFraction,
   loadPhaseText,
+  WardrobeLoadCards,
 } from '../workbench/LoadProgress';
 import { Inspector } from '../workbench/Inspector';
 import { ViewPresetSelect } from '../workbench/PresetSelect';
@@ -458,13 +460,14 @@ function WuwaTransport({ controls }: { controls: WuwaControls }) {
 }
 
 // A load sweeps until the loader's first report of it
-function LoadToast() {
+export function LoadToast() {
   const loading = useStore(wuwaStage, (s) => s.loading);
   const progress = useStore(wuwaStage, (s) => s.progress);
+  const characters = useStore(wuwaStage, (s) => s.characters);
   const t = useMessages().load;
-  if (loading.length === 0) return null;
   return (
     <LoadStack>
+      <BootCard />
       {loading.map((id) => {
         const load = progress[id];
         return (
@@ -476,6 +479,12 @@ function LoadToast() {
           />
         );
       })}
+      <WardrobeLoadCards
+        nameOf={(id) => {
+          const entry = characters.find((character) => character.id === id);
+          return entry ? wuwaCharacterName(entry) : id;
+        }}
+      />
     </LoadStack>
   );
 }

@@ -44,13 +44,8 @@ export class VortexViewSystem extends System {
   }
 
   update(): void {
-    const unit =
-      this.world
-        .getEntitiesWithComponents([WorldActionsComponent])[0]
-        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
-    const field = this.world
-      .getEntitiesWithComponents([AirFlowComponent])[0]
-      ?.tryGetComponent(AirFlowComponent)?.field;
+    const unit = this.world.single(WorldActionsComponent)?.unit ?? 1;
+    const field = this.world.single(AirFlowComponent)?.field;
     // Metres: the cells of the grid that carries the air, none without one
     const cell = field ? field.cellSize : Infinity;
     for (const entity of this.world.getEntitiesWithComponents([

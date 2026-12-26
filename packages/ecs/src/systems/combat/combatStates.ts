@@ -1,3 +1,4 @@
+import type { SkillKey } from '@animation/locomotion/graph';
 import { AttackComboComponent } from '../../components/combat/AttackComboComponent';
 import { CastEffectsComponent } from '../../components/combat/CastEffectsComponent';
 import {
@@ -71,6 +72,17 @@ export function stepCombatStates(world: World, entity: Entity, deltaTime: number
     playing.marker!++;
     if (!cast.skipped(time)) run(at, hook.action, playing);
   }
+}
+
+/**
+ * Runs the hooks of the instant skill `skill` as `key` is pressed, for the key state that puts
+ * it on the key.
+ */
+export function signalCombat(world: World, entity: Entity, key: SkillKey, skill: string): void {
+  const states = entity.tryGetComponent(CombatStatesComponent);
+  const source = states?.on('key', key).at(-1);
+  if (!states || !source) return;
+  for (const hook of states.signalHooks(skill)) run({ world, entity, states }, hook.action, source);
 }
 
 /** Ends every combat state of the character, undoing what entering each did. */

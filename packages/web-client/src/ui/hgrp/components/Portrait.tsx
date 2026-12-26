@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useState } from 'react';
 import type { ByteSource } from '@renderer/assets/download';
-import type { HGRPPortrait } from '@hgrp/assets/roster';
+import type { Portrait as PortraitImage } from '../../workbench/types';
 
 // A head card's object URL, by its source: the roster's cards are read once and stay for the
 // page's life, since every list that shows a character draws its card again
@@ -33,7 +33,7 @@ function useCardUrl(image: ByteSource | undefined): string | undefined {
 }
 
 interface PortraitProps {
-  portrait: HGRPPortrait | undefined;
+  portrait: PortraitImage | undefined;
   // The box's class: it sets the box's side (`--portrait-size`) and its frame
   className: string;
   // Drawn where there is no card

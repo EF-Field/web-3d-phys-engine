@@ -207,6 +207,8 @@ const MATERIAL_PARAMS_F32_INDEX: Record<string, number> = {
   use_dissolve: 267,
   fur_color_enable: 268,
   fur_color: 272,
+  neck_tint: 276,
+  neck_tint_back: 280,
 };
 
 const VFX_PARAMS_F32_INDEX: Record<string, number> = {
@@ -341,8 +343,8 @@ describe('HGRP material contract', () => {
     expect(() => validateHGRPContract()).not.toThrow();
   });
 
-  it('keeps the HGRPMaterialParams byte layout (1104 bytes)', () => {
-    expect(HGRP_MATERIAL_PARAMS_LAYOUT.byteSize).toBe(1104);
+  it('keeps the HGRPMaterialParams byte layout (1136 bytes)', () => {
+    expect(HGRP_MATERIAL_PARAMS_LAYOUT.byteSize).toBe(1136);
     const actual = Object.fromEntries(
       HGRP_MATERIAL_PARAMS_LAYOUT.fields.map((f) => [f.name, f.offset / 4]),
     );
@@ -1144,7 +1146,7 @@ describe('object frame', () => {
 describe('packHGRPParams', () => {
   it('packs defaults when a preset omits every key', () => {
     const packed = packHGRPParams(HGRP_MATERIAL_PARAMS_LAYOUT, material('CharacterNPR'));
-    expect(packed).toHaveLength(276);
+    expect(packed).toHaveLength(284);
     expect(Array.from(packed.subarray(0, 8))).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
     expect(packed[MATERIAL_PARAMS_F32_INDEX.rim_width]).toBeCloseTo(0.35);
     expect(packed[MATERIAL_PARAMS_F32_INDEX.line_amount]).toBe(300);

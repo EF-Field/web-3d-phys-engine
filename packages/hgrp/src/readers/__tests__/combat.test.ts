@@ -103,9 +103,9 @@ const BATTLE = {
 
 const combat = () => hgrpCombat(BATTLE, (clip) => `${clip.folder}/${clip.clip}`);
 
-// The hooks of a plan that open and close modes
+// The hooks of a plan that open and close modes, but for the ultimate key's exit
 const modeHooks = (plan: ReturnType<typeof hgrpCombatPlan>) =>
-  plan.hooks.filter((hook) => hook.action.kind !== 'changeKey');
+  plan.hooks.filter((hook) => hook.action.kind !== 'changeKey' && hook.on.kind !== 'signal');
 
 describe('hgrpCombat', () => {
   it('chains the attack list, then the skills its combo caches branch off to', () => {
@@ -308,6 +308,7 @@ describe('hgrpCombatPlan', () => {
     expect(changes('ult')).toEqual([
       { at: 'enter', key: 'ultimate', skill: 'ult2', lifetime: { kind: 'seconds', seconds: 60 } },
       { at: 1, key: 'skill', skill: 'sk_end', lifetime: { kind: 'window', until: 8 } },
+      { at: 1, key: 'ultimate', skill: 'sk_end', lifetime: { kind: 'window', until: 8 } },
     ]);
     expect(changes('ult2')).toEqual([
       { at: 1 / 3, key: 'ultimate', skill: 'ult', lifetime: { kind: 'permanent' } },
@@ -327,7 +328,7 @@ describe('hgrpCombatPlan', () => {
     expect(plan.allows.get('ult')).toEqual([{ start: 1, end: 8, skills: ['sk_end'] }]);
   });
 
-  it('casts the signal on the key of a channel that listens for it, but not where a timeline puts it there', () => {
+  it('casts the signal on the key of a channel that listens for it, beside the key a timeline puts it on', () => {
     // The ultimate's loop as the skill key's own channel, the end skill on no key of its own
     const ult = ULT_BATTLE.skills.ult as unknown as { actions: { kind: string }[] };
     const channel = {
@@ -349,6 +350,13 @@ describe('hgrpCombatPlan', () => {
         action: {
           kind: 'changeKey',
           change: { key: 'skill', skill: 'sk_end', lifetime: { kind: 'window', until: 8 } },
+        },
+      },
+      {
+        on: { kind: 'marker', skill: 'ult', at: 1 },
+        action: {
+          kind: 'changeKey',
+          change: { key: 'ultimate', skill: 'sk_end', lifetime: { kind: 'window', until: 8 } },
         },
       },
     ]);
@@ -453,6 +461,42 @@ describe('hgrpCombatPlan', () => {
       on: { kind: 'marker', skill: 'sk_ult', at: 0 },
       action: { kind: 'pauseMode', mode: 'm', lifetime: { kind: 'seconds', seconds: 1.5 } },
     });
+  });
+
+  it('ends the table’s mode with the ultimate key: by its exit skill, or at once without one', () => {
+    const withMode = {
+      ...ULT_BATTLE,
+      modes: [{ id: 'm', layer: 0, attacks: null, commands: null, model: null, locomotion: null }],
+      skills: { ...ULT_BATTLE.skills, out: skill(60, 30, [animation(0, 60, 'Skill01')]) },
+    } as unknown as HGRPBattle;
+    const entered = { kind: 'enter', state: 'mode', id: 'm', cause: 'ult' };
+    const close = { kind: 'closeMode', mode: 'm' };
+    const exits = (plan: ReturnType<typeof hgrpCombatPlan>) =>
+      plan.hooks.filter(
+        ({ on, action }) =>
+          (on.kind === 'enter' && on.state === 'mode') || action.kind === 'closeMode',
+      );
+    const change = (to: string) => ({
+      on: entered,
+      action: {
+        kind: 'changeKey',
+        change: { key: 'ultimate', skill: to, lifetime: { kind: 'owner' } },
+      },
+    });
+
+    const atOnce = hgrpCombatPlan(withMode, { mode: { id: 'm', seconds: 10 } });
+    expect(atOnce.keys.ultimate).toEqual(['ult']);
+    expect(exits(atOnce)).toEqual([
+      change('ultimate_exit'),
+      { on: { kind: 'signal', skill: 'ultimate_exit' }, action: close },
+    ]);
+
+    const bySkill = hgrpCombatPlan(withMode, { mode: { id: 'm', seconds: 10, exit: 'out' } });
+    expect(bySkill.keys.ultimate).toEqual(['ult', 'out']);
+    expect(exits(bySkill)).toEqual([
+      change('out'),
+      { on: { kind: 'enter', state: 'cast', id: 'out' }, action: close },
+    ]);
   });
 
   // Shaped after zhuangfy's ultimate: the buff switching her mode lasts its own time and is

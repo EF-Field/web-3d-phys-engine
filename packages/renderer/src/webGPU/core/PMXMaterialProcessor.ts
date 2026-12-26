@@ -1,5 +1,5 @@
-import { PMXMaterial, PMXTexture } from '@renderer/assets/PMXModel';
-import { BaseMaterial } from '@renderer/material/types';
+import { PMXMaterial, PMXTexture } from '../../assets/PMXModel';
+import { BaseMaterial } from '../../material/types';
 import { AssetDescriptor, assetRegistry } from './AssetRegistry';
 import { BindGroupManager } from './BindGroupManager';
 import { BufferManager } from './BufferManager';

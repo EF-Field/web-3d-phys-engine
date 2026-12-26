@@ -1,5 +1,5 @@
-import { GeometryData, GeometryFactory, GeometryType } from '@renderer/geometry';
-import { PMXModel } from '@renderer/assets/PMXModel';
+import { GeometryData, GeometryFactory, GeometryType } from '../../geometry';
+import { PMXModel } from '../../assets/PMXModel';
 import { BufferManager } from './BufferManager';
 import { ServiceTokens } from './decorators/DIContainer';
 import { Inject, Injectable } from './decorators/inject';

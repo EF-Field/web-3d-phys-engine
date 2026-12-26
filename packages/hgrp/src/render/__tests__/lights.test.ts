@@ -23,7 +23,12 @@ function light(nprType: number, weight: number): LightData {
     range: 4,
     innerCone: 60,
     outerCone: 120,
-    hgrp: { nprType, nprParams: [0.8, 0.1, 0.2, 0.3], falloffExponent: -1, specularIntensity: 1 },
+    shading: {
+      type: nprType,
+      params: [0.8, 0.1, 0.2, 0.3],
+      falloffExponent: -1,
+      specularIntensity: 1,
+    },
   };
 }
 
@@ -34,7 +39,7 @@ describe('the HGRP light rig in the punctual light buffer', () => {
     settings.lights.types.fog = true;
     const families = new MaterialFamilies([createHGRPMaterialFamily(settings)]);
     const out = new Float32Array(SCENE_LIGHT_FLOATS * 4);
-    const plain: LightData = { ...light(0, 1), hgrp: undefined };
+    const plain: LightData = { ...light(0, 1), shading: undefined };
     const lights = [light(1, 0.5), plain, light(4, 0.5)];
     expect(packSceneLights(out, lights, families)).toEqual({ family: 2, scenery: 0 });
     expect(countHGRPLights(settings.lights, lights)).toBe(2);
@@ -54,7 +59,7 @@ describe('the HGRP light rig in the punctual light buffer', () => {
     const families = new MaterialFamilies([createHGRPMaterialFamily(settings)]);
     const out = new Float32Array(SCENE_LIGHT_FLOATS * 4);
     const room: LightData = { ...light(0, 1), lightsScenery: true };
-    const lamp: LightData = { ...room, hgrp: undefined };
+    const lamp: LightData = { ...room, shading: undefined };
     const counts = packSceneLights(out, [room, light(1, 1), lamp], families);
     expect(counts).toEqual({ family: 2, scenery: 2 });
     // The room's light once under the rig's scale, once as it is

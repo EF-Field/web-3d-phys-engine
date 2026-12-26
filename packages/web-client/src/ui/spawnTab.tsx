@@ -10,7 +10,7 @@ import {
   hexToRgb,
   SelectField,
   SliderField,
-} from './hgrp/components/ControlFields';
+} from './workbench/ControlFields';
 
 const TYPES: SpawnableType[] = ['cube', 'sphere', 'cylinder', 'cone', 'torus', 'capsule'];
 

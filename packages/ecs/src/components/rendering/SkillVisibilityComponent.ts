@@ -32,7 +32,7 @@ export interface SkillVisibilityComponentProps {
 const SHOWN: SkillHidden = { model: false, effects: false };
 
 /**
- * The shows and hides a host's skills put on it (the timeline's ShowHideActorAction): while the
+ * The shows and hides a host's skills put on it (windows of their timelines): while the
  * cast its SkillCastComponent reports is inside a hide, its model, its effects or both are not
  * drawn (isDrawn). Nothing is hidden between casts.
  */

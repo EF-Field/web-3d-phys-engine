@@ -1,4 +1,5 @@
 import { speechSampler } from '@animation/facial/lipSync';
+import { soundRandom } from '../../audio/random';
 import { speechOf } from '../../audio/speech';
 import { SpeakerComponent, type SpeechCue } from '../../components/audio/SpeakerComponent';
 import { AnimEventsComponent } from '../../components/rendering/AnimEventsComponent';
@@ -63,9 +64,9 @@ export class SpeakerSystem extends System {
     const rule = voices.rules[name];
     let event = cue.line;
     if (event === undefined) {
-      if (Math.random() >= rule.probability) return;
+      if (soundRandom() >= rule.probability) return;
       if (this.isCooling(speaker, name)) return;
-      let left = Math.random() * lines.reduce((sum, { weight = WEIGHT }) => sum + weight, 0);
+      let left = soundRandom() * lines.reduce((sum, { weight = WEIGHT }) => sum + weight, 0);
       let index = lines.findIndex(({ weight = WEIGHT }) => (left -= weight) < 0);
       if (index < 0) index = lines.length - 1;
       if (index === said.get(name)) index = (index + 1) % lines.length;

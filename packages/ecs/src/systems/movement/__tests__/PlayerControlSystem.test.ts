@@ -86,6 +86,7 @@ describe('PlayerControlSystem', () => {
     );
     const [camera] = world.getEntitiesWithComponents([ActiveCameraTag]);
     CameraModeManager.switchToFollowMode(
+      world,
       camera,
       { target: character.id },
       { yaw: Math.PI / 2, pitch: 0 },

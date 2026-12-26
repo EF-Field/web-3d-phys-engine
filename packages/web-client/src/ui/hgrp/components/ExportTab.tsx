@@ -22,7 +22,12 @@ import {
   stopOperationRecording,
   takeScreenshot,
 } from '../capture';
-import { LazyAccordion, type SectionDefinition, SelectField, SwitchField } from './ControlFields';
+import {
+  LazyAccordion,
+  type SectionDefinition,
+  SelectField,
+  SwitchField,
+} from '../../workbench/ControlFields';
 import { useCapture, useWorkbench } from './hooks';
 import { useMessages } from './messages';
 

@@ -2,6 +2,7 @@ import type { FrameData, RenderData } from '@renderer/frame/types';
 import { globalContainer } from '@renderer/webGPU/core/decorators/DIContainer';
 import { ServiceTokens } from '@renderer/webGPU/core/decorators';
 import type { DrawItem } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
+import { StageGlobals } from '@renderer/webGPU/renderer/frame/stageGlobals';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HGRPDepthPrepassStage } from '../HGRPDepthPrepassStage';
 import { HGRPHairUnderBrowStage } from '../HGRPHairUnderBrowStage';
@@ -58,21 +59,21 @@ function recordingPass(bound: GPUBindGroup[]): GPURenderPassEncoder {
   } as unknown as GPURenderPassEncoder;
 }
 
+// The renderer's own, its frame group a stand-in
+const globals = () => new StageGlobals(() => ({}) as GPUBindGroup);
+
 type Stage = {
   prepare(items: DrawItem[]): Promise<void>;
   encode(pass: GPURenderPassEncoder, items: DrawItem[], frame: FrameData): void;
 };
 
 const STAGES: [string, () => Stage][] = [
-  ['depth prepass', () => new HGRPDepthPrepassStage({ getFrameBindGroup: () => ({}) } as never)],
-  [
-    'hair under the brow',
-    () => new HGRPHairUnderBrowStage({ getFrameBindGroup: () => ({}) } as never, {} as never),
-  ],
+  ['depth prepass', () => new HGRPDepthPrepassStage(globals())],
+  ['hair under the brow', () => new HGRPHairUnderBrowStage(globals(), {} as never)],
   [
     'outline',
     () =>
-      Object.assign(new HGRPOutlineStage({ getFrameBindGroup: () => ({}) } as never), {
+      Object.assign(new HGRPOutlineStage(globals()), {
         hgrpBinder: { ensureOutlineBindGroup: bindingOf },
       }),
   ],
@@ -114,10 +115,7 @@ describe('a material stage between a prepare and its encode', () => {
   }
 
   it('has a hair yield to the eyes for a camera in front of the head only', async () => {
-    const stage = new HGRPHairUnderBrowStage(
-      { getFrameBindGroup: () => ({}) } as never,
-      {} as never,
-    );
+    const stage = new HGRPHairUnderBrowStage(globals(), {} as never);
     Object.assign(stage, { pipelines: { get: () => ({}) }, pipelineRequest: () => ({}) });
     const hair = [draw('hair')];
     await stage.prepare(hair);

@@ -208,6 +208,19 @@ describe('cloth_simulate.wgsl', () => {
     expect((Math.atan2(-lastBone[1], lastBone[0]) * 180) / Math.PI).toBeGreaterThan(limit * 2);
   });
 
+  it('keeps the animated pose where no time passes', async () => {
+    const { rig, world } = await simulate(chainJson(), new Float32Array(0), 3, (job) => {
+      job.dt = 0;
+      job.reset = true;
+    });
+    for (let i = 0; i < rig.particleCount; i++) {
+      const [x, y, z] = position(world, i);
+      expect(x).toBeCloseTo(i * 0.1, 5);
+      expect(y).toBeCloseTo(0, 5);
+      expect(z).toBeCloseTo(0, 5);
+    }
+  });
+
   it('settles a restoring chain knocked aside without ringing', async () => {
     // A weightless chain that restores toward its straight animated shape; one frame the
     // character jumps 0.1 sideways, leaving the chain behind, then it settles

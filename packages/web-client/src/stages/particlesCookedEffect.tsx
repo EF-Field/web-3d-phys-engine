@@ -4,10 +4,11 @@ import { ParticleRenderComponent } from '@ecs/components/rendering/ParticleRende
 import { Entity } from '@ecs/core/ecs/Entity';
 import { World } from '@ecs/core/ecs/World';
 import { openBuildHGRPAssets } from '../app/hgrpAssetSet';
+import type { PackSourcePool } from '../app/buildPackServices';
 import type { VfxCurve, VfxEffect } from '@renderer/assets/vfx/types';
 import { Button } from '@radix-ui/themes';
 import { useFrameTick } from '../ui/useFrameTick';
-import { SelectField, SliderField, SwitchField } from '../ui/hgrp/components/ControlFields';
+import { SelectField, SliderField, SwitchField } from '../ui/workbench/ControlFields';
 import {
   createVfxLibrary,
   listVfxEffects,
@@ -47,14 +48,18 @@ const cooked = {
  * Places the effect entity and starts the default effect. Without an asset manifest (no
  * `assets/hgrp/` checkout) the section stays empty and says why in the tab.
  */
-export async function createCookedEffect(world: World, position: [number, number, number]) {
+export async function createCookedEffect(
+  world: World,
+  position: [number, number, number],
+  workers: PackSourcePool,
+) {
   const entity = world.createEntity('object');
   entity.setLabel('particles_cooked_effect');
   entity.addComponent(world.createComponent(Transform3DComponent, { position }));
   world.addEntity(entity);
   cooked.entity = entity;
   try {
-    cooked.library = await fetchCookedLibrary();
+    cooked.library = await fetchCookedLibrary(workers);
     cooked.effects = await listVfxEffects(cooked.library);
     if (!cooked.effects.includes(cooked.effect)) {
       cooked.effect = cooked.effects[0] ?? '';
@@ -72,8 +77,8 @@ export function setCookedEffectVisible(visible: boolean): void {
   if (render) render.visible = visible;
 }
 
-async function fetchCookedLibrary(): Promise<VfxLibrary> {
-  return createVfxLibrary((await openBuildHGRPAssets()).vfxSource());
+async function fetchCookedLibrary(workers: PackSourcePool): Promise<VfxLibrary> {
+  return createVfxLibrary((await openBuildHGRPAssets(workers)).vfxSource());
 }
 
 /** Loads `name` and plays it from time 0 on the section's entity, replacing what played. */

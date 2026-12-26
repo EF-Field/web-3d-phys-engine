@@ -1,23 +1,17 @@
-import type { HGRPFileLocation } from '@hgrp/assets/manifest';
-import type { HGRPClipBrowse } from '@hgrp/formats/clips';
+import type { AssetManifest } from '@renderer/assets/set/manifest';
 import type { WuwaPreset } from '@wuwa/formats/preset';
 import type { WuwaClipFile } from '@wuwa/prefabs/clips';
+import type { ClipBrowseRow } from '../../ui/workbench/types';
 // The wuwa asset set's manifest: the cooked files under assets/wuwa by path, each with where it
 // is served. Read by the page, the dev server plugin (wuwaAssets.ts) and the deploy tooling alike,
 // so it holds nothing of the DOM or of Vite.
 //
-// It is the HGRP manifest's shape (@hgrp/assets/manifest.ts) without the clip indexes: dev serves
-// every file loose at its own URL; a deployment publishes them as the HGRP deployment does, as
-// sealed packs (@hgrp/assets/pack.ts) with a sealed manifest, and the page reads both through the
-// HGRP asset set's reader.
+// It is the engine's asset manifest (@renderer/assets/set/manifest.ts) with the roster's labels:
+// dev serves every file loose at its own URL; a deployment publishes them as sealed packs
+// (@renderer/assets/set/pack.ts) with a sealed manifest, and the page reads both through the
+// engine's asset set.
 
-export interface WuwaAssetManifest {
-  // Path below the set's root (`changli/changli.glb`) -> its URL, resolved against the manifest's
-  // own, or its place in a pack
-  files: Record<string, HGRPFileLocation>;
-  // A deployment's packs, as URLs resolved against the manifest's, and what fetching each takes
-  packs?: readonly string[];
-  bytes?: readonly number[];
+export interface WuwaAssetManifest extends AssetManifest {
   // What the roster shows of each character, copied from its preset.json, which is too large to
   // fetch for every row
   labels?: Record<string, WuwaCharacterLabel>;
@@ -39,6 +33,10 @@ const SHARED = /^(_materials\/[^/]+\.json|_textures\/.+\.(ktx2|png|hdr))$/;
 const ROSTER = /^roster\.json$/;
 // The models a character carries (preset.json `attachments`), its own or shared, and their presets
 const ATTACHMENTS = /^([^_/][^/]*\/attachments|_attachments)\/.+\.(glb|json)$/;
+// The wardrobe of each body type (the garments worn on its complete body): its index, and each
+// model's preset, glb and clips
+const WARDROBE =
+  /^_wardrobe\/[^/]+\/(index\.json|[^/]+\/(preset\.json|[^/]+\.glb|clips\/(index\.json|[^/]+\.glb)))$/;
 
 export function isWuwaAsset(path: string): boolean {
   return (
@@ -47,7 +45,8 @@ export function isWuwaAsset(path: string): boolean {
     CHARACTER_CLIPS.test(path) ||
     SHARED.test(path) ||
     ROSTER.test(path) ||
-    ATTACHMENTS.test(path)
+    ATTACHMENTS.test(path) ||
+    WARDROBE.test(path)
   );
 }
 
@@ -93,7 +92,7 @@ export interface WuwaClipRow extends WuwaClipFile {
   // Whether it keys the body's root joint, not only cloth, hair or the face
   drivesBody: boolean;
   // Where the clip browser files it; absent from an index cooked before the browse rows
-  browse?: HGRPClipBrowse;
+  browse?: ClipBrowseRow;
 }
 
 export function wuwaCharacters(manifest: WuwaAssetManifest): WuwaCharacterEntry[] {

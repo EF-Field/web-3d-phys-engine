@@ -22,6 +22,7 @@ import { ActiveCameraTag } from '../../components/rendering/camera/ActiveCameraT
 import { BackdropTag } from '../../components/rendering/BackdropTag';
 import {
   type CaptureBackground,
+  type CaptureQuality,
   type CapturedFrame,
   isMatteBackground,
 } from '@renderer/frame/capture';
@@ -51,6 +52,7 @@ import {
 } from '@renderer/frame/types';
 import { GeometryData, GeometryFactory } from '@renderer/geometry/GeometryFactory';
 import { pmxMaterialRouting } from '@renderer/material/types';
+import type { GPUFailure } from '@renderer/webGPU/core/GPUFailure';
 import type { RendererExtensions } from '@renderer/webGPU/core/materialFamily';
 import { createWebGPURenderer } from '@renderer/webGPU/create';
 import { assetRegistry } from '@renderer/webGPU/core/AssetRegistry';
@@ -107,6 +109,8 @@ export interface RenderCapture {
   background: CaptureBackground;
   /** Keep the BackdropTag entities (the floor, a set) under a transparent or keyed background */
   keepBackdrop: boolean;
+  /** How much of the picture to draw (frame/capture.ts); omitted means the full chain */
+  quality?: CaptureQuality;
 }
 
 export class WebGPURenderSystem extends System {
@@ -156,6 +160,7 @@ export class WebGPURenderSystem extends System {
   constructor(
     rootElement: HTMLElement,
     private readonly rendererExtensions: RendererExtensions = {},
+    private readonly onDeviceLost?: (failure: GPUFailure) => void,
     bgImage?: HTMLImageElement,
   ) {
     super('WebGPURenderSystem', SystemPriorities.RENDER, 'render', { clock: 'presentation' });
@@ -204,6 +209,7 @@ export class WebGPURenderSystem extends System {
       'webgpu-renderer',
       this.canvas,
       this.rendererExtensions,
+      this.onDeviceLost,
     );
     this.setRenderer(renderer);
     this.world.onEntityRemoved.subscribe(this.releaseEntity);
@@ -670,7 +676,7 @@ export class WebGPURenderSystem extends System {
    */
   setCapture(capture: RenderCapture | null): void {
     this.capture = capture;
-    this.renderer.setCaptureBackground(capture?.background ?? null);
+    this.renderer.setCaptureBackground(capture?.background ?? null, capture?.quality);
   }
 
   getCapture(): RenderCapture | null {
@@ -810,12 +816,15 @@ export class WebGPURenderSystem extends System {
           );
       mesh.primitives.forEach((primitive, primitiveIndex) => {
         const material = renderComponent.materialOf(primitive.material);
+        // The entity's own triangles of the primitive are a geometry of its own
+        const ownGeometry = renderComponent.geometryOf(instanceIndex, primitiveIndex);
+        const assetGeometryId = gltfGeometryId(assetId, instance.meshIndex, primitiveIndex);
         const draw: RenderData = {
           entityId: entity.numericId,
           type: 'gltf',
           assetId,
-          geometryId: gltfGeometryId(assetId, instance.meshIndex, primitiveIndex),
-          geometryData: primitive.geometry,
+          geometryId: ownGeometry ? `${assetGeometryId}_e${entity.id}` : assetGeometryId,
+          geometryData: ownGeometry ?? primitive.geometry,
           uniformKey,
           worldMatrix,
           normalMatrix,

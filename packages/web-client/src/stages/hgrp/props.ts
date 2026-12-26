@@ -8,7 +8,7 @@ import type { World } from '@ecs/core/ecs/World';
 import { PropEmitterComponent } from '@ecs/components/physics/PropEmitterComponent';
 import { InstanceRenderComponent } from '@ecs/components/rendering/InstanceRenderComponent';
 import type { Entity } from '@ecs/core/ecs/Entity';
-import { createHeatFieldEntity } from '@ecs/entities/areaEffects/heatField';
+import { createWorldEffect } from '@ecs/entities/areaEffects/worldEffect';
 import { createRigidProps, dropProps, retireProps } from '@ecs/entities/rigidProps';
 import { CollisionWorldSystem } from '@ecs/systems/physics/CollisionWorldSystem';
 import { PropWorldSystem } from '@ecs/systems/physics/props/main/PropWorldSystem';
@@ -349,16 +349,20 @@ export type FireSettings = ParamValues<typeof FIRE_PARAMS>;
 export function lightHGRPFire(world: World, fire: FireSettings): void {
   const unit = hgrpStage.globalScale;
   const ground = hgrpGroundUnder(world, hgrpFocus(world), unit);
-  createHeatFieldEntity(world, {
-    at: [ground[0], ground[1], ground[2]],
-    region: {
-      kind: 'cylinder',
-      base: [0, 0, 0],
-      radius: fire.fireRadius * unit,
-      height: fire.fireHeight * unit,
+  createWorldEffect(
+    world,
+    {
+      kind: 'heat',
+      region: {
+        kind: 'cylinder',
+        base: [0, 0, 0],
+        radius: fire.fireRadius,
+        height: fire.fireHeight,
+      },
+      ...HGRP_FIRE_HEAT.skill,
     },
-    ...HGRP_FIRE_HEAT.skill,
-  });
+    { at: [ground[0], ground[1], ground[2]], unit },
+  );
 }
 
 function propWorldOf(world: World): PropWorldSystem | null {

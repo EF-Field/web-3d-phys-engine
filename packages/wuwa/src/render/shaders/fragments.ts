@@ -1,4 +1,4 @@
-import type { ShaderFragmentSource } from '@renderer/webGPU/core/shaders/registry';
+import { type ShaderFragmentSource, shaderFileTree } from '@renderer/webGPU/core/shaders/registry';
 import { WUWA_SHADER_VARIANTS, type WuwaShaderVariant } from '../material/descriptor';
 import { wuwaEffectSlots } from '../material/layers';
 import { wuwaParamsWgsl } from '../material/params';
@@ -10,9 +10,7 @@ import { wuwaFaceShadowBindingsWgsl, wuwaStencilBindingsWgsl } from '../bangsRes
 // Vite expands the glob statically; its options must stay an inline object literal.
 const files = import.meta.glob<string>('./**/*.wgsl', { eager: true, import: 'default' });
 
-const WUWA_SHADER_FILES: ReadonlyMap<string, string> = new Map(
-  Object.entries(files).map(([path, source]) => [path.replace(/^\.\//, ''), source]),
-);
+const WUWA_SHADER_FILES: ReadonlyMap<string, string> = shaderFileTree(files);
 
 export const WUWA_PARAMS_FRAGMENT = 'generated/wuwa_params.wgsl';
 export const WUWA_MATERIAL_BINDINGS_FRAGMENT = 'generated/wuwa_material_bindings.wgsl';

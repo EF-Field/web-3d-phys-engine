@@ -11,7 +11,7 @@ import { createHGRPStage, HGRP_CAMERA, hgrpRendererExtensions } from '..';
 import { endHGRPCutscene, hgrpCutscenes, openHGRPCutscene } from '../cutscene';
 import { hgrpEnvironment } from '../environment';
 import { currentLook } from '../lookPresets';
-import { hgrpScenery, selectHGRPScenery } from '../scenery';
+import { hgrpScenery, openingHGRPScenery, selectHGRPScenery } from '../scenery';
 
 // A room with lights of its own, as the stage's set and as a cutscene's
 const manifest = await fetch(import.meta.env.VITE_HGRP_MANIFEST).then(
@@ -69,7 +69,10 @@ describe.skipIf(!present)('a room', () => {
   afterAll(() => vi.restoreAllMocks());
 
   it('has a light set for each star rating, and leaves the stage as it was', async () => {
+    // The stage opens on a set of its own, which is what has to come back
+    const opening = openingHGRPScenery();
     const before = stage();
+    expect(before.scenery.selected).toBe(opening);
     const counts: Record<string, number> = {};
     await selectHGRPScenery(world, 'scene:gacharoom');
     expect(hgrpScenery.getState()).toMatchObject({ variant: '6', variants: ['6', '5', '4'] });
@@ -81,7 +84,7 @@ describe.skipIf(!present)('a room', () => {
       expect(bloomSettings.intensity).toBe(0.5);
     }
     expect(counts).toEqual({ 6: 12, 5: 11, 4: 11 });
-    await selectHGRPScenery(world, 'none');
+    await selectHGRPScenery(world, opening);
     await frames(5);
     expect(stage()).toEqual(before);
     expect(errors).toEqual([]);

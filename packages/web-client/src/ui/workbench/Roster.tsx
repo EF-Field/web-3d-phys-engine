@@ -2,6 +2,7 @@ import { Badge, Button, IconButton, Switch, TextField, Tooltip } from '@radix-ui
 import { ChevronLeft, Loader2, Search, Users } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { useMessages } from '../hgrp/components/messages';
+import { useBooting } from './LoadProgress';
 
 /** One row of the roster: a character of the set, on stage or not. */
 export interface RosterEntry {
@@ -36,6 +37,18 @@ export interface RosterPanelProps {
   // In place of the character list, given the filter text
   list?: (query: string) => ReactNode;
   placeholder?: string;
+}
+
+/** In place of the rows while the asset set they come from is still opening. */
+export function RosterOpening({ entries }: { entries: readonly unknown[] }) {
+  const booting = useBooting();
+  const t = useMessages().roster;
+  if (!booting || entries.length > 0) return null;
+  return (
+    <div className="hgrp-roster-opening">
+      <Loader2 size={12} className="hgrp-spin" /> {t.opening}
+    </div>
+  );
 }
 
 /**
@@ -122,6 +135,7 @@ export function RosterPanel({
           list(query)
         ) : (
           <div className="hgrp-roster-list">
+            <RosterOpening entries={entries} />
             {filtered.map((entry) => {
               const cls = [
                 'hgrp-roster-item',

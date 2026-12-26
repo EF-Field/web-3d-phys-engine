@@ -79,4 +79,66 @@ describe('wuwaClipGraph', () => {
     expect(body).toBe(2);
     expect(blend).toBeUndefined();
   });
+
+  // The graphs as the stage has played them: a closed clip plain, any other entered again
+  it('builds the graph each kind of clip has played as', () => {
+    const attached = [clip('Stand2', 2, 0), clip('Action', 2, 90), clip('Rib_Action', 1.5, 40)];
+    const source = (wanted: string) => attached.find((candidate) => candidate.name === wanted);
+    expect(wuwaClipGraph(rows, 'Stand2', true, source)).toStrictEqual({
+      name: 'Stand2',
+      root: { kind: 'clip', clip: 'Stand2', loop: true },
+      layers: [],
+    });
+    expect(wuwaClipGraph(rows, 'Action', false, source)).toStrictEqual({
+      name: 'Action',
+      root: { kind: 'clip', clip: 'Action', loop: false },
+      layers: [
+        {
+          name: 'Rib_Action',
+          blending: 'additive',
+          root: { kind: 'clip', clip: 'Rib_Action', loop: false },
+        },
+      ],
+    });
+    expect(wuwaClipGraph(rows, 'Action', true, source)).toStrictEqual({
+      name: 'Action',
+      root: {
+        kind: 'stateMachine',
+        entry: 'Action',
+        states: { Action: { kind: 'clip', clip: 'Action', loop: false } },
+        transitions: [
+          { from: 'Action', to: 'Action', exitTime: 1, duration: 0.25, inertial: true },
+        ],
+      },
+      layers: [
+        {
+          name: 'Rib_Action',
+          blending: 'additive',
+          root: {
+            kind: 'stateMachine',
+            entry: 'Rib_Action',
+            states: { Rib_Action: { kind: 'clip', clip: 'Rib_Action', loop: false } },
+            transitions: [
+              {
+                from: 'Rib_Action',
+                to: 'Rib_Action',
+                exitTime: 2 / 1.5,
+                duration: 0,
+                inertial: false,
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const unsized = (wanted: string) =>
+      wanted === 'Rib_Action' ? clip('Rib_Action', 0, 40) : source(wanted);
+    expect(wuwaClipGraph(rows, 'Action', true, unsized).layers).toStrictEqual([
+      {
+        name: 'Rib_Action',
+        blending: 'additive',
+        root: { kind: 'clip', clip: 'Rib_Action', loop: true },
+      },
+    ]);
+  });
 });

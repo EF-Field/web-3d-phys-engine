@@ -27,13 +27,11 @@ const SET_WET_INTENSITY = 'SetWetIntensity';
  */
 export class WeatherExposureSystem extends System {
   constructor() {
-    super('WeatherExposureSystem', SystemPriorities.ANIMATION_DRIVEN, 'render');
+    super('WeatherExposureSystem', SystemPriorities.WEATHER_EXPOSURE, 'render');
   }
 
   update(deltaTime: number): void {
-    const weather = this.world
-      .getEntitiesWithComponents([WeatherComponent])[0]
-      ?.getComponent<WeatherComponent>(WeatherComponent.componentName);
+    const weather = this.world.single(WeatherComponent);
     const settings = weather?.settings;
     const dt = sceneSettings.shaderClock === undefined ? deltaTime : 0;
 

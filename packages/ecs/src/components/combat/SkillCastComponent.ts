@@ -14,7 +14,7 @@ export type SkillCastEnd = 'completed' | 'interrupted';
 export class SkillCastComponent extends Component {
   static componentName = 'SkillCast';
 
-  // The skill id (HGRP battle.json `skills` key); undefined between casts
+  // The skill id, as the content's reader names skills; undefined between casts
   skill: string | undefined = undefined;
   // The cast is played for its look: its effects show, but it is no act of the character's (a
   // clip played by hand over the graph of one under control)

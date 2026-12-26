@@ -4,7 +4,12 @@ import { useRef, useState } from 'react';
 import type { HGRPMmdBakeSettings, HGRPMmdMotion } from '@hgrp/prefabs/mmdMotion';
 import { openEditor } from '../editor';
 import { playSubjectMmdMotion } from '../store';
-import { LazyAccordion, SectionDefinition, SliderField, SwitchField } from './ControlFields';
+import {
+  LazyAccordion,
+  SectionDefinition,
+  SliderField,
+  SwitchField,
+} from '../../workbench/ControlFields';
 import { useEditor, useWorkbench } from './hooks';
 import { useMessages } from './messages';
 

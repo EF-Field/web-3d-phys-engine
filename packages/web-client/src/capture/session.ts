@@ -1,7 +1,7 @@
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import type { World } from '@ecs/core/ecs/World';
 import { type RenderCapture, WebGPURenderSystem } from '@ecs/systems/rendering/WebGPURenderSystem';
-import type { CapturedFrame } from '@renderer/frame/capture';
+import type { CaptureQuality, CapturedFrame } from '@renderer/frame/capture';
 import { afterPresentedFrames } from '@renderer/frame/presented';
 import { taaSettleFrames } from '@renderer/webGPU/renderer/passes/TAAPass';
 import { PerformanceSystem } from '@ecs/systems/core/PerformanceSystem';
@@ -17,25 +17,58 @@ export function renderSystemOf(world: World): WebGPURenderSystem {
 }
 
 function sameCapture(a: RenderCapture | null, b: RenderCapture | null): boolean {
-  // Plain data: a background kind, a key colour, a flag
-  return JSON.stringify(a) === JSON.stringify(b);
+  // Plain data: a background kind, a key colour, a flag and a quality level. Absent quality is
+  // the full chain, so an explicit `full` is the same capture.
+  const plain = (capture: RenderCapture | null) =>
+    capture && {
+      background: capture.background,
+      keepBackdrop: capture.keepBackdrop,
+      quality: capture.quality ?? 'full',
+    };
+  return JSON.stringify(plain(a)) === JSON.stringify(plain(b));
+}
+
+/** The AA history only has to converge for a full-quality capture. */
+function settleFrames(quality: CaptureQuality): number {
+  return quality === 'full' ? IN_FLIGHT_FRAMES + taaSettleFrames() : 0;
 }
 
 /**
  * Sets what the frames are drawn against, and resolves once the picture shows it: the frames
  * in flight are past and the temporal antialiasing has let go of the old background.
  */
-export async function applyCapture(world: World, capture: RenderCapture | null): Promise<void> {
+export async function applyCapture(
+  world: World,
+  capture: RenderCapture | null,
+  advance: (frames: number) => Promise<void> = afterPresentedFrames,
+): Promise<boolean> {
   const system = renderSystemOf(world);
-  if (sameCapture(system.getCapture(), capture)) return;
+  if (sameCapture(system.getCapture(), capture)) return false;
   system.setCapture(capture);
-  await afterPresentedFrames(IN_FLIGHT_FRAMES + taaSettleFrames());
+  const frames = settleFrames(capture?.quality ?? 'full');
+  if (frames > 0) await advance(frames);
+  return true;
 }
 
-/** The picture of the next frame drawn under `capture`; the capture stays set afterwards. */
-export async function captureStill(world: World, capture: RenderCapture): Promise<CapturedFrame> {
-  await applyCapture(world, capture);
-  return renderSystemOf(world).captureFrame();
+/**
+ * The picture of the next frame drawn under `capture`; the capture stays set afterwards.
+ * `advance` lets a stepped caller supply the frames (no live loop); without it the live loop's
+ * next presented frame is awaited. A stepped full-quality capture waits out temporal convergence
+ * here because its `apply` already stopped after the request rather than settling the scene.
+ */
+export async function captureStill(
+  world: World,
+  capture: RenderCapture,
+  advance?: (frames: number) => Promise<void>,
+): Promise<CapturedFrame> {
+  const step = advance ?? afterPresentedFrames;
+  const changed = await applyCapture(world, capture, step);
+  const quality = capture.quality ?? 'full';
+  if (advance && !changed && quality === 'full') await advance(taaSettleFrames());
+  const system = renderSystemOf(world);
+  const picture = system.captureFrame();
+  if (advance) await advance(1);
+  return picture;
 }
 
 export interface LiveRecordingStats {

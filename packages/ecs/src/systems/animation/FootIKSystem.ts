@@ -11,6 +11,7 @@ import { SkeletonComponent } from '../../components/rendering/SkeletonComponent'
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
 import { CollisionWorldSystem } from '../physics/CollisionWorldSystem';
+import { modelMatrixOf, nodeParents } from './modelPose';
 import { resolveGLTFModel } from './skeletonModel';
 
 // The glTF nodes of a humanoid's legs, left then right, and every node's parent
@@ -50,7 +51,6 @@ export class FootIKSystem extends System {
   private readonly toParent = mat3.create();
   private readonly node = mat4.create();
   private readonly parent = mat4.create();
-  private readonly chain: number[] = [];
   private readonly a = vec3.create();
   private readonly b = vec3.create();
   private readonly c = vec3.create();
@@ -245,32 +245,8 @@ export class FootIKSystem extends System {
 
   /** The node's model-space matrix from the skeleton's local pose (its ancestors composed). */
   private modelMatrix(out: mat4, skeleton: SkeletonComponent, legs: Legs, node: number): mat4 {
-    const chain = this.chain;
-    chain.length = 0;
-    for (let at = node; at >= 0; at = legs.parents[at]) chain.push(at);
-    mat4.identity(out);
-    const t = skeleton.translations!;
-    const r = skeleton.rotations!;
-    const s = skeleton.scales!;
-    for (let i = chain.length - 1; i >= 0; i--) {
-      const n = chain[i];
-      quat.set(this.local, r[n * 4], r[n * 4 + 1], r[n * 4 + 2], r[n * 4 + 3]);
-      vec3.set(this.translation, t[n * 3], t[n * 3 + 1], t[n * 3 + 2]);
-      vec3.set(this.scale, s[n * 3], s[n * 3 + 1], s[n * 3 + 2]);
-      mat4.fromRotationTranslationScale(
-        this.scratchLocal,
-        this.local,
-        this.translation,
-        this.scale,
-      );
-      mat4.multiply(out, out, this.scratchLocal);
-    }
-    return out;
+    return modelMatrixOf(out, skeleton, legs.parents, node);
   }
-
-  private readonly scratchLocal = mat4.create();
-  private readonly translation = vec3.create();
-  private readonly scale = vec3.create();
 
   private legsOf(model: GLTFModel): Legs | null {
     let legs = this.legs.get(model);
@@ -282,10 +258,7 @@ export class FootIKSystem extends System {
         const rig = binding.rig.bones[HUMAN_BONES.indexOf(bone)];
         return rig >= 0 ? binding.nodes[rig] : -1;
       };
-      const parents = new Int32Array(model.nodes.length).fill(-1);
-      model.nodes.forEach((n, index) => {
-        for (const child of n.children) parents[child] = index;
-      });
+      const parents = nodeParents(model.nodes);
       const found: Legs = {
         hips: node('Hips'),
         upper: [node('LeftUpperLeg'), node('RightUpperLeg')],

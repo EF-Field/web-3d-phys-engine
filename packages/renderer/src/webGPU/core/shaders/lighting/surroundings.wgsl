@@ -38,10 +38,11 @@ fn default_lit_in_surroundings(
     view: vec3<f32>,
     world_position: vec3<f32>,
 ) -> vec3<f32> {
-    return default_lit_local_lights(s, view, world_position) + default_lit_indirect(
+    let lit = default_lit_local_lights(s, view, world_position) + default_lit_indirect(
         s,
         view,
         surroundings_irradiance(s.normal),
         surroundings_reflection(world_position, reflect(-view, s.normal), s.roughness),
     );
+    return lit * sample_characters_fill_shadow(world_position, s.normal);
 }

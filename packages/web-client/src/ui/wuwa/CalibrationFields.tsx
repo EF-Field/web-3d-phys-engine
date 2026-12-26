@@ -1,6 +1,7 @@
-import { resetWuwaCalibration, WUWA_CALIBRATION, wuwaCalibration } from '@wuwa/render/calibration';
-import { ParamFields } from '../hgrp/components/ParamFields';
-import { ResetButton } from '../hgrp/components/ControlFields';
+import { resetWuwaCalibration, WUWA_CALIBRATION } from '@wuwa/render/calibration';
+import { wuwaRenderSettings } from '../../stages/wuwa/renderSettings';
+import { ParamFields } from '../workbench/ParamFields';
+import { ResetButton } from '../workbench/ControlFields';
 import { useText } from '../hgrp/components/hooks';
 import type { Text } from '../i18n/text';
 
@@ -21,21 +22,22 @@ const LABELS: Readonly<Record<string, Text>> = {
 export function CalibrationFields({ onChange }: { onChange: () => void }) {
   const tx = useText();
   const labels = Object.fromEntries(Object.entries(LABELS).map(([key, text]) => [key, tx(text)]));
+  const { calibration } = wuwaRenderSettings;
   return (
     <div className="hgrp-field-list">
       <ParamFields
         schema={WUWA_CALIBRATION}
-        values={wuwaCalibration}
+        values={calibration}
         labels={labels}
         onChange={(name, value) => {
-          (wuwaCalibration as Record<string, unknown>)[name] = value;
+          (calibration as Record<string, unknown>)[name] = value;
           onChange();
         }}
       />
       <ResetButton
         label={labels.reset}
         onClick={() => {
-          resetWuwaCalibration();
+          resetWuwaCalibration(calibration);
           onChange();
         }}
       />

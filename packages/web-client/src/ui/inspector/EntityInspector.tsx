@@ -5,7 +5,7 @@ import { IconButton } from '@radix-ui/themes';
 import { Command } from 'cmdk';
 import { RefreshCw, Search } from 'lucide-react';
 import { useState } from 'react';
-import { NumberField, SliderField, SwitchField, Vec3Field } from '../hgrp/components/ControlFields';
+import { NumberField, SliderField, SwitchField, Vec3Field } from '../workbench/ControlFields';
 import { DEGREES_PER_RADIAN, type InspectorField } from './fields';
 import { entityTitle, inspectableEntities, inspectedComponents } from './registry';
 

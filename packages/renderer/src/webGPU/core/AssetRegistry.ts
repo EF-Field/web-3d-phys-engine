@@ -14,10 +14,10 @@
  *   candidate, so one loaded ahead of the entity that will use it stays.
  */
 
-import { GeometryData } from '@renderer/geometry/GeometryFactory';
+import { GeometryData } from '../../geometry/GeometryFactory';
 import { GLTFModel } from '../../assets/GltfModel';
-import { PMXModel } from '@renderer/assets/PMXModel';
-import { WebGPUMaterialDescriptor } from '@renderer/material/types';
+import { PMXModel } from '../../assets/PMXModel';
+import { WebGPUMaterialDescriptor } from '../../material/types';
 import type { CompressedTexture } from '../../assets/ktx2/types';
 import type { RawTexture } from '../../assets/rawTexture';
 

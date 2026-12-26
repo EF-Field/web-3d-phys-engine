@@ -44,4 +44,29 @@ describe('singleClipGraph', () => {
     });
     expect(held.root).toMatchObject({ states: { 'Base.Idle': { loop: false } }, transitions: [] });
   });
+
+  it('replays a bare clip at its end with the transition asked for', () => {
+    const graph = singleClipGraph('action', {
+      loop: true,
+      replay: { blend: 0.25, inertial: true },
+    });
+    expect(graph.root).toStrictEqual({
+      kind: 'stateMachine',
+      entry: 'action',
+      states: { action: { kind: 'clip', clip: 'action', loop: false } },
+      transitions: [{ from: 'action', to: 'action', exitTime: 1, duration: 0.25, inertial: true }],
+    });
+    expect(() => compileAnimGraph(graph)).not.toThrow();
+    const every = singleClipGraph('ribbon', {
+      loop: true,
+      replay: { blend: 0, inertial: false, lengths: 2 },
+    });
+    expect(every.root).toMatchObject({ transitions: [{ exitTime: 2, duration: 0 }] });
+  });
+
+  it('holds a clip asked to replay when playback does not loop', () => {
+    expect(
+      singleClipGraph('action', { loop: false, replay: { blend: 0.25, inertial: true } }).root,
+    ).toStrictEqual({ kind: 'clip', clip: 'action', loop: false });
+  });
 });

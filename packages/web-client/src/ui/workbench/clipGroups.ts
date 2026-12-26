@@ -1,6 +1,6 @@
-import type { HGRPClipBrowse } from '@hgrp/formats/clips';
-import { CLIP_CATEGORIES, type ClipCategoryId, clipCategory } from '../hgrp/clipCategories';
+import { CLIP_CATEGORIES, type ClipCategoryId, clipCategory } from './clipCategories';
 import type { Locale, Text } from '../i18n/text';
+import type { ClipBrowseRow } from './types';
 
 // A clip whose index says nothing of what it is for
 export const UNCATEGORIZED = 'uncategorized';
@@ -13,7 +13,7 @@ export interface BrowsedClip {
   name: string;
   duration?: number;
   drivesBody: boolean;
-  browse?: HGRPClipBrowse;
+  browse?: ClipBrowseRow;
 }
 
 export interface ClipEntry<T> {

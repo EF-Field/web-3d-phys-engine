@@ -4,7 +4,6 @@ import { BindGroupManager } from '@renderer/webGPU/core/BindGroupManager';
 import { GeometryManager } from '@renderer/webGPU/core/GeometryManager';
 import { getOrCreateHGRPMaterialBindGroupLayout, hgrpStencilState } from './HGRPMaterialResources';
 import { MaterialBinder } from '@renderer/webGPU/core/MaterialBinder';
-import { MVPUniformManager, mvpBindingKey } from '@renderer/webGPU/core/MVPUniformManager';
 import {
   RenderPipelineCache,
   RenderPipelineRequest,
@@ -13,12 +12,10 @@ import { createGltfVertexBufferLayout } from '@renderer/webGPU/core/pipeline/ver
 import { hgrpPassShaderId } from './shaderModules';
 import { ShaderManager } from '@renderer/webGPU/core/shaders/ShaderManager';
 import { Inject, ServiceTokens } from '@renderer/webGPU/core/decorators';
-import { WebGPUContext } from '@renderer/webGPU/core/WebGPUContext';
-import { DrawItem, drawBindGroup } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
+import { DrawItem } from '@renderer/webGPU/renderer/frame/DrawListBuilder';
 import type { ForwardStageGlobals } from '@renderer/webGPU/core/materialFamily';
 import type { HGRPRenderSettings } from './settings';
 import { drawGeometryId } from '@renderer/webGPU/core/drawOwnership';
-import { getOrCreateShadingFrameBindGroupLayout } from '@renderer/webGPU/core/shadingResources';
 import { sceneDepthCompare } from '@renderer/frame/sceneDepth';
 
 /**
@@ -83,11 +80,9 @@ export class HGRPHairUnderBrowStage {
   private readonly pipelines = new RenderPipelineCache(() => this.device);
 
   @Inject(ServiceTokens.WEBGPU_DEVICE) private accessor device!: GPUDevice;
-  @Inject(ServiceTokens.WEBGPU_CONTEXT) private accessor context!: WebGPUContext;
   @Inject(ServiceTokens.SHADER_MANAGER) private accessor shaderManager!: ShaderManager;
   @Inject(ServiceTokens.BIND_GROUP_MANAGER) private accessor bindGroupManager!: BindGroupManager;
   @Inject(ServiceTokens.MATERIAL_BINDER) private accessor materialBinder!: MaterialBinder;
-  @Inject(ServiceTokens.MVP_UNIFORM_MANAGER) private accessor mvpUniformManager!: MVPUniformManager;
   @Inject(ServiceTokens.GEOMETRY_MANAGER) private accessor geometryManager!: GeometryManager;
 
   constructor(
@@ -175,54 +170,16 @@ export class HGRPHairUnderBrowStage {
     frameData: FrameData,
     pipelineOf: (item: DrawItem) => GPURenderPipeline,
   ): void {
-    if (items.length === 0) {
-      return;
-    }
-
-    renderPass.setBindGroup(3, this.globals.getFrameBindGroup());
-
-    let boundPipeline: GPURenderPipeline | undefined;
-    let boundMaterialKey: string | undefined;
     let boundStencilRef: number | undefined;
-    let boundGeometryId: string | undefined;
-    let boundMvpKey: string | undefined;
-
-    for (const item of items) {
-      const { renderable } = item;
-      const geometry = item.geometry!;
-
-      const pipeline = pipelineOf(item);
-      if (pipeline !== boundPipeline) {
-        renderPass.setPipeline(pipeline);
-        boundPipeline = pipeline;
-      }
-      if (renderable.materialKey !== boundMaterialKey) {
-        renderPass.setBindGroup(2, drawBindGroup(item));
-        boundMaterialKey = renderable.materialKey;
-      }
-      const stencilRef = yieldRef(renderable, frameData.scene.camera);
-      if (stencilRef !== boundStencilRef) {
+    this.globals.encodeItems(renderPass, items, frameData, {
+      pipelineOf,
+      beforeDraw: ({ renderable }) => {
+        const stencilRef = yieldRef(renderable, frameData.scene.camera);
+        if (stencilRef === boundStencilRef) return;
         renderPass.setStencilReference(stencilRef);
         boundStencilRef = stencilRef;
-      }
-      if (renderable.geometryId !== boundGeometryId) {
-        renderPass.setVertexBuffer(0, geometry.vertexBuffer);
-        renderPass.setIndexBuffer(geometry.indexBuffer, geometry.indexFormat);
-        boundGeometryId = renderable.geometryId;
-      }
-      const mvpKey = mvpBindingKey(renderable, geometry);
-      if (mvpKey !== boundMvpKey) {
-        const mvpBindGroup = this.mvpUniformManager.updateMVPUniforms(
-          renderable,
-          geometry,
-          frameData,
-        );
-        renderPass.setBindGroup(1, mvpBindGroup);
-        boundMvpKey = mvpKey;
-      }
-
-      renderPass.drawIndexed(geometry.indexCount);
-    }
+      },
+    });
   }
 
   private pipelineRequest(
@@ -235,24 +192,12 @@ export class HGRPHairUnderBrowStage {
       key: key,
       describe: () => {
         const shaderModule = this.shaderManager.getShaderModule(shaderId);
-
-        const timeLayout = this.bindGroupManager.getBindGroupLayout('timeBindGroupLayout');
-        const mvpLayout = this.bindGroupManager.getBindGroupLayout('mvpBindGroupLayout');
-        if (!timeLayout || !mvpLayout) {
-          throw new Error('Time/MVP bind group layouts not found for the hair under-brow pipeline');
-        }
-        const hairLayout = getOrCreateHGRPMaterialBindGroupLayout(
-          this.bindGroupManager,
-          material.permutation,
-        );
-        const frameLayout = getOrCreateShadingFrameBindGroupLayout(this.bindGroupManager);
-
         return {
           label: `hgrp_hair_under_brow_pipeline:${key}`,
-          layout: this.device.createPipelineLayout({
-            label: `hgrp_hair_under_brow_pipeline_layout:${shaderId}`,
-            bindGroupLayouts: [timeLayout, mvpLayout, hairLayout, frameLayout],
-          }),
+          layout: this.globals.pipelineLayout(
+            getOrCreateHGRPMaterialBindGroupLayout(this.bindGroupManager, material.permutation),
+            `hgrp_hair_under_brow_pipeline_layout:${shaderId}`,
+          ),
           vertex: {
             module: shaderModule,
             entryPoint: 'vs_main',
@@ -264,11 +209,11 @@ export class HGRPHairUnderBrowStage {
             targets: [
               mode !== 'over'
                 ? {
-                    format: this.context.getSceneColorFormat(),
+                    format: this.globals.colorFormat(),
                     writeMask: mode === 'depth' ? 0 : GPUColorWrite.ALL,
                   }
                 : {
-                    format: this.context.getSceneColorFormat(),
+                    format: this.globals.colorFormat(),
                     blend: {
                       color: {
                         srcFactor: 'constant',
@@ -291,13 +236,13 @@ export class HGRPHairUnderBrowStage {
           depthStencil:
             mode !== 'over'
               ? {
-                  format: this.context.getDepthStencilFormat(),
+                  format: this.globals.depthStencilFormat(),
                   depthWriteEnabled: mode === 'depth',
                   depthCompare: sceneDepthCompare(mode === 'depth' ? 'less' : 'equal'),
                   ...hgrpStencilState('hairYield'),
                 }
               : {
-                  format: this.context.getDepthStencilFormat(),
+                  format: this.globals.depthStencilFormat(),
                   depthWriteEnabled: false,
                   depthCompare: sceneDepthCompare('less'),
                   stencilFront: OVER_BROW_STENCIL,

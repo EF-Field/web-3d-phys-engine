@@ -1,8 +1,8 @@
 import { Loader2 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import type { HGRPPortrait } from '@hgrp/assets/roster';
 import { useMessages } from '../hgrp/components/messages';
 import { Portrait } from '../hgrp/components/Portrait';
+import type { Portrait as PortraitImage } from './types';
 
 /** One character of the strip: on stage, or on its way there. */
 export interface CharacterStripEntry {
@@ -10,7 +10,7 @@ export interface CharacterStripEntry {
   name: string;
   // The hover text
   title: string;
-  portrait: HGRPPortrait | undefined;
+  portrait: PortraitImage | undefined;
   loading: boolean;
 }
 

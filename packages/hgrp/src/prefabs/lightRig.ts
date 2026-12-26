@@ -1,6 +1,6 @@
 import { readJson } from '@renderer/assets/download';
 import { Transform3DComponent } from '@ecs/components/physics/Transform3DComponent';
-import { HGRPLightComponent } from '@ecs/components/rendering/HGRPLightComponent';
+import { LightFamilyDataComponent } from '@ecs/components/rendering/LightFamilyDataComponent';
 import {
   type LightGroupMember,
   LightGroupsComponent,
@@ -19,12 +19,13 @@ import { LightType } from '@renderer/frame/types';
 import { mat4, quat, vec3 } from 'gl-matrix';
 import { srgbToLinear, unityRotation } from '../frames';
 import type { HGRPLightRigBinding, HGRPLightRigFile, HGRPRigLight } from '../formats/lighting';
+import { AuthoredLightComponent } from './AuthoredLightComponent';
 
 import type { HGRPCharacter } from './character';
 
 // The per-character light rig: `lighting.json` next to the model is the character's Character Info
 // light prefab as the asset set has it, copied through by the converter. Loading a character turns
-// it into light entities (LightSource3DComponent + HGRPLightComponent), placed in the character's
+// it into light entities (LightSource3DComponent + LightFamilyDataComponent's `shading`), placed in the character's
 // model space by a SocketComponent, drawn with the character, and lit by a LightGroupsComponent on
 // the character's entity: the engine's systems place, fade and extract them every frame, and this
 // module only translates the file and the page selection.
@@ -199,16 +200,20 @@ function addLight(
   );
   const { x, y, z, w } = light.hgrp.m_lightNPRData;
   entity.addComponent(
-    world.createComponent(HGRPLightComponent, {
-      nprType: light.hgrp.m_lightNPRType,
-      // A fog light's first parameter is its fog alpha, which the group controller sets per
-      // member (m_lightNPRFogAlpha)
-      nprParams: [light.hgrp.m_lightNPRType === NPR_TYPE_FOG ? fogAlpha : x, y, z, w],
-      falloffExponent: light.hgrp.m_falloffExponent,
-      specularIntensity: light.specularIntensity,
-      authoredIntensity: intensity,
+    world.createComponent(LightFamilyDataComponent, {
+      data: {
+        shading: {
+          type: light.hgrp.m_lightNPRType,
+          // A fog light's first parameter is its fog alpha, which the group controller sets per
+          // member (m_lightNPRFogAlpha)
+          params: [light.hgrp.m_lightNPRType === NPR_TYPE_FOG ? fogAlpha : x, y, z, w],
+          falloffExponent: light.hgrp.m_falloffExponent,
+          specularIntensity: light.specularIntensity,
+        },
+      },
     }),
   );
+  entity.addComponent(world.createComponent(AuthoredLightComponent, { intensity }));
   world.addEntity(entity);
   return entity.id;
 }

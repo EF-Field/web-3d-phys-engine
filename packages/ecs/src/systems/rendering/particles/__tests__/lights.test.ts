@@ -28,7 +28,7 @@ function lit(light: Partial<VfxLight>, animate = false): VfxEffect {
       spotAngle: 30,
       innerSpotAngle: 20,
       specularIntensity: 1,
-      npr: { type: 1, params: [-0.2, 0, 0, 0], falloffExponent: 2 },
+      shading: { type: 1, params: [-0.2, 0, 0, 0], falloffExponent: 2 },
       ...light,
     },
   ];
@@ -65,9 +65,9 @@ describe('effect lights', () => {
     expect(light.direction[0]).toBeCloseTo(1);
     expect(light.direction[2]).toBeCloseTo(0);
     expect([light.innerCone, light.outerCone, light.range]).toEqual([20, 30, 5]);
-    expect(light.hgrp).toEqual({
-      nprType: 1,
-      nprParams: [-0.2, 0, 0, 0],
+    expect(light.shading).toEqual({
+      type: 1,
+      params: [-0.2, 0, 0, 0],
       falloffExponent: 2,
       specularIntensity: 1,
     });
@@ -76,7 +76,7 @@ describe('effect lights', () => {
   it('takes the fields its clip keys, and is off at intensity 0 or disabled', () => {
     const [light] = lightsAt(lit({}, true), 0.5);
     expect(light.intensity).toBeCloseTo(5);
-    expect(light.hgrp?.nprParams[0]).toBeCloseTo(0.5);
+    expect(light.shading?.params[0]).toBeCloseTo(0.5);
     expect(lightsAt(lit({}, true), 0)).toEqual([]);
     expect(lightsAt(lit({ enabled: false }), 0.1)).toEqual([]);
   });

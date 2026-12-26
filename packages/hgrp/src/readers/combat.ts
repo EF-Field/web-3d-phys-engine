@@ -78,6 +78,9 @@ const SLOT_KEYS: Readonly<Record<string, SkillKey>> = {
 // AbilitySystem.Event.OnAddedBuff: the event a signal's listener hears
 const ON_ADDED_BUFF = 'onAddedBuff';
 
+// The instant skill the ultimate key casts to close the mode its ultimate opened
+const ULTIMATE_EXIT = 'ultimate_exit';
+
 type TimelineAction<K extends HGRPSkillAction['kind']> = Extract<HGRPSkillAction, { kind: K }>;
 
 /**
@@ -231,6 +234,20 @@ const animated = (battle: HGRPBattle, id: string) => {
   return skill !== undefined && playedAnimations(battle, skill).length > 0;
 };
 
+// The clips of montages the export leaves without one, by template and montage: each the clip of
+// the character's pool the montage is named for, as long as the skill playing it
+const MONTAGE_CLIPS: Readonly<Record<string, Readonly<Record<string, HGRPMontageClip>>>> = {
+  chr_0030_zhuangfy: {
+    ComboSkillUlt: {
+      clip: 'A_actor_zhuangfy_battle_combo_skill_ult',
+      folder: 'zhuangfy',
+      length: 197 / 30,
+      humanoid: true,
+      loop: false,
+    },
+  },
+};
+
 // What each of a skill's animation actions plays: the single clip of its montage (undefined
 // for a sequence montage), and the clip seconds it plays — the next action takes over where it
 // starts, the last plays to its end or that of the stretch the cast plays
@@ -241,7 +258,10 @@ function playedParts(battle: HGRPBattle, id: string) {
   return animations.map((action, k) => {
     const montage = battle.montages[action.montage];
     if (!montage) throw new Error(`[hgrp] skill ${id}: no montage ${action.montage}`);
-    const clip = montage.kind === 'clip' ? montage.clips.main : undefined;
+    const clip =
+      montage.kind === 'clip'
+        ? (montage.clips.main ?? MONTAGE_CLIPS[battle.templateId]?.[action.montage])
+        : undefined;
     const next = animations[k + 1];
     const until = next ? next.start : Math.min(action.end, end);
     const played = ((until - action.start) / skill.frameRate) * action.playbackSpeed;
@@ -420,6 +440,11 @@ export function hgrpCombatPlan(
   }
   for (const def of modes)
     for (const [key, id] of Object.entries(def.keys ?? {})) reach(key as SkillKey, id);
+  if (ultimate && state?.mode && modes.some((def) => def.id === state.mode!.id)) {
+    const { exit } = state.mode;
+    if (exit) reach('ultimate', exit);
+    hooks.push(...modeExit(battle, state.mode, ultimate));
+  }
   if (ultimate) {
     for (const { key, skill, seconds } of state?.keys ?? []) {
       const length = new SkillValues(skillOf(battle, ultimate)).entry(seconds.blackboard);
@@ -548,6 +573,32 @@ export function hgrpCombatPlan(
     allows,
     notes,
   };
+}
+
+// The ultimate key ending the mode `ultimate` opened, while it is on: it casts the mode's exit
+// skill, which closes the mode as it begins unless its timeline does so itself, or, without one,
+// a signal that closes it. A mode another skill opened leaves the key to the ultimate
+function modeExit(
+  battle: HGRPBattle,
+  { id, exit }: NonNullable<HGRPUltimateState['mode']>,
+  ultimate: string,
+): CombatHook[] {
+  const change: CombatHook = {
+    on: { kind: 'enter', state: 'mode', id, cause: ultimate },
+    action: {
+      kind: 'changeKey',
+      change: { key: 'ultimate', skill: exit ?? ULTIMATE_EXIT, lifetime: { kind: 'owner' } },
+    },
+  };
+  const close = { kind: 'closeMode', mode: id } as const;
+  if (!exit) return [change, { on: { kind: 'signal', skill: ULTIMATE_EXIT }, action: close }];
+  const closes = Object.entries(battle.modeBuffs).some(
+    ([buff, { modes }]) =>
+      modes.includes(id) && buffEvents(battle, new Set([exit]), buff).finishes.length > 0,
+  );
+  return closes
+    ? [change]
+    : [change, { on: { kind: 'enter', state: 'cast', id: exit }, action: close }];
 }
 
 function marker(skill: string, at: number): CombatEvent {
@@ -1289,8 +1340,8 @@ function slotChange(
 
 // A channel's end on its own key (ChannelingCastingAction, whose data the export leaves out):
 // while a listener of skill `id` waits for `signal` to jump to its end, and the cast lets the
-// signal in, the key that cast `id` casts the signal — pressed again, it ends the channel. Not
-// where the timeline puts the signal on a key itself (a changeSkill: liino's ultimate)
+// signal in, the key that cast `id` casts the signal — pressed again, it ends the channel —
+// beside any other key the timeline itself puts the signal on (liino's ultimate: the skill key)
 function channelEnd(
   skill: HGRPSkill,
   id: string,
@@ -1298,7 +1349,6 @@ function channelEnd(
   listen: TimelineAction<'listen'>,
   signal: string,
 ): CombatHook | undefined {
-  if (actionsOf(skill, 'changeSkill').some((change) => change.skill === signal)) return undefined;
   const lets = actionsOf(skill, 'allowNext').some(
     (allow) =>
       allow.skills.includes(signal) && allow.start <= listen.start && listen.start < allow.end,

@@ -1,4 +1,4 @@
-import type { GLTFModel } from '@renderer/assets/GltfModel';
+import type { GLTFModel, GLTFPrimitiveMaterial } from '@renderer/assets/GltfModel';
 import {
   type HGRPCharacterFlags,
   type HGRPMaterialDescriptor,
@@ -20,13 +20,25 @@ export interface HGRPShadingState {
   >;
 }
 
-/** The model's HGRP materials, one per material key, by name. */
-export function hgrpMaterialsOf(model: GLTFModel): HGRPMaterialDescriptor[] {
+/**
+ * The model's HGRP materials, one per material key, by name; with `drawn`, only those of the mesh
+ * instances it holds for.
+ */
+export function hgrpMaterialsOf(
+  model: GLTFModel,
+  drawn?: (instance: number, material: GLTFPrimitiveMaterial) => boolean,
+): HGRPMaterialDescriptor[] {
   const byKey = new Map<string, HGRPMaterialDescriptor>();
-  for (const mesh of model.meshes) {
+  const meshes = drawn
+    ? model.instances.map(({ meshIndex }, instance) => ({
+        mesh: model.meshes[meshIndex],
+        instance,
+      }))
+    : model.meshes.map((mesh) => ({ mesh, instance: -1 }));
+  for (const { mesh, instance } of meshes) {
     for (const primitive of mesh.primitives) {
       const material = primitive.material;
-      if (material?.materialType === 'hgrp') {
+      if (material?.materialType === 'hgrp' && (!drawn || drawn(instance, material))) {
         byKey.set(material.materialKey, material as HGRPMaterialDescriptor);
       }
     }

@@ -1,26 +1,33 @@
 import type { WeatherPreview } from '@ecs/components/environment/WeatherComponent';
+import {
+  definedFields,
+  flagParam,
+  indexOrNameParam,
+  numberParam,
+  parseStageRequest,
+  type StageRequest,
+} from '../request';
 
-// What the HGRP page shows, as a URL query or a `window.hgrp.apply()` argument: the one
-// vocabulary an automated client (a screenshot comparison, a VFX test) drives the stage with.
-// Every field is optional; an absent field leaves that part of the stage as it is.
+// What the HGRP page shows, as a URL query or a `window.hgrp.apply()` argument: the vocabulary of
+// every character stage (../request.ts: char, wear, clip, t, part, view, cam, lift, clock, ui)
+// and what is this stage's own. Every field is optional; an absent field leaves that part of the
+// stage as it is.
 //
-//   char=pelica,laevat     characters on stage, by folder; the first is focused
+//   char=pelica,laevat     the first is focused
+//   wear=<item>[,<item>]   item ids are azur_109002/outfit, each character taking the items its own
+//                          wardrobe has (its own hair stays on where none is named);
+//                          wear=none puts their own clothes back on
 //   clip=3 | clip=<name>   the n-th own clip, or a clip of the pool by name (own first)
 //   state=1 | state=<name> which of the Animator states sharing the clip its effects are
 //                          those of: the n-th, or by path or dotted tail (Weapon.FromEquip)
 //   t=1.25                 animation time in seconds; the playback pauses there
 //   cutscene=<id>          a cutscene of the set plays, over whoever is on stage; with t, it holds
 //                          that time
-//   view=front|...|face    a camera preset (ui/camera/views.ts), landed without a transition
-//   cam=az,el,dist[,x,y,z] an explicit orbit pose, degrees and world units; overrides view
 //   look=studio|...        a look preset (lookPresets.ts)
 //   hdri=<id>              an environment HDRI (environment.ts)
 //   scenery=<id>|none      a set the characters stand in (scenery.ts), or the bare floor
 //   sceneryVariant=<id>    which state of it, of a set with several (a room's star rating)
 //   page=overview|...      the Character Info page the light rigs are lit for
-//   clock=3.0 | clock=live the shader clock frozen at this many seconds (time-driven effects),
-//                          or running again
-//   ui=0                   every overlay hidden
 //   scale=4                the layout's global scale
 //   refined=1              weapons in their max-refinement variant (at load)
 //   weave=0                garments' bone chains left as authored, not woven into a net
@@ -38,35 +45,19 @@ import type { WeatherPreview } from '@ecs/components/environment/WeatherComponen
 //                          without battle data), its squad the others on stage; control=none
 //                          lets go
 
-export interface HGRPCameraPose {
-  // Degrees
-  azimuth: number;
-  elevation: number;
-  // World units
-  distance: number;
-  target?: [number, number, number];
-}
-
 export interface HGRPControlRequest {
   character: string;
   bodyType?: string;
 }
 
-export interface HGRPSceneRequest {
-  characters?: string[];
-  clip?: number | string;
+export interface HGRPSceneRequest extends StageRequest {
   state?: number | string;
-  time?: number;
   cutscene?: string;
-  view?: string;
-  camera?: HGRPCameraPose;
   look?: string;
   hdri?: string;
   scenery?: string;
   sceneryVariant?: string;
   page?: string;
-  clock?: number | 'live';
-  ui?: boolean;
   scale?: number;
   refined?: boolean;
   weave?: boolean;
@@ -77,37 +68,10 @@ export interface HGRPSceneRequest {
   control?: HGRPControlRequest | 'none';
 }
 
-function number(raw: string | null): number | undefined {
-  if (raw === null || raw.trim() === '') return undefined;
-  const value = Number(raw);
-  if (!Number.isFinite(value)) throw new Error(`not a number: "${raw}"`);
-  return value;
-}
-
-function flag(raw: string | null): boolean | undefined {
-  if (raw === null) return undefined;
-  return raw === '1' || raw === 'true';
-}
-
-function cameraPose(raw: string | null): HGRPCameraPose | undefined {
-  if (raw === null) return undefined;
-  const values = raw.split(',').map((part) => number(part));
-  if ((values.length !== 3 && values.length !== 6) || values.some((value) => value === undefined)) {
-    throw new Error(`cam must be az,el,dist or az,el,dist,x,y,z: "${raw}"`);
-  }
-  const [azimuth, elevation, distance, x, y, z] = values as number[];
-  return {
-    azimuth,
-    elevation,
-    distance,
-    target: values.length === 6 ? [x, y, z] : undefined,
-  };
-}
-
 function weatherPreview(raw: string | null): WeatherPreview | 'off' | undefined {
   if (raw === null) return undefined;
   if (raw === 'off') return 'off';
-  const values = raw.split(',').map((part) => number(part));
+  const values = raw.split(',').map((part) => numberParam(part));
   if (![2, 4, 5].includes(values.length) || values.some((value) => value === undefined)) {
     throw new Error(`weather must be rain,wet[,soak,y[,snow]] or off: "${raw}"`);
   }
@@ -127,39 +91,24 @@ function controlRequest(raw: string | null): HGRPControlRequest | 'none' | undef
 export function parseHGRPSceneRequest(search: string): HGRPSceneRequest {
   const params = new URLSearchParams(search);
   const text = (name: string) => params.get(name) ?? undefined;
-  const clip = text('clip');
-  const state = text('state');
-  const request: HGRPSceneRequest = {
-    characters: text('char')
-      ?.split(',')
-      .map((name) => name.trim())
-      .filter(Boolean),
-    clip: clip === undefined ? undefined : /^\d+$/.test(clip) ? Number(clip) : clip,
-    state: state === undefined ? undefined : /^\d+$/.test(state) ? Number(state) : state,
-    time: number(params.get('t')),
+  return definedFields<HGRPSceneRequest>({
+    ...parseStageRequest(params),
+    state: indexOrNameParam(params.get('state')),
     cutscene: text('cutscene'),
-    view: text('view'),
-    camera: cameraPose(params.get('cam')),
     look: text('look'),
     hdri: text('hdri'),
     scenery: text('scenery'),
     sceneryVariant: text('sceneryVariant'),
     page: text('page'),
-    clock: params.get('clock') === 'live' ? 'live' : number(params.get('clock')),
-    ui: flag(params.get('ui')),
-    scale: number(params.get('scale')),
-    refined: flag(params.get('refined')),
-    weave: flag(params.get('weave')),
-    maxPotential: flag(params.get('maxpotential')),
+    scale: numberParam(params.get('scale')),
+    refined: flagParam(params.get('refined')),
+    weave: flagParam(params.get('weave')),
+    maxPotential: flagParam(params.get('maxpotential')),
     weather: weatherPreview(params.get('weather')),
-    rain: number(params.get('rain')),
-    snow: number(params.get('snow')),
+    rain: numberParam(params.get('rain')),
+    snow: numberParam(params.get('snow')),
     control: controlRequest(params.get('control')),
-  };
-  for (const key of Object.keys(request) as (keyof HGRPSceneRequest)[]) {
-    if (request[key] === undefined) delete request[key];
-  }
-  return request;
+  });
 }
 
 let pageRequest: HGRPSceneRequest | undefined;

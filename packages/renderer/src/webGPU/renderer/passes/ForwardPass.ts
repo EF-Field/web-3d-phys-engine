@@ -10,7 +10,8 @@ import type {
   MaterialFamilies,
   MaterialFamily,
 } from '../../core/materialFamily';
-import { MVPUniformManager, mvpBindingKey } from '../../core/MVPUniformManager';
+import { MVPUniformManager } from '../../core/MVPUniformManager';
+import { DrawBindings } from '../frame/encodeDrawItems';
 import { PipelineFactory } from '../../core/pipeline/PipelineFactory';
 import { PMXAnimationBufferManager } from '../../core/PMXAnimationBufferManager';
 import { PMXMaterialProcessor } from '../../core/PMXMaterialProcessor';
@@ -49,9 +50,8 @@ interface FrameResources {
 interface EncodeStateCache {
   pipelineKey?: string;
   materialKey?: string;
-  geometryId?: string;
-  mvpKey?: string;
   stencilRef?: number;
+  draws: DrawBindings;
 }
 
 /**
@@ -245,7 +245,7 @@ export class ForwardPass {
     // the characters excepted. The stages bind their own pipeline/groups and stencil reference,
     // so the transparent walk starts from a fresh state cache.
     encodeStages('beforeOpaque', renderPass);
-    this.encode(renderPass, opaque, frameData, frame, {});
+    this.encode(renderPass, opaque, frameData, frame, this.encodeState());
     this.stages.instanceStage.encode(
       renderPass,
       instanced,
@@ -307,12 +307,12 @@ export class ForwardPass {
       this.gpuPassTimer.timestampWrites(commandEncoder, 'transparent'),
     );
     this.setFrameBindGroups(transparentPass);
-    this.encode(transparentPass, transparent, frameData, frame, {});
+    this.encode(transparentPass, transparent, frameData, frame, this.encodeState());
     encodeStages('afterTransparent', transparentPass);
 
     if (distortion.length === 0) {
-      this.encode(transparentPass, afterDistortion, frameData, frame, {});
-      this.encode(transparentPass, late, frameData, frame, {});
+      this.encode(transparentPass, afterDistortion, frameData, frame, this.encodeState());
+      this.encode(transparentPass, late, frameData, frame, this.encodeState());
       transparentPass.end();
       return;
     }
@@ -329,9 +329,9 @@ export class ForwardPass {
       this.gpuPassTimer.timestampWrites(commandEncoder, 'distortion'),
     );
     this.setFrameBindGroups(distortionPass);
-    this.encode(distortionPass, distortion, frameData, frame, {});
-    this.encode(distortionPass, afterDistortion, frameData, frame, {});
-    this.encode(distortionPass, late, frameData, frame, {});
+    this.encode(distortionPass, distortion, frameData, frame, this.encodeState());
+    this.encode(distortionPass, afterDistortion, frameData, frame, this.encodeState());
+    this.encode(distortionPass, late, frameData, frame, this.encodeState());
     distortionPass.end();
   }
 
@@ -470,6 +470,11 @@ export class ForwardPass {
     frame.materials.set(source.materialKey, bindings);
   }
 
+  // A walk starts from no bound state
+  private encodeState(): EncodeStateCache {
+    return { draws: new DrawBindings(this.mvpUniformManager) };
+  }
+
   /**
    * Encode phase: fully synchronous state-cached walk over one ordered draw list.
    */
@@ -502,23 +507,9 @@ export class ForwardPass {
 
       this.bindMaterial(renderPass, renderable.materialKey, frame, cache);
 
-      if (renderable.geometryId !== cache.geometryId) {
-        renderPass.setVertexBuffer(0, geometry.vertexBuffer);
-        renderPass.setIndexBuffer(geometry.indexBuffer, geometry.indexFormat);
-        cache.geometryId = renderable.geometryId;
-      }
-
+      cache.draws.bindGeometry(renderPass, renderable, geometry);
       // uniformKey contract: equal key ⇒ identical matrices, so write and bind skip together
-      const mvpKey = mvpBindingKey(renderable, geometry);
-      if (mvpKey !== cache.mvpKey) {
-        const mvpBindGroup = this.mvpUniformManager.updateMVPUniforms(
-          renderable,
-          geometry,
-          frameData,
-        );
-        renderPass.setBindGroup(1, mvpBindGroup);
-        cache.mvpKey = mvpKey;
-      }
+      cache.draws.bindTransform(renderPass, renderable, geometry, frameData);
 
       renderPass.drawIndexed(geometry.indexCount);
     }
@@ -561,8 +552,7 @@ export class ForwardPass {
     }
     this.stages.particleStage.encode(renderPass, item);
     cache.pipelineKey = undefined;
-    cache.geometryId = undefined;
-    cache.mvpKey = undefined;
+    cache.draws.invalidate();
   }
 
   /**

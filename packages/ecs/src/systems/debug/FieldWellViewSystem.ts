@@ -13,7 +13,7 @@ import type { Entity } from '../../core/ecs/Entity';
 import { System } from '../../core/ecs/System';
 import type { Vec3 } from '../../types/types';
 import { rgba } from '../../utils/color';
-import { PropActionSystem } from '../physics/PropActionSystem';
+import { PropActionsComponent } from '../../components/physics/PropActionsComponent';
 import { ball } from './StrikeViewSystem';
 
 // Linear colours and opacities of a well's mark and of the calm about it
@@ -30,7 +30,7 @@ const FARTHEST = 5;
 
 /**
  * Shows where the force fields bring what they reach to rest, a debug view (DEBUG_VIEWS): a mark
- * on each well of the field the props lie in (PropActionSystem's holds, summed), and about it the
+ * on each well of the field the props lie in (PropActionsComponent's holds, summed), and about it the
  * calm, the room where the fields and gravity together accelerate less than a tenth of gravity —
  * an ellipsoid, as the field is straight about the well: long where it draws back weakly, a
  * sliver where it draws back hard. Worked out anew each frame from the fields as they are, so it
@@ -44,14 +44,8 @@ export class FieldWellViewSystem extends System {
   }
 
   update(): void {
-    const holds = this.world.getSystem<PropActionSystem>(
-      PropActionSystem.systemName,
-      SystemPriorities.PROP_ACTIONS,
-    )?.actions.holds;
-    const unit =
-      this.world
-        .getEntitiesWithComponents([WorldActionsComponent])[0]
-        ?.tryGetComponent(WorldActionsComponent)?.unit ?? 1;
+    const holds = this.world.single(PropActionsComponent)?.actions.holds;
+    const unit = this.world.single(WorldActionsComponent)?.unit ?? 1;
     const gravity = Physics.const.GRAVITY * unit;
     const field = Physics.Field.sum(holds ?? []);
     const wells = Physics.Field.wells(field, gravity);

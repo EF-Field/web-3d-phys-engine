@@ -140,7 +140,7 @@ export function getOrCreateCharacterShadowCutoutBindGroupLayout(
 }
 
 // The group of a depth-only pass's clip pipeline that binds the material family's clip
-// (MaterialFamily.depth clipLayout / bindClip).
+// (MaterialFamily.depth.clip: layout / bind).
 export const DEPTH_CLIP_GROUP = 3;
 
 // A pipeline layout's group indices are dense, so a pass whose dissolve pipeline uses group 3

@@ -1,4 +1,5 @@
 import type { HGRPCharacter } from '@hgrp/prefabs/character';
+import { isHGRPOwnOutfit } from '@hgrp/prefabs/dress';
 import {
   addHGRPCloud,
   AIR_WAVE_PARAMS,
@@ -14,9 +15,12 @@ import {
 import { paramDefaults } from '@renderer/params/schema';
 import { endClipOver } from '@ecs/entities/clipPlayback';
 import { AnimGraphComponent } from '@ecs/components/rendering/AnimGraphComponent';
+import { MeshRenderComponent } from '@ecs/components/rendering/render/MeshRenderComponent';
+import type { Entity } from '@ecs/core/ecs/Entity';
 import { World } from '@ecs/core/ecs/World';
 import { PROP_RATES, type PropRate } from '@ecs/systems/physics/props/protocol';
 import { PropWorldSystem } from '@ecs/systems/physics/props/main/PropWorldSystem';
+import { isMobileDevice } from '@ecs/utils/platform';
 import { SystemPriorities } from '@ecs/constants/systemPriorities';
 import { extractLights } from '@ecs/systems/rendering/lightExtraction';
 import { AnimationClip } from '@animation/clip/types';
@@ -54,6 +58,7 @@ import {
   selectHGRPEnvironment,
   setHGRPSky,
 } from '../../stages/hgrp/environment';
+import { setHGRPEffects } from '../../stages/hgrp/effects';
 import { hgrpWeather, hgrpWind } from '../../stages/hgrp/weather';
 import {
   addHGRPAttractor,
@@ -78,7 +83,11 @@ import {
   type StrikeViewSettings,
 } from '../../stages/hgrp/strikeView';
 import type { WeatherComponent } from '@ecs/components/environment/WeatherComponent';
-import { HGRP_SCENERY, type HGRPSceneryId, selectHGRPScenery } from '../../stages/hgrp/scenery';
+import {
+  type HGRPSceneryId,
+  lookOfHGRPScenery,
+  selectHGRPScenery,
+} from '../../stages/hgrp/scenery';
 import {
   addHGRPEnemy,
   type EnemySettings,
@@ -213,6 +222,13 @@ import {
   leaveHGRPPreviewEyes,
 } from '../../stages/hgrp/previewEyes';
 import { hgrpCutscenes } from '../../stages/hgrp/cutscene';
+import {
+  isHGRPWardrobePending,
+  leaveHGRPWardrobe,
+  setHGRPBodyPart,
+  wearHGRPItems,
+} from '../../stages/hgrp/wardrobe';
+import type { Outfit } from '@ecs/wardrobe/outfit';
 import { cameraViews } from '../camera/views';
 import type { Text } from '../i18n/text';
 import { frameSampleStore } from './frameSample';
@@ -223,15 +239,21 @@ import {
   workbenchWorld,
 } from '../workbench/world';
 import { motionFileId } from './motionFile';
+import {
+  hgrpBodyPart,
+  type HGRPSharedBody,
+  readHGRPSharedBodies,
+} from '../../stages/hgrp/sharedBodies';
 import { keepEqual } from './keepEqual';
-import { connectPreferences } from './preferences';
+import { connectPreferences, preferences } from './preferences';
 import { isUIHidden, onUIHiddenChange } from '../visibility';
 
-const INSPECTOR_TABS = [
+// In the order the inspector shows them
+export const INSPECTOR_TABS = [
   'stage',
+  'scene',
   'character',
   'camera',
-  'scene',
   'physics',
   'mmd',
   'export',
@@ -249,11 +271,31 @@ export interface WorkbenchCharacter {
   label: string;
   name: Text;
   portrait: HGRPPortrait | undefined;
+  // One of the wardrobe's base bodies (HGRPStageCharacter.baseBody)
+  baseBody: boolean;
   onStage: boolean;
   loading: boolean;
   focused: boolean;
   hasWeapons: boolean;
   weaponVisible: boolean;
+  // What it wears from its wardrobe, and whether a change of it is still loading
+  outfit: Outfit | undefined;
+  dressing: boolean;
+  // Whether it is dressed from the wardrobe at all, not drawn as the set has it
+  dressed: boolean;
+  // Whether its bone cloth runs where the user has not said
+  clothByDefault: boolean;
+}
+
+/** The base body every character of a build shares. */
+export interface WorkbenchBody {
+  id: string;
+  slots: {
+    slot: string;
+    // The item that stands in for this piece of it; '' for the body's own
+    part: string;
+    items: { id: string; source: string }[];
+  }[];
 }
 
 export interface WorkbenchClip {
@@ -323,10 +365,14 @@ export interface WorkbenchLayoutState {
   fpsVisible: boolean;
   // Ticks a simulated second the loose props are stepped at
   physicsRate: PropRate;
-  // The bone cloth under clips borrowed from another character (own clips never simulate it)
-  clothOwnClips: boolean;
-  clothBorrowedClips: boolean;
+  // Whether the bone cloth simulates under a character's own clips, and under clips borrowed from
+  // another character, as the user set it; unset, while a character is drawn in parts, phones aside
+  // (applyHGRPPartsCloth)
+  ownClipsCloth: boolean | undefined;
+  borrowedClipsCloth: boolean | undefined;
   stateMachineOpen: boolean;
+  // The set the page opens on, as the user chose it; unset, the stage's own
+  openingScenery: HGRPSceneryId | 'none' | undefined;
 }
 
 const LAYOUT_STORAGE_KEY = 'hgrp-workbench-layout-v2';
@@ -341,13 +387,13 @@ function layoutDefaults(): WorkbenchLayoutState {
     transportOpen: true,
     inspectorOpen: false,
     inspectorTab: 'stage',
-    fpsVisible: true,
+    // Timing the GPU's passes reads a buffer back every frame: a phone does it only when asked
+    fpsVisible: !isMobileDevice(),
     physicsRate: 30,
-    // Off until the user turns it on: the cloth is a GPU pass of its own, which a phone cannot
-    // spare
-    clothOwnClips: false,
-    clothBorrowedClips: false,
+    ownClipsCloth: undefined,
+    borrowedClipsCloth: undefined,
     stateMachineOpen: true,
+    openingScenery: undefined,
   };
 }
 
@@ -379,16 +425,19 @@ function readLayoutMemory(): WorkbenchLayoutState {
       physicsRate: PROP_RATES.includes(parsed.physicsRate as PropRate)
         ? (parsed.physicsRate as PropRate)
         : defaults.physicsRate,
-      clothOwnClips:
-        typeof parsed.clothOwnClips === 'boolean' ? parsed.clothOwnClips : defaults.clothOwnClips,
-      clothBorrowedClips:
-        typeof parsed.clothBorrowedClips === 'boolean'
-          ? parsed.clothBorrowedClips
-          : defaults.clothBorrowedClips,
+      ownClipsCloth:
+        typeof parsed.ownClipsCloth === 'boolean' ? parsed.ownClipsCloth : defaults.ownClipsCloth,
+      borrowedClipsCloth:
+        typeof parsed.borrowedClipsCloth === 'boolean'
+          ? parsed.borrowedClipsCloth
+          : defaults.borrowedClipsCloth,
       stateMachineOpen:
         typeof parsed.stateMachineOpen === 'boolean'
           ? parsed.stateMachineOpen
           : defaults.stateMachineOpen,
+      // Whether there is such a set is known once the asset set is open (openingHGRPScenery)
+      openingScenery:
+        typeof parsed.openingScenery === 'string' ? parsed.openingScenery : defaults.openingScenery,
     };
   } catch {
     return defaults;
@@ -409,6 +458,8 @@ function writeLayoutMemory(layout: WorkbenchLayoutState): void {
 // components whose slice it changed.
 export interface WorkbenchState {
   characters: WorkbenchCharacter[];
+  // Undefined until the settings have read them
+  bodies: WorkbenchBody[] | undefined;
   subjectId: string | undefined;
   // The subject's folder (file names) and its name (what the UI shows); undefined without one
   subjectLabel: string;
@@ -441,7 +492,7 @@ export interface WorkbenchLoad {
   progress: HGRPLoadProgress;
 }
 
-const presetBaselines = new Map<string, HGRPShadingState>();
+const presetBaselines = new WeakMap<GLTFModel, HGRPShadingState>();
 
 // The store is connected to the world once, at boot: a copy of it swapped in by a hot update would
 // hold none, and every action of the panels on it would do nothing. An update reaching it
@@ -465,6 +516,7 @@ const NO_PLAYBACK: WorkbenchPlayback = {
 // stage modules may not have been evaluated yet
 export const workbench = createStore<WorkbenchState>()(() => ({
   characters: [],
+  bodies: undefined,
   subjectId: undefined,
   subjectLabel: '',
   subjectName: undefined,
@@ -585,8 +637,38 @@ function readSquad(): WorkbenchControl['squad'] {
 
 type StageProjection = Pick<
   WorkbenchState,
-  'characters' | 'subjectId' | 'subjectLabel' | 'subjectName' | 'clips' | 'playback' | 'control'
+  | 'characters'
+  | 'bodies'
+  | 'subjectId'
+  | 'subjectLabel'
+  | 'subjectName'
+  | 'clips'
+  | 'playback'
+  | 'control'
 >;
+
+// The base bodies of the asset set, once the settings have asked for them
+let sharedBodies: HGRPSharedBody[] | undefined;
+
+const readBodies = (): WorkbenchBody[] | undefined =>
+  sharedBodies?.map((body) => ({
+    id: body.id,
+    slots: body.slots.map((of) => ({
+      slot: of.slot,
+      part: hgrpBodyPart(body, of),
+      items: of.items,
+    })),
+  }));
+
+export async function loadSharedBodies(): Promise<void> {
+  if (sharedBodies) return;
+  try {
+    sharedBodies = await readHGRPSharedBodies();
+    patch({ bodies: readBodies() });
+  } catch (error) {
+    console.warn('[hgrp] the base bodies cannot be read:', error);
+  }
+}
 
 function readStage(): StageProjection {
   const focused = focusedHGRPCharacter();
@@ -599,12 +681,18 @@ function readStage(): StageProjection {
       label: character.label,
       name: hgrpCharacterName(character),
       portrait: character.identity?.portrait,
+      baseBody: character.baseBody,
       onStage: hgrpOnStage(character),
       loading: isHGRPCharacterLoading(character),
       focused: character === focused,
       hasWeapons: character.weapon !== undefined,
       weaponVisible: character.weaponVisible,
+      outfit: character.wardrobe?.outfit,
+      dressing: isHGRPWardrobePending(character),
+      dressed: isHGRPDressed(character),
+      clothByDefault: character.clothByDefault,
     })),
+    bodies: readBodies(),
     subjectId: subject?.assetId,
     subjectLabel: subject?.label ?? '',
     subjectName: subject && hgrpCharacterName(subject),
@@ -640,12 +728,15 @@ function refreshLooks(): void {
 export function connectHGRPWorkbench(world: World): () => void {
   const disconnectWorld = connectWorkbenchWorld(world);
   connectPreferences(getActiveCameraComponents);
+  setHGRPEffects(world, preferences.getState().display.effects);
   const layout = readLayoutMemory();
   const props = propWorldOf(world);
   if (props) props.rate = layout.physicsRate;
+  // The roster is read once the asset set is open, before or after this
+  hgrpStage.clipCloth = { own: layout.ownClipsCloth, borrowed: layout.borrowedClipsCloth };
   for (const character of hgrpStage.characters) {
-    character.ownClipCloth = layout.clothOwnClips;
-    character.borrowedClipCloth = layout.clothBorrowedClips;
+    character.ownClipCloth = layout.ownClipsCloth;
+    character.borrowedClipCloth = layout.borrowedClipsCloth;
   }
   patch({
     ...readStage(),
@@ -659,6 +750,7 @@ export function connectHGRPWorkbench(world: World): () => void {
   });
 
   const unsubs = [
+    preferences.subscribe(({ display }) => setHGRPEffects(world, display.effects)),
     onHGRPStageChange(refreshStage),
     onHGRPFocusChange(refreshStage),
     onHGRPControlChange(() => {
@@ -798,20 +890,22 @@ function propWorldOf(world: World | undefined): PropWorldSystem | undefined {
   );
 }
 
-export function setOwnClipCloth(on: boolean): void {
+export function setOwnClipCloth(on: boolean | undefined): void {
+  hgrpStage.clipCloth.own = on;
   for (const character of hgrpStage.characters) {
     character.ownClipCloth = on;
     applyHGRPClipCloth(character);
   }
-  setLayout({ clothOwnClips: on });
+  setLayout({ ownClipsCloth: on });
 }
 
-export function setBorrowedClipCloth(on: boolean): void {
+export function setBorrowedClipCloth(on: boolean | undefined): void {
+  hgrpStage.clipCloth.borrowed = on;
   for (const character of hgrpStage.characters) {
     character.borrowedClipCloth = on;
     applyHGRPClipCloth(character);
   }
-  setLayout({ clothBorrowedClips: on });
+  setLayout({ borrowedClipsCloth: on });
 }
 
 export function setPhysicsRate(rate: PropRate): void {
@@ -828,10 +922,15 @@ export function resetDisplayLayout(): void {
   setCutsceneLevels(defaults.cutsceneLevels);
 }
 
+/** Chooses the set the page opens on from the next visit; undefined goes back to the stage's own. */
+export function setOpeningScenery(id: HGRPSceneryId | 'none' | undefined): void {
+  setLayout({ openingScenery: id });
+}
+
 export function resetClipCloth(): void {
   const defaults = layoutDefaults();
-  setOwnClipCloth(defaults.clothOwnClips);
-  setBorrowedClipCloth(defaults.clothBorrowedClips);
+  setOwnClipCloth(defaults.ownClipsCloth);
+  setBorrowedClipCloth(defaults.borrowedClipsCloth);
 }
 
 export function setInspectorOpen(open: boolean): void {
@@ -968,6 +1067,77 @@ export async function setCharacterWeaponRefined(
     console.warn(`[hgrp] ${character.label}: weapon refinement not switched`, error);
   }
   refreshStage();
+}
+
+// Wears wardrobe items on the character, by slot ('' empties a slot)
+export async function wearCharacterItems(
+  character: HGRPStageCharacter,
+  change: Readonly<Record<string, string>>,
+  onChange: () => void,
+): Promise<void> {
+  if (!workbenchWorld) return;
+  try {
+    await wearHGRPItems(workbenchWorld, character, change, onChange);
+  } catch (error) {
+    console.warn(`[hgrp] ${character.label}: clothes not changed`, error);
+  }
+}
+
+// Wears the character's own clothes again, and whatever else it has of its own
+export function wearCharacterOwn(
+  character: HGRPStageCharacter,
+  onChange: () => void,
+): Promise<void> {
+  const { outfit = {}, own = {} } = character.wardrobe ?? {};
+  return wearCharacterItems(character, { ...emptied(outfit), ...own }, onChange);
+}
+
+const emptied = (outfit: Outfit) =>
+  Object.fromEntries(Object.keys(outfit).map((slot) => [slot, '']));
+
+// What a character wore of its wardrobe when it was last drawn as its complete model again
+const wornBefore = new WeakMap<HGRPStageCharacter, Outfit>();
+
+// Draws the character in parts, its head on the base body and what that wears, or as its
+// complete model with nothing of its wardrobe on stage
+export async function setCharacterInParts(
+  character: HGRPStageCharacter,
+  on: boolean,
+  onChange: () => void,
+): Promise<void> {
+  const { wardrobe } = character;
+  if (!wardrobe || on === isHGRPDressed(character)) return;
+  if (!on) {
+    wornBefore.set(character, wardrobe.outfit);
+    leaveHGRPWardrobe(character, onChange);
+    return;
+  }
+  const before = wornBefore.get(character);
+  await wearCharacterItems(
+    character,
+    before ? { ...emptied(wardrobe.own), ...before } : {},
+    onChange,
+  );
+}
+
+// Whether the character is drawn in parts: a change of clothes makes an outfit of its own, leaving
+// the wardrobe puts the character's back
+export function isHGRPDressed({ wardrobe }: HGRPStageCharacter): boolean {
+  return wardrobe !== undefined && wardrobe.outfit !== wardrobe.own;
+}
+
+// Makes `item` ('' for the body's own) the part a shared body has in `slot`, on everyone who is
+// dressed on it
+export async function selectBodyPart(bodyId: string, slot: string, item: string): Promise<void> {
+  if (!workbenchWorld) return;
+  try {
+    const drawn = setHGRPBodyPart(workbenchWorld, bodyId, slot, item, refreshStage);
+    // The choice itself is made at once, also where nobody is dressed on the body
+    refreshStage();
+    await drawn;
+  } catch (error) {
+    console.warn(`[hgrp] ${bodyId}: ${slot} not changed`, error);
+  }
 }
 
 // Unlock or lock the character's max potential (its CharacterNPR_VFX layer and potential effects)
@@ -1211,6 +1381,12 @@ export function selectLookPreset(id: string): void {
   }
 }
 
+/** Shows the look an asset set opens with, among the looks it brings; called once it is open. */
+export function openDefaultLook(): void {
+  refreshLooks();
+  selectLookPreset(defaultLookId());
+}
+
 /** Puts one section of the picture back to what the selected look holds for it. */
 export function resetLookSection(section: HGRPLookSection): void {
   applyLookPresetSection(workbench.getState().activeLookId, section);
@@ -1222,8 +1398,8 @@ export function selectScenery(
   id: HGRPSceneryId | 'none',
   variant?: string,
 ): Promise<void> {
-  const scenery = HGRP_SCENERY.find((entry) => entry.id === id);
-  if (scenery && 'look' in scenery) selectLookPreset(scenery.look);
+  const look = lookOfHGRPScenery(id);
+  if (look) selectLookPreset(look);
   return selectHGRPScenery(world, id, variant);
 }
 
@@ -1513,68 +1689,138 @@ export function getStageDebugOptions() {
 
 // ---- Per-character material calibration helpers ----
 
-export function collectHGRPMaterials(assetId: string): HGRPMaterialDescriptor[] {
+/** The materials of one model a character is drawn of: its own, or one of its wardrobe. */
+export interface CharacterMaterials {
+  assetId: string;
+  // The wardrobe source it is, for one of those
+  source?: string;
+  materials: HGRPMaterialDescriptor[];
+  // Those of them seen on the character
+  shown: HGRPMaterialDescriptor[];
+  pristine: HGRPShadingState;
+}
+
+/** A calibration file: the character's own materials, and by asset those of what it wears. */
+interface CharacterShading extends HGRPShadingState {
+  worn?: Record<string, HGRPShadingState>;
+}
+
+/**
+ * The materials of the character by the model they are of, its own first. Dressed in parts it is
+ * drawn of several models, and of its own only what is still seen (its head) is listed.
+ */
+export function characterMaterials(character: HGRPStageCharacter): CharacterMaterials[] {
+  const { entity, wardrobe } = character;
+  const inParts =
+    wardrobe?.dressed !== undefined &&
+    (wardrobe.self !== undefined ||
+      (isHGRPDressed(character) && !isHGRPOwnOutfit(wardrobe, wardrobe.outfit)));
+  const groups = [materialsOf(character.assetId, inParts ? entity : undefined)];
+  if (inParts) {
+    const { body, bodyId, models } = wardrobe;
+    if (body) groups.push(materialsOf(body.assetId, body.entity, bodyId));
+    for (const [id, model] of models) groups.push(materialsOf(model.assetId, model.entity, id));
+  }
+  return groups.filter((group) => group !== undefined);
+}
+
+// What is seen of the model is what `entity` draws of it; without one, all of it
+function materialsOf(
+  assetId: string,
+  entity: Entity | undefined,
+  source?: string,
+): CharacterMaterials | undefined {
   const model = assetRegistry.getAssetDescriptor<'gltf'>(assetId)?.rawData as GLTFModel | undefined;
-  return model ? hgrpMaterialsOf(model) : [];
+  if (!model) return undefined;
+  const materials = hgrpMaterialsOf(model);
+  const render = entity?.tryGetComponent(MeshRenderComponent);
+  return {
+    assetId,
+    source,
+    materials,
+    // Without the skin drawn in its wearer's tone: that is made anew at every change of clothes
+    shown: render
+      ? hgrpMaterialsOf(
+          model,
+          (instance, material) =>
+            render.isInstanceVisible(instance) && render.materialOf(material) === material,
+        )
+      : materials,
+    pristine: ensureBaseline(assetId, model, materials),
+  };
 }
 
 function countMaterialEdit(): void {
   patch({ materialEdits: workbench.getState().materialEdits + 1 });
 }
 
-export function ensureCharacterBaseline(
-  character: HGRPStageCharacter,
+// A model loaded again has its cooked values again: it meets the saved ones anew
+function ensureBaseline(
+  assetId: string,
+  model: GLTFModel,
   materials: HGRPMaterialDescriptor[],
 ): HGRPShadingState {
-  const cached = presetBaselines.get(character.assetId);
+  const cached = presetBaselines.get(model);
   if (cached) return cached;
   const pristine = snapshotHGRPShading(materials);
-  presetBaselines.set(character.assetId, pristine);
-  const stored = readStored<HGRPShadingState>(shadingKey(character));
+  presetBaselines.set(model, pristine);
+  const stored = readStored<HGRPShadingState>(shadingKey(assetId));
   if (stored) applyHGRPShading(materials, stored);
   return pristine;
 }
 
-const shadingKey = (character: HGRPStageCharacter) => `hgrp-shading-${character.assetId}`;
+const shadingKey = (assetId: string) => `hgrp-shading-${assetId}`;
 
-export function hasMaterialOverrides(
-  pristine: HGRPShadingState,
-  materials: HGRPMaterialDescriptor[],
-): boolean {
-  return hgrpShadingDiffers(pristine, snapshotHGRPShading(materials));
+export function hasMaterialOverrides(groups: readonly CharacterMaterials[]): boolean {
+  return groups.some(({ pristine, materials }) =>
+    hgrpShadingDiffers(pristine, snapshotHGRPShading(materials)),
+  );
 }
 
-export function saveCharacterOverrides(
-  character: HGRPStageCharacter,
-  materials: HGRPMaterialDescriptor[],
-): void {
-  writeStored(shadingKey(character), snapshotHGRPShading(materials));
+export function saveCharacterOverrides(groups: readonly CharacterMaterials[]): void {
+  for (const { assetId, materials, pristine } of groups) {
+    const shading = snapshotHGRPShading(materials);
+    // A model nobody tuned keeps following its cooked values
+    if (hgrpShadingDiffers(pristine, shading)) writeStored(shadingKey(assetId), shading);
+    else forgetStored(shadingKey(assetId));
+  }
   countMaterialEdit();
 }
 
-export function resetCharacterOverrides(
-  character: HGRPStageCharacter,
-  materials: HGRPMaterialDescriptor[],
-  pristine: HGRPShadingState,
-): void {
-  forgetStored(shadingKey(character));
-  applyHGRPShading(materials, pristine);
+export function resetCharacterOverrides(groups: readonly CharacterMaterials[]): void {
+  for (const { assetId, materials, pristine } of groups) {
+    forgetStored(shadingKey(assetId));
+    applyHGRPShading(materials, pristine);
+  }
   countMaterialEdit();
 }
 
 export function exportCharacterOverrides(
   character: HGRPStageCharacter,
-  materials: HGRPMaterialDescriptor[],
+  groups: readonly CharacterMaterials[],
 ): void {
-  downloadJson(`${character.assetId}-shading.json`, snapshotHGRPShading(materials));
+  const own = groups.find(({ source }) => source === undefined);
+  const worn = groups.filter(({ source }) => source !== undefined);
+  const shading: CharacterShading = {
+    ...snapshotHGRPShading(own?.materials ?? []),
+    ...(worn.length > 0 && {
+      worn: Object.fromEntries(
+        worn.map(({ assetId, materials }) => [assetId, snapshotHGRPShading(materials)]),
+      ),
+    }),
+  };
+  downloadJson(`${character.assetId}-shading.json`, shading);
 }
 
 export function importCharacterOverrides(
-  materials: HGRPMaterialDescriptor[],
+  groups: readonly CharacterMaterials[],
   onApplied: () => void,
 ): void {
-  openJson<HGRPShadingState>((state) => {
-    applyHGRPShading(materials, state);
+  openJson<CharacterShading>((state) => {
+    for (const { assetId, source, materials } of groups) {
+      const shading = source === undefined ? state : state?.worn?.[assetId];
+      if (shading) applyHGRPShading(materials, shading);
+    }
     onApplied();
     countMaterialEdit();
   });

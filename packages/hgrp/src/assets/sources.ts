@@ -63,6 +63,8 @@ export interface HGRPCharacterSource {
   battlePath?: string;
   // What it sounds like (formats/sounds.ts), its files in `audio/` beside
   soundsPath?: string;
+  // The character as a body a wardrobe is worn on (formats/wardrobe.ts), where a wardrobe fits it
+  wardrobePath?: string;
   // The props' own clips, by attached animation name (`props/<mount>/<clip>`)
   propClips: Record<string, ByteSource>;
   // Its world weapons (prefabs/worldWeapons.ts), by path in the folder (`world/index.json`, ...)
@@ -209,12 +211,25 @@ export function readHGRPCharacterSources(
       animator: fileIn(folder, 'animator.json'),
       battlePath: pathIn(folder, 'battle.json'),
       soundsPath: pathIn(folder, 'sounds.json'),
+      wardrobePath: pathIn(folder, 'wardrobe.json'),
       propClips: propClipsByFolder.get(folder) ?? {},
       worldFiles: worldFilesByFolder.get(folder) ?? {},
       modeFiles: modeFilesByFolder.get(folder) ?? {},
     };
     return [{ folder, source }];
   });
+}
+
+const BASE_BODY_PRESET = /^_wardrobe\/_bodies\/([^/]+)\/preset\.json$/;
+
+/**
+ * The base bodies characters wear the wardrobe on. Each has a character folder too, to stand on its
+ * own, but is nobody of the roster.
+ */
+export function hgrpBaseBodies(assets: HGRPAssetSet): string[] {
+  return [...assets.filesOf('wardrobeModel').keys()].flatMap(
+    (path) => BASE_BODY_PRESET.exec(path)?.[1] ?? [],
+  );
 }
 
 /** The weapon library: every weapon of _weapons/index.json, with the files of its model. */

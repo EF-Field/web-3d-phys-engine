@@ -1,5 +1,5 @@
-import type { CaptureBackground, CapturedFrame } from '../../../frame/capture';
-import { FrameData } from '@renderer/frame/types';
+import type { CaptureBackground, CaptureQuality, CapturedFrame } from '../../../frame/capture';
+import { FrameData } from '../../../frame/types';
 import type { GlobalUniforms } from '../../types';
 
 // ===== Core WebGPU Types =====
@@ -209,8 +209,12 @@ export abstract class IWebGPURenderer implements IRenderer, IRenderBackend {
   /**
    * What the frames are drawn against from the next one on (frame/capture.ts); the viewport
    * shows the picture a capture takes. `null` is the scene as it is, with no capture pass.
+   * `quality` selects the passes and whether temporal history has to converge (default `full`).
    */
-  abstract setCaptureBackground(background: CaptureBackground | null): void;
+  abstract setCaptureBackground(
+    background: CaptureBackground | null,
+    quality?: CaptureQuality,
+  ): void;
 
   /** The next frame's picture as `setCaptureBackground` asked for, resolved once read back. */
   abstract captureFrame(): Promise<CapturedFrame>;

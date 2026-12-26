@@ -86,10 +86,14 @@ export const WUWA_CALIBRATION = {
 
 export type WuwaCalibrationName = keyof typeof WUWA_CALIBRATION;
 
-/** The live calibration values; the inspector writes them, the binder reads them every frame. */
-export const wuwaCalibration: Record<WuwaCalibrationName, number | readonly number[]> =
-  paramDefaults(WUWA_CALIBRATION) as Record<WuwaCalibrationName, number | readonly number[]>;
+/** Calibration values: a family instance's live block (WuwaRenderSettings.calibration). */
+export type WuwaCalibrationValues = Record<WuwaCalibrationName, number | readonly number[]>;
 
-export function resetWuwaCalibration(): void {
-  Object.assign(wuwaCalibration, paramDefaults(WUWA_CALIBRATION));
+export function wuwaCalibrationDefaults(): WuwaCalibrationValues {
+  return paramDefaults(WUWA_CALIBRATION) as WuwaCalibrationValues;
+}
+
+/** Puts a calibration block back to its defaults, in place. */
+export function resetWuwaCalibration(values: WuwaCalibrationValues): void {
+  Object.assign(values, wuwaCalibrationDefaults());
 }

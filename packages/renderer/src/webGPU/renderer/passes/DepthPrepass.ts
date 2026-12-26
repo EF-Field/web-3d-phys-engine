@@ -1,4 +1,4 @@
-import { FrameData, RenderData } from '@renderer/frame/types';
+import { FrameData, RenderData } from '../../../frame/types';
 import { preparedBindGroup } from '../frame/DrawListBuilder';
 import { Inject, ServiceTokens } from '../../core/decorators';
 import { WebGPUContext } from '../../core/WebGPUContext';
@@ -6,10 +6,13 @@ import gltfMorphingShader from '../../core/shaders/core/gltf_morphing.wgsl';
 import gltfSkinningShader from '../../core/shaders/core/gltf_skinning.wgsl';
 import unityUvShader from '../../core/shaders/core/unity_uv.wgsl';
 import depthPrepassShader from '../../core/shaders/passes/depth_prepass.wgsl';
+import depthClipTypesShader from '../../core/shaders/passes/depth_clip_types.wgsl';
+import depthClipNoneShader from '../../core/shaders/passes/depth_clip_none.wgsl';
 import { BindGroupManager } from '../../core/BindGroupManager';
 import { GeometryManager } from '../../core/GeometryManager';
 import type { FamilyDepthHooks, MaterialFamilies, MaterialFamily } from '../../core/materialFamily';
-import { MVPUniformManager, mvpBindingKey } from '../../core/MVPUniformManager';
+import { MVPUniformManager } from '../../core/MVPUniformManager';
+import { DrawBindings } from '../frame/encodeDrawItems';
 import { RenderPipelineCache, RenderPipelineRequest } from '../../core/pipeline/PipelineCache';
 import { createGltfVertexBufferLayout } from '../../core/pipeline/vertexLayouts';
 import { GPUPassTimer } from '../../core/GPUPassTimer';
@@ -92,7 +95,7 @@ export class DepthPrepass {
         drawGeometryId(draw.renderable),
         draw.renderable.geometryData,
       );
-      if (draw.clips) await draw.depth.bindClip(draw.renderable);
+      if (draw.clips) await draw.depth.clip!.bind(draw.renderable);
     }
     await Promise.all(compiling);
   }
@@ -104,7 +107,7 @@ export class DepthPrepass {
     for (const draw of draws) {
       if (!draw.clips) continue;
       const key = draw.renderable.materialKey;
-      draw.dissolveGroup = dissolves.get(key) ?? (await draw.depth.bindClip(draw.renderable));
+      draw.dissolveGroup = dissolves.get(key) ?? (await draw.depth.clip!.bind(draw.renderable));
       dissolves.set(key, draw.dissolveGroup);
     }
     return draws;
@@ -141,8 +144,8 @@ export class DepthPrepass {
       ];
       let boundPipeline: GPURenderPipeline | undefined;
       let boundDissolve: GPUBindGroup | undefined;
-      let boundGeometryId: string | undefined;
-      let boundMvpKey: string | undefined;
+      // The depth-only layout binds the transforms at group 0
+      const bindings = new DrawBindings(this.mvpUniformManager, 0);
       for (const { renderable, family, clips, dissolveGroup } of ordered) {
         const dissolve = clips ? preparedBindGroup(dissolveGroup, renderable) : undefined;
         const pipeline = this.pipelines.get(this.pipelineRequest(family, !!dissolve));
@@ -163,21 +166,8 @@ export class DepthPrepass {
           drawGeometryId(renderable),
           renderable.geometryData,
         );
-        const mvpKey = mvpBindingKey(renderable, geometry);
-        if (mvpKey !== boundMvpKey) {
-          const mvpBindGroup = this.mvpUniformManager.updateMVPUniforms(
-            renderable,
-            geometry,
-            frameData,
-          );
-          renderPass.setBindGroup(0, mvpBindGroup);
-          boundMvpKey = mvpKey;
-        }
-        if (renderable.geometryId !== boundGeometryId) {
-          renderPass.setVertexBuffer(0, geometry.vertexBuffer);
-          renderPass.setIndexBuffer(geometry.indexBuffer, geometry.indexFormat);
-          boundGeometryId = renderable.geometryId;
-        }
+        bindings.bindTransform(renderPass, renderable, geometry, frameData);
+        bindings.bindGeometry(renderPass, renderable, geometry);
         renderPass.drawIndexed(geometry.indexCount);
       }
     }
@@ -192,7 +182,8 @@ export class DepthPrepass {
       const family = this.families.of(renderable.material.materialType);
       const depth = family?.depth;
       if (family && depth?.inDepthPrepass(renderable.material)) {
-        draws.push({ renderable, family, depth, clips: depth.clips(renderable.material) });
+        const clips = depth.clip?.applies(renderable.material) ?? false;
+        draws.push({ renderable, family, depth, clips });
       }
     }
     return draws;
@@ -205,7 +196,14 @@ export class DepthPrepass {
         label: 'depth_prepass_shader',
         // Standalone pass source, so the shared skinning fragment and the dissolve clip are
         // spliced in here rather than through the material-shader include machinery
-        code: `${gltfMorphingShader}\n${gltfSkinningShader}\n${unityUvShader}\n${depth.clipWgsl()}\n${depthPrepassShader}`,
+        code: [
+          gltfMorphingShader,
+          gltfSkinningShader,
+          unityUvShader,
+          depthClipTypesShader,
+          depth.clip?.wgsl() ?? depthClipNoneShader,
+          depthPrepassShader,
+        ].join('\n'),
       });
       this.shaderModules.set(family, module);
     }
@@ -236,7 +234,7 @@ export class DepthPrepass {
       label: `${label}_pipeline`,
       layout: this.device.createPipelineLayout({
         label: `${label}_pipeline_layout`,
-        bindGroupLayouts: dissolve ? [mvpLayout, empty, empty, depth.clipLayout()] : [mvpLayout],
+        bindGroupLayouts: dissolve ? [mvpLayout, empty, empty, depth.clip!.layout()] : [mvpLayout],
       }),
       vertex: {
         module: shaderModule,

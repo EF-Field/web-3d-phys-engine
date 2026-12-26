@@ -26,9 +26,7 @@ export class BurstSystem extends System {
   }
 
   update(): void {
-    const out = this.world
-      .getEntitiesWithComponents([WorldActionsComponent])[0]
-      ?.tryGetComponent(WorldActionsComponent);
+    const out = this.world.single(WorldActionsComponent);
     for (const entity of this.world.getEntitiesWithComponents([
       BlastComponent,
       Transform3DComponent,

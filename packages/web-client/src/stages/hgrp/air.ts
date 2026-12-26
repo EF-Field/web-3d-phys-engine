@@ -103,13 +103,13 @@ export function setHGRPAirWaves<K extends keyof AirWaveSettings>(
  * the set's simple physics.
  */
 export function installHGRPWorldActions(world: World): void {
-  const actions = new WorldActionsComponent();
-  actions.unit = hgrpStage.globalScale;
   const entity = world.createEntity('object');
   entity.setLabel(WORLD_ACTIONS);
-  entity.addComponent(actions);
-  entity.addComponent(new SimplePhysicsComponent(HGRP_SIMPLE_PHYSICS));
-  entity.addComponent(new AirWaveSettingsComponent(false));
+  entity.addComponent(world.createComponent(WorldActionsComponent, undefined));
+  entity.getComponent<WorldActionsComponent>(WorldActionsComponent.componentName).unit =
+    hgrpStage.globalScale;
+  entity.addComponent(world.createComponent(SimplePhysicsComponent, HGRP_SIMPLE_PHYSICS));
+  entity.addComponent(world.createComponent(AirWaveSettingsComponent, false));
   world.addEntity(entity);
 }
 

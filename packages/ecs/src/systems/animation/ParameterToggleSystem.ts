@@ -27,7 +27,7 @@ import { toggleDrawn, type ToggleEvent } from './parameterToggle';
  */
 export class ParameterToggleSystem extends System {
   constructor() {
-    super('ParameterToggleSystem', SystemPriorities.ANIMATION_DRIVEN, 'render');
+    super('ParameterToggleSystem', SystemPriorities.PARAMETER_TOGGLE, 'render');
   }
 
   update(): void {

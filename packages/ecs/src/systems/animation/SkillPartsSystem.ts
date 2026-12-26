@@ -11,7 +11,7 @@ import { System } from '../../core/ecs/System';
  */
 export class SkillPartsSystem extends System {
   constructor() {
-    super('SkillPartsSystem', SystemPriorities.ANIMATION_DRIVEN, 'render');
+    super('SkillPartsSystem', SystemPriorities.SKILL_PARTS, 'render');
   }
 
   update(deltaTime: number): void {

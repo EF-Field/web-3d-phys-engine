@@ -15,7 +15,7 @@ import { clipTagged } from '@animation/clip/tags';
  */
 export class ParameterVisibilitySystem extends System {
   constructor() {
-    super('ParameterVisibilitySystem', SystemPriorities.ANIMATION_DRIVEN, 'render');
+    super('ParameterVisibilitySystem', SystemPriorities.PARAMETER_VISIBILITY, 'render');
   }
 
   update(): void {

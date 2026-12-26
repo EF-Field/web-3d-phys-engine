@@ -12,7 +12,7 @@ export interface UltimateShowComponentProps {
 }
 
 /**
- * The ultimate shows of a host's skills (the timeline's UltimateShowAction): while the cast its
+ * The ultimate shows of a host's skills (windows of their timelines): while the cast its
  * SkillCastComponent reports is inside one, the camera draws only the host and what is drawn with
  * it (the caster and its effects go on a layer of their own and the main camera culls everything
  * else): the level, the other characters and their effects drop out.

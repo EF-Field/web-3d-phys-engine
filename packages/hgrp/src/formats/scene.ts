@@ -58,6 +58,8 @@ export interface HGRPSceneBatch {
   count: number;
   /** The scene's states it is shown in (`HGRPScene.variants`); absent, all of them. */
   variants?: string[];
+  /** What figures stand and walk on, never cut away from the camera's view. */
+  ground?: boolean;
 }
 
 /** A light standing in a room. */
@@ -103,6 +105,21 @@ export interface HGRPSceneReflection {
   irradiance: number[];
 }
 
+/** A scene's baked indirect light, a grid of probes over the space its spawn point is in. */
+export interface HGRPSceneIrradiance {
+  /**
+   * The probes under _scenes/: RGBA half floats, x fastest, then y, then z, a grid per channel, red
+   * first. A white surface facing n reflects dot(rgba, (n, 1)) of the channel.
+   */
+  file: string;
+  size: [number, number, number];
+  /** The first probe, and the metres from one to the next along every axis. */
+  origin: [number, number, number];
+  spacing: number;
+  /** The mean irradiance, by luminance, at a figure's height. */
+  reference: number;
+}
+
 /** The `kind` of a level cut to what one cutscene's cameras see: a set for that cutscene alone. */
 export const HGRP_CUTSCENE_SCENE = 'cutscene';
 
@@ -132,6 +149,7 @@ export interface HGRPScene {
   /** A room's own lights; a scene without is lit by the stage. */
   lights?: HGRPSceneLight[];
   reflection?: HGRPSceneReflection;
+  irradiance?: HGRPSceneIrradiance;
   /** A room's bloom, as authored: the threshold in gamma, the scatter a 0..1 slider. */
   bloom?: { threshold: number; intensity: number; scatter: number };
 }

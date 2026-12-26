@@ -2,7 +2,7 @@ import { type ByteSource, readJson } from '@renderer/assets/download';
 import type { GLTFModel, GLTFPrimitive } from '@renderer/assets/GltfModel';
 import type { EntityVfxFile } from '@renderer/assets/vfx/entityTypes';
 import type { EntityRenderVfxAsset, ParticleEffectResources } from '@renderer/assets/vfx/resources';
-import type { VfxEffect } from '@renderer/assets/vfx/types';
+import type { VfxEffect, VfxLight } from '@renderer/assets/vfx/types';
 import {
   createHGRPMaterialFromPreset,
   type HGRPMaterialDescriptor,
@@ -129,10 +129,23 @@ function packIndex(library: VfxLibrary): Promise<VfxPackIndex> {
   return library.index;
 }
 
+// The cook names a light's shading inputs (VfxLight.shading) `npr`
+type CookedVfxLight = Omit<VfxLight, 'shading'> & { npr: VfxLight['shading'] };
+
+function withLightShading(pack: VfxPack): VfxPack {
+  for (const effect of Object.values(pack.effects)) {
+    effect.lights = effect.lights?.map((light) => {
+      const { npr, ...rest } = light as unknown as CookedVfxLight;
+      return { ...rest, shading: npr };
+    });
+  }
+  return pack;
+}
+
 function loadPack(library: VfxLibrary, pack: string): Promise<VfxPack> {
   let load = library.packs.get(pack);
   if (!load) {
-    load = readJson<VfxPack>(vfxFile(library, `packs/${pack}.json`));
+    load = readJson<VfxPack>(vfxFile(library, `packs/${pack}.json`)).then(withLightShading);
     load.catch(() => library.packs.delete(pack));
     library.packs.set(pack, load);
   }

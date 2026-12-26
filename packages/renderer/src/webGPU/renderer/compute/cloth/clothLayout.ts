@@ -121,7 +121,9 @@ export function packClothColliders(job: ClothJob, out: ArrayBuffer): void {
   });
 }
 
+/** None where no time passes: a substep derives velocities by its length. */
 export function clothSubsteps(dt: number): number {
+  if (dt <= 0) return 0;
   return Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(dt * STEP_RATE - 1e-6)));
 }
 

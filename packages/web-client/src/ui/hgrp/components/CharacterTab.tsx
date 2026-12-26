@@ -1,18 +1,20 @@
 import { Button, Text } from '@radix-ui/themes';
 import { RotateCcw } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   hgrpCharacterName,
   hgrpContent,
   HGRPStageCharacter,
 } from '../../../stages/hgrp/characters';
 import {
+  hasCharacterPhysics,
   resetCharacterPhysics,
   setCharacterGain,
   setCharacterPhysique,
 } from '../../../stages/hgrp/physics';
 import { EntityBlackboardComponent } from '@ecs/components/combat/EntityBlackboardComponent';
 import { hgrpHasPotentialEffects } from '@hgrp/prefabs/displayEffects';
+import { HGRP_FACE_SLOT } from '@hgrp/prefabs/dress';
 import { hgrpWeaponsFor } from '@hgrp/prefabs/weapon';
 import {
   HGRP_GAIN_PARAMS,
@@ -24,23 +26,43 @@ import {
 } from '@hgrp/physique/physique';
 import {
   applyHGRPPlacement,
-  collectHGRPMaterials,
-  ensureCharacterBaseline,
+  characterMaterials,
   exportCharacterOverrides,
   hasMaterialOverrides,
   hgrpMaterialTunables,
   hgrpRefreshPermutation,
   hgrpStage,
   importCharacterOverrides,
+  isHGRPDressed,
   notifyInspectorChange,
   resetCharacterOverrides,
   resetHGRPPlacement,
   saveCharacterOverrides,
   selectCharacterWeapon,
+  setCharacterInParts,
   setCharacterMaxPotential,
   setCharacterWeaponRefined,
   setHGRPWeaponVisible,
+  wearCharacterItems,
+  wearCharacterOwn,
 } from '../store';
+import {
+  hasWardrobeBody,
+  isWardrobeOutfit,
+  isWardrobeWholeBody,
+  WARDROBE_HEAD_SLOTS,
+  WARDROBE_UNDER_SLOTS,
+  wardrobeBySource,
+  wardrobeEmptyName,
+  wardrobeGroupName,
+  wardrobeItemName,
+  wardrobeSlotName,
+  wardrobeSlots,
+  wardrobeSourceName,
+} from '../wardrobeNames';
+import { isHGRPWardrobePending } from '../../../stages/hgrp/wardrobe';
+import { WardrobeFields } from '../../workbench/Wardrobe';
+import { CharacterClothFields } from './ClothFields';
 import {
   ColorField,
   LazyAccordion,
@@ -48,11 +70,11 @@ import {
   SelectField,
   SliderField,
   SwitchField,
-} from './ControlFields';
+} from '../../workbench/ControlFields';
 import { hgrpGatedLayers } from '@hgrp/render/material/shadingState';
 import { gameText } from '../../i18n/text';
 import { CharacterLightFields, LightRigFields, lightRigBadge } from './LightRigFields';
-import { ParamFields } from './ParamFields';
+import { ParamFields } from '../../workbench/ParamFields';
 import { useMessages } from './messages';
 import {
   type MaterialSection,
@@ -62,6 +84,22 @@ import {
   SubjectBadge,
 } from '../../workbench/CharacterFields';
 import { useText, useWorkbench } from './hooks';
+
+const WARDROBE_TEXT = {
+  title: { zh: '衣柜', en: 'Wardrobe' },
+  everything: { zh: '全部换成', en: 'Everything from' },
+  // Two ways to look like another character, of which only the first leaves parts to change
+  wholeHint: {
+    zh: '「全部换成」一套衣服：各部件一起换上，之后还能逐件更换。名字带「整身」的（「身体」里也有）：衣服和身体是一整件，不能逐件更换；再单独穿一件衣服，整身就会脱下。',
+    en: '“Everything from” a set of clothes puts on all its parts, and each can still be changed. A “whole body” (also listed under “Body”) is body and clothes in one piece: its parts cannot be changed, and putting on any single garment takes it off.',
+  },
+  restore: { zh: '换回自己的', en: 'Back to its own' },
+  inParts: { zh: '开启部件化', en: 'Dress in parts' },
+  complete: {
+    zh: '现在是原始模型。开启后头部以下换成通用身体，才能换衣服和部位。',
+    en: 'The original model is shown. In parts, a shared body takes its place below the head, and clothes and body parts can be changed.',
+  },
+};
 
 // The character blackboard values the user switches, where a character holds them: values its
 // skills branch on that come from stats the asset set does not carry
@@ -78,22 +116,27 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
   const t = m.character;
   const tx = useText();
 
-  const materials = useMemo(() => collectHGRPMaterials(character.assetId), [character.assetId]);
-  const pristine = useMemo(
-    () => ensureCharacterBaseline(character, materials),
-    [character, materials],
+  // Not kept between renders: a change of clothes changes them
+  const materialGroups = characterMaterials(character);
+  const gatedLayers = hgrpGatedLayers(materialGroups.flatMap(({ materials }) => materials));
+
+  const tunableMaterials = materialGroups.flatMap(({ source, shown }) =>
+    shown
+      .filter((material) => {
+        const initial = hgrpMaterialTunables(material);
+        return initial.floats.length > 0 || initial.colors.length > 0;
+      })
+      .map((material) => ({ source, material })),
   );
-  const gatedLayers = useMemo(() => hgrpGatedLayers(materials), [materials]);
 
-  const tunableMaterials = materials.filter((material) => {
-    const initial = hgrpMaterialTunables(material);
-    return initial.floats.length > 0 || initial.colors.length > 0;
-  });
-
-  const materialSections: MaterialSection[] = tunableMaterials.map((material) => ({
+  const materialSections: MaterialSection[] = tunableMaterials.map(({ source, material }) => ({
     id: material.materialKey,
     name: material.materialName,
-    title: `${material.materialName} · ${material.variant.replace('CharacterNPR', 'NPR')}`,
+    title: [
+      ...(source === undefined ? [] : [tx(wardrobeSourceName(source))]),
+      material.materialName,
+      material.variant.replace('CharacterNPR', 'NPR'),
+    ].join(' · '),
     render: () => {
       const { floats: allFloats, colors: colorDefs } = hgrpMaterialTunables(material);
       const gateDefs = allFloats.filter((def) => def.gate);
@@ -247,14 +290,15 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
     {
       id: `${character.assetId}:physics`,
       title: t.physics,
-      badge:
-        Object.keys(character.physiqueOverrides).length +
-          Object.keys(character.gainOverrides).length >
-        0
-          ? t.overrides
-          : undefined,
+      badge: hasCharacterPhysics(character) ? t.overrides : undefined,
       render: () => (
         <div className="hgrp-section-stack">
+          <Text size="1" color="gray">
+            {m.settings.cloth}
+          </Text>
+          <div className="hgrp-field-list">
+            <CharacterClothFields character={character} onChange={bump} />
+          </div>
           <Text size="1" color="gray">
             {t.physique}
           </Text>
@@ -300,23 +344,99 @@ function CharacterInspector({ character }: CharacterInspectorProps) {
     },
   ];
 
-  if (materials.length > 0) {
+  const wardrobe = character.wardrobe;
+  if (wardrobe && hasWardrobeBody(wardrobe) && wardrobe.catalog.length > 0) {
+    const picked = wardrobeBySource(wardrobe);
+    const sourceOf = new Map(wardrobe.catalog.map(({ id, source }) => [id, source]));
+    // A base body standing as a character is nothing but parts
+    const inParts = wardrobe.self !== undefined || isHGRPDressed(character);
+    const ownSlots = Object.entries(wardrobe.own);
+    const wearsOwn =
+      ownSlots.length === Object.keys(wardrobe.outfit).length &&
+      ownSlots.every(([slot, item]) => wardrobe.outfit[slot] === item);
+    subSections.push({
+      id: `${character.assetId}:wardrobe`,
+      title: tx(WARDROBE_TEXT.title),
+      render: () => (
+        <div className="hgrp-section-stack">
+          {!wardrobe.self && (
+            <SwitchField
+              label={tx(WARDROBE_TEXT.inParts)}
+              checked={inParts}
+              onCheckedChange={(on) => void setCharacterInParts(character, on, bump)}
+            />
+          )}
+          {inParts ? (
+            <>
+              <WardrobeFields
+                sources={picked.sources.map(({ id }) => ({
+                  id,
+                  label: tx(wardrobeSourceName(id)),
+                  group: tx(wardrobeGroupName(id)),
+                }))}
+                catalog={picked.catalog}
+                keptSlots={WARDROBE_HEAD_SLOTS}
+                underSlots={WARDROBE_UNDER_SLOTS}
+                isOutfit={isWardrobeOutfit}
+                // A character with a face of its own shows that where no other is chosen
+                filledSlots={HGRP_FACE_SLOT in wardrobe.own ? [HGRP_FACE_SLOT] : []}
+                outfit={wardrobe.outfit}
+                own={wardrobe.own}
+                wholeName={tx(WARDROBE_TEXT.everything)}
+                wholeHint={
+                  picked.sources.some(({ id }) => isWardrobeWholeBody(id))
+                    ? tx(WARDROBE_TEXT.wholeHint)
+                    : undefined
+                }
+                pending={isHGRPWardrobePending(character)}
+                slots={wardrobeSlots(wardrobe.catalog.map((entry) => entry.slot))}
+                slotName={(slot) => tx(wardrobeSlotName(slot))}
+                itemName={({ id }) => tx(wardrobeItemName(wardrobe, id, sourceOf.get(id)!))}
+                emptyName={(slot) => {
+                  const name = wardrobeEmptyName(slot);
+                  return name && tx(name);
+                }}
+                onWear={(change) => void wearCharacterItems(character, change, bump)}
+              />
+              <Button
+                size="1"
+                variant="soft"
+                color="gray"
+                disabled={wearsOwn}
+                onClick={() => void wearCharacterOwn(character, bump)}
+              >
+                <RotateCcw size={12} />
+                {tx(WARDROBE_TEXT.restore)}
+              </Button>
+            </>
+          ) : (
+            <Text size="1" color="gray">
+              {tx(WARDROBE_TEXT.complete)}
+            </Text>
+          )}
+        </div>
+      ),
+    });
+  }
+
+  const shownCount = materialGroups.reduce((sum, { shown }) => sum + shown.length, 0);
+  if (shownCount > 0) {
     subSections.push({
       id: `${character.assetId}:materials`,
-      title: t.materials(materials.length),
-      badge: hasMaterialOverrides(pristine, materials) ? t.overrides : undefined,
+      title: t.materials(shownCount),
+      badge: hasMaterialOverrides(materialGroups) ? t.overrides : undefined,
       defaultOpen: true,
       render: () => (
         <div className="hgrp-section-stack">
           <OverrideActions
             onSave={() => {
-              saveCharacterOverrides(character, materials);
+              saveCharacterOverrides(materialGroups);
               bump();
             }}
-            onExport={() => exportCharacterOverrides(character, materials)}
-            onImport={() => importCharacterOverrides(materials, bump)}
+            onExport={() => exportCharacterOverrides(character, materialGroups)}
+            onImport={() => importCharacterOverrides(materialGroups, bump)}
             onReset={() => {
-              resetCharacterOverrides(character, materials, pristine);
+              resetCharacterOverrides(materialGroups);
               bump();
             }}
           />
@@ -370,9 +490,7 @@ export function CharacterTab() {
   }
 
   const characterSections: SectionDefinition[] = loadedCharacters.map((character) => {
-    const materials = collectHGRPMaterials(character.assetId);
-    const pristine = ensureCharacterBaseline(character, materials);
-    const modified = hasMaterialOverrides(pristine, materials);
+    const modified = hasMaterialOverrides(characterMaterials(character));
     const isFocused = character.assetId === subjectId;
     return {
       id: character.assetId,

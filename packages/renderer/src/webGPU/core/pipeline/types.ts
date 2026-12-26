@@ -1,4 +1,4 @@
-import { GeometryData, VertexFormat } from '@renderer/geometry/GeometryFactory';
+import { GeometryData, VertexFormat } from '../../../geometry/GeometryFactory';
 import {
   AlphaMode,
   FaceCulling,
@@ -75,12 +75,10 @@ export interface SemanticPipelineKey {
   // Material characteristics (business layer concerns)
   alphaMode: AlphaMode;
   cullMode: FaceCulling;
-  // Depth write of the draw. Opaque materials write; blend materials that still write depth
-  // carry the material's own ZWrite state (_ZWrite). A material family may decide otherwise
-  // (MaterialFamily.pipelineFacts).
+  // Depth write of the draw. Opaque materials write, blend materials do not. A material family
+  // may decide otherwise (MaterialFamily.pipelineFacts).
   depthWrite: boolean;
-  // Depth test of the draw. A blend material's is its own ZTest state (_ZTest, a Unity
-  // CompareFunction); opaque materials keep 'less'. A material family may decide otherwise
+  // Depth test of the draw: 'less'. A material family may decide otherwise
   // (MaterialFamily.pipelineFacts).
   depthCompare: GPUCompareFunction;
   // How a blend material combines with the framebuffer (material/types.ts): straight alpha,
@@ -206,29 +204,6 @@ export interface PipelineCreationOptions {
 
   // Bind group layouts (for automatic layout generation)
   bindGroupLayouts?: GPUBindGroupLayout[];
-}
-
-export function materialFloat(material: MaterialPipelineFacts, key: string): number | undefined {
-  return 'floats' in material
-    ? (material as { floats: Record<string, number> }).floats[key]
-    : undefined;
-}
-
-// Unity's CompareFunction enum, the value space of a material's _ZTest. 'less' stands in for
-// Disabled and for a material that carries no _ZTest (a non-Unity blend material).
-const UNITY_COMPARE_FUNCTION: Record<number, GPUCompareFunction> = {
-  1: 'never',
-  2: 'less',
-  3: 'equal',
-  4: 'less-equal',
-  5: 'greater',
-  6: 'not-equal',
-  7: 'greater-equal',
-  8: 'always',
-};
-
-export function unityCompareFunction(value: number | undefined): GPUCompareFunction {
-  return (value !== undefined && UNITY_COMPARE_FUNCTION[value]) || 'less';
 }
 
 /**
@@ -439,8 +414,8 @@ export interface MaterialDepthFacts {
 function defaultPipelineFacts(material: MaterialPipelineFacts): MaterialDepthFacts {
   const blend = material.alphaMode === 'blend';
   return {
-    depthWrite: blend ? materialFloat(material, '_ZWrite') === 1 : true,
-    depthCompare: blend ? unityCompareFunction(materialFloat(material, '_ZTest')) : 'less',
+    depthWrite: !blend,
+    depthCompare: 'less',
     stencil: 'none',
   };
 }

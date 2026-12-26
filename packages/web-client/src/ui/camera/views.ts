@@ -1,3 +1,4 @@
+import { Camera3DComponent } from '@ecs/components/rendering/camera/Camera3DComponent';
 import { CameraControlComponent } from '@ecs/components/rendering/camera/CameraControlComponent';
 import type { OrbitView } from '@ecs/components/rendering/camera/CameraControlTypes';
 import { Entity } from '@ecs/core/ecs/Entity';
@@ -157,6 +158,22 @@ export class CameraViews {
 
   frame(sphere: WorldSphere): void {
     this.orbit?.frame(this.camera, sphere);
+  }
+
+  // Lands on a sphere that is neither the body nor the head, whole in the frame, from a preset's
+  // angle. A lock would pull the target back to its own subject, so it is released
+  frameFrom(sphere: WorldSphere, presetId: string): void {
+    const preset = CAMERA_VIEW_PRESETS.find((entry) => entry.id === presetId);
+    if (!preset) throw new Error(`[cameraViews] no preset "${presetId}"`);
+    this.setLocked(false);
+    // The orbit system fits the frame's height; a frame narrower than tall crops the sides first
+    const aspect = this.camera.tryGetComponent(Camera3DComponent)?.getAspectRatio() ?? 1;
+    this.orbit?.frame(this.camera, sphere, {
+      azimuth: preset.azimuth,
+      elevation: preset.elevation,
+      padding: 1.1 / Math.min(aspect, 1),
+      animate: false,
+    });
   }
 
   reset(options: CameraMoveOptions = {}): void {

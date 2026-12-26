@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { hgrpAssetSet } from '../assetSet';
 import type { ByteSource } from '@renderer/assets/download';
 import type { HGRPAssetManifest } from '../manifest';
-import { hgrpWeaponAssetId, readHGRPCharacterSources, readHGRPWeaponLibrary } from '../sources';
+import {
+  hgrpBaseBodies,
+  hgrpWeaponAssetId,
+  readHGRPCharacterSources,
+  readHGRPWeaponLibrary,
+} from '../sources';
 
 const browse = { category: 'info', group: 'overview', label: 'ui_idle' } as const;
 const MANIFEST: HGRPAssetManifest = {
@@ -49,6 +54,20 @@ const assets = (fetchFn?: typeof fetch) =>
   hgrpAssetSet(MANIFEST, `${BASE}manifest.json`, { fetchFn });
 const ids = (files: Record<string, ByteSource>) =>
   Object.fromEntries(Object.entries(files).map(([name, file]) => [name, file.id]));
+
+describe('hgrpBaseBodies', () => {
+  it('names the bodies the wardrobe is worn on, not its other models', () => {
+    const paths = [
+      '_wardrobe/_bodies/body_girl/body_girl.glb',
+      '_wardrobe/_bodies/body_girl/preset.json',
+      '_wardrobe/pelica/azur_101029/preset.json',
+      'body_girl/preset.json',
+    ];
+    const files = Object.fromEntries(paths.map((path) => [path, path]));
+    const set = hgrpAssetSet({ files, clipIndexes: {} }, `${BASE}manifest.json`);
+    expect(hgrpBaseBodies(set)).toEqual(['body_girl']);
+  });
+});
 
 describe('readHGRPCharacterSources', () => {
   it('reads every folder with a preset, its own clips first, then the shared sets', () => {

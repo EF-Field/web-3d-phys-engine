@@ -22,10 +22,10 @@ import {
   SliderField,
   SwitchField,
   Vec3Field,
-} from '../hgrp/components/ControlFields';
+} from './ControlFields';
 import { usePreferences } from '../hgrp/components/hooks';
 import { useMessages } from '../hgrp/components/messages';
-import { ParamFields } from '../hgrp/components/ParamFields';
+import { ParamFields } from './ParamFields';
 import { PREFERENCES, resetPreferences, setPreference } from '../hgrp/preferences';
 
 // The renderer's scene settings as every stage's workbench shows them: the light, the post chain,

@@ -24,8 +24,9 @@ import {
   SelectField,
   SliderField,
   SwitchField,
-} from '../ui/hgrp/components/ControlFields';
+} from '../ui/workbench/ControlFields';
 import { useFrameTick } from '../ui/useFrameTick';
+import type { PackSourcePool } from '../app/buildPackServices';
 import {
   CookedEffectFields,
   createCookedEffect,
@@ -96,13 +97,13 @@ const TEXTURE_DISC = 'particle_demo_soft_disc';
 const TEXTURE_SHEET = 'particle_demo_sheet_4x4';
 const CUBE_GEOMETRY_ID = 'particle_demo_cube';
 
-export async function createParticlesStage(world: World): Promise<void> {
+export async function createParticlesStage(world: World, workers: PackSourcePool): Promise<void> {
   await AssetLoader.loadTextureFromURL(softDiscTexture(), TEXTURE_DISC);
   await AssetLoader.loadTextureFromURL(sheetTexture(), TEXTURE_SHEET);
 
   createOccluders(world);
   world.addSystem(new DemoEmitterSystem(particles(world), createEmitters()));
-  await createCookedEffect(world, [0, -1, 1.2]);
+  await createCookedEffect(world, [0, -1, 1.2], workers);
   showSection();
   registerDebugTab({
     id: 'particles',

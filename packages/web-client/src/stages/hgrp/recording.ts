@@ -102,12 +102,12 @@ export async function bootHGRPCapture(
     }
     if (pending.kind === 'record') {
       const start = pending.start as HGRPSceneRequest;
-      await requestHGRPScene(world, start);
+      await requestHGRPScene(start);
       await world.replay.settleChannels();
       begin({ kind: 'record', start, seed: pending.seed, label: pending.label });
     } else {
       const log = await readReplay(pending.id);
-      await requestHGRPScene(world, log.start as HGRPSceneRequest);
+      await requestHGRPScene(log.start as HGRPSceneRequest);
       begin({ kind: 'replay', id: pending.id });
     }
   } catch (error) {

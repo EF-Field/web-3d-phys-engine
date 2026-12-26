@@ -2,18 +2,20 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { FieldWellViewComponent } from '../../../components/physics/FieldWellViewComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { World } from '../../../core/ecs/World';
-import { PropActionSystem } from '../../physics/PropActionSystem';
+import { PropActionsComponent } from '../../../components/physics/PropActionsComponent';
 import { hideDebugView, showDebugView } from '../bundle';
 
 describe('FieldWellViewSystem', () => {
   let world: World;
-  let actions: PropActionSystem;
+  let actions: PropActionsComponent;
 
   beforeEach(() => {
     (World as unknown as { instance: World | null }).instance = null;
     world = new World();
-    actions = new PropActionSystem();
-    world.addSystem(actions);
+    const scene = world.createEntity('other');
+    actions = new PropActionsComponent();
+    scene.addComponent(actions);
+    world.addEntity(scene);
   });
 
   const update = () => world.systems.get('FieldWellViewSystem')?.update(1 / 60, 'render');

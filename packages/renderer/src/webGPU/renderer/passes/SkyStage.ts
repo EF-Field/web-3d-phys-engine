@@ -63,6 +63,7 @@ export class SkyStage {
     const procedural = effectiveEnvironmentSource() === 'procedural';
     this.uniforms[16] = procedural ? 1 : 0;
     this.uniforms[17] = procedural && this.clouds.visible() ? 1 : 0;
+    this.uniforms[18] = sceneEnvironment.endlessHorizon ? 1 : 0;
     if (procedural) {
       packAtmosphere(
         sceneEnvironment.atmosphere,

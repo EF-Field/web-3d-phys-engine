@@ -11,9 +11,6 @@ export abstract class System implements ISystem {
   public debug: boolean = false;
   protected world!: World;
 
-  protected spatialGrid: Entity | null = null;
-  protected gridComponent: SpatialGridComponent | null = null;
-
   protected invokeTimeGap: number = 0;
   protected lastInvokeTime: number = 0;
 
@@ -40,13 +37,10 @@ export abstract class System implements ISystem {
     this.updateFrequency = options?.updateFrequency ?? 1;
   }
 
-  init(): void | Promise<void> {
-    this.spatialGrid = this.world.getEntitiesWithComponents([SpatialGridComponent])[0];
-    if (this.spatialGrid) {
-      this.gridComponent = this.spatialGrid.getComponent<SpatialGridComponent>(
-        SpatialGridComponent.componentName,
-      );
-    }
+  init(): void | Promise<void> {}
+
+  protected get gridComponent(): SpatialGridComponent | undefined {
+    return this.world.single(SpatialGridComponent);
   }
 
   /** time in seconds. not milliseconds */

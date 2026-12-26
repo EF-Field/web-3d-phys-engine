@@ -1,11 +1,11 @@
 import { PREFERENCES, setPreference } from '../hgrp/preferences';
 import { usePreferences } from '../hgrp/components/hooks';
 import { useMessages } from '../hgrp/components/messages';
-import { ParamFields } from '../hgrp/components/ParamFields';
+import { ParamFields } from './ParamFields';
 
 type DisplayField = keyof typeof PREFERENCES.display;
 
-/** How densely and how often the scene is rendered: the `display` preferences, or the `fields` of them named. */
+/** How densely and how often the scene is rendered, and whether with effects: the `display` preferences, or the `fields` of them named. */
 export function DisplayFields({ fields }: { fields?: readonly DisplayField[] }) {
   const values = usePreferences((state) => state.display);
   const t = useMessages().performance;
@@ -15,7 +15,7 @@ export function DisplayFields({ fields }: { fields?: readonly DisplayField[] }) 
     <ParamFields
       schema={PREFERENCES.display}
       values={values}
-      labels={{ pixelRatio: t.pixelRatio, frameCap: t.cap }}
+      labels={{ pixelRatio: t.pixelRatio, frameCap: t.cap, effects: t.effects }}
       optionLabels={{
         ...Object.fromEntries([...ratios, ...caps]),
         device: t.pixelRatioDevice(window.devicePixelRatio || 1),

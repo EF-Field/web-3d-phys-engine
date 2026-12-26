@@ -28,9 +28,7 @@ export class EffectWindSystem extends System {
   }
 
   update(): void {
-    const unit = this.world
-      .getEntitiesWithComponents([WorldActionsComponent])[0]
-      ?.tryGetComponent(WorldActionsComponent)?.unit;
+    const unit = this.world.single(WorldActionsComponent)?.unit;
     // The winds carried now, by their effect and motor; what no effect blows any more is left
     const carried = new Map<string, string>();
     for (const entity of this.world.getEntitiesWithComponents([WindMotorComponent])) {

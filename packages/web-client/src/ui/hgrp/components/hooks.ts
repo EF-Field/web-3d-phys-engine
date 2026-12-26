@@ -101,3 +101,7 @@ export function useCutscenes<T>(selector: (state: HGRPCutscenesState) => T): T {
 export function useCutsceneTime(): number {
   return useStore(cutsceneTime);
 }
+
+/** Who the roster offers: a base body only while it stands there, asked for by name. */
+export const useRosterCharacters = () =>
+  useWorkbench((state) => state.characters).filter(({ baseBody, onStage }) => !baseBody || onStage);

@@ -10,7 +10,12 @@ import {
   saveCurrentLook,
   selectLookPreset,
 } from '../store';
-import { LazyAccordion, SectionDefinition, SelectField, SliderField } from './ControlFields';
+import {
+  LazyAccordion,
+  SectionDefinition,
+  SelectField,
+  SliderField,
+} from '../../workbench/ControlFields';
 import { useMessages } from './messages';
 import { useText, useWorkbench } from './hooks';
 import { createHGRPRenderSettings } from '@hgrp/render/settings';

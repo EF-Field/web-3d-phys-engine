@@ -6,9 +6,11 @@ interface ImportMetaEnv {
   readonly VITE_GLTF_SAMPLES_BASE: string;
   readonly VITE_HGRP_HDRI_BASE: string;
   readonly VITE_HGRP_MANIFEST: string;
-  // A deployment's pack key (@hgrp/assets/pack.ts); unset where the set is served loose
+  // The pack key of the built-in reader (@renderer/assets/set/pack.ts); unset where the set is served loose
   readonly VITE_HGRP_KEY?: string;
   readonly VITE_WUWA_MANIFEST: string;
+  // The pack key of the built-in reader (@renderer/assets/set/pack.ts); unset where the set is served loose
+  readonly VITE_WUWA_KEY?: string;
   readonly VITE_BUILD_TIME: string;
 }
 

@@ -13,6 +13,8 @@ type SamplerId = 'linear' | 'nearest' | 'clamp';
 
 /** A black cubemap, for what samples one a draw does not have. */
 export const DEFAULT_CUBE_TEXTURE_ID = 'default_black_cube';
+/** The same for a 3D texture. */
+export const DEFAULT_VOLUME_TEXTURE_ID = 'default_black_volume';
 
 // A texture's own sampler state, as Unity's importer stores it (Texture2D m_TextureSettings):
 // wrapU / wrapV are TextureWrapMode (0 repeat, 1 clamp, 2 mirror, 3 mirror once), filterMode is
@@ -201,10 +203,11 @@ export class TextureManager {
     cache: true,
   })
   createRawTexture(id: ResourceId, source: RawTexture): GPUTexture {
-    const depthOrArrayLayers = source.cube ? 6 : 1;
+    const depthOrArrayLayers = source.depth ?? (source.cube ? 6 : 1);
     const mipLevelCount = source.levels ?? 1;
     const texture = this.device.createTexture({
       size: { width: source.width, height: source.height, depthOrArrayLayers },
+      dimension: source.depth === undefined ? '2d' : '3d',
       format: source.format,
       mipLevelCount,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,

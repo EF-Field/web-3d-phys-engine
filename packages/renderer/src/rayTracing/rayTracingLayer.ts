@@ -12,12 +12,9 @@ import { screenPopulation } from '@ecs/systems/screenPopulations';
 import { IEntity } from '@ecs/core/ecs/types';
 import type { World } from '@ecs/core/ecs/World';
 import { WorkerPoolManager } from '@ecs/core/worker';
-import { CanvasLayer } from '@renderer/base';
-import { RenderLayerIdentifier, RenderLayerPriority } from '@renderer/constant';
-import {
-  ProgressiveRayTracingWorkerData,
-  ProgressiveTileResult,
-} from '@renderer/rayTracing/worker';
+import { CanvasLayer } from '../base';
+import { RenderLayerIdentifier, RenderLayerPriority } from '../constant';
+import { ProgressiveRayTracingWorkerData, ProgressiveTileResult } from './worker';
 import { SamplingPattern, SerializedCamera, SerializedEntity, SerializedLight } from './base/types';
 
 interface ProgressiveRenderState {

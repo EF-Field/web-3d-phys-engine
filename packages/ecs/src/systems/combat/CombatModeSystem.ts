@@ -6,13 +6,15 @@ import { MoveIntentComponent } from '../../components/movement/MoveIntentCompone
 import { AnimGraphComponent } from '../../components/rendering/AnimGraphComponent';
 import { SystemPriorities } from '../../constants/systemPriorities';
 import { System } from '../../core/ecs/System';
+import { signalCombat } from './combatStates';
 
 /**
  * Tells each character's graph what its keys cast: each key's skill as the key changes and modes
  * on leave it (KEY_CAST_PARAMS; CombatStatesSystem opened them on the last frame's cast), before the
  * graph takes this frame's asks. A key whose skill has nothing to play is a signal: asked within
  * a window of the cast under way that listens for it, the graph jumps along that cast's
- * timeline (JUMP_PARAM); the ask is taken either way. A character in a mode with its own
+ * timeline (JUMP_PARAM), and the hooks on the signal run (signalCombat); the ask is taken either
+ * way. A character in a mode with its own
  * locomotion does not jump.
  */
 export class CombatModeSystem extends System {
@@ -53,6 +55,7 @@ export class CombatModeSystem extends System {
           slots.jumpAsked = jump.jump;
           slots.jumpState = graph.state;
         }
+        if (keySkill !== undefined) signalCombat(this.world, entity, key, keySkill);
       }
       graph.set(JUMP_PARAM, slots.jumpAsked);
     }

@@ -30,9 +30,7 @@ export class PropEmitterSystem extends System {
   update(deltaTime: number): void {
     const props = this.world.getSystem<PropWorldSystem>(PropWorldSystem.systemName, this.priority);
     if (!props || deltaTime <= 0) return;
-    const weather = this.world
-      .getEntitiesWithComponents([WeatherComponent])[0]
-      ?.tryGetComponent(WeatherComponent);
+    const weather = this.world.single(WeatherComponent);
     const falling = weather?.leavesFalling ?? false;
     const focus = this.focus();
     for (const entity of this.world.getEntitiesWithComponents([

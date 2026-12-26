@@ -65,7 +65,8 @@ struct SceneLighting {
     // read for their shadow on the scene; z: strength; w: 1 when the scene is shadowed
     scene_shadow_params: vec4<f32>,
     // The lookup's offsets in world units before its slope scaling: x along the normal, y
-    // toward the light; zw unused
+    // toward the light; z: how much of the light other than the key the characters shadow where
+    // the key light does not reach; w unused
     scene_shadow_params2: vec4<f32>,
     // rgb: the tint of the environment term where the scene sets one in place of the probe's
     // (sceneSettings.ambientTint); w: 1 when it does, 0 when the probe tints

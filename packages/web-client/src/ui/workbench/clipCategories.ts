@@ -1,11 +1,11 @@
-// What a clip is for, as the clip index describes it (formats/clips.ts HGRPClipBrowse): the
+// What a clip is for, as the clip index describes it (types.ts ClipBrowseRow): the
 // clip pool holds thousands of clips per stage, so the picker sorts them by category and group
 // instead of by file.
 
-import type { HGRPClipBrowse, HGRPClipCategory } from '@hgrp/formats/clips';
 import type { Text } from '../i18n/text';
+import type { ClipBrowseCategory, ClipBrowseRow } from './types';
 
-export type ClipCategoryId = HGRPClipCategory;
+export type ClipCategoryId = ClipBrowseCategory;
 
 export const CLIP_CATEGORIES: readonly { id: ClipCategoryId; label: Text }[] = [
   { id: 'info', label: { en: 'Character Info', zh: '角色信息' } },
@@ -70,6 +70,6 @@ const GROUPS: Readonly<Record<string, Text>> = {
 };
 
 /** A clip's place in the picker. */
-export function clipCategory(browse: HGRPClipBrowse): ClipCategory {
+export function clipCategory(browse: ClipBrowseRow): ClipCategory {
   return { category: browse.category, group: GROUPS[browse.group] ?? OTHER, label: browse.label };
 }

@@ -39,12 +39,7 @@ export class CameraModeManager {
       camera.setControlMode('fps');
     }
 
-    if (control) {
-      control.setMode('fps');
-    } else {
-      // Create new control component if it doesn't exist
-      entity.addComponent(new CameraControlComponent({ mode: 'fps' }));
-    }
+    control.setMode('fps');
   }
 
   /**
@@ -63,31 +58,14 @@ export class CameraModeManager {
       }
     }
 
-    if (control) {
-      control.setMode('orbit');
-      if (target) {
-        const config = control.getOrbitConfig();
-        if (config) {
-          config.target[0] = target[0];
-          config.target[1] = target[1];
-          config.target[2] = target[2];
-        }
+    control.setMode('orbit');
+    if (target) {
+      const config = control.getOrbitConfig();
+      if (config) {
+        config.target[0] = target[0];
+        config.target[1] = target[1];
+        config.target[2] = target[2];
       }
-    } else {
-      // Create new control component if it doesn't exist
-      entity.addComponent(
-        new CameraControlComponent({
-          mode: 'orbit',
-          config: target
-            ? {
-                orbit: {
-                  ...DEFAULT_CAMERA_CONTROLS.orbit.orbit!,
-                  target,
-                },
-              }
-            : undefined,
-        }),
-      );
     }
   }
 
@@ -104,12 +82,7 @@ export class CameraModeManager {
       camera.setControlMode('free');
     }
 
-    if (control) {
-      control.setMode('free');
-    } else {
-      // Create new control component if it doesn't exist
-      entity.addComponent(new CameraControlComponent({ mode: 'free' }));
-    }
+    control.setMode('free');
   }
 
   /**
@@ -125,12 +98,7 @@ export class CameraModeManager {
       camera.setControlMode('fixed');
     }
 
-    if (control) {
-      control.setMode('fixed');
-    } else {
-      // Create new control component if it doesn't exist
-      entity.addComponent(new CameraControlComponent({ mode: 'fixed' }));
-    }
+    control.setMode('fixed');
   }
 
   /**
@@ -139,6 +107,7 @@ export class CameraModeManager {
    * at `distance` (in units of the target's scale), else the config's.
    */
   static switchToFollowMode(
+    world: World,
     entity: Entity,
     follow: Partial<NonNullable<CameraControlConfig['follow']>> & { target: string },
     view: { yaw: number; pitch: number; distance?: number },
@@ -146,8 +115,8 @@ export class CameraModeManager {
     const camera = entity.getComponent<Camera3DComponent>(Camera3DComponent.componentName);
     let control = entity.tryGetComponent(CameraControlComponent);
     if (!control) {
-      control = new CameraControlComponent({ mode: 'follow' });
-      entity.addComponent(control);
+      entity.addComponent(world.createComponent(CameraControlComponent, { mode: 'follow' }));
+      control = entity.getComponent<CameraControlComponent>(CameraControlComponent.componentName);
     }
     camera?.setControlMode('follow');
     control.updateConfig({ follow: { ...DEFAULT_CAMERA_CONTROLS.follow.follow!, ...follow } });
@@ -187,10 +156,10 @@ export class CameraModeManager {
   }
 
   /** Gives the camera back to the follow camera it left with `followToOrbit`, at `view`. */
-  static orbitToFollow(camera: Entity, view: FollowView): void {
+  static orbitToFollow(world: World, camera: Entity, view: FollowView): void {
     const follow = camera.tryGetComponent(CameraControlComponent)?.getFollowConfig();
     if (!follow?.target) return;
-    this.switchToFollowMode(camera, { ...follow, target: follow.target }, view);
+    this.switchToFollowMode(world, camera, { ...follow, target: follow.target }, view);
   }
 
   /**

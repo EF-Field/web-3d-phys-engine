@@ -7,7 +7,7 @@ import { GLTFModel } from '@renderer/assets/GltfModel';
 import { mat4At } from '@animation/math';
 import { composeDerivedNodes, RigNode } from '@animation/rig';
 import { mat4, quat, vec3 } from 'gl-matrix';
-import { nodesByName, poseFromSource } from './poseFromSource';
+import { framesFromSource, nodesByName, poseFromSource } from './poseFromSource';
 import { resolveGLTFModel } from './skeletonModel';
 
 /**
@@ -28,8 +28,18 @@ export class SkeletonPoseSystem extends System {
   private readonly scratchInverseBind = mat4.create();
   private readonly stack: number[] = [];
   private readonly parents: number[] = [];
-  // A posed model's nodes by its source model's (nodesByName), per pair of models
-  private readonly nodeMaps = new WeakMap<GLTFModel, WeakMap<GLTFModel, Int32Array>>();
+  // A posed model's nodes by its source model's (nodesByName), those that follow, with what the
+  // table was made for
+  private readonly nodeMaps = new WeakMap<
+    PoseSourceComponent,
+    {
+      target: GLTFModel;
+      source: GLTFModel;
+      follows?: (name: string) => boolean;
+      nodes: Int32Array;
+      frames: (quat | undefined)[];
+    }
+  >();
 
   constructor() {
     super('SkeletonPoseSystem', SystemPriorities.SKELETON_POSE, 'render');
@@ -57,10 +67,16 @@ export class SkeletonPoseSystem extends System {
     const sourceSkeleton = entity?.tryGetComponent(SkeletonComponent);
     const sourceModel = entity && resolveGLTFModel(entity);
     if (!sourceSkeleton?.initialized || !sourceModel?.nodes) return;
-    let maps = this.nodeMaps.get(model);
-    if (!maps) this.nodeMaps.set(model, (maps = new WeakMap()));
-    let map = maps.get(sourceModel);
-    if (!map) maps.set(sourceModel, (map = nodesByName(model.nodes!, sourceModel.nodes)));
+    // By the component, which is one pairing of models and one choice of the nodes that follow
+    let map = this.nodeMaps.get(poseSource);
+    if (map?.target !== model || map.source !== sourceModel || map.follows !== poseSource.follows) {
+      const nodes = nodesByName(model.nodes!, sourceModel.nodes);
+      const { follows } = poseSource;
+      if (follows) model.nodes!.forEach((node, i) => !follows(node.name) && (nodes[i] = -1));
+      const frames = framesFromSource(model.nodes!, sourceModel.nodes, nodes);
+      map = { target: model, source: sourceModel, follows, nodes, frames };
+      this.nodeMaps.set(poseSource, map);
+    }
     poseFromSource(
       {
         translations: skeleton.translations!,
@@ -74,7 +90,8 @@ export class SkeletonPoseSystem extends System {
         scales: sourceSkeleton.scales!,
       },
       sourceModel.nodes,
-      map,
+      map.nodes,
+      map.frames,
     );
   }
 

@@ -1,6 +1,6 @@
-import { CameraData, FrameData, InstanceBatch, InstanceRecords } from '@renderer/frame/types';
-import type { GLTFMaterial } from '@renderer/assets/GltfModel';
-import { type ProceduralMaterial, proceduralShadowShaderId } from '@renderer/material/procedural';
+import { CameraData, FrameData, InstanceBatch, InstanceRecords } from '../../../frame/types';
+import type { GLTFMaterial } from '../../../assets/GltfModel';
+import { type ProceduralMaterial, proceduralShadowShaderId } from '../../../material/procedural';
 import { mat4, vec3 } from 'gl-matrix';
 
 import { BindGroupManager } from '../../core/BindGroupManager';
@@ -85,7 +85,7 @@ export class SceneShadowPass {
    */
   lookup(characters: boolean): ShadowLookup {
     const size = this.targets.getShadowMapSize();
-    const { strength, normalBias, depthBias } = sceneSettings.sceneShadow;
+    const { strength, normalBias, depthBias, fillStrength } = sceneSettings.sceneShadow;
     return {
       lightViewProj: this.lightViewProj,
       params: [1 / size, characters ? 1 : 0, strength, this.valid ? 1 : 0],
@@ -93,6 +93,7 @@ export class SceneShadowPass {
         (normalBias * 2 * this.radius) / size,
         depthBias * sceneSettings.worldUnitsPerMetre,
       ],
+      fillStrength: characters && this.valid ? fillStrength : 0,
     };
   }
 

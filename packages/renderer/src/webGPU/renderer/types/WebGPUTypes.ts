@@ -1,4 +1,4 @@
-import { AlphaMode } from '@renderer/material/types';
+import { AlphaMode } from '../../../material/types';
 
 /**
  * Scene representation for ECS

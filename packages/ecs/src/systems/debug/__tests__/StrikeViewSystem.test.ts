@@ -4,23 +4,25 @@ import { Mesh3DComponent } from '../../../components/physics/mesh/Mesh3DComponen
 import { StrikeTraceComponent } from '../../../components/physics/StrikeTraceComponent';
 import { Transform3DComponent } from '../../../components/physics/Transform3DComponent';
 import { World } from '../../../core/ecs/World';
-import { PropActionSystem } from '../../physics/PropActionSystem';
+import { PropActionsComponent } from '../../../components/physics/PropActionsComponent';
 import { hideDebugView, showDebugView } from '../bundle';
 import type { StrikeViewOptions } from '../StrikeViewSystem';
 
 describe('StrikeViewSystem', () => {
   let world: World;
   let options: StrikeViewOptions;
-  let actions: PropActionSystem;
+  let actions: PropActionsComponent;
   let casts: CastEffectsComponent;
   const dt = 1 / 60;
 
   beforeEach(() => {
     (World as unknown as { instance: World | null }).instance = null;
     world = new World();
-    actions = new PropActionSystem();
     options = { hidden: new Set(), fade: 3 };
-    world.addSystem(actions);
+    const scene = world.createEntity('other');
+    actions = new PropActionsComponent();
+    scene.addComponent(actions);
+    world.addEntity(scene);
     const host = world.createEntity('object');
     casts = new CastEffectsComponent();
     host.addComponent(casts);

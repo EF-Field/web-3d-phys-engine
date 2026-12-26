@@ -1,4 +1,5 @@
 import type { ShaderLibrary } from '@renderer/webGPU/core/materialFamily';
+import { shaderFileTree } from '@renderer/webGPU/core/shaders/registry';
 import type { ShaderModule } from '@renderer/webGPU/core/shaders/types/shader';
 import {
   CLEAR_MEDIUM_PARAMS,
@@ -12,12 +13,7 @@ import {
 // literal.
 const files = import.meta.glob<string>('./shaders/*.wgsl', { eager: true, import: 'default' });
 
-const SHADER_FILES: ReadonlyMap<string, string> = new Map(
-  Object.entries(files).map(([path, source]) => [
-    path.replace(/^\.\/shaders\//, 'reaction/'),
-    source,
-  ]),
-);
+const SHADER_FILES: ReadonlyMap<string, string> = shaderFileTree(files, './shaders/', 'reaction/');
 
 function fragment(path: string): string {
   const source = SHADER_FILES.get(path);

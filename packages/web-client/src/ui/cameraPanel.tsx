@@ -13,7 +13,7 @@ import {
   type SectionDefinition,
   SliderField,
   SwitchField,
-} from './hgrp/components/ControlFields';
+} from './workbench/ControlFields';
 import { useFrameTick } from './useFrameTick';
 
 /**

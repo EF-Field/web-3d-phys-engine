@@ -9,7 +9,7 @@ import {
   NumberField,
   type SectionDefinition,
   SwitchField,
-} from '../hgrp/components/ControlFields';
+} from '../workbench/ControlFields';
 import { useText } from '../hgrp/components/hooks';
 import { useMessages } from '../hgrp/components/messages';
 import {
@@ -23,6 +23,7 @@ import {
   SubjectBadge,
 } from '../workbench/CharacterFields';
 import { MaterialSwaps } from './MaterialSwaps';
+import { Wardrobe } from './Wardrobe';
 import {
   countWuwaMaterialEdit,
   ensureWuwaBaseline,
@@ -51,6 +52,7 @@ export interface WuwaCharacterSlots {
 }
 
 const TEXT = {
+  wardrobe: { zh: '衣柜', en: 'Wardrobe' },
   swaps: { zh: '换材质', en: 'Material swaps' },
   placement: { zh: '摆放', en: 'Placement' },
   parts: { zh: '部件与挂件', en: 'Parts & attachments' },
@@ -63,6 +65,35 @@ const TEXT = {
     loading: { zh: '加载中', en: 'loading' },
     failed: { zh: '加载失败', en: 'failed' },
   },
+  // The semantic parts of a model cut into parts (preset.json `parts[].id`); any other id is
+  // shown as it is
+  partNames: {
+    hair: { zh: '头发', en: 'Hair' },
+    bangs: { zh: '刘海', en: 'Bangs' },
+    hair_ornaments: { zh: '发饰', en: 'Hair ornaments' },
+    headwear: { zh: '头饰 / 帽子', en: 'Headwear' },
+    face: { zh: '脸', en: 'Face' },
+    skin: { zh: '皮肤', en: 'Skin' },
+    body: { zh: '身体', en: 'Body' },
+    nails_up: { zh: '手指甲', en: 'Fingernails' },
+    nails_down: { zh: '脚趾甲', en: 'Toenails' },
+    undertop: { zh: '打底上衣', en: 'Undertop' },
+    undershorts: { zh: '打底短裤', en: 'Undershorts' },
+    top: { zh: '上衣', en: 'Top' },
+    bottoms: { zh: '下装', en: 'Bottoms' },
+    skirt: { zh: '裙子', en: 'Skirt' },
+    underlayer: { zh: '内层', en: 'Underlayer' },
+    sleeves: { zh: '袖子', en: 'Sleeves' },
+    gloves: { zh: '手套', en: 'Gloves' },
+    cape: { zh: '披风', en: 'Cape' },
+    neckwear: { zh: '颈饰', en: 'Neckwear' },
+    ribbons: { zh: '飘带', en: 'Ribbons' },
+    accessories: { zh: '饰品', en: 'Accessories' },
+    leg_accessory: { zh: '腿饰', en: 'Leg accessory' },
+    stockings: { zh: '袜子', en: 'Stockings' },
+    shoes: { zh: '鞋', en: 'Shoes' },
+    mark: { zh: '声痕', en: 'Mark' },
+  } as Record<string, { zh: string; en: string }>,
   none: { zh: '这个角色没有可显隐的部件', en: 'This character has nothing to show or hide' },
   pending: { zh: '舞台还没有接入', en: 'Not wired into the stage yet' },
   outline: { zh: '描边', en: 'Outline' },
@@ -129,13 +160,14 @@ function CharacterInspector({ id, controls, slots, materials }: CharacterInspect
   const placement = slots.placement?.placement(id);
   const partRows = useStore(wuwaStage, (s) => s.parts[id]);
   const attachmentRows = useStore(wuwaStage, (s) => s.attachments[id]);
+  const partName = (part: string) => (TEXT.partNames[part] ? tx(TEXT.partNames[part]) : part);
   const partGroups: CharacterPartGroup[] = [
     {
       id: 'parts',
       title: tx(TEXT.ownParts),
       parts: (partRows ?? []).map((row) => ({
         id: row.id,
-        label: row.hideable ? row.id : `${row.id} (${tx(TEXT.required)})`,
+        label: row.hideable ? partName(row.id) : `${partName(row.id)} (${tx(TEXT.required)})`,
         visible: row.visible,
         locked: !row.hideable,
       })),
@@ -172,7 +204,18 @@ function CharacterInspector({ id, controls, slots, materials }: CharacterInspect
     render: () => <MaterialFields material={material} />,
   }));
 
+  const dressed = useStore(wuwaStage, (s) => id in s.wardrobes);
   const sections: SectionDefinition[] = [
+    ...(dressed
+      ? [
+          {
+            id: `${id}:wardrobe`,
+            title: tx(TEXT.wardrobe),
+            defaultOpen: true,
+            render: () => <Wardrobe id={id} controls={controls} slotName={partName} />,
+          },
+        ]
+      : []),
     {
       id: `${id}:swaps`,
       title: tx(TEXT.swaps),

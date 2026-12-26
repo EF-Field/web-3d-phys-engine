@@ -31,12 +31,15 @@ export const hgrpEnvironment = {
   sky: false,
   // The set on stage is open to the sky; indoors, or on the bare stage floor, nothing is
   openAir: false,
+  // It ends in mid-air, with no ground of the environment's to see beyond its edge
+  floating: false,
 };
 
 /** The sky is drawn where the look has one and the set is open to it. */
-export function setHGRPSky(change: { sky?: boolean; openAir?: boolean }): void {
+export function setHGRPSky(change: { sky?: boolean; openAir?: boolean; floating?: boolean }): void {
   Object.assign(hgrpEnvironment, change);
   sceneEnvironment.background = hgrpEnvironment.sky && hgrpEnvironment.openAir;
+  sceneEnvironment.endlessHorizon = hgrpEnvironment.floating;
 }
 
 const decoded = new Map<HGRPHdriId, Promise<EquirectImage>>();

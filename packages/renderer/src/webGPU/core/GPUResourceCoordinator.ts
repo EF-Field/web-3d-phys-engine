@@ -1,6 +1,6 @@
-import { VertexFormat } from '@renderer/geometry/GeometryFactory';
-import { WebGPUMaterialDescriptor } from '@renderer/material/types';
-import { PMXModel, PMXVertex } from '@renderer/assets/PMXModel';
+import { VertexFormat } from '../../geometry/GeometryFactory';
+import { WebGPUMaterialDescriptor } from '../../material/types';
+import { PMXModel, PMXVertex } from '../../assets/PMXModel';
 import { AssetDescriptor, AssetType } from './AssetRegistry';
 import { BufferManager } from './BufferManager';
 import { Inject, Injectable, SmartResource } from './decorators';

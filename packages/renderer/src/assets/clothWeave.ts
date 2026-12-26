@@ -4,37 +4,18 @@ import { extendClothTips } from '@animation/cloth/tips';
 import { weaveCloth } from '@animation/cloth/weave';
 import { blendMatrices, restWorldMatrices } from '@animation/rig';
 import { mat4 } from 'gl-matrix';
-import type { GeometryData } from '../geometry/GeometryFactory';
-import { createGltfVertexBufferLayout } from '../webGPU/core/pipeline/vertexLayouts';
 import type { GLTFModel, GLTFSkin } from './GltfModel';
-
-const LAYOUT = createGltfVertexBufferLayout();
-const STRIDE = Number(LAYOUT.arrayStride) / 4;
-const offsetOf = (location: number) =>
-  Array.from(LAYOUT.attributes).find((a) => a.shaderLocation === location)!.offset / 4;
-const JOINTS = offsetOf(5);
-const WEIGHTS = offsetOf(6);
+import {
+  readSkinnedVertex,
+  skinnedGeometries,
+  type SkinnedVertex,
+  skinnedVertices,
+  writeSkinnedVertex,
+} from './skinnedVertices';
 
 // The cloth.json a model was bound with: the model's nodes, skins and vertices carry what
 // binding added to it, so binding it again reads this rather than adding it twice
 const boundJson = new WeakMap<GLTFModel, ClothJson>();
-
-// Each skinned glTF geometry of the model with the skin it is drawn with; a geometry two skins
-// draw is left out, as its joint indices mean different nodes in each
-function skinnedGeometries(model: GLTFModel): Map<GeometryData, GLTFSkin> {
-  const out = new Map<GeometryData, GLTFSkin | null>();
-  for (const instance of model.instances) {
-    const skin = instance.skinIndex === undefined ? undefined : model.skins?.[instance.skinIndex];
-    if (!skin) continue;
-    for (const primitive of model.meshes[instance.meshIndex].primitives) {
-      const geometry = primitive.geometry;
-      if (geometry.vertexFormat !== 'gltf') continue;
-      const known = out.get(geometry);
-      out.set(geometry, known === undefined || known === skin ? skin : null);
-    }
-  }
-  return new Map([...out].filter((e): e is [GeometryData, GLTFSkin] => e[1] !== null));
-}
 
 /**
  * Bind cloth.json to a model, read against its skin: each chain tip whose mesh hangs past it
@@ -51,28 +32,7 @@ export function attachSkinnedClothRig(
   const known = boundJson.get(model);
   if (known) return attachClothRig(model, known);
   if (!model.nodes || !model.roots) return attachClothRig(model, source);
-  const geometries = skinnedGeometries(model);
-  const nodes = [0, 0, 0, 0];
-  const weights = [0, 0, 0, 0];
-  const position = [0, 0, 0];
-  const read = (geometry: GeometryData, skin: GLTFSkin, v: number) => {
-    const floats = geometry.vertices;
-    const ints = new Uint32Array(floats.buffer, floats.byteOffset, floats.length);
-    const base = v * STRIDE;
-    for (let k = 0; k < 4; k++) {
-      weights[k] = floats[base + WEIGHTS + k];
-      nodes[k] = weights[k] > 0 ? skin.joints[ints[base + JOINTS + k]] : -1;
-    }
-    for (let k = 0; k < 3; k++) position[k] = floats[base + k];
-  };
-  const visitAll = (visit: (n: number[], w: number[], p: number[]) => void) => {
-    for (const [geometry, skin] of geometries) {
-      for (let v = 0; v < geometry.vertexCount; v++) {
-        read(geometry, skin, v);
-        visit(nodes, weights, position);
-      }
-    }
-  };
+  const visitAll = skinnedVertices(model);
 
   const tips = extendClothTips(
     source,
@@ -138,19 +98,20 @@ export function attachSkinnedClothRig(
     return joint;
   };
 
-  for (const [geometry, skin] of geometries) {
-    const floats = geometry.vertices;
-    const ints = new Uint32Array(floats.buffer, floats.byteOffset, floats.length);
+  const vertex: SkinnedVertex = { nodes: [], weights: [], position: [] };
+  const { nodes, weights } = vertex;
+  for (const [geometry, skin] of skinnedGeometries(model)) {
     for (let v = 0; v < geometry.vertexCount; v++) {
-      read(geometry, skin, v);
+      readSkinnedVertex(geometry, skin, v, vertex);
       if (!woven.reweight(nodes, weights)) continue;
       const joints = nodes.map((node, k) => (weights[k] > 0 ? jointOf(skin, node) : 0));
       if (joints.some((j, k) => j < 0 && weights[k] > 0)) continue;
-      const base = v * STRIDE;
-      for (let k = 0; k < 4; k++) {
-        ints[base + JOINTS + k] = Math.max(joints[k], 0);
-        floats[base + WEIGHTS + k] = weights[k];
-      }
+      writeSkinnedVertex(
+        geometry,
+        v,
+        joints.map((j) => Math.max(j, 0)),
+        weights,
+      );
     }
   }
   return bind(woven.json);

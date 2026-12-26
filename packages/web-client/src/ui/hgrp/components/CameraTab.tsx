@@ -13,7 +13,7 @@ import { getActiveCameraComponents } from '../../workbench/world';
 import { OrbitFields } from '../../camera/OrbitFields';
 import { ViewFields } from '../../camera/ViewFields';
 import { useFrameTick } from '../../useFrameTick';
-import { LazyAccordion, SectionDefinition, SelectField } from './ControlFields';
+import { LazyAccordion, SectionDefinition, SelectField } from '../../workbench/ControlFields';
 import { useMessages } from './messages';
 import { useText, useWorkbench } from './hooks';
 

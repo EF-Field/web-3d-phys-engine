@@ -53,6 +53,7 @@ import { hgrpBody, hgrpMovementTuning } from '@hgrp/readers/movement';
 import { attachHGRPEyes } from '@hgrp/prefabs/eyes';
 import { attachHGRPModeModels } from '@hgrp/prefabs/modeModels';
 import { hgrpModeOpenings } from '@hgrp/readers/combat';
+import { hgrpPlayingClip } from '@hgrp/prefabs/clipEffects';
 import { attachHGRPSkillVfx, hasHGRPSkillVfx, setHGRPSkillCamera } from '@hgrp/prefabs/skills';
 import { hgrpCharacterSkills, loadHGRPSkillEffects } from '@hgrp/prefabs/skills';
 import {
@@ -542,6 +543,7 @@ export async function enterHGRPControl(
   if (camera) {
     const view = session.orbit;
     CameraModeManager.switchToFollowMode(
+      world,
       camera,
       {
         target: entity.id,
@@ -670,7 +672,7 @@ function freeCamera(world: World, free: boolean): void {
     session.freeCamera = handoff.follow;
     cameraViews().setPose(handoff.orbit, { animate: false });
   } else {
-    CameraModeManager.orbitToFollow(camera, session.freeCamera!);
+    CameraModeManager.orbitToFollow(world, camera, session.freeCamera!);
     session.freeCamera = undefined;
   }
   emit();
@@ -729,6 +731,19 @@ export async function previewHGRPSkills(
         : undefined,
     ]);
   }
+}
+
+/**
+ * Loads the skill effects `character` can play as it stands: every skill's under control, else
+ * those of the clip it plays. Nothing for one whose skills were never asked for.
+ */
+export async function loadHGRPPlayedSkillEffects(character: HGRPStageCharacter): Promise<void> {
+  const skills = await character.skills;
+  if (!skills) return;
+  const controlled = session?.members.some((member) => member.character === character);
+  const casts = skills.byClip[hgrpPlayingClip(character)] ?? [];
+  const played = controlled ? undefined : casts.map((part) => part.skill);
+  await loadHGRPSkillEffects(hgrpContent(), character, skills, played);
 }
 
 /**

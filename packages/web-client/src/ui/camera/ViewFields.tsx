@@ -1,6 +1,6 @@
 import { Button } from '@radix-ui/themes';
 import { Focus, RotateCcw, ScanFace } from 'lucide-react';
-import { SelectField } from '../hgrp/components/ControlFields';
+import { SelectField } from '../workbench/ControlFields';
 import { CAMERA_VIEW_PRESETS, type CameraViewPreset } from './views';
 
 export interface ViewFieldsText {

@@ -48,9 +48,13 @@ export function particleShape(batch: ParticleBatch): { geometryId: string; data:
 export function particleShaderId(batch: ParticleBatch, families: MaterialFamilies): string {
   const material = batch.material;
   const family = families.of(material.materialType);
-  return family
-    ? family.particleShaderId(material, batch.vertexStreams)
-    : ((material as WebGPUMaterialDescriptor).customShaderId ?? PARTICLE_UNLIT_SHADER_ID);
+  if (!family) {
+    return (material as WebGPUMaterialDescriptor).customShaderId ?? PARTICLE_UNLIT_SHADER_ID;
+  }
+  if (!family.particleShaderId) {
+    throw new Error(`Material family '${family.materialType}' draws no particles`);
+  }
+  return family.particleShaderId(material, batch.vertexStreams);
 }
 
 /**
